@@ -223,6 +223,7 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		subagentsEnabled: manager.options.Common.SubagentsEnabled, maxConcurrentSubagents: manager.options.Common.MaxConcurrentSubagents,
 		compaction: manager.options.Compaction, extraBody: manager.options.ExtraBody, mcpServers: mcpServers,
 		noSandboxTools: request.NoSandboxTools, grpcTarget: grpcTarget,
+		skillDirs: harness.PluginSkillDirs(manager.options.Common.Plugins),
 	}, voiceSTT)
 	if err != nil {
 		return err
@@ -332,6 +333,15 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := active.Artifacts.Write("config.yaml", active.Credentials.Redact(configuration)); err != nil {
 		return fail(fmt.Errorf("retain rendered Hermes config: %w", err))
 	}
+	if plugins := manager.options.Common.Plugins; len(plugins) > 0 {
+		record, err := harness.PluginRecord(plugins)
+		if err == nil {
+			err = active.Artifacts.Write("plugins.json", record)
+		}
+		if err != nil {
+			return fail(fmt.Errorf("retain Hermes plugin record: %w", err))
+		}
+	}
 	archive, err := manager.runtimeArchive(active, configuration)
 	if err != nil {
 		return fail(err)
@@ -354,6 +364,9 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	cancel()
 	if err != nil {
 		return fail(err)
+	}
+	if err := harness.ProbePluginServers(ctx, manager.runtime.Options.Deployment, active.ID, manager.options.Common.Plugins, pluginProbe); err != nil {
+		return fail(active.Credentials.RedactErr(err))
 	}
 	manager.active = active
 	manager.runtime.Ready()
@@ -666,6 +679,13 @@ func (manager *Manager) runtimeArchive(active *session, configuration []byte) ([
 			Mode:    0o600,
 		}
 	}
+	for _, plugin := range manager.options.Common.Plugins {
+		for _, server := range plugin.MCPServers {
+			if server.Command != "" {
+				files[strings.TrimPrefix(mcpProbeLauncherPath, "/")] = harness.ArchiveFile{Content: mcpProbeLauncherScript(mcpHostVars...), Mode: 0o555}
+			}
+		}
+	}
 	for name, file := range files {
 		file.UID, file.GID = runtimeUID, runtimeGID
 		files[name] = file
@@ -675,6 +695,11 @@ func (manager *Manager) runtimeArchive(active *session, configuration []byte) ([
 		{Name: "run/aries/hermes", Mode: 0o700, UID: runtimeUID, GID: runtimeGID},
 		{Name: "run/aries/ssh", Mode: 0o700, UID: runtimeUID, GID: runtimeGID},
 		{Name: "run/aries/workspace", Mode: 0o755, UID: runtimeUID, GID: runtimeGID},
+	}
+	pluginDirectories, pluginFiles := harness.PluginArchive(manager.options.Common.Plugins, runtimeUID, runtimeGID)
+	directories = append(directories, pluginDirectories...)
+	for name, file := range pluginFiles {
+		files[name] = file
 	}
 	return harness.StageArchive(directories, files)
 }
