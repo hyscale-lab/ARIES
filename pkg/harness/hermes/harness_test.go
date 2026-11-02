@@ -44,6 +44,7 @@ type fakeDeployment struct {
 	spansStdout, spansStderr string
 	spansExit                int
 	sessionsStdout           string
+	probeStdout              string
 	sttExit, sessionsExit    int
 	gatewayStatus            string
 	gatewayError             string
@@ -67,7 +68,7 @@ type fakeDeployment struct {
 }
 
 func newFakeDeployment(tests ...*testing.T) *fakeDeployment {
-	f := &fakeDeployment{gatewayStatus: "completed", agentStdout: "the task is complete\n", agentStderr: "hermes diagnostic\n", sessionsStdout: "{\"role\":\"user\",\"content\":\"do the task\"}\n"}
+	f := &fakeDeployment{gatewayStatus: "completed", agentStdout: "the task is complete\n", agentStderr: "hermes diagnostic\n", sessionsStdout: "{\"role\":\"user\",\"content\":\"do the task\"}\n", probeStdout: mcpTestConnected}
 	f.spansStdout = "{\"name\":\"tool.terminal\",\"start_time_unix_nano\":1,\"end_time_unix_nano\":2}\n"
 	for _, t := range tests {
 		t.Cleanup(f.closeGateway)
@@ -110,6 +111,8 @@ func (f *fakeDeployment) Exec(ctx context.Context, _ string, c core.Command) (co
 		return core.CommandResult{Stdout: f.sessionsStdout, ExitCode: f.sessionsExit}, nil
 	case "python3":
 		return core.CommandResult{Stdout: f.spansStdout, Stderr: f.spansStderr, ExitCode: f.spansExit}, nil
+	case mcpProbeLauncherPath:
+		return core.CommandResult{Stdout: f.probeStdout}, nil
 	case "/bin/sh":
 		if len(c.Args) > 2 && c.Args[2] == "aries-hermes-stt" {
 			return core.CommandResult{Stdout: f.sttStdout, Stderr: f.sttStderr, ExitCode: f.sttExit}, nil

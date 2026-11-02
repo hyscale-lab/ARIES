@@ -28,6 +28,8 @@ const (
 	voiceWAVPath        = stateContainerPath + "/voice-instruction.wav"
 	gatewayLauncherPath = stagedRoot + "/run-gateway"
 	workspaceRoot       = stagedRoot + "/workspace"
+	// mcpProbeLauncherPath runs Hermes's probe of one plugin MCP server.
+	mcpProbeLauncherPath = stagedRoot + "/run-mcp-probe"
 
 	// tavilyAPIKeyEnv is the in-container environment variable name Hermes's
 	// Tavily plugin reads. It is fixed by Hermes itself, unlike the profile's
@@ -86,6 +88,8 @@ type renderSettings struct {
 	noSandboxTools         bool
 	// grpcTarget enables the ARIES terminal backend plugin and supplies its target.
 	grpcTarget string
+	// skillDirs are plugin skill roots staged in the runtime (harness.Plugin).
+	skillDirs []string
 }
 
 // sandboxToolsets are Hermes's toolsets that act in the sandbox: the shell,
@@ -282,6 +286,12 @@ func renderConfig(model core.ModelConfig, settings renderSettings, voiceSTT *Voi
 	if settings.webSearchEnabled {
 		toolsets = append(toolsets, "web")
 	}
+	if len(settings.skillDirs) > 0 {
+		// Plugin skills are read through Hermes's own skills tools, which
+		// the explicit API toolset list otherwise leaves out.
+		toolsets = append(toolsets, "skills")
+		config["skills"] = map[string]any{"external_dirs": settings.skillDirs}
+	}
 	config["platform_toolsets"] = map[string]any{"api_server": toolsets}
 	if settings.webSearchEnabled {
 		// The sandbox's SearXNG service is search-only. Only select Tavily
@@ -304,6 +314,9 @@ func renderConfig(model core.ModelConfig, settings renderSettings, voiceSTT *Voi
 				if server.Transport == "sse" {
 					entry["transport"] = "sse"
 				}
+				if len(server.Headers) > 0 {
+					entry["headers"] = server.Headers
+				}
 			} else if server.Command != "" {
 				entry["command"] = server.Command
 				if len(server.Args) > 0 {
@@ -318,6 +331,9 @@ func renderConfig(model core.ModelConfig, settings renderSettings, voiceSTT *Voi
 						environment[key] = "${" + hostVar + "}"
 					}
 					entry["env"] = environment
+				}
+				if server.Cwd != "" {
+					entry["cwd"] = server.Cwd
 				}
 			}
 			if server.TimeoutSeconds > 0 {
@@ -507,21 +523,37 @@ fi
 export ` + tavilyAPIKeyEnv + `
 `
 	}
-	for _, hostVar := range mcpHostVars {
-		keyPath := stateContainerPath + "/mcp_" + hostVar + ".key"
-		script += `if [ ! -f ` + keyPath + ` ]; then
-  echo "ARIES: Hermes MCP secret ` + hostVar + ` is missing" >&2
-  exit 1
-fi
-` + hostVar + `="$(cat ` + keyPath + `)"
-export ` + hostVar + `
-`
-	}
+	script += mcpSecretExports(mcpHostVars)
 	script += `API_SERVER_KEY="$(cat ` + gatewayKeyPath + `)"
 export API_SERVER_KEY
 exec hermes gateway run --no-supervise --external-supervisor
 `
 	return []byte(script)
+}
+
+// mcpProbeLauncherScript exports the MCP credentials that the Gateway's
+// launcher exports and replaces itself with Hermes's own probe of the server
+// configured under $1, so the probe starts the server with the Gateway's
+// launch code and the environment the Gateway gives it.
+func mcpProbeLauncherScript(mcpHostVars ...string) []byte {
+	return []byte("#!/bin/sh\nset -eu\n" + mcpSecretExports(mcpHostVars) + "exec hermes mcp test \"$1\"\n")
+}
+
+// mcpSecretExports exports each staged MCP credential under its host name,
+// which the servers' env entries reference as ${NAME}.
+func mcpSecretExports(mcpHostVars []string) string {
+	var script strings.Builder
+	for _, hostVar := range mcpHostVars {
+		keyPath := stateContainerPath + "/mcp_" + hostVar + ".key"
+		script.WriteString(`if [ ! -f ` + keyPath + ` ]; then
+  echo "ARIES: Hermes MCP secret ` + hostVar + ` is missing" >&2
+  exit 1
+fi
+` + hostVar + `="$(cat ` + keyPath + `)"
+export ` + hostVar + `
+`)
+	}
+	return script.String()
 }
 
 func validateModel(model core.ModelConfig) error {

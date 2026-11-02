@@ -41,6 +41,10 @@ type fakeDeployment struct {
 	removed                                                                bool
 	copyToErr, containerLogsErr, copyFromErr, stopErr, closeErr            error
 	startCalls, logsCalls, stopCalls, removeCalls, createCalls, closeCalls int
+
+	// probeStdout answers `openclaw mcp probe`; execs records every Exec.
+	probeStdout string
+	execs       []core.Command
 }
 
 func (f *fakeDeployment) Close() error { f.closeCalls++; return f.closeErr }
@@ -100,7 +104,11 @@ func (f *fakeDeployment) UploadArchive(_ context.Context, _, _ string, r io.Read
 }
 func (f *fakeDeployment) Start(context.Context, string) error           { f.startCalls++; return nil }
 func (f *fakeDeployment) Running(context.Context, string) (bool, error) { return !f.removed, nil }
-func (f *fakeDeployment) Exec(ctx context.Context, _ string, _ core.Command) (core.CommandResult, error) {
+func (f *fakeDeployment) Exec(ctx context.Context, _ string, command core.Command) (core.CommandResult, error) {
+	f.execs = append(f.execs, command)
+	if command.Path == launcherPath && len(command.Args) > 2 && command.Args[1] == "mcp" && command.Args[2] == "probe" {
+		return core.CommandResult{Stdout: f.probeStdout}, ctx.Err()
+	}
 	return core.CommandResult{}, ctx.Err()
 }
 func (f *fakeDeployment) Logs(context.Context, string, int) ([]byte, error) {
