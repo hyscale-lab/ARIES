@@ -129,7 +129,15 @@ func (session *bridgeSession) execute(ctx context.Context, channel gossh.Channel
 	if exitCode < 0 || exitCode > 255 {
 		exitCode = 255
 	}
-	stdinBytes, stdinContent, stdinEncoding, rawStdin, stdinTruncated := stdin.record(session.audit.RetainsRaw())
+	retainRaw := session.audit.RetainsRaw()
+	stdinBytes, stdinContent, stdinEncoding, rawStdin, stdinTruncated := stdin.record(retainRaw)
+	if stdinTruncated && session.dialect.Policy().SummarizeTruncatedInput {
+		stdinEncoding = "truncated-prefix"
+		stdinContent = fmt.Sprintf("[stream input truncated; %d total bytes; input bytes not retained]", stdinBytes)
+		if retainRaw {
+			stdinContent = fmt.Sprintf("[stream input truncated; %d total bytes; %d prefix bytes retained in ssh_raw.log]", stdinBytes, len(rawStdin))
+		}
+	}
 	session.writeRecord(toolCallRecord{ToolCallRecord: bridgekit.ToolCallRecord{
 		ContainerID: session.sandbox.ContainerID(), ContainerName: session.sandbox.ContainerName(),
 		OperationClass: prepared.OperationClass, Path: prepared.Command.Path, Workdir: prepared.Command.Dir,

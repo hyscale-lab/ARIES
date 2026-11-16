@@ -507,6 +507,7 @@ type Versions struct {
 	OpenClaw          OpenClawVersions          `json:"openclaw"`
 	Hermes            HermesVersions            `json:"hermes"`
 	Codex             CodexVersions             `json:"codex,omitempty"`
+	DSH               DSHVersions               `json:"dsh,omitempty"`
 	// Plugins pins portable plugin packages by name; a profile selects them
 	// with harness.plugins. The name must equal the package manifest's name.
 	Plugins map[string]PluginVersions `json:"plugins,omitempty"`
@@ -516,6 +517,12 @@ type Versions struct {
 // profile's executable must report. Like the Hermes image, the section is
 // required only when a profile selects the codex harness.
 type CodexVersions struct {
+	Image   string `json:"image"`
+	Version string `json:"version"`
+}
+
+// DSHVersions pins the Node base and matching published harness/provider version.
+type DSHVersions struct {
 	Image   string `json:"image"`
 	Version string `json:"version"`
 }
@@ -855,13 +862,16 @@ func (c *Config) validate() error {
 	if err := c.Harness.validate(); err != nil {
 		return err
 	}
-	// Hermes renders all three generation settings; Codex renders only the
-	// context window. Another harness would silently ignore them.
-	if c.Harness.Type != "hermes" && c.Harness.Type != "codex" && c.Model.ContextLength != 0 {
-		return errors.New("model.context_length requires Hermes or Codex")
+	// Hermes renders all three settings. Codex renders only context length,
+	// and DSH renders context length and max tokens.
+	if c.Harness.Type != "hermes" && c.Harness.Type != "codex" && c.Harness.Type != "dsh" && c.Model.ContextLength != 0 {
+		return errors.New("model.context_length requires Hermes, Codex, or DSH")
 	}
-	if c.Harness.Type != "hermes" && (c.Model.MaxTokens != 0 || c.Model.Temperature != nil) {
-		return errors.New("model.max_tokens and model.temperature require Hermes")
+	if c.Harness.Type != "hermes" && c.Harness.Type != "dsh" && c.Model.MaxTokens != 0 {
+		return errors.New("model.max_tokens requires Hermes or DSH")
+	}
+	if c.Harness.Type != "hermes" && c.Model.Temperature != nil {
+		return errors.New("model.temperature requires Hermes")
 	}
 	if c.Harness.Type == "codex" {
 		// Codex sends the effort as-is; ultra and persistent are selection
@@ -878,6 +888,9 @@ func (c *Config) validate() error {
 	// Codex's executor staging and per-call exec have run only on Docker.
 	if c.Harness.Type == "codex" && (c.Harness.Deployment.Backend != "docker" || c.Sandbox.Deployment.Backend != "docker" || c.Bridge.Deployment.Backend != "docker") {
 		return errors.New("Codex is supported only with the docker deployment backend")
+	}
+	if c.Harness.Type == "dsh" && c.Runtime.Backend != "deepseek" && c.Model.ReasoningEffort != "" {
+		return errors.New("DSH does not support OpenAI-compatible reasoning effort")
 	}
 	if err := c.Model.validateGeneration(); err != nil {
 		return err
@@ -1165,8 +1178,8 @@ func (h *HarnessConfig) validate() error {
 			return errors.New("harness.web_search.extract_api_key_env must be an environment variable name")
 		}
 	}
-	if h.Subagents.Enabled != nil && h.Type != "openclaw" && h.Type != "hermes" && h.Type != "codex" {
-		return errors.New("harness.subagents requires OpenClaw, Hermes, or Codex")
+	if h.Subagents.Enabled != nil && h.Type != "openclaw" && h.Type != "hermes" && h.Type != "codex" && h.Type != "dsh" {
+		return errors.New("harness.subagents.enabled requires OpenClaw, Hermes, Codex, or DSH")
 	}
 	if h.Subagents.MaxConcurrent != 0 {
 		if h.Type != "openclaw" && h.Type != "hermes" && h.Type != "codex" {
@@ -1176,7 +1189,7 @@ func (h *HarnessConfig) validate() error {
 			return errors.New("harness.subagents.max_concurrent must be positive")
 		}
 	}
-	if h.Subagents.Enabled == nil && (h.Type == "openclaw" || h.Type == "hermes" || h.Type == "codex") {
+	if h.Subagents.Enabled == nil && (h.Type == "openclaw" || h.Type == "hermes" || h.Type == "codex" || h.Type == "dsh") {
 		enabled := true
 		h.Subagents.Enabled = &enabled
 	}
@@ -1498,6 +1511,11 @@ func (c Versions) validate() error {
 			return fmt.Errorf("hermes.image: %w", err)
 		}
 	}
+	if c.DSH.Image != "" {
+		if err := containerimage.ValidatePinnedTagOnly(c.DSH.Image); err != nil {
+			return fmt.Errorf("dsh.image: %w", err)
+		}
+	}
 	if plugin := c.Hermes.OTelPlugin; plugin != (HermesOTelPluginVersions{}) {
 		if err := validateRepositoryPin("hermes.otel_plugin", plugin.RepositoryURL, plugin.Revision); err != nil {
 			return err
@@ -1593,6 +1611,11 @@ func (c Versions) HarnessImage(harnessType string) (string, error) {
 			return "", err
 		}
 		image, field = c.Codex.Image, "codex.image"
+	case "dsh":
+		image, field = c.DSH.Image, "dsh.image"
+		if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$`).MatchString(c.DSH.Version) {
+			return "", errors.New("dsh.version must name an explicit published release")
+		}
 	default:
 		return "", fmt.Errorf("unsupported harness type %q", harnessType)
 	}
