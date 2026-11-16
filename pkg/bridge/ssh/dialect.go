@@ -8,6 +8,12 @@ type Dialect interface {
 	Policy() Policy
 }
 
+// StreamLocalDialect optionally carries native Unix socket streams through the
+// exact same sandbox execution capability as exec channels.
+type StreamLocalDialect interface {
+	PrepareStreamLocal(socket, workdir string) (Prepared, *Refusal)
+}
+
 type Action uint8
 
 const (
@@ -39,4 +45,7 @@ type Policy struct {
 	UnsupportedRequests   UnsupportedRequests
 	InvalidOperationClass string
 	RefusedExitCode       int
+	// SummarizeTruncatedInput records only a summary of oversized native
+	// protocol input in structured evidence, even for a printable prefix.
+	SummarizeTruncatedInput bool
 }
