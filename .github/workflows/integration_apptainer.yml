@@ -1,0 +1,81 @@
+name: Apptainer integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration-apptainer:
+    name: Apptainer integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # The version the Apptainer backend is developed and measured against.
+      APPTAINER_VERSION: 1.5.0
+      # sha256 of apptainer_1.5.0_amd64.deb, taken from the asset itself: the
+      # release publishes no checksum file.
+      APPTAINER_DEB_SHA256: fbc27204d0ec0440dfa0ae589089e4b2baf192315b4ac22dfae02b78b28981ea
+      ARIES_APPTAINER_TEST_IMAGE: ${{ github.workspace }}/apptainer-test.sif
+      # The cluster gives us no /etc/subuid entries, so Apptainer maps IDs with
+      # the fakeroot command there. A runner has an entry, and on that path
+      # Apptainer refuses newuidmap from inside the task's user namespace,
+      # where its ownership by root on the host is outside the mapping, so
+      # without this the task namespace test fails where the cluster passes.
+      APPTAINER_IGNORE_SUBUID: 1
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Install Apptainer and what a task namespace needs
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/apptainer.deb \
+            "https://github.com/apptainer/apptainer/releases/download/v${APPTAINER_VERSION}/apptainer_${APPTAINER_VERSION}_amd64.deb"
+          echo "${APPTAINER_DEB_SHA256}  /tmp/apptainer.deb" | sha256sum --check --strict
+          sudo apt-get update
+          sudo apt-get install -y /tmp/apptainer.deb fakeroot slirp4netns uidmap
+          apptainer --version
+          slirp4netns --version | head -1
+          command -v fakeroot-sysv nsenter cat
+          # What Apptainer's ID mapping finds here, for when this job fails.
+          id
+          grep -H "^$(id -un):" /etc/subuid /etc/subgid || echo "no subuid entry for this user"
+          ls -l /usr/bin/newuidmap /usr/bin/newgidmap
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 24.04 restricts them through AppArmor. Apptainer runs
+        # unprivileged here, as it does on the cluster, so the tests need them,
+        # and slirp4netns needs the tun device.
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          test -c /dev/net/tun
+      - name: Pull the test image
+        run: apptainer pull "$ARIES_APPTAINER_TEST_IMAGE" docker://debian:stable-slim
+      - name: Run the Apptainer integration tests
+        env:
+          GOFLAGS: -v
+        run: |
+          set -o pipefail
+          make integration-apptainer | tee apptainer-tests.log
+      - name: Check the two-task test ran
+        # Without the image or a tool these tests skip instead of failing, and
+        # a job that skipped all of them would pass without testing anything.
+        run: |
+          grep -qE '^--- PASS: TestRealTaskNamespacesServeOnePortApart \(' apptainer-tests.log
