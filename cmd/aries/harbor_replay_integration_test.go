@@ -8,11 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +20,7 @@ import (
 	bridgegrpc "github.com/hyscale-lab/aries/pkg/bridge/grpc"
 	"github.com/hyscale-lab/aries/pkg/config"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
 )
 
@@ -28,11 +29,11 @@ const (
 	harborFixtureRun   = "synthetic-harbor"
 	harborFirst        = "task__first"
 	harborLater        = "task__later"
-	harborStrict       = "task__strict"
-	harborClaude       = "task__claude"
-	harborInterval     = 250 * time.Millisecond
-	harborStrictOffset = 375 * time.Millisecond
-	harborFinalWait    = 2 * time.Second
+	harborEmpty        = "task__empty"
+	harborTrialOffset  = 250 * time.Millisecond
+	harborStepOffset   = 2 * time.Second
+	harborFinalWait    = 3 * time.Second
+	harborTimingSlack  = time.Second
 	harborTestTimeout  = 2 * time.Minute
 )
 
@@ -65,15 +66,11 @@ func TestHarborConversionToCLIReplay(t *testing.T) {
 
 	dir := t.TempDir()
 	input, source := filepath.Join(dir, "harbor"), filepath.Join(dir, "source")
+	emptySource := filepath.Join(dir, "checked-source")
 	runHarborFixtureCommand(t, ctx, python, "testdata/harbor_replay.py", input)
-	runHarborFixtureCommand(t, ctx, python, filepath.Join(root, "scripts", "convert_harbor.py"),
-		"--harbor-run", input, "--output-dir", source)
-	strictMetadata := filepath.Join(source, harborStrict, "bridge", "runtime.json")
-	var metadata map[string]any
-	readHarborJSON(t, strictMetadata, &metadata)
-	// Add a known source image difference to the strict failure case. Harbor did not record an image.
-	metadata["image"] = "fixture.invalid/source:recorded"
-	writeHarborJSON(t, strictMetadata, metadata)
+	converter := filepath.Join(root, "scripts", "convert_harbor.py")
+	runHarborFixtureCommand(t, ctx, python, converter, "--harbor-run", input, "--output-dir", source, "--drop-response-check")
+	runHarborFixtureCommand(t, ctx, python, converter, "--harbor-trial", filepath.Join(input, harborEmpty), "--output-dir", emptySource)
 
 	catalog := filepath.Join(dir, "catalog")
 	taskDir := filepath.Join(catalog, "task")
@@ -107,8 +104,9 @@ storage_mb = 1024
 
 	task := core.Task{ID: "task", Environment: core.Environment{Image: harborFixtureImage}}
 	revisions := map[string]string{"revision": revision}
-	whole := checkHarborSchedule(t, ctx, source, task, revisions, []time.Duration{0, harborInterval, harborStrictOffset})
-	checkHarborSchedule(t, ctx, filepath.Join(source, harborLater), task, revisions, []time.Duration{0})
+	checkHarborSchedule(t, ctx, source, task, revisions, []string{harborFirst, harborLater, harborEmpty}, false)
+	checkHarborSchedule(t, ctx, filepath.Join(source, harborLater), task, revisions, []string{harborLater}, false)
+	checkHarborSchedule(t, ctx, emptySource, task, revisions, []string{harborEmpty}, true)
 
 	binary := filepath.Join(dir, "aries")
 	runHarborFixtureCommand(t, ctx, "go", "build", "-o", binary, ".")
@@ -117,94 +115,15 @@ storage_mb = 1024
 		t.Skipf("run make bridge-image to prepare the bridge executable: %v", err)
 	}
 	writeHarborFile(t, filepath.Join(dir, "aries-bridge"), bridgeBinary)
-	claudeInput, claudeSource := filepath.Join(dir, "claude-harbor"), filepath.Join(dir, "claude-source")
-	runHarborFixtureCommand(t, ctx, python, "testdata/harbor_replay.py", claudeInput, "claude")
-	runHarborFixtureCommand(t, ctx, python, filepath.Join(root, "scripts", "convert_harbor.py"),
-		"--harbor-trial", filepath.Join(claudeInput, harborClaude), "--output-dir", claudeSource)
-	for _, mustCheck := range []bool{true, false} {
-		t.Run(fmt.Sprintf("Claude/response_check=%t", mustCheck), func(t *testing.T) {
-			target := map[string]string{"backend": "docker"}
-			output := filepath.Join(dir, fmt.Sprintf("claude-result-%t", mustCheck))
-			profile := output + ".json"
-			writeHarborJSON(t, profile, map[string]any{
-				"name": "claude-fixture", "versions_file": versionsFile, "overrides_file": "",
-				"benchmark":  map[string]any{"type": "terminalbench2", "root": catalog, "tasks": []string{task.ID}},
-				"sandbox":    map[string]any{"deployment": target},
-				"bridge":     map[string]any{"deployment": target, "type": "hermes-grpc", "mode": "managed"},
-				"replay":     map[string]any{"deployment": target, "source": "claude-source", "response_check": mustCheck},
-				"output_dir": output,
-			})
-			command := exec.CommandContext(ctx, binary, profile)
-			command.Dir = root
-			if mustCheck {
-				data, err := command.CombinedOutput()
-				var exit *exec.ExitError
-				if !errors.As(err, &exit) || !bytes.Contains(data, []byte("Harbor Exec comparison evidence is missing")) {
-					t.Fatalf("strict preflight: %v\n%s", err, data)
-				}
-				entries, err := os.ReadDir(output)
-				if err != nil && !errors.Is(err, os.ErrNotExist) {
-					t.Fatal(err)
-				}
-				for _, entry := range entries {
-					checkHarborDockerCleanup(t, api, entry.Name())
-					var result core.RunResult
-					path := filepath.Join(output, entry.Name(), "run-result.json")
-					if _, err := os.Stat(path); err == nil {
-						readHarborJSON(t, path, &result)
-						if len(result.Tasks) != 0 {
-							t.Fatal("strict preflight admitted a task")
-						}
-					}
-				}
-				return
-			}
-			var stderr bytes.Buffer
-			command.Stderr = &stderr
-			data, err := command.Output()
-			if err != nil {
-				t.Fatalf("unchecked replay: %v\n%s\n%s", err, data, &stderr)
-			}
-			var result core.RunResult
-			if err := json.Unmarshal(data, &result); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { checkHarborDockerCleanup(t, api, result.RunID) })
-			runDir := filepath.Join(output, result.RunID)
-			readHarborJSON(t, filepath.Join(runDir, "run-result.json"), &result)
-			if len(result.Tasks) != 1 {
-				t.Fatalf("saved tasks = %d, want one", len(result.Tasks))
-			}
-			got := result.Tasks[0]
-			if got.Replay == nil || got.Replay.Status != core.StatusSucceeded || got.Replay.Responses == nil ||
-				got.Replay.Responses.Status != "skipped" || len(got.Replay.Responses.Calls) != 0 ||
-				!got.Isolation.CallerStopped || !got.Isolation.BridgeRevoked || got.Cleanup.Status != core.StatusSucceeded {
-				t.Fatalf("saved unchecked replay = %+v", got.Replay)
-			}
-			const callCount = 1
-			audit := filepath.Join(runDir, got.TaskID, "bridge", "tool-calls.jsonl")
-			checkHarborStarts(t, audit, got.Replay.Timing, "occurrence_first_start", callCount, 0)
-			var observed struct {
-				ToolCallID string `json:"tool_call_id"`
-				Command    string `json:"command"`
-				ExitCode   *int   `json:"exit_code"`
-			}
-			readHarborJSON(t, audit, &observed)
-			if observed.ToolCallID != "toolu_fixture" || observed.Command != "printf actual; exit 0" ||
-				observed.ExitCode == nil || *observed.ExitCode != 0 {
-				t.Fatalf("unexpected executed Claude request: %+v", observed)
-			}
-			if !got.Evaluation.Reused || got.Evaluation.Reward != 0 {
-				t.Fatalf("unchecked partial grade changed: %+v", got.Evaluation)
-			}
-		})
-	}
 	for _, tc := range []struct {
-		name, selectPath string
-		occurrences      []string
+		name, source    string
+		occurrences     []string
+		check, rejected bool
 	}{
-		{"whole", "source", []string{harborFirst, harborLater, harborStrict}},
-		{"one", filepath.Join("source", harborLater), []string{harborLater}},
+		{name: "whole", source: "source", occurrences: []string{harborFirst, harborLater, harborEmpty}},
+		{name: "one", source: filepath.Join("source", harborLater), occurrences: []string{harborLater}},
+		{name: "checked-empty", source: "checked-source", occurrences: []string{harborEmpty}, check: true},
+		{name: "checked-rejects-unchecked", source: "source", check: true, rejected: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target := map[string]string{"backend": "docker"}
@@ -216,19 +135,35 @@ storage_mb = 1024
 				"benchmark":  map[string]any{"type": "terminalbench2", "root": catalog, "tasks": []string{task.ID}},
 				"sandbox":    map[string]any{"deployment": target},
 				"bridge":     map[string]any{"deployment": target, "type": "hermes-grpc", "mode": "managed"},
-				"replay":     map[string]any{"deployment": target, "source": tc.selectPath},
+				"replay":     map[string]any{"deployment": target, "source": tc.source, "response_check": tc.check},
 				"execution":  map[string]int{"concurrency": concurrency},
 				"output_dir": output,
 			})
 			var stderr bytes.Buffer
 			command := exec.CommandContext(ctx, binary, profile)
-			command.Dir = root
-			command.Stderr = &stderr
+			command.Dir, command.Stderr = root, &stderr
+			started := time.Now()
 			stdout, err := command.Output()
-			var exit *exec.ExitError
-			wantFailure := tc.name == "whole"
-			if wantFailure && !errors.As(err, &exit) || !wantFailure && err != nil {
-				t.Fatalf("aries exit: %v\n%s\n%s", err, stdout, stderr.String())
+			finished := time.Now()
+			if tc.rejected {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || !strings.Contains(stderr.String(), "export response_check is false") {
+					t.Fatalf("checked CLI preflight: %v\n%s", err, &stderr)
+				}
+				if len(stdout) != 0 {
+					t.Fatalf("rejected source published a result: %s", stdout)
+				}
+				entries, err := os.ReadDir(output)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, entry := range entries {
+					checkHarborDockerCleanup(t, api, entry.Name())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("aries exit: %v\n%s\n%s", err, stdout, &stderr)
 			}
 			var result struct {
 				core.RunResult
@@ -238,7 +173,7 @@ storage_mb = 1024
 				} `json:"tasks"`
 			}
 			if err := json.Unmarshal(stdout, &result); err != nil {
-				t.Fatalf("decode aries output: %v\n%s", err, stderr.String())
+				t.Fatalf("decode aries output: %v\n%s", err, &stderr)
 			}
 			if result.RunID == "" || result.RunID == harborFixtureRun {
 				t.Fatalf("invalid execution run ID %q", result.RunID)
@@ -254,44 +189,23 @@ storage_mb = 1024
 				len(result.SavedTasks) != len(tc.occurrences) {
 				t.Fatalf("unexpected run result: %s", saved)
 			}
-			runLog, err := os.ReadFile(filepath.Join(runDir, "aries.log"))
-			if err != nil {
-				t.Fatal(err)
-			}
 			sandboxes := map[string]bool{}
-			var sharedEpoch, firstAdmitted, firstFinished, laterAdmitted, laterFinished time.Time
+			callerCompleted := readHarborCallerCompletions(t, ctx, api, result.RunID, started, finished)
 			for i, got := range result.SavedTasks {
 				id := tc.occurrences[i]
 				checkHarborGrade(t, id, got.Grade)
-				if got.Replay == nil || got.Harness.Status != core.StatusNotStarted || !got.Isolation.CallerStopped ||
-					!got.Isolation.BridgeRevoked || got.Cleanup.Status != core.StatusSucceeded {
-					t.Fatalf("%s: invalid identity or lifecycle: %+v", id, got)
+				if got.Replay == nil || got.Replay.Status != core.StatusSucceeded || got.Harness.Status != core.StatusNotStarted ||
+					!got.Isolation.CallerStopped || !got.Isolation.BridgeRevoked || got.Cleanup.Status != core.StatusSucceeded ||
+					got.Error != "" {
+					t.Fatalf("%s: invalid replay or lifecycle: %+v, replay: %+v", id, got, got.Replay)
 				}
-				expected := []string{"matched", "matched"}
-				if id == harborFirst {
-					expected[len(expected)-1] = "drifted"
+				wantResponses := "skipped"
+				if tc.check {
+					wantResponses = "available"
 				}
-				status := core.StatusSucceeded
-				if id == harborStrict {
-					status = core.StatusFailed
-					expected = []string{"length_mismatch"}
-					if !strings.Contains(got.Replay.Error, "Exec output length mismatch") || !strings.Contains(got.Error, got.Replay.Error) {
-						t.Fatalf("%s: strict replay error missing: %+v", id, got)
-					}
-				} else if got.Error != "" || got.Replay.Error != "" {
-					t.Fatalf("%s: diagnostic drift failed replay: %+v", id, got)
+				if got.Replay.Responses == nil || got.Replay.Responses.Status != wantResponses || len(got.Replay.Responses.Calls) != 0 {
+					t.Fatalf("%s: response checks = %+v, want %s and no calls", id, got.Replay.Responses, wantResponses)
 				}
-				responses := got.Replay.Responses
-				var checks []string
-				if responses != nil {
-					for _, call := range responses.Calls {
-						checks = append(checks, call.Status)
-					}
-				}
-				if got.Replay.Status != status || !slices.Equal(checks, expected) {
-					t.Fatalf("%s: replay = %+v; response checks = %v, want %v", id, got.Replay, checks, expected)
-				}
-				checkHarborEnvironment(t, runLog, id)
 				bridge := filepath.Join(runDir, got.TaskID, "bridge")
 				var runtime struct{ TargetRuntimeID string }
 				readHarborJSON(t, filepath.Join(bridge, "runtime.json"), &runtime)
@@ -299,119 +213,142 @@ storage_mb = 1024
 					t.Fatalf("%s: no fresh sandbox identity: %q", id, runtime.TargetRuntimeID)
 				}
 				sandboxes[runtime.TargetRuntimeID] = true
-				basis := "occurrence_first_start"
-				var offset time.Duration
-				if wantFailure {
-					basis = "shared_replay_origin"
-					offset = whole.Occurrences[i].StartedAt.Sub(whole.StartedAt)
-				}
-				starts := checkHarborStarts(t, filepath.Join(bridge, "tool-calls.jsonl"), got.Replay.Timing, basis, len(expected), offset)
-				finished := got.StartedAt.Add(got.Duration)
-				latest := slices.MaxFunc(starts, time.Time.Compare)
-				if id != harborStrict && finished.Before(latest.Add(harborFinalWait)) {
-					t.Fatalf("%s: trial finished before its final wait", id)
-				}
-				if wantFailure {
-					epoch := starts[0].Add(-offset - time.Duration(got.Replay.Timing.Calls[0].DriftNS))
-					if i == 0 {
-						sharedEpoch, firstAdmitted, firstFinished = epoch, got.StartedAt, finished
-					} else if !epoch.Equal(sharedEpoch) {
-						t.Fatalf("%s: timing offset reset the shared epoch", id)
-					}
-					if id == harborLater {
-						laterAdmitted, laterFinished = got.StartedAt, finished
-					}
-					if id == harborStrict && (!got.StartedAt.After(sharedEpoch.Add(offset)) ||
-						got.Replay.Timing.Calls[0].DriftNS <= 0) {
-						t.Fatal("queued trial did not retain its offset after late admission")
-					}
-				}
-			}
-			if wantFailure && !(laterAdmitted.Before(firstFinished) && firstAdmitted.Before(laterFinished)) {
-				t.Fatal("first and second occurrences did not overlap")
+				checkHarborStarts(t, filepath.Join(bridge, "tool-calls.jsonl"), got.Replay.Timing, id == harborEmpty, callerCompleted[got.TaskID])
 			}
 		})
 	}
 }
 
-func checkHarborSchedule(t *testing.T, ctx context.Context, source string, task core.Task, revisions map[string]string, offsets []time.Duration) *bridgegrpc.ReplaySelection {
+func checkHarborSchedule(t *testing.T, ctx context.Context, source string, task core.Task, revisions map[string]string, ids []string, check bool) {
 	t.Helper()
-	selected, err := bridgegrpc.PreflightReplaySource(ctx, source, []core.Task{task}, "terminalbench2", revisions, nil)
+	selected, err := bridgegrpc.PreflightReplaySourceWithResponseCheck(ctx, source, []core.Task{task}, "terminalbench2", revisions, nil, check)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(selected.Occurrences) != len(offsets) {
-		t.Fatalf("selected %d occurrences, want %d", len(selected.Occurrences), len(offsets))
+	if len(selected.Occurrences) != len(ids) {
+		t.Fatalf("selected %d occurrences, want %d", len(selected.Occurrences), len(ids))
 	}
-	for i, offset := range offsets {
+	for i, id := range ids {
 		plan, err := selected.Load(ctx, i)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if plan.OriginType != "harbor" || len(plan.Calls) == 0 ||
-			plan.Calls[0].StartOffset != offset || plan.FinalWait != harborFinalWait {
-			t.Fatalf("source schedule for %s: %+v", plan.SourceTaskID, plan)
+		if plan.SourceTaskID != id || plan.ATIF == nil {
+			t.Fatalf("invalid ATIF source identity: %+v", plan)
+		}
+		if id == harborEmpty {
+			if len(plan.Calls) != 0 || plan.ATIF.SourceAt != nil {
+				t.Fatal("zero-call trial has a call schedule")
+			}
+			continue
+		}
+		const callCount = 3
+		if len(plan.Calls) != callCount || plan.Calls[0].StepTargetAt == nil || plan.Calls[1].StepTargetAt != nil ||
+			plan.Calls[2].StepTargetAt == nil || plan.ATIF.SourceAt == nil {
+			t.Fatalf("%s: invalid step schedule: %+v", id, plan)
+		}
+		first, last := *plan.Calls[0].StepTargetAt, *plan.Calls[2].StepTargetAt
+		var offset time.Duration
+		if len(ids) > 1 && id == harborLater {
+			offset = harborTrialOffset
+		}
+		if first.Sub(*plan.ATIF.SourceAt) != offset || last.Sub(first) != harborStepOffset || plan.ATIF.PhaseEnd.Sub(last) != harborFinalWait {
+			t.Fatalf("%s: wrong source-clock mapping: %+v", id, plan.ATIF)
 		}
 	}
-	return selected
 }
 
-func TestHarborOccurrenceTimingWithReversedAdmission(t *testing.T) {
-	const firstSourceSequence = 1
-	const secondSourceSequence = firstSourceSequence + 1
-	const admissionGap = harborInterval / 2
-	const basis = "occurrence_first_start"
-	epoch, err := time.Parse(time.RFC3339, "2026-11-05T12:00:00Z")
-	if err != nil {
-		t.Fatal(err)
-	}
-	audit := filepath.Join(t.TempDir(), "tool-calls.jsonl")
-	writeHarborFile(t, audit, fmt.Appendf(nil,
-		"{\"replay_source_sequence\":%d,\"started_at\":%q}\n{\"replay_source_sequence\":%d,\"started_at\":%q}\n",
-		firstSourceSequence, epoch.Add(admissionGap).Format(time.RFC3339Nano),
-		secondSourceSequence, epoch.Format(time.RFC3339Nano)))
-	timing := core.ReplayTiming{Status: "available", Basis: basis, Calls: []core.ReplayCallTiming{
-		{SourceSequence: firstSourceSequence, DriftNS: admissionGap.Nanoseconds()},
-		{SourceSequence: secondSourceSequence, DriftNS: -harborInterval.Nanoseconds()},
-	}}
-	checkHarborStarts(t, audit, &timing, basis, len(timing.Calls), 0)
-}
-
-func checkHarborStarts(t *testing.T, audit string, timing *core.ReplayTiming, basis string, count int, offset time.Duration) []time.Time {
+func readHarborCallerCompletions(t *testing.T, ctx context.Context, api *client.Client, runID string, since, until time.Time) map[string]time.Time {
 	t.Helper()
-	if timing == nil || timing.Status != "available" || timing.Basis != basis || len(timing.Calls) != count {
-		t.Fatalf("unexpected timing for %s: %+v", audit, timing)
+	eventCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream := api.Events(eventCtx, client.EventsListOptions{
+		Since: since.Format(time.RFC3339Nano), Until: until.Format(time.RFC3339Nano),
+		Filters: make(client.Filters).
+			Add("type", string(events.ContainerEventType)).
+			Add("label", "aries.component=replay-caller", "aries.run="+runID).
+			Add("event", string(events.ActionArchivePath), string(events.ActionDestroy)),
+	})
+	archives, completed := map[string]time.Time{}, map[string]time.Time{}
+	for {
+		select {
+		case event := <-stream.Messages:
+			if event.Actor.Attributes["aries.run"] != runID || event.Actor.Attributes["aries.component"] != "replay-caller" {
+				continue
+			}
+			switch event.Action {
+			case events.ActionArchivePath:
+				archives[event.Actor.ID] = time.Unix(0, event.TimeNano)
+			case events.ActionDestroy:
+				// The last successful archive read is the caller result, before Stop.
+				completed[event.Actor.Attributes["aries.task"]] = archives[event.Actor.ID]
+			}
+		case err := <-stream.Err:
+			if err != io.EOF {
+				t.Fatalf("read replay caller events: %v", err)
+			}
+			return completed
+		case <-eventCtx.Done():
+			t.Fatal(eventCtx.Err())
+		}
+	}
+}
+
+func checkHarborStarts(t *testing.T, audit string, timing *core.ReplayTiming, empty bool, callerCompleted time.Time) {
+	t.Helper()
+	if timing == nil || timing.Status != "unavailable" || timing.Reason != "ATIF has no recorded per-call start times" || len(timing.Calls) != 0 {
+		t.Fatalf("unexpected ATIF timing: %+v", timing)
 	}
 	data, err := os.ReadFile(audit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	starts := make([]time.Time, count)
-	for decoder := json.NewDecoder(bytes.NewReader(data)); decoder.More(); {
+	want := []string{"write", "verify", "last"}
+	if empty {
+		want = nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var firstStart, priorStepEnd, lastStart, completed time.Time
+	for index, id := range want {
 		var call struct {
-			Sequence int       `json:"replay_source_sequence"`
-			Started  time.Time `json:"started_at"`
+			Sequence  int       `json:"replay_source_sequence"`
+			ID        string    `json:"tool_call_id"`
+			Started   time.Time `json:"started_at"`
+			Completed time.Time `json:"timestamp"`
+			ExitCode  *int      `json:"exit_code"`
+			Status    string    `json:"status"`
 		}
 		if err := decoder.Decode(&call); err != nil {
 			t.Fatal(err)
 		}
-		if call.Sequence < 1 || call.Sequence > count || !starts[call.Sequence-1].IsZero() {
-			t.Fatalf("invalid source sequence: %+v", call)
+		const firstSequence = 1
+		if call.Sequence != index+firstSequence || call.ID != id || call.Started.IsZero() || call.Started.Before(completed) ||
+			call.Completed.Before(call.Started) || call.ExitCode == nil || *call.ExitCode != 0 || call.Status != "completed" {
+			t.Fatalf("finalized call %q did not complete in order: %+v", id, call)
 		}
-		starts[call.Sequence-1] = call.Started
-	}
-	epoch := slices.MinFunc(starts, time.Time.Compare)
-	if basis == "shared_replay_origin" {
-		epoch = starts[0].Add(-offset - time.Duration(timing.Calls[0].DriftNS))
-	}
-	for i, observed := range starts {
-		scheduled := offset + time.Duration(i)*harborInterval
-		if observed.IsZero() || timing.Calls[i].SourceSequence != uint64(i+1) ||
-			time.Duration(timing.Calls[i].DriftNS) != observed.Sub(epoch)-scheduled {
-			t.Fatalf("call %d: drift does not match the recorded schedule", i+1)
+		if index == 0 {
+			firstStart = call.Started
 		}
+		if index == len(want)-firstSequence {
+			priorStepEnd, lastStart = completed, call.Started
+		}
+		completed = call.Completed
 	}
-	return starts
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		t.Fatalf("finalized audit has extra call evidence: %v", err)
+	}
+	if empty {
+		return
+	}
+	// Bridge admission follows the caller clock; allow for staging and delivery delay.
+	stepTarget := firstStart.Add(harborStepOffset)
+	phaseEnd := stepTarget.Add(harborFinalWait)
+	if priorStepEnd.After(stepTarget.Add(-harborTimingSlack)) || lastStart.Before(stepTarget.Add(-harborTimingSlack)) {
+		t.Errorf("timed step: previous end %v, admission %v, approximate target %v", priorStepEnd, lastStart, stepTarget)
+	}
+	if completed.After(phaseEnd.Add(-harborTimingSlack)) || callerCompleted.Before(completed) || callerCompleted.Before(phaseEnd.Add(-harborTimingSlack)) {
+		t.Errorf("phase end: last call end %v, caller result read %v, approximate target %v", completed, callerCompleted, phaseEnd)
+	}
 }
 
 func checkHarborGrade(t *testing.T, id string, fields map[string]json.RawMessage) {
@@ -437,26 +374,6 @@ func checkHarborGrade(t *testing.T, id string, fields map[string]json.RawMessage
 	if !maps.Equal(got, want) {
 		t.Fatalf("%s: saved grade = %v, want %v", id, got, want)
 	}
-}
-
-func checkHarborEnvironment(t *testing.T, log []byte, id string) {
-	t.Helper()
-	want := "unverified"
-	if id == harborStrict {
-		want = "different"
-	}
-	for decoder := json.NewDecoder(bytes.NewReader(log)); decoder.More(); {
-		var entry map[string]any
-		if err := decoder.Decode(&entry); err != nil {
-			t.Fatal(err)
-		}
-		if entry["msg"] == "replay starting environment check" && entry["source_task_id"] == id &&
-			entry["source_run_id"] == harborFixtureRun && entry["origin_type"] == "harbor" &&
-			entry["attribute"] == "image" && entry["comparison"] == want {
-			return
-		}
-	}
-	t.Fatalf("%s: missing %s Harbor environment diagnostic", id, want)
 }
 
 func checkHarborDockerCleanup(t *testing.T, api *client.Client, runID string) {

@@ -1,12 +1,11 @@
-# Harbor Codex evidence and ARIES replay
+# Historical Harbor Codex evidence and ARIES replay
 
 The inspected Terminal-Bench 2.1 trial had three shell commands and one
-add-file change. This map describes the evidence in that trial and how the
-current converter uses it. It does not establish compatibility for all Harbor
-workloads. See the [replay design](../design/replayer.md#94-harbor-conversion-and-replay)
-and [operator steps](../quick-start.md#replay-a-harbor-codex-recording).
+add-file change. This historical map describes the evidence in that trial
+and how the retired Harbor v1 converter used it. It does not describe current
+support. See the [ATIF quick start](../quick-start.md#replay-a-harbor-atif-recording).
 
-| Evidence | Replay use | Limit |
+| Evidence | Historical replay use | Limit |
 | --- | --- | --- |
 | Rollout request and return times | Schedule from Codex request offsets. The inspected offsets were 0, 36.950, 38.247, and 44.214 seconds. | The transcript has no timestamps. The first trajectory step precedes its rollout request by 735 ms. Neither source measures sandbox admission. |
 | Shell transcript and rollout request | Preserve the script, Bash login setting, and workdir. A command and its optional empty-input wait become one `Exec`. | The effective environment was not recorded. A conditional wait need not have run. No separate poll or interactive process session is replayed. |
@@ -16,14 +15,14 @@ and [operator steps](../quick-start.md#replay-a-harbor-codex-recording).
 | Task identity and package digest | Bind the occurrence to the target logical task and preserve the digest if present. | The source did not identify a Git revision or sandbox image. ARIES logs these fields as unverified, not different. |
 | Verifier result | Reuse the recorded reward of `1.0`. Preserve a score only if the source provides it in `verifier_result.rewards`. | Four tests passed, but the converter does not infer a score from those tests. No verifier or judge runs in replay. |
 
-For comparable captures, an unequal byte count or an unequal exit code fails
-replay. Equal byte counts with different comparable content are diagnostic.
-If both replay streams have data, a matching sum does not establish byte
-equality because the source stream order is unknown. Known truncation makes
+With v1 comparisons enabled, an unequal byte count or exit code failed replay.
+Equal byte counts with different comparable content were diagnostic.
+If both replay streams had data, a matching sum did not establish byte
+equality because the source stream order was unknown. Known truncation made
 output comparison inconclusive. The sample requested an output limit of 12,000
 tokens. No truncation marker was observed, but that does not prove complete
-capture. The caller can report a strict failure even when the audit has no
-corresponding record. See [replay results](../run-results.md#sandbox-call-replay-results).
+capture. The caller could report a strict failure even when the audit had no
+corresponding record.
 
 The inspected artifacts were `agent/codex.txt`, a session rollout under
 `agent/sessions/`, `agent/trajectory.json`, `config.json`, `lock.json`,

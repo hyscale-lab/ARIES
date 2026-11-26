@@ -347,6 +347,8 @@ func TestReplaySourceCarriesOccurrenceOrigin(t *testing.T) {
 				}
 			}
 			if tc.want == "harbor" {
+				updateReplayMetadata(t, source, "schema_version", atifReplaySchema)
+				updateReplayMetadata(t, source, "response_check", true)
 				updateReplayMetadata(t, source, "task_package_digest", packageDigest)
 				updateReplayMetadata(t, source, "image", nil)
 				updateReplayMetadata(t, source, "benchmark_revisions", nil)
@@ -470,13 +472,20 @@ func harborExecSource(t *testing.T) string {
 	record.Command = "printf 'é\\n'"
 	record.CommandHash = bridgekit.CommandHash(record.Command)
 	record.Path, record.Workdir = bridgekit.RemoteShellPath, testWorkdir
-	record.Argv = []string{record.Path, "-l", "-c", record.Command}
+	record.Argv = []string{record.Path, "-c", record.Command}
 	source := writeReplaySource(t, []toolCallRecord{record}, at, core.Evaluation{Status: core.StatusNotRun})
 	updateReplayMetadata(t, source, "origin_type", "harbor")
+	updateReplayMetadata(t, source, "schema_version", atifReplaySchema)
+	updateReplayMetadata(t, source, "response_check", true)
 	rewriteReplayRecord(t, source, func(fields map[string]any) {
 		delete(fields, "response_sha256")
 		delete(fields, "response_bytes")
 		delete(fields, "grpc_code")
+		delete(fields, "started_at")
+		delete(fields, "timestamp")
+		delete(fields, "duration_ms")
+		fields["tool_call_id"] = "fixture-call"
+		fields["step_target_at"] = replaySourceTime
 		fields["harbor_output"] = output
 	})
 	return source
@@ -505,19 +514,161 @@ func TestLoadHarborExecCompletion(t *testing.T) {
 	}
 }
 
-func TestHarborV1PreflightRejectsATIFMetadata(t *testing.T) {
-	for field, value := range map[string]any{
-		"response_check":   false,
-		"agent_started_at": replaySourceTime,
+func TestHarborV1PreflightRequiresReconversion(t *testing.T) {
+	at, err := time.Parse(time.RFC3339Nano, replaySourceTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := writeReplaySource(t, nil, at, core.Evaluation{Status: core.StatusNotRun})
+	updateReplayMetadata(t, source, "origin_type", replay.OriginHarbor)
+	for _, path := range []string{source, filepath.Dir(source)} {
+		for _, check := range []bool{true, false} {
+			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), path, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil, check)
+			if selection != nil || err == nil || !strings.Contains(err.Error(), "reconvert from the original ATIF trajectory") {
+				t.Errorf("%s (response_check=%t): selected = %t, error = %v", path, check, selection != nil, err)
+			}
+		}
+	}
+}
+
+func TestATIFPreflightRejectsLegacyHarborCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		change     func(map[string]any)
+	}{
+		{"old output flag", "legacy evidence", func(fields map[string]any) { fields["harbor_truncated"] = false }},
+		{"implicit completion", "did not complete", func(fields map[string]any) {
+			delete(fields, "status")
+			fields["harbor_tool_error"] = false
+		}},
+		{"add-file evidence", "unsupported operation", func(fields map[string]any) {
+			const body = "fixture\n"
+			digest := sha256.Sum256([]byte(body))
+			fields["operation_class"], fields["harbor_patch"] = kindFileWrite, "add"
+			fields["path"], fields["stdin"], fields["stdin_bytes"] = "/app/file", body, len(body)
+			fields["sha256"] = hex.EncodeToString(digest[:])
+			delete(fields, "harbor_output")
+		}},
 	} {
-		t.Run(field, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			source := harborExecSource(t)
-			updateReplayMetadata(t, source, field, value)
+			rewriteReplayRecord(t, source, tc.change)
 			selection, err := PreflightReplaySource(t.Context(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
-			if selection != nil || err == nil || !strings.Contains(err.Error(), field) {
-				t.Fatalf("mixed-format metadata accepted or misdiagnosed: selected = %t, error = %v", selection != nil, err)
+			if selection != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("selected = %t, error = %v, want %q", selection != nil, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestHarborATIFConverterPreflight(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Harbor converter publication requires Linux")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not available")
+	}
+	const fixture = `
+from pathlib import Path
+import sys
+from test_convert_harbor import (
+    START, atif_bash, atif_bash_result, atif_edit, atif_refusal,
+    atif_step, write_atif_run_result, write_atif_trial,
+)
+
+job = Path(sys.argv[1])
+if sys.argv[2] == "checked":
+    trial = write_atif_trial(job, [atif_step([atif_edit("refused")], [atif_refusal("refused")])])
+else:
+    trial = write_atif_trial(job, [
+        atif_step([atif_bash("first"), atif_bash("second")],
+                  [atif_bash_result("second", error=True), atif_bash_result("first")],
+                  timestamp=START),
+    ])
+write_atif_run_result(job, trial)
+`
+	const occurrence = "task__example"
+	const phaseEnd = "2026-11-05T12:00:04Z"
+	const stepTarget = "2026-11-05T12:00:01.123456789Z"
+	const script = "  printf '%s\\n' 'héllo' \n"
+	const captured = "  héllo\r\n\n"
+	const reportedExit = 7
+	wantIDs := []string{"first", "second"}
+	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
+		for _, check := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/checked=%t", mode, check), func(t *testing.T) {
+				dir := t.TempDir()
+				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
+				scenario := "unchecked"
+				if check {
+					scenario = "checked"
+				}
+				run := func(args ...string) {
+					t.Helper()
+					command := exec.CommandContext(t.Context(), python, args...)
+					command.Dir = "../../../scripts"
+					if output, err := command.CombinedOutput(); err != nil {
+						t.Fatalf("python %q: %v\n%s", args, err, output)
+					}
+				}
+				run("-B", "-c", fixture, job, scenario)
+				input := job
+				if mode == "--harbor-trial" {
+					input = filepath.Join(job, occurrence)
+				}
+				args := []string{"convert_harbor.py", mode, input, "--output-dir", source}
+				if !check {
+					args = append(args, "--drop-response-check")
+				}
+				run(args...)
+				for _, path := range []string{source, filepath.Join(source, occurrence)} {
+					if !check {
+						selection, err := PreflightReplaySource(t.Context(), path, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
+						if selection != nil || err == nil || !strings.Contains(err.Error(), "export response_check is false") {
+							t.Fatalf("checked preflight of unchecked source: %v, %v", selection, err)
+						}
+					}
+					selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), path, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil, check)
+					const onlyOccurrence = 0
+					if err != nil || len(selected.Occurrences) != onlyOccurrence+1 {
+						t.Fatalf("preflight of %s: %v, %v", path, selected, err)
+					}
+					plan, err := selected.Load(t.Context(), onlyOccurrence)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if plan.SourceRunID != replayRunID || plan.SourceTaskID != occurrence ||
+						plan.OriginType != replay.OriginHarbor || plan.ATIF == nil ||
+						plan.ATIF.PhaseEnd.Format(time.RFC3339Nano) != phaseEnd ||
+						plan.SkipResponseCheck == check || plan.Evaluation.Status != core.StatusSucceeded {
+						t.Fatalf("wrong source binding, phase end, policy, or grade: %+v", plan)
+					}
+					if check {
+						if len(plan.Calls) != 0 || !plan.StartedAt.IsZero() || plan.ATIF.SourceAt != nil {
+							t.Fatalf("checked refusal-only source has a call or a clock: %+v", plan)
+						}
+						continue
+					}
+					if len(plan.Calls) != len(wantIDs) {
+						t.Fatalf("call count = %d, want %d", len(plan.Calls), len(wantIDs))
+					}
+					for index, call := range plan.Calls {
+						if call.ToolCallID != wantIDs[index] || call.Operation != "Exec" || call.Script != script ||
+							call.Login || call.Workdir != "/app" || len(call.Body) != 0 {
+							t.Fatalf("request %d changed: %+v", index, call)
+						}
+					}
+					first, second := plan.Calls[0], plan.Calls[1]
+					if first.StepTargetAt == nil || first.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
+						second.StepTargetAt != nil || first.ExitCode != nil || first.HarborOutput == nil ||
+						*first.HarborOutput != captured || second.ExitCode == nil || *second.ExitCode != reportedExit ||
+						second.HarborOutput != nil {
+						t.Fatal("step timing or observed response fields changed")
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -539,21 +690,11 @@ func TestATIFPreflightChecksExportPolicyAndEvidence(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			source := harborExecSource(t)
-			updateReplayMetadata(t, source, "schema_version", atifReplaySchema)
 			updateReplayMetadata(t, source, "agent_started_at", replaySourceTime)
-			if tc.policy != nil {
-				updateReplayMetadata(t, source, "response_check", tc.policy)
+			updateReplayMetadata(t, source, "response_check", tc.policy)
+			if tc.dropOutput {
+				deleteReplayRecordField(t, source, "harbor_output")
 			}
-			rewriteReplayRecord(t, source, func(fields map[string]any) {
-				delete(fields, "started_at")
-				delete(fields, "timestamp")
-				delete(fields, "duration_ms")
-				fields["step_target_at"] = replaySourceTime
-				fields["tool_call_id"] = "fixture-call"
-				if tc.dropOutput {
-					delete(fields, "harbor_output")
-				}
-			})
 			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil, tc.profileChecks)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) || selection != nil {
@@ -576,12 +717,7 @@ func TestATIFPreflightRequiresToolCallID(t *testing.T) {
 	for name, value := range map[string]any{"missing": nil, "null": json.RawMessage("null"), "empty": ""} {
 		t.Run(name, func(t *testing.T) {
 			source := harborExecSource(t)
-			updateReplayMetadata(t, source, "schema_version", atifReplaySchema)
-			updateReplayMetadata(t, source, "response_check", true)
 			rewriteReplayRecord(t, source, func(fields map[string]any) {
-				delete(fields, "started_at")
-				delete(fields, "timestamp")
-				delete(fields, "duration_ms")
 				delete(fields, "tool_call_id")
 				if value != nil {
 					fields["tool_call_id"] = value
@@ -638,11 +774,9 @@ func TestATIFPreflightMapsSelectedAnchorsWithoutSortingCalls(t *testing.T) {
 			if err := json.Unmarshal(template, &record); err != nil {
 				t.Fatal(err)
 			}
-			delete(record, "started_at")
-			delete(record, "timestamp")
-			delete(record, "duration_ms")
 			record["task_id"], record["sequence"] = tc.id, index+firstSequence
 			record["tool_call_id"] = fmt.Sprintf("fixture-call-%d", index+firstSequence)
+			delete(record, "step_target_at")
 			if target != nil {
 				record["step_target_at"] = target
 			}
@@ -691,7 +825,6 @@ func TestATIFPreflightMapsSelectedAnchorsWithoutSortingCalls(t *testing.T) {
 func TestReplayPreflightRejectsRemovedHarborRefusal(t *testing.T) {
 	const duration = time.Second
 	const finalWait = 2 * duration
-	const callID = "toolu_fixture"
 	at, err := time.Parse(time.RFC3339Nano, replaySourceTime)
 	if err != nil {
 		t.Fatal(err)
@@ -701,13 +834,12 @@ func TestReplayPreflightRejectsRemovedHarborRefusal(t *testing.T) {
 		rewriteReplayRecord(t, source, func(fields map[string]any) {
 			for key := range fields {
 				switch key {
-				case "sequence", "run_id", "task_id", "sandbox_id":
+				case "sequence", "run_id", "task_id", "sandbox_id", "tool_call_id":
 				default:
 					delete(fields, key)
 				}
 			}
 			fields["operation_class"], fields["operation"], fields["rejection_reason"] = "source_rejection", "Edit", "file_not_read"
-			fields["tool_call_id"], fields["started_at"], fields["timestamp"] = callID, at, at.Add(duration)
 		})
 		updateReplayMetadata(t, source, "harness_completed_at", at.Add(duration+finalWait))
 		tasks := []core.Task{replayTask}
@@ -773,7 +905,10 @@ func TestReplayMixedIndexKeepsNativeAdmissionAndHarborBinding(t *testing.T) {
 		{id: secondHarborID, task: replayTask},
 	}, at)
 	for _, id := range []string{harborID, secondHarborID} {
-		updateReplayMetadata(t, filepath.Join(run, id), "origin_type", "harbor")
+		source := filepath.Join(run, id)
+		updateReplayMetadata(t, source, "origin_type", "harbor")
+		updateReplayMetadata(t, source, "schema_version", atifReplaySchema)
+		updateReplayMetadata(t, source, "response_check", true)
 	}
 	selection, err := PreflightReplaySource(t.Context(), run, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
 	if err != nil {
@@ -872,19 +1007,18 @@ func TestLoadHarborExecEvidence(t *testing.T) {
 func TestPreflightUncheckedHarborKeepsBindingAndRequestValidation(t *testing.T) {
 	for _, root := range []bool{false, true} {
 		source := harborExecSource(t)
+		updateReplayMetadata(t, source, "response_check", false)
 		rewriteReplayRecord(t, source, func(fields map[string]any) {
 			delete(fields, "exit_code")
-			delete(fields, "status")
 			fields["harbor_output"] = ""
 			fields["harbor_tool_error"] = false
-			fields["tool_call_id"] = "toolu_fixture"
 		})
 		selected := source
 		if root {
 			selected = filepath.Dir(source)
 		}
 		tasks := []core.Task{replayTask}
-		if _, err := PreflightReplaySource(t.Context(), selected, tasks, replayBenchmark, replayRevisions, nil); err == nil || !strings.Contains(err.Error(), "comparison evidence is missing") {
+		if _, err := PreflightReplaySource(t.Context(), selected, tasks, replayBenchmark, replayRevisions, nil); err == nil || !strings.Contains(err.Error(), "export response_check is false") {
 			t.Fatalf("strict preflight admitted missing evidence: %v", err)
 		}
 		selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), selected, tasks, replayBenchmark, replayRevisions, nil, false)
@@ -1030,410 +1164,7 @@ func TestPreflightRejectsAmbiguousNativeResponseFields(t *testing.T) {
 	}
 }
 
-func TestReplayHarborConvertedExample(t *testing.T) {
-	const writeIndex = 1
-	const writePath = "/app/example.txt"
-	const writeBody = "hello\n"
-	const privateRPC = "private write failure"
-	root := t.TempDir()
-	if err := os.Chmod(root, replayDirectoryMode); err != nil {
-		t.Fatal(err)
-	}
-	bridge := filepath.Join(replayTaskID, "bridge")
-	if err := os.MkdirAll(filepath.Join(root, bridge), replayDirectoryMode); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"run-result.json", filepath.Join(bridge, "runtime.json"), filepath.Join(bridge, "tool-calls.jsonl")} {
-		data, err := os.ReadFile(filepath.Join("testdata", "harbor-source", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, name), data, replayFileMode); err != nil {
-			t.Fatal(err)
-		}
-	}
-	source := filepath.Join(root, replayTaskID)
-	selection, err := PreflightReplaySource(t.Context(), root, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const occurrenceIndex = 0
-	plan, err := selection.Load(t.Context(), occurrenceIndex)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name, want string
-		count      int64
-		rpcError   bool
-	}{
-		{name: "complete write", count: int64(len(writeBody))},
-		{name: "short write", count: int64(len(strings.TrimSuffix(writeBody, "\n"))), want: "write length mismatch"},
-		{name: "write error", rpcError: true, want: "RPC failed (PermissionDenied)"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			const execOutput = "é\n"
-			exec := func(_ context.Context, req *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
-				if req.GetScript() != "printf 'é\\n'" || !req.GetLogin() || len(req.GetStdin()) != 0 {
-					t.Error("Exec request differs from converted source")
-				}
-				return &sandboxv1.ExecResponse{Stdout: []byte(execOutput), Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
-			}
-			client := replayEndpoint(t, &replayServer{exec: exec, writeFile: harborTestWrite(t, writePath, writeBody, tc.count, tc.rpcError, privateRPC)})
-			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
-			defer cancel()
-			err := ReplayCalls(ctx, replayTestDeadline, client, plan)
-			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), privateRPC)) {
-				t.Fatalf("caller error = %v, want %q", err, tc.want)
-			}
-		})
-	}
-	if call := plan.Calls[writeIndex]; call.Operation != "WriteFile" || call.Path != writePath || string(call.Body) != writeBody {
-		t.Fatal("staged write differs from source")
-	}
-	path := filepath.Join(source, "bridge", "tool-calls.jsonl")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	log := bytes.ReplaceAll(data, []byte(`"harbor_patch":"add"`), []byte(`"harbor_patch":"update"`))
-	if err := os.WriteFile(path, log, replayFileMode); err != nil {
-		t.Fatal(err)
-	}
-	digest := sha256.Sum256(log)
-	updateReplayMetadata(t, source, "tool_calls_bytes", len(log))
-	updateReplayMetadata(t, source, "tool_calls_sha256", hex.EncodeToString(digest[:]))
-	if _, err := LoadReplaySource(source, replayTask, replayBenchmark, replayRevisions); err == nil || !strings.Contains(err.Error(), "add-file") {
-		t.Fatalf("loader error = %v, want rejection of update patch", err)
-	}
-}
-
-func TestLoadHarborTrialConverterOutput(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Harbor converter publication requires Linux")
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not available")
-	}
-	const occurrence = "task__example"
-	const fixture = `import sys
-from pathlib import Path
-from test_convert_harbor import (
-    ALTERNATE_AGENT, CONFIGURED_TIMEOUT_MS, OUTPUT, SCRIPT, add_shell, read_lines, rollout_path,
-    write_claude_transcript, write_lines, write_raw_bash, write_script_only_trial, write_trial,
-)
-root = Path(sys.argv[1])
-if sys.argv[2] == "overlap":
-    add_shell(write_trial(root, agent_name=ALTERNATE_AGENT), overlap=True)
-elif sys.argv[2] == "raw-default-argv":
-    write_script_only_trial(root)
-elif sys.argv[2] == "claude-options":
-    trial = write_trial(root)
-    (trial / "agent" / "codex.txt").unlink()
-    rollout_path(trial).unlink()
-    session = write_raw_bash(trial, {"command": SCRIPT, "timeout": CONFIGURED_TIMEOUT_MS,
-                                    "dangerouslyDisableSandbox": True}, stdout=OUTPUT)
-    raw = read_lines(session)
-    raw[-1]["toolUseResult"]["dangerouslyDisableSandbox"] = True
-    write_lines(session, raw)
-    write_claude_transcript(trial / "agent" / "claude-code.txt", raw)
-elif sys.argv[2] in {"missing-exit", "mixed-missing-exit"}:
-    trial = write_trial(root)
-    path = trial / "agent" / "codex.txt"
-    entries = read_lines(path)
-    for entry in entries:
-        if entry["type"] == "item.completed":
-            del entry["item"]["exit_code"]
-            if sys.argv[2] == "mixed-missing-exit":
-                entry["item"]["status"] = "completed"
-    write_lines(path, entries)
-    if sys.argv[2] == "mixed-missing-exit":
-        write_raw_bash(trial, {"command": SCRIPT}, stdout=OUTPUT)
-else:
-    write_trial(root, with_trajectory=True, with_patch=True)
-`
-	root := t.TempDir()
-	source := filepath.Join(root, "source")
-	scripts, err := filepath.Abs("../../../scripts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	convert := func(t *testing.T, root, source, scenario string) {
-		t.Helper()
-		command := exec.CommandContext(t.Context(), python, "-B", "-c", fixture, root, scenario)
-		command.Dir = scripts
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("write synthetic Harbor trial: %v: %s", err, output)
-		}
-		command = exec.CommandContext(t.Context(), python, filepath.Join(scripts, "convert_harbor.py"),
-			"--harbor-trial", filepath.Join(root, occurrence), "--output-dir", source)
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("convert synthetic Harbor trial: %v: %s", err, output)
-		}
-	}
-	convert(t, root, source, "patch")
-	t.Run("claude-options", func(t *testing.T) {
-		root := t.TempDir()
-		source := filepath.Join(root, "source")
-		convert(t, root, source, "claude-options")
-		tasks := []core.Task{replayTask}
-		if _, err := PreflightReplaySource(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil); err == nil ||
-			!strings.Contains(err.Error(), "comparison evidence is missing") {
-			t.Fatalf("strict preflight = %v", err)
-		}
-		selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		const first = 0
-		plan, err := selection.Load(t.Context(), first)
-		if err != nil {
-			t.Fatal(err)
-		}
-		const observedOutput = "  é\r\n\n"
-		const script = "  printf '%s\\n' \"$(printf é)\" \n"
-		call := plan.Calls[first]
-		if call.ExitCode != nil || call.HarborOutput == nil || *call.HarborOutput != observedOutput ||
-			call.Operation != "Exec" || call.Login || call.Script != script || call.Workdir != "/app" {
-			t.Fatalf("unexpected converted call: %+v", call)
-		}
-	})
-	for scenario, wantFlag := range map[string]string{"missing-exit": "", "mixed-missing-exit": "false"} {
-		t.Run(scenario, func(t *testing.T) {
-			root := t.TempDir()
-			source := filepath.Join(root, "source")
-			convert(t, root, source, scenario)
-			tasks := []core.Task{replayTask}
-			if _, err := PreflightReplaySource(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil); err == nil ||
-				!strings.Contains(err.Error(), "comparison evidence is missing") {
-				t.Fatalf("strict preflight = %v", err)
-			}
-			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			const first = 0
-			plan, err := selection.Load(t.Context(), first)
-			if err != nil {
-				t.Fatal(err)
-			}
-			call := plan.Calls[first]
-			const observedOutput = "  é\r\n\n"
-			if call.ExitCode != nil || call.HarborOutput == nil || *call.HarborOutput != observedOutput ||
-				call.ResponseSHA256 != "" {
-				t.Fatalf("unexpected response fields: %+v", call)
-			}
-			checkFields := func(data []byte) {
-				t.Helper()
-				var fields map[string]json.RawMessage
-				if err := json.Unmarshal(data, &fields); err != nil {
-					t.Fatal(err)
-				}
-				if string(fields["harbor_tool_error"]) != wantFlag || fields["exit_code"] != nil {
-					t.Fatalf("serialized result flag = %s, exit = %s", fields["harbor_tool_error"], fields["exit_code"])
-				}
-			}
-			data, err := os.ReadFile(filepath.Join(source, occurrence, "bridge", "tool-calls.jsonl"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkFields(data)
-			data, err = json.Marshal(call)
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkFields(data)
-		})
-	}
-	selection, err := PreflightReplaySource(t.Context(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const occurrenceIndex = 0
-	plan, err := selection.Load(t.Context(), occurrenceIndex)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const expectedCalls = 2
-	if plan.OriginType != replay.OriginHarbor || plan.SourceRunID != replayRunID || plan.SourceTaskID != occurrence ||
-		len(plan.Calls) != expectedCalls {
-		t.Fatal("converted source identity or call count differs")
-	}
-	first := plan.Calls[occurrenceIndex]
-	const shellOutput = "  é\r\n\n"
-	const script = "  printf '%s\\n' \"$(printf é)\" \n"
-	const exitCode = 7
-	if first.Operation != "Exec" || !first.Login || first.Script != script || first.Workdir != "/app" || first.ExitCode == nil || *first.ExitCode != exitCode ||
-		first.HarborOutput == nil || *first.HarborOutput != shellOutput {
-		t.Fatal("converted shell evidence differs")
-	}
-	const patchIndex = 1
-	patch := plan.Calls[patchIndex]
-	const patchOffset = 1876543211 * time.Nanosecond
-	if patch.Operation != "WriteFile" || patch.Path != "/app/example.txt" || string(patch.Body) != "héllo  \n\n" ||
-		patch.StartOffset != patchOffset || plan.FinalWait != time.Second {
-		t.Fatal("converted patch evidence or timing differs")
-	}
-	grade, err := json.Marshal(plan.Evaluation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var values map[string]json.RawMessage
-	if err := json.Unmarshal(grade, &values); err != nil {
-		t.Fatal(err)
-	}
-	if values["score"] != nil || string(values["reward"]) != "0" || plan.Evaluation.Status != core.StatusSucceeded {
-		t.Fatal("converted source grade differs")
-	}
-	t.Run("overlap", func(t *testing.T) {
-		root := t.TempDir()
-		source := filepath.Join(root, "source")
-		convert(t, root, source, "overlap")
-		plan, err := LoadReplaySource(filepath.Join(source, occurrence), replayTask, replayBenchmark, replayRevisions)
-		if err != nil {
-			t.Fatal(err)
-		}
-		const secondStartOffset = 376543211 * time.Nanosecond
-		const finalWait = 1876543211 * time.Nanosecond
-		const firstReturnSequence = 1
-		const secondReturnSequence = 2
-		if len(plan.Calls) != expectedCalls || plan.Calls[0].ToolCallID != "call-shell" ||
-			plan.Calls[0].Sequence != secondReturnSequence || plan.Calls[1].ToolCallID != "call-second" ||
-			plan.Calls[1].Sequence != firstReturnSequence || plan.Calls[1].StartOffset != secondStartOffset ||
-			plan.FinalWait != finalWait {
-			t.Fatal("converted overlapping calls lost their source schedule")
-		}
-	})
-	t.Run("raw-default-argv", func(t *testing.T) {
-		root := t.TempDir()
-		source := filepath.Join(root, "source")
-		convert(t, root, source, "raw-default-argv")
-		plan, err := LoadReplaySource(filepath.Join(source, occurrence), replayTask, replayBenchmark, replayRevisions)
-		if err != nil {
-			t.Fatal(err)
-		}
-		const expectedCalls = 1
-		if len(plan.Calls) != expectedCalls {
-			t.Fatalf("got %d calls, want %d", len(plan.Calls), expectedCalls)
-		}
-		call := plan.Calls[occurrenceIndex]
-		const script = "  /bin/bash -l -c 'printf ready'\n"
-		const exitCode = 0
-		const finalWait = 1876543211 * time.Nanosecond
-		if call.Operation != "Exec" || call.Login || call.Script != script || call.Workdir != "/app" ||
-			call.ExitCode == nil || *call.ExitCode != exitCode || call.HarborOutput == nil || *call.HarborOutput != shellOutput ||
-			plan.FinalWait != finalWait {
-			t.Fatal("converted source changed the script, launcher mode, or output")
-		}
-	})
-}
-
-func TestLoadHarborRunConverterOutput(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Harbor converter publication requires Linux")
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not available")
-	}
-	root := t.TempDir()
-	job, source := filepath.Join(root, "harbor-job"), filepath.Join(root, "source")
-	const fixture = `import sys
-from pathlib import Path
-from test_convert_harbor import write_run
-write_run(Path(sys.argv[1]))
-`
-	command := exec.CommandContext(t.Context(), python, "-B", "-c", fixture, job)
-	command.Dir = "../../../scripts"
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("write synthetic Harbor run: %v: %s", err, output)
-	}
-	command = exec.CommandContext(t.Context(), python, "convert_harbor.py", "--harbor-run", job, "--output-dir", source)
-	command.Dir = "../../../scripts"
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("convert synthetic Harbor run: %v: %s", err, output)
-	}
-
-	const later = "task__m-later"
-	const laterOffset = 30 * time.Second
-	const earlyWait = 1876543211 * time.Nanosecond
-	const laterWait = 5 * time.Second
-	const laterScore = 0.5
-	type occurrenceSpec struct {
-		id         string
-		offset     time.Duration
-		wait       time.Duration
-		evaluation string
-	}
-	expected := []occurrenceSpec{
-		{id: "task__y-early", wait: earlyWait, evaluation: "reward"},
-		{id: "task__z-early", wait: earlyWait, evaluation: "reward"},
-		{id: later, offset: laterOffset, wait: laterWait, evaluation: "score"},
-		{id: "task__a-empty", evaluation: "reward"},
-		{id: "task__b-empty", evaluation: "reward"},
-	}
-	const firstRequest = "2026-11-05T12:00:01.123456789Z"
-	start, err := time.Parse(time.RFC3339Nano, firstRequest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{source, filepath.Join(source, later)} {
-		selection, err := PreflightReplaySource(t.Context(), path, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := expected
-		wantStart := start
-		if path != source {
-			want = []occurrenceSpec{{id: later, wait: laterWait, evaluation: "score"}}
-			wantStart = start.Add(laterOffset)
-		}
-		if len(selection.Occurrences) != len(want) || selection.SourceRunID != replayRunID || !selection.StartedAt.Equal(wantStart) {
-			t.Fatalf("source %s has wrong run ID, occurrence count, or UTC origin", path)
-		}
-		for index, occurrence := range selection.Occurrences {
-			spec := want[index]
-			plan, err := selection.Load(t.Context(), index)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if occurrence.SourceTaskID != spec.id || occurrence.LogicalTaskID != replayTask.ID ||
-				plan.OriginType != replay.OriginHarbor || plan.SourceRunID != replayRunID ||
-				plan.SourceTaskID != spec.id || plan.FinalWait != spec.wait {
-				t.Fatalf("source %s occurrence %d has wrong identity or final wait", path, index)
-			}
-			if spec.wait == 0 {
-				if len(plan.Calls) != 0 || !plan.StartedAt.IsZero() {
-					t.Fatalf("empty occurrence %s has a call schedule", spec.id)
-				}
-			} else if len(plan.Calls) != 1 || plan.Calls[0].StartOffset != spec.offset ||
-				!plan.StartedAt.Equal(selection.StartedAt) {
-				t.Fatalf("occurrence %s has wrong request schedule for source %s", spec.id, path)
-			}
-			grade, err := json.Marshal(plan.Evaluation)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var values map[string]json.RawMessage
-			if err := json.Unmarshal(grade, &values); err != nil {
-				t.Fatal(err)
-			}
-			if plan.Evaluation.Status != core.StatusSucceeded ||
-				spec.evaluation == "reward" && (string(values["reward"]) != "0" || values["score"] != nil) ||
-				spec.evaluation == "score" && (plan.Evaluation.Score != laterScore || values["reward"] != nil) {
-				t.Fatalf("occurrence %s has wrong grade: %s", spec.id, grade)
-			}
-		}
-	}
-}
-
 func TestReplayPreflightRejectsUnusableHarborEvidence(t *testing.T) {
-	at, err := time.Parse(time.RFC3339Nano, replaySourceTime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const callSequence = 1
 	for _, tc := range []struct {
 		name, field string
 		value       any
@@ -1448,10 +1179,11 @@ func TestReplayPreflightRejectsUnusableHarborEvidence(t *testing.T) {
 		{name: "corrupt log digest", field: "tool_calls_sha256", value: strings.Repeat("0", sha256.Size*2), want: "differs from finalized evidence"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := writeReplaySource(t, []toolCallRecord{replayRecord(at, at, callSequence)}, at, core.Evaluation{Status: core.StatusNotRun})
-			updateReplayMetadata(t, source, "origin_type", "harbor")
+			source := harborExecSource(t)
 			if tc.field != "" {
 				updateReplayMetadata(t, source, tc.field, tc.value)
+			} else {
+				rewriteReplayRecord(t, source, func(fields map[string]any) { fields["grpc_code"] = "OK" })
 			}
 			selection, err := PreflightReplaySource(context.Background(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || selection != nil {

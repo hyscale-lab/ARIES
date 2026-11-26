@@ -162,7 +162,7 @@ a historical grade; it does not run a fresh verifier or judge. Check
 [replay results](run-results.md#sandbox-call-replay-results) and
 [replay limits](replay-limitations.md) before comparing grades.
 
-## Replay a Harbor Codex recording
+## Replay a Harbor ATIF recording
 
 Run from the ARIES repository root on Linux with Python 3.10 or later,
 `renameat2` support, and a local Docker daemon. Use only trusted recordings:
@@ -171,32 +171,32 @@ replay executes their recorded commands in fresh task sandboxes.
 Set `HARBOR_RUN` to a complete Harbor job for Terminal-Bench 2.1 with
 supported evidence. Set `TRIAL_ID` to one of its trial directory names.
 For the example profile below, use a job for the `fix-git` logical task.
+Each trial needs the original ATIF at `agent/trajectory.json`.
+Reconvert Harbor v1 sources from the original ATIF; ARIES no longer loads v1.
 
 ```sh
 HARBOR_RUN=/path/to/harbor/job
 TRIAL_ID=fix-git__replace_with_trial_id
 mkdir -p runs/harbor-import
 
-# Convert a complete job. This source can replay the job or one trial.
+# Convert a complete job with supported Bash calls. Replay the job or one trial.
 python3 scripts/convert_harbor.py --harbor-run "$HARBOR_RUN" \
-  --output-dir runs/harbor-import/job
+  --drop-response-check --output-dir runs/harbor-import/job
 
 # Alternative: convert one trial directly. Do not pass both input flags.
 python3 scripts/convert_harbor.py --harbor-trial "$HARBOR_RUN/$TRIAL_ID" \
-  --output-dir runs/harbor-import/trial
+  --drop-response-check --output-dir runs/harbor-import/trial
 ```
 
 Each destination must be new and its parent must exist. The converter rejects
 unsupported or incomplete evidence without publishing a partial source.
-The agent name must match across the trial configuration and result.
-It does not select the artifact format.
-For supported calls and required files, see the
-[Harbor source limits](replay-limitations.md#harbor-conversion-limits).
-For a converted Claude Code trace without full response evidence, set
-`"response_check": false` inside `replay` in the profile below.
-Replay still requires a complete trace and reports execution errors.
-See the [profile fragments](configuration.md#sandbox-call-replay) and the
-[Claude Bash examples](design/replayer.md#claude-bash-examples).
+The supported Bash results lack an exit code or captured process output.
+For those results, use `--drop-response-check` and set
+`"response_check": false` in the replay profile, as shown below.
+For a complete zero-call source, you can omit the flag and the profile field
+to keep checks enabled. Neither mode accepts a missing trace or an unsupported
+operation. See the [Harbor conversion limits](replay-limitations.md#harbor-conversion-limits)
+and [profile options](configuration.md#sandbox-call-replay).
 Build the bridge image from the same ARIES version as the CLI before replay.
 
 Save this complete Docker profile as `runs/harbor-import/whole.json`.
@@ -221,7 +221,11 @@ The target sandbox workdir must match the recorded `Exec` workdir.
     "mode": "managed",
     "deployment": { "backend": "docker" }
   },
-  "replay": { "source": "job", "deployment": { "backend": "docker" } },
+  "replay": {
+    "source": "job",
+    "response_check": false,
+    "deployment": { "backend": "docker" }
+  },
   "output_dir": "runs/harbor-replayed"
 }
 ```
@@ -245,8 +249,8 @@ with the new profile:
 working directory. The converted source stays unchanged. Read
 `runs/harbor-replayed/<run-id>/run-result.json` and `aries.log`, even if ARIES
 exits with an error. Check replay status, responses, timing, grade provenance,
-caller stop, bridge revocation, and cleanup separately. No Codex harness,
-model, verifier, or judge runs. See [replay results](run-results.md#sandbox-call-replay-results).
+caller stop, bridge revocation, and cleanup separately. No harness, model,
+verifier, or judge runs. See [replay results](run-results.md#sandbox-call-replay-results).
 
 ## Inspect the result
 

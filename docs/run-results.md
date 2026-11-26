@@ -116,9 +116,10 @@ Each `calls` entry has an occurrence-local `source_sequence` and signed `drift_n
 positive means late. `basis` is `shared_replay_origin` for the common scheduled
 clock or `occurrence_first_start` for the occurrence's first observed call.
 Empty traces have no per-call drift. Timing drift is nonfatal.
-`drift_ns` subtracts the recorded start offset from the observed replay bridge
-admission offset. The source offset measures recorded tool request time for Harbor
-and source bridge admission for native ARIES.
+For native replay, `drift_ns` subtracts the recorded bridge admission offset
+from the observed replay bridge admission offset. Harbor ATIF supplies
+approximate step targets, not recorded per-call starts. Its per-call drift is
+unavailable.
 See [timing calculations and clock requirements](design/replayer.md#5-replayer-components)
 before comparing measurements.
 
@@ -135,9 +136,9 @@ Changed native `Exec` output appears in private `aries.log` and stderr,
 not `run-result.json`.
 
 Harbor entries identify `source_sequence` and `status`. They do not report hashes
-or output text. `matched` means comparable `Exec` output matches byte for byte,
-or a write succeeded with the expected byte count. `drifted` means comparable
-output differs without a change in length. `length_matched` means both streams
+or output text. `matched` means comparable `Exec` output matches byte for byte.
+`drifted` means comparable output differs without a change in length.
+`length_matched` means both streams
 contain output and their combined length matches, but their order is unknown.
 `inconclusive` means a capture was cut or the private audit did not retain the
 output. `length_mismatch`, `exit_mismatch`, `rpc_failed`, and `operation_failed`

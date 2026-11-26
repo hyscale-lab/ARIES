@@ -363,7 +363,7 @@ task's `task.toml`; no version-catalog or Go code change is required.
 
 A replay profile selects one earlier task occurrence or a complete recorded run,
 not an arrival schedule. It accepts a native `hermes-grpc` trace or a
-[converted Harbor source](quick-start.md#replay-a-harbor-codex-recording).
+[converted Harbor ATIF source](quick-start.md#replay-a-harbor-atif-recording).
 For a native source, create a replay profile from the source live profile.
 Keep the same benchmark type, catalog selection for all
 source logical tasks, versions file,
@@ -394,24 +394,26 @@ In this mode, preflight rejects any occurrence without the required response
 evidence. Set it to `false` to skip historical response comparisons.
 Source integrity, request validation, scheduling, execution errors, and cleanup
 still apply. `null` is not valid.
-Harbor conversion does not read the profile. Switching modes does not require
-reconversion. Checked replay still rejects sources without the required
-comparison evidence. See
+Harbor conversion does not read the profile. The converter marks an export
+made with `--drop-response-check` as unchecked. Preflight rejects an unchecked
+export unless the profile sets `replay.response_check: false`. Preflight
+rejects an export that claims to be checked but lacks required comparison
+evidence, even when replay comparisons are disabled. See
 [Harbor response comparison](design/replayer.md#harbor-response-comparison).
 
-Checked replay (also the default when you omit the field):
+Checked Harbor replay, for example a complete zero-call source:
 
 ```json
 {
   "replay": {
-    "source": "job",
+    "source": "checked-job",
     "deployment": { "backend": "docker" },
     "response_check": true
   }
 }
 ```
 
-Unchecked replay of the same source:
+Unchecked Harbor replay of a source made with `--drop-response-check`:
 
 ```json
 {

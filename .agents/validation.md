@@ -26,9 +26,11 @@
 - Test replay with synthetic evidence and no agent or grader. Check execution,
   response status, and cleanup independently in the
   [replay results](../docs/run-results.md#sandbox-call-replay-results).
-- Use synthetic evidence to check
-  [Harbor import selection](../docs/quick-start.md#replay-a-harbor-codex-recording)
-  and [source provenance](../docs/run-results.md#sandbox-call-replay-results).
+- Use synthetic ATIF to check
+  [Harbor import](../docs/quick-start.md#replay-a-harbor-atif-recording) for a
+  complete run and one occurrence. Check zero calls with comparisons enabled,
+  Bash with comparisons disabled, source provenance, and preflight rejection
+  of incompatible evidence and Harbor v1.
 - Keep credentials, datasets, and run artifacts ignored. Report actual evidence
   and validation gaps.
 

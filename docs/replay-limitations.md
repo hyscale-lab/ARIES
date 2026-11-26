@@ -40,71 +40,37 @@ The limits below describe current behavior, not the
 ## Harbor conversion limits
 
 - The Python converter supports `terminal-bench/terminal-bench-2-1`. Each
-  trial needs `config.json` and `result.json` with matching identity. The
-  agent name is part of that identity, not a format selector. An optional
+  trial needs `config.json`, `result.json`, and ATIF v1.7 at `agent/trajectory.json`.
+  The metadata must agree on identity and supply the agent phase end.
+  Agent name is part of trial identity, not a format selector. An optional
   `lock.json` must agree with the trial package evidence. A job input also
   needs a job `result.json` that accounts for every trial directory.
-- Codex-format evidence requires `agent/codex.txt` and one
-  `agent/sessions/**/rollout-*.jsonl`. An optional `agent/trajectory.json`
-  must agree with that evidence. A completed shell call can lack a numeric
-  exit code. Conversion retains the observed output, but strict replay rejects
-  the source.
-- The converter accepts matching Bash commands with recorded workdirs, and
-  successful patches that add one file. For example, a wrapper that runs
-  `printf ready` in `/tmp` and, if a session ID exists, waits with empty input
-  becomes one `Exec` with recorded output `ready` and exit code `0`.
-  The trace must establish the final result. There is no second poll call.
-  Input sent to a process, termination or later reuse of a session, and
-  commands built from earlier responses are unsupported. Patch updates and
-  deletes are unsupported.
-- For a raw Claude Code Bash request without launcher evidence, the replay
-  convention is `/bin/bash -c` with the recorded script unchanged. This is
-  not evidence of the historical process arguments. Compatible recorded
-  launcher arguments take precedence. Shell flags inside the script do not
-  set the outer launcher mode.
-- For Claude Code, one raw session supplies Bash requests and tool results
-  with UTC times, call IDs, and the request workdir. `agent/claude-code.txt`
-  must confirm the same session, tool events, and successful trace completion.
-  Both artifacts must preserve call precedence. A request after another
-  call's return cannot have an earlier timestamp. Equal boundaries and
-  actual overlaps are valid.
-  A raw session alone, an unmatched request, or a background start without
-  correlated completion is unsupported. The converter preserves separately
-  observed output and numeric exit code. For a Bash tool error, a leading
-  `Exit code N` line and a matching `Error: ` wrapper establish the exit code.
-  Diagnostic text after that line is not captured process output.
-  A tool success flag is not a numeric exit code. Replay of
-  partial response evidence requires `replay.response_check: false`.
-- For Claude `Edit`, the converter omits only a confirmed unread-file
-  refusal. The raw result must link to the request and carry the specific
-  refusal in both its error display and its result wrapper. The CLI transcript
-  and any trajectory must confirm the event. A generic error or successful
-  edit fails conversion. An omitted refusal produces no replay request, bridge
-  audit entry, or replay result entry.
-- The converter validates and omits historical Bash `timeout` and
-  `dangerouslyDisableSandbox` values. These options do not change ARIES
-  deadlines or task isolation. See the [Claude Bash examples](design/replayer.md#claude-bash-examples).
-- When a Codex trace has a raw session, the raw session must agree with the
-  transcript and rollout. For Bash, the session and call IDs, script, workdir,
-  timestamps, output, and result status must match. The converter rejects
-  extra, missing, and uncorrelated calls. It does not combine stdout and stderr
-  when both contain data because their order is unknown.
-  It retains the validated raw tool error flag independently of the exit code.
-- A mixed trace can use literal script text in the transcript's `command`
-  field instead of launcher arguments. This requires the same text in the
-  matched raw Bash request and rollout request. The transcript must still
-  record the numeric exit code and captured output. The rollout must still
-  record the workdir, call times, and complete turns. An explicit rollout
-  login setting overrides the default. If the transcript supplies launcher
-  arguments, they must agree with any explicit rollout login setting.
+  Transcripts, rollouts, and raw sessions are not alternative inputs.
+- The supported operation is direct `Bash` with a complete script and a valid
+  `step.extra.cwd`. Replay uses `/bin/bash -c` and preserves the script.
+  The converter validates and omits `timeout` and `dangerouslyDisableSandbox`.
+  These fields do not change ARIES deadlines or task isolation.
+- Each operation needs an observation with the same call ID in the same step.
+  Repeated request or result evidence must agree. The converter accepts
+  linked Bash results that establish uninterrupted completion or an explicit
+  nonzero exit. It does not infer exit zero from a tool success flag or
+  treat tool diagnostics as captured process output. If both process output
+  streams contain data, it rejects the evidence rather than infer their order.
+- The supported Bash results lack a required comparison field.
+  `--drop-response-check` permits export of those results only after the
+  linked evidence establishes a dispatched operation. The replay profile then
+  needs `replay.response_check: false`. The flag does not waive missing
+  observations, conflicting evidence, or unsupported operations.
+- The converter omits a linked `Edit` result only when the ATIF evidence
+  confirms the specific unread-file refusal before sandbox dispatch.
+  A generic error does not establish a refusal. An omitted refusal produces
+  no replay request, bridge audit entry, or replay result entry.
 - Missing, ambiguous, or unsupported evidence stops conversion at the first
   failure. Check stderr for the trial, reason, and call when available.
-  A complete Codex trace with no tool calls is valid; a missing trace is not.
+  A complete ATIF trace with no calls or only confirmed refusals is valid.
+  A missing trace is not.
   The converter does not publish partial output or skip a bad trial.
-- Output diagnostics cannot establish a mismatch when capture evidence is
-  unavailable. Unknown stream interleaving permits a length check, not
-  exact-byte comparison. Known truncation makes the output check inconclusive.
-  An independently known exit mismatch still fails.
+- Harbor v1 sources are invalid. Reconvert them from the original ATIF.
 
 ## Size and capture bounds
 
