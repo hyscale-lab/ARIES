@@ -15,6 +15,9 @@ func ReadTiming(path string, plan Plan) core.ReplayTiming {
 	if plan.ReplayAt != nil {
 		basis = "shared_replay_origin"
 	}
+	if plan.ATIF != nil {
+		basis = ""
+	}
 	unavailable := func(reason string) core.ReplayTiming {
 		return core.ReplayTiming{Status: "unavailable", Basis: basis, Reason: reason}
 	}
@@ -68,8 +71,11 @@ func ReadTiming(path string, plan Plan) core.ReplayTiming {
 	timing := core.ReplayTiming{Status: "available", Basis: basis}
 	for _, call := range plan.Calls {
 		started, exists := starts[call.Sequence]
-		if !exists || call.Sequence == 0 || call.StartOffset < 0 {
+		if !exists || call.Sequence == 0 || plan.ATIF == nil && call.StartOffset < 0 {
 			return unavailable("replay bridge audit has an unknown source sequence")
+		}
+		if plan.ATIF != nil {
+			continue
 		}
 		offset := started.Sub(first)
 		if !first.Add(offset).Equal(started) {
@@ -80,6 +86,9 @@ func ReadTiming(path string, plan Plan) core.ReplayTiming {
 			return unavailable("replay bridge audit start drift is not representable")
 		}
 		timing.Calls = append(timing.Calls, core.ReplayCallTiming{SourceSequence: call.Sequence, DriftNS: drift.Nanoseconds()})
+	}
+	if plan.ATIF != nil {
+		return unavailable("ATIF has no recorded per-call start times")
 	}
 	return timing
 }

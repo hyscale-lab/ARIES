@@ -95,14 +95,38 @@ func executionTimeout(plan replay.Plan, callTimeout time.Duration) (time.Duratio
 	}
 	// Allow scheduling and response processing outside RPC timeouts and the recorded final wait.
 	budget := callTimeout + plan.FinalWait + startTimeout
-	last := time.Duration(0)
-	for _, call := range plan.Calls {
-		if call.StartOffset < 0 || call.StartOffset > maxDuration-budget {
+	if plan.ATIF != nil {
+		count := time.Duration(len(plan.Calls))
+		if count > (maxDuration-startTimeout)/callTimeout {
 			return 0, errors.New("invalid replay schedule")
 		}
-		last = max(last, call.StartOffset)
+		budget = count*callTimeout + startTimeout
 	}
-	if plan.ReplayAt != nil && len(plan.Calls) != 0 {
+	last := time.Duration(0)
+	if plan.ATIF == nil {
+		for _, call := range plan.Calls {
+			if call.StartOffset < 0 || call.StartOffset > maxDuration-budget {
+				return 0, errors.New("invalid replay schedule")
+			}
+			last = max(last, call.StartOffset)
+		}
+	} else if plan.ATIF.SourceAt != nil && len(plan.Calls) != 0 {
+		source := *plan.ATIF.SourceAt
+		latest := source
+		if plan.ATIF.PhaseEnd.After(latest) {
+			latest = plan.ATIF.PhaseEnd
+		}
+		for index, call := range plan.Calls {
+			if target := plan.ATIF.CallTarget(call, index == 0); target != nil && target.After(latest) {
+				latest = *target
+			}
+		}
+		last = latest.Sub(source)
+		if !source.Add(last).Equal(latest) || last > maxDuration-budget {
+			return 0, errors.New("invalid replay schedule")
+		}
+	}
+	if plan.ReplayAt != nil && len(plan.Calls) != 0 && (plan.ATIF == nil || plan.ATIF.SourceAt != nil) {
 		now := time.Now().Round(0)
 		target := plan.ReplayAt.Round(0).Add(last)
 		last = max(0, target.Sub(now))

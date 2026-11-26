@@ -32,6 +32,8 @@ const maxReplayLogBytes int64 = 256 << 20
 
 const replayFileMode os.FileMode = 0o600
 const replayDirectoryMode os.FileMode = 0o700
+const nativeReplaySchema = 1
+const atifReplaySchema = 2
 
 type replaySourceMetadata struct {
 	OriginType         replaySourceOrigin `json:"origin_type"`
@@ -119,14 +121,25 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 	if plan.OriginType == "" {
 		plan.OriginType = replay.OriginARIES
 	}
-	if plan.OriginType == replay.OriginHarbor {
-		if _, err := harborFields(runtimeData); err != nil {
+	harbor := plan.OriginType == replay.OriginHarbor
+	atif := harbor && metadata.SchemaVersion == atifReplaySchema
+	var runtimeFields map[string]json.RawMessage
+	if harbor {
+		runtimeFields, err = harborFields(runtimeData)
+		if err != nil {
 			return replay.Plan{}, err
 		}
 	}
 	plan.TaskPackageDigest = metadata.TaskPackageDigest
-	if metadata.SchemaVersion != 1 || !metadata.ReplayReady || metadata.SandboxID == "" || metadata.HarnessCompletedAt == "" || metadata.ToolCallsBytes == nil || *metadata.ToolCallsBytes < 0 || *metadata.ToolCallsBytes > maxReplayLogBytes || !validReplayDigest(metadata.ToolCallsSHA256) {
+	if (!atif && metadata.SchemaVersion != nativeReplaySchema) || !metadata.ReplayReady || metadata.SandboxID == "" || metadata.HarnessCompletedAt == "" || metadata.ToolCallsBytes == nil || *metadata.ToolCallsBytes < 0 || *metadata.ToolCallsBytes > maxReplayLogBytes || !validReplayDigest(metadata.ToolCallsSHA256) {
 		return plan, errors.New("replay runtime is not finalized")
+	}
+	if harbor && !atif {
+		for _, field := range []string{"agent_started_at", "response_check"} {
+			if runtimeFields[field] != nil {
+				return replay.Plan{}, fmt.Errorf("Harbor v1 runtime does not support %s", field)
+			}
+		}
 	}
 	if benchmarkType == "" || task.ID == "" || task.Environment.Image == "" || len(revisions) == 0 || metadata.BenchmarkType != benchmarkType || metadata.TaskID != task.ID {
 		return plan, errors.New("replay source task or benchmark does not match")
@@ -139,6 +152,24 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 	completed, err := time.Parse(time.RFC3339Nano, metadata.HarnessCompletedAt)
 	if err != nil {
 		return plan, fmt.Errorf("invalid replay completion marker: %w", err)
+	}
+	checkEvidence := !skipResponseCheck
+	if atif {
+		switch string(runtimeFields["response_check"]) {
+		case "true":
+			checkEvidence = true
+		case "false":
+			if checkEvidence {
+				return replay.Plan{}, errors.New("ATIF export response_check is false but replay requires comparisons")
+			}
+		default:
+			return replay.Plan{}, errors.New("ATIF export requires a boolean response_check")
+		}
+		phaseStart, err := optionalATIFTime(runtimeFields["agent_started_at"])
+		if err != nil || phaseStart != nil && phaseStart.After(completed) {
+			return replay.Plan{}, errors.New("invalid ATIF agent_started_at")
+		}
+		plan.ATIF = &replay.ATIFSchedule{PhaseStart: phaseStart, PhaseEnd: completed.UTC()}
 	}
 	log, err := readReplayFile(ctx, bridge, "tool-calls.jsonl", maxReplayLogBytes)
 	if err != nil {
@@ -200,7 +231,7 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 		if err := json.Unmarshal(line, &record); err != nil {
 			return replay.Plan{}, fmt.Errorf("decode replay call %d: %w", number, err)
 		}
-		call, started, stamped, err := parseReplayCall(record, line, uint64(number), plan.SourceRunID, plan.SourceTaskID, metadata.SandboxID, plan.OriginType, skipResponseCheck)
+		call, started, stamped, err := parseReplayCall(record, line, uint64(number), plan.SourceRunID, plan.SourceTaskID, metadata.SandboxID, harbor, atif, !checkEvidence)
 		if err != nil {
 			return replay.Plan{}, fmt.Errorf("replay call %d: %w", number, err)
 		}
@@ -210,12 +241,14 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 			}
 			harborCalls[call.ToolCallID] = struct{}{}
 		}
-		starts[record.Sequence] = started
-		if len(plan.Calls) == 0 || started.Before(first) {
-			first = started
-		}
-		if stamped.After(latest) {
-			latest = stamped
+		if !atif {
+			starts[record.Sequence] = started
+			if len(plan.Calls) == 0 || started.Before(first) {
+				first = started
+			}
+			if stamped.After(latest) {
+				latest = stamped
+			}
 		}
 		plan.Calls = append(plan.Calls, call)
 	}
@@ -224,7 +257,12 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 			return replay.Plan{}, err
 		}
 	}
-	if len(plan.Calls) != 0 {
+	if len(plan.Calls) != 0 && atif {
+		plan.ATIF.SourceAt = plan.ATIF.CallTarget(plan.Calls[0], true)
+		if plan.ATIF.SourceAt != nil {
+			plan.StartedAt = *plan.ATIF.SourceAt
+		}
+	} else if len(plan.Calls) != 0 {
 		plan.StartedAt = first
 		// File order follows call completion, not admission. The start time is the
 		// schedule's origin even when a later file line started first.
@@ -399,15 +437,25 @@ func replayCallFields(line []byte) (map[string]json.RawMessage, error) {
 	return fields, nil
 }
 
-func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID, taskID, sandboxID, origin string, skipResponseCheck bool) (replay.Call, time.Time, time.Time, error) {
+func optionalATIFTime(value json.RawMessage) (*time.Time, error) {
+	if value == nil {
+		return nil, nil
+	}
+	var at *time.Time
+	if err := json.Unmarshal(value, &at); err != nil || at == nil {
+		return nil, errors.New("invalid ATIF timestamp")
+	}
+	return new(at.UTC()), nil
+}
+
+func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID, taskID, sandboxID string, harbor, atif, skipResponseCheck bool) (replay.Call, time.Time, time.Time, error) {
 	var call replay.Call
-	harbor := origin == replay.OriginHarbor
 	if record.Sequence != sequence || record.RunID != runID || record.TaskID != taskID || record.SandboxID != sandboxID || !harbor && record.Status != "completed" && record.Status != "failed" || record.ReplayError != "" || record.DurationMS < 0 {
 		return call, time.Time{}, time.Time{}, errors.New("replay call has incomplete or rejected evidence")
 	}
 	var fields map[string]json.RawMessage
 	var err error
-	if origin == replay.OriginHarbor {
+	if harbor {
 		fields, err = harborFields(line)
 	} else {
 		fields, err = replayCallFields(line)
@@ -415,16 +463,31 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 	if err != nil {
 		return call, time.Time{}, time.Time{}, err
 	}
-	started, startErr := time.Parse(time.RFC3339Nano, record.StartedAt)
-	stamped, stampErr := time.Parse(time.RFC3339Nano, record.Timestamp)
-	if startErr != nil || stampErr != nil || stamped.Before(started) {
-		return call, time.Time{}, time.Time{}, errors.New("replay call has invalid timestamps")
+	var started, stamped time.Time
+	if atif {
+		if record.ToolCallID == "" {
+			return call, started, stamped, errors.New("ATIF call requires a nonempty tool_call_id")
+		}
+		if fields["started_at"] != nil || fields["timestamp"] != nil || fields["duration_ms"] != nil {
+			return call, started, stamped, errors.New("ATIF call has legacy call timestamps")
+		}
+		call.StepTargetAt, err = optionalATIFTime(fields["step_target_at"])
+		if err != nil {
+			return call, started, stamped, err
+		}
+	} else {
+		var stampErr error
+		started, err = time.Parse(time.RFC3339Nano, record.StartedAt)
+		stamped, stampErr = time.Parse(time.RFC3339Nano, record.Timestamp)
+		if err != nil || stampErr != nil || stamped.Before(started) || harbor && fields["step_target_at"] != nil {
+			return call, time.Time{}, time.Time{}, errors.New("replay call has invalid timestamps")
+		}
 	}
 	if len(record.ToolCallID) > maxToolCallIDBytes || strings.Trim(record.ToolCallID, toolCallIDChars) != "" {
 		return call, time.Time{}, time.Time{}, errors.New("replay call has invalid tool call ID")
 	}
 	call.Sequence, call.ToolCallID = sequence, record.ToolCallID
-	if origin == replay.OriginHarbor {
+	if harbor {
 		if fields["operation"] != nil || fields["rejection_reason"] != nil || fields["source_rejection"] != nil {
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call has unsupported fields")
 		}
@@ -505,7 +568,7 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 			}
 		}
 		command := fields["command"]
-		if origin == replay.OriginHarbor && (len(command) == 0 || record.StdinBytes != 0) {
+		if harbor && (len(command) == 0 || record.StdinBytes != 0) {
 			return replay.Call{}, time.Time{}, time.Time{}, errors.New("Harbor Exec requires a recorded shell script and no stdin")
 		}
 		if len(command) > 0 && command[0] != '"' || len(fields["stdin"]) == 0 || fields["stdin"][0] != '"' || !validReplayNumber(fields["stdin_bytes"]) || record.CommandHash != bridgekit.CommandHash(record.Command) || record.StdinEncoding != "utf-8" || int64(len(record.Stdin)) != record.StdinBytes || !bridgekit.ValidWorkdir(record.Workdir) {

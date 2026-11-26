@@ -53,15 +53,38 @@ func ReplayCalls(ctx context.Context, callTimeout time.Duration, client sandboxv
 		active--
 		fail(err)
 	}
+	drain := func() error {
+		for active > 0 {
+			select {
+			case err := <-results:
+				collect(err)
+			case <-ctxDone:
+				fail(ctx.Err())
+			case <-cleanupDone:
+				return errors.Join(failure, errors.New("replay caller termination is unconfirmed"))
+			}
+		}
+		return failure
+	}
 	origin := time.Now()
 	if plan.ReplayAt != nil {
 		// Map the cross-process wall time to this process's monotonic clock once.
 		origin = origin.Add(plan.ReplayAt.Round(0).Sub(origin.Round(0)))
 	}
 launch:
-	for _, call := range plan.Calls {
+	for index, call := range plan.Calls {
+		target := origin.Add(call.StartOffset)
+		if plan.ATIF != nil {
+			if err := drain(); err != nil {
+				return err
+			}
+			target = time.Time{}
+			if sourceTarget := plan.ATIF.CallTarget(call, index == 0); sourceTarget != nil && plan.ATIF.SourceAt != nil {
+				target = origin.Add(sourceTarget.Sub(*plan.ATIF.SourceAt))
+			}
+		}
 		for failure == nil {
-			wait := time.Until(origin.Add(call.StartOffset))
+			wait := time.Until(target)
 			if wait <= 0 {
 				break
 			}
@@ -96,24 +119,25 @@ launch:
 		callCtx, done := context.WithTimeout(callsCtx, callTimeout)
 		go func() {
 			defer done()
-			results <- replayCall(callCtx, client, call, plan.OriginType == replay.OriginHarbor, plan.SkipResponseCheck)
+			err := replayCall(callCtx, client, call, plan.OriginType == replay.OriginHarbor, plan.SkipResponseCheck)
+			if err != nil && plan.ATIF != nil {
+				err = errors.Join(err, callCtx.Err())
+			}
+			results <- err
 		}()
 	}
-	for active > 0 {
-		select {
-		case err := <-results:
-			collect(err)
-		case <-ctxDone:
-			fail(ctx.Err())
-		case <-cleanupDone:
-			return errors.Join(failure, errors.New("replay caller termination is unconfirmed"))
+	if err := drain(); err != nil {
+		return err
+	}
+	wait := plan.FinalWait
+	if plan.ATIF != nil {
+		wait = 0
+		if plan.ATIF.SourceAt != nil {
+			wait = time.Until(origin.Add(plan.ATIF.PhaseEnd.Sub(*plan.ATIF.SourceAt)))
 		}
 	}
-	if failure != nil {
-		return failure
-	}
-	if plan.FinalWait > 0 {
-		timer := time.NewTimer(plan.FinalWait)
+	if wait > 0 {
+		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		select {
 		case <-timer.C:

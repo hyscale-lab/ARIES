@@ -15,6 +15,7 @@ type Call struct {
 	Operation       string        `json:"operation"`
 	Sequence        uint64        `json:"sequence"`
 	StartOffset     time.Duration `json:"start_offset"`
+	StepTargetAt    *time.Time    `json:"step_target_at,omitempty"`
 	ToolCallID      string        `json:"tool_call_id,omitempty"`
 	Script          string        `json:"script,omitempty"`
 	Login           bool          `json:"login,omitempty"`
@@ -51,6 +52,21 @@ const (
 	OriginHarbor = "harbor"
 )
 
+// ATIFSchedule uses absolute source times. SourceAt is nil without a selected anchor.
+type ATIFSchedule struct {
+	SourceAt   *time.Time `json:"source_at,omitempty"`
+	PhaseStart *time.Time `json:"phase_start,omitempty"`
+	PhaseEnd   time.Time  `json:"phase_end"`
+}
+
+// CallTarget returns the first call's phase fallback without changing its evidence.
+func (schedule ATIFSchedule) CallTarget(call Call, first bool) *time.Time {
+	if first && call.StepTargetAt == nil {
+		return schedule.PhaseStart
+	}
+	return call.StepTargetAt
+}
+
 // Plan holds the complete request schedule and the recorded source evaluation.
 type Plan struct {
 	Calls             []Call        `json:"calls"`
@@ -60,6 +76,7 @@ type Plan struct {
 	OriginType        string        `json:"origin_type"`
 	TaskPackageDigest string        `json:"task_package_digest,omitempty"`
 	SkipResponseCheck bool          `json:"skip_response_check,omitempty"`
+	ATIF              *ATIFSchedule `json:"atif,omitempty"`
 	// Evaluation reports unavailable when the source has no grade.
 	Evaluation core.Evaluation `json:"evaluation"`
 	// StartedAt is the recorded source timeline origin, not a replay scheduling epoch.

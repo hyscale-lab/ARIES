@@ -978,6 +978,125 @@ func TestReplayCallsCancelSharedFutureSchedule(t *testing.T) {
 	})
 }
 
+func TestATIFCallersSerializeWithoutShiftingSharedTargets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const step = time.Second
+		const firstSequence = 1
+		const secondSequence = firstSequence + 1
+		const slow = 2 * step
+		const lastTarget = slow + slow
+		const phaseEnd = lastTarget + step
+		const callTimeout = slow + step
+		started := time.Now()
+		origin := started.Round(0)
+		ctx, cancel := context.WithTimeout(t.Context(), phaseEnd+callTimeout)
+		defer cancel()
+		tests := []struct {
+			name          string
+			targets       []*time.Time
+			phaseStart    *time.Time
+			ready, finish time.Duration
+			launches      []time.Duration
+			firstDuration time.Duration
+		}{
+			{name: "ordered", targets: []*time.Time{&origin, nil, &origin, new(origin.Add(lastTarget))}, launches: []time.Duration{0, slow, slow + step, lastTarget}, firstDuration: slow, finish: phaseEnd},
+			{name: "concurrent fallback", targets: []*time.Time{nil}, phaseStart: new(origin.Add(step)), launches: []time.Duration{step}, finish: phaseEnd},
+			{name: "late caller", targets: []*time.Time{&origin}, ready: phaseEnd + step, launches: []time.Duration{phaseEnd + step}, finish: phaseEnd + step},
+			{name: "empty", finish: 0},
+		}
+		done := make(chan struct{}, len(tests))
+		for _, tc := range tests {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ReplayAt: &origin,
+					ATIF: &replay.ATIFSchedule{SourceAt: &origin, PhaseStart: tc.phaseStart, PhaseEnd: origin.Add(phaseEnd)}}
+				for index, target := range tc.targets {
+					plan.Calls = append(plan.Calls, replay.Call{Operation: "Exec", Sequence: uint64(index + firstSequence), StepTargetAt: target})
+				}
+				data, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var staged replay.Plan
+				if err := json.Unmarshal(data, &staged); err != nil {
+					t.Error(err)
+					return
+				}
+				client := scheduledReplayClient{exec: func(ctx context.Context) (*sandboxv1.ExecResponse, error) {
+					md, _ := metadata.FromOutgoingContext(ctx)
+					sequence, err := strconv.Atoi(md.Get(replaySourceSequenceKey)[0])
+					if err != nil {
+						return nil, err
+					}
+					if elapsed, want := time.Since(started), tc.launches[sequence-firstSequence]; elapsed != want {
+						t.Errorf("%s call %d launched at %s, want %s", tc.name, sequence, elapsed, want)
+					}
+					if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > callTimeout {
+						t.Errorf("%s call %d lost its deadline", tc.name, sequence)
+					}
+					if sequence == firstSequence && tc.firstDuration > 0 {
+						<-time.After(tc.firstDuration)
+					} else if sequence == secondSequence {
+						<-time.After(step)
+					}
+					return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+				}}
+				<-time.After(tc.ready)
+				if err := ReplayCalls(ctx, callTimeout, client, staged); err != nil {
+					t.Errorf("%s: %v", tc.name, err)
+				}
+				if elapsed := time.Since(started); elapsed != tc.finish {
+					t.Errorf("%s finished at %s, want %s", tc.name, elapsed, tc.finish)
+				}
+			}()
+		}
+		for range tests {
+			<-done
+		}
+	})
+}
+
+func TestATIFCallerStopsOnDeadlineOrPhaseCancellation(t *testing.T) {
+	for _, inCall := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			const step = time.Second
+			const phaseDuration = step + step
+			started := time.Now()
+			origin := started.Round(0)
+			ctx, cancel := context.WithTimeout(t.Context(), phaseDuration+step)
+			defer cancel()
+			call := replay.Call{Operation: "Exec", HarborOutput: new(""), ExitCode: new(int32)}
+			plan := replay.Plan{OriginType: replay.OriginHarbor, Calls: []replay.Call{call}, ReplayAt: &origin,
+				ATIF: &replay.ATIFSchedule{SourceAt: &origin, PhaseEnd: origin.Add(phaseDuration)}}
+			want := error(context.Canceled)
+			if inCall {
+				want = context.DeadlineExceeded
+				plan.Calls = append(plan.Calls, call)
+			} else {
+				go func() {
+					<-time.After(step)
+					cancel()
+				}()
+			}
+			launches := 0
+			client := scheduledReplayClient{exec: func(ctx context.Context) (*sandboxv1.ExecResponse, error) {
+				launches++
+				if inCall {
+					<-ctx.Done()
+					return nil, status.Error(codes.DeadlineExceeded, "deadline")
+				}
+				return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+			}}
+			err := ReplayCalls(ctx, step, client, plan)
+			const oneLaunch = 1
+			if !errors.Is(err, want) || time.Since(started) != step || launches != oneLaunch {
+				t.Fatalf("stop returned %v after %s with %d launches, want %v at %s with one launch", err, time.Since(started), launches, want, step)
+			}
+		})
+	}
+}
+
 func TestReplayCallsRequireDeadlineAndSkipEmptyTrace(t *testing.T) {
 	if err := ReplayCalls(context.Background(), replayTestDeadline, nil, replay.Plan{Calls: []replay.Call{{Operation: "Exec"}}}); err == nil || !strings.Contains(err.Error(), "deadline") {
 		t.Fatalf("missing deadline accepted: %v", err)

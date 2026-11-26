@@ -505,6 +505,189 @@ func TestLoadHarborExecCompletion(t *testing.T) {
 	}
 }
 
+func TestHarborV1PreflightRejectsATIFMetadata(t *testing.T) {
+	for field, value := range map[string]any{
+		"response_check":   false,
+		"agent_started_at": replaySourceTime,
+	} {
+		t.Run(field, func(t *testing.T) {
+			source := harborExecSource(t)
+			updateReplayMetadata(t, source, field, value)
+			selection, err := PreflightReplaySource(t.Context(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
+			if selection != nil || err == nil || !strings.Contains(err.Error(), field) {
+				t.Fatalf("mixed-format metadata accepted or misdiagnosed: selected = %t, error = %v", selection != nil, err)
+			}
+		})
+	}
+}
+
+func TestATIFPreflightChecksExportPolicyAndEvidence(t *testing.T) {
+	tests := []struct {
+		name          string
+		policy        any
+		profileChecks bool
+		dropOutput    bool
+		wantError     string
+	}{
+		{name: "checked export", policy: true, profileChecks: true},
+		{name: "missing policy", wantError: "response_check"},
+		{name: "null policy", policy: json.RawMessage("null"), wantError: "response_check"},
+		{name: "unchecked with checks enabled", policy: false, profileChecks: true, wantError: "response_check"},
+		{name: "unchecked with checks disabled", policy: false, dropOutput: true},
+		{name: "claimed checked but missing evidence", policy: true, dropOutput: true, wantError: "comparison evidence"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborExecSource(t)
+			updateReplayMetadata(t, source, "schema_version", atifReplaySchema)
+			updateReplayMetadata(t, source, "agent_started_at", replaySourceTime)
+			if tc.policy != nil {
+				updateReplayMetadata(t, source, "response_check", tc.policy)
+			}
+			rewriteReplayRecord(t, source, func(fields map[string]any) {
+				delete(fields, "started_at")
+				delete(fields, "timestamp")
+				delete(fields, "duration_ms")
+				fields["step_target_at"] = replaySourceTime
+				fields["tool_call_id"] = "fixture-call"
+				if tc.dropOutput {
+					delete(fields, "harbor_output")
+				}
+			})
+			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil, tc.profileChecks)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || selection != nil {
+					t.Fatalf("preflight selection = %v, error = %v, want %q", selection != nil, err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			const onlyOccurrence = 0
+			if _, err := selection.Load(t.Context(), onlyOccurrence); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestATIFPreflightRequiresToolCallID(t *testing.T) {
+	for name, value := range map[string]any{"missing": nil, "null": json.RawMessage("null"), "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			source := harborExecSource(t)
+			updateReplayMetadata(t, source, "schema_version", atifReplaySchema)
+			updateReplayMetadata(t, source, "response_check", true)
+			rewriteReplayRecord(t, source, func(fields map[string]any) {
+				delete(fields, "started_at")
+				delete(fields, "timestamp")
+				delete(fields, "duration_ms")
+				delete(fields, "tool_call_id")
+				if value != nil {
+					fields["tool_call_id"] = value
+				}
+			})
+			selection, err := PreflightReplaySource(t.Context(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
+			if selection != nil || err == nil || !strings.Contains(err.Error(), "tool_call_id") {
+				t.Fatalf("invalid tool_call_id accepted or misdiagnosed: selected = %t, error = %v", selection != nil, err)
+			}
+		})
+	}
+}
+
+func TestATIFPreflightMapsSelectedAnchorsWithoutSortingCalls(t *testing.T) {
+	start, err := time.Parse(time.RFC3339Nano, replaySourceTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const step = time.Second
+	const phaseDuration = step + step + step
+	phaseEnd := start.Add(phaseDuration)
+	tests := []struct {
+		id      string
+		phase   *time.Time
+		targets []*time.Time
+	}{
+		{id: "empty", phase: new(start.Add(-step))},
+		{id: "timed", phase: new(start.Add(-step)), targets: []*time.Time{new(start.Add(step)), nil, new(start.Add(step)), new(start.Add(-step))}},
+		{id: "fallback", phase: &start, targets: []*time.Time{nil}},
+		{id: "unanchored", targets: []*time.Time{nil, new(start.Add(-step))}},
+	}
+	inputs := make([]replayOccurrenceFixture, 0, len(tests))
+	for _, tc := range tests {
+		inputs = append(inputs, replayOccurrenceFixture{id: tc.id, task: replayTask})
+	}
+	run := writeReplayRun(t, inputs, phaseEnd)
+	template, err := os.ReadFile(filepath.Join(harborExecSource(t), "bridge", "tool-calls.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range tests {
+		source := filepath.Join(run, tc.id)
+		updateReplayMetadata(t, source, "schema_version", atifReplaySchema)
+		updateReplayMetadata(t, source, "origin_type", replay.OriginHarbor)
+		updateReplayMetadata(t, source, "response_check", true)
+		if tc.phase != nil {
+			updateReplayMetadata(t, source, "agent_started_at", tc.phase)
+		}
+		var calls bytes.Buffer
+		const firstSequence = 1
+		encoder := json.NewEncoder(&calls)
+		for index, target := range tc.targets {
+			var record map[string]any
+			if err := json.Unmarshal(template, &record); err != nil {
+				t.Fatal(err)
+			}
+			delete(record, "started_at")
+			delete(record, "timestamp")
+			delete(record, "duration_ms")
+			record["task_id"], record["sequence"] = tc.id, index+firstSequence
+			record["tool_call_id"] = fmt.Sprintf("fixture-call-%d", index+firstSequence)
+			if target != nil {
+				record["step_target_at"] = target
+			}
+			if err := encoder.Encode(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if calls.Len() != 0 {
+			writeReplayRecordLine(t, source, bytes.TrimSuffix(calls.Bytes(), []byte("\n")))
+		}
+	}
+	selection, err := PreflightReplaySource(t.Context(), run, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !selection.StartedAt.Equal(start) {
+		t.Fatalf("selected source origin = %v, want %v", selection.StartedAt, start)
+	}
+	for index, tc := range tests {
+		plan, err := selection.Load(t.Context(), index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.ATIF == nil || !plan.ATIF.PhaseEnd.Equal(phaseEnd) || len(plan.Calls) != len(tc.targets) {
+			t.Fatalf("%s: wrong phase end or call count: %+v", tc.id, plan)
+		}
+		if len(tc.targets) == 0 {
+			if plan.ATIF.SourceAt != nil {
+				t.Fatal("zero-call occurrence has an origin")
+			}
+			continue
+		}
+		if plan.ATIF.SourceAt == nil || !plan.ATIF.SourceAt.Equal(start) {
+			t.Fatalf("%s: wrong shared origin: %v", tc.id, plan.ATIF.SourceAt)
+		}
+		for i, target := range tc.targets {
+			call := plan.Calls[i]
+			const firstSequence = 1
+			if call.Sequence != uint64(i+firstSequence) || (call.StepTargetAt == nil) != (target == nil) || target != nil && !call.StepTargetAt.Equal(*target) {
+				t.Fatalf("%s: call %d lost JSONL order or optional target: %+v", tc.id, i, call)
+			}
+		}
+	}
+}
+
 func TestReplayPreflightRejectsRemovedHarborRefusal(t *testing.T) {
 	const duration = time.Second
 	const finalWait = 2 * duration
