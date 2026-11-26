@@ -171,6 +171,14 @@ func harborResponseStatus(call Call, record auditResponse) string {
 		return "operation_failed"
 	}
 	switch call.Operation {
+	case "Edit":
+		if record.ExitCode == nil {
+			return ""
+		}
+		if *record.ExitCode != 0 {
+			return "operation_failed"
+		}
+		return "matched"
 	case "Exec":
 		if call.HarborOutput == nil || record.ExitCode == nil {
 			return ""
@@ -212,7 +220,7 @@ func harborResponseStatus(call Call, record auditResponse) string {
 
 func operationClass(operation string) string {
 	switch operation {
-	case "Exec":
+	case "Exec", "Edit":
 		return "exec"
 	case "Stat":
 		return "stat"

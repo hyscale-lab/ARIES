@@ -366,6 +366,41 @@ func TestReplayHarborFinalizedWriteWithoutRetainedBody(t *testing.T) {
 	}
 }
 
+func TestReplayHarborFinalizedEdit(t *testing.T) {
+	const first = 1
+	const failedExit = 1
+	source := harborEditSource(t, "/app/file", "old", "new", false, true, []map[string]any{
+		{"old_start": first, "new_start": first, "before": "old\n", "after": "new\n"},
+	})
+	plan, err := LoadReplaySource(source, replayTask, replayBenchmark, replayRevisions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		exit int
+	}{
+		{name: "matched"},
+		{name: "operation_failed", exit: failedExit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := newFakeExecutor(nil)
+			target.exitCode = tc.exit
+			manager, client, endpoint := startBridge(t, target, Options{CaptureReplay: true, OmitRawLog: true})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			if err := ReplayCalls(ctx, replayTestDeadline, client, plan); (err != nil) != (tc.exit != 0) {
+				t.Fatalf("unexpected caller result: %v", err)
+			}
+			stop(t, manager)
+			results := replay.ReadResponses(endpoint.LogPaths[0], plan, logrus.New())
+			if results.Status != "available" || len(results.Calls) != len(plan.Calls) || results.Calls[0].Status != tc.name {
+				t.Fatalf("finalized response = %+v, want %s", results, tc.name)
+			}
+		})
+	}
+}
+
 func TestReplayUncheckedKeepsRPCAndWriteFailures(t *testing.T) {
 	const path = "/app/example.txt"
 	const body = "synthetic"

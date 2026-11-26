@@ -179,7 +179,7 @@ HARBOR_RUN=/path/to/harbor/job
 TRIAL_ID=fix-git__replace_with_trial_id
 mkdir -p runs/harbor-import
 
-# Convert a complete job with supported Bash calls or bounded text reads.
+# Convert a complete job with supported Bash, Read, or Edit calls.
 python3 scripts/convert_harbor.py --harbor-run "$HARBOR_RUN" \
   --drop-response-check --output-dir runs/harbor-import/job
 
@@ -192,11 +192,14 @@ Each destination must be new and its parent must exist. The converter rejects
 unsupported or incomplete evidence without publishing a partial source.
 The supported Bash results lack an exit code or captured process output.
 The supported bounded text Read results lack byte-exact response evidence.
+Edit results without a comparison patch also need the opt-out.
 For these results, use `--drop-response-check` and set
 `"response_check": false` in the replay profile, as shown below.
-For a complete zero-call source, you can omit the flag and the profile field
-to keep checks enabled. Neither mode accepts a missing trace or an unsupported
-operation. See the [Harbor conversion limits](replay-limitations.md#harbor-conversion-limits)
+For a complete zero-call source or a source with only checked Edit calls,
+omit the flag and the profile field to keep checks enabled. Edit needs a stable
+target and path during each operation. It publishes the replacement atomically.
+Neither mode accepts a missing trace or an unsupported operation.
+See the [Harbor conversion limits](replay-limitations.md#harbor-conversion-limits)
 and [profile options](configuration.md#sandbox-call-replay).
 Build the bridge image from the same ARIES version as the CLI before replay.
 

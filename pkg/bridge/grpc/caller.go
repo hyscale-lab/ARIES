@@ -152,7 +152,8 @@ launch:
 
 func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor, skipResponseCheck bool) error {
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||
-		call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" ||
+		call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "Edit" ||
+		call.Operation == "Edit" && (call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated || call.ExitCode != nil) ||
 		call.Operation == "Exec" && !skipResponseCheck && call.HarborOutput == nil ||
 		call.Operation == "WriteFile" && (call.HarborOutput != nil || call.HarborTruncated) ||
 		call.Operation == "ReadLines" && (!skipResponseCheck || call.FirstLine <= 0 || call.MaxLines <= 0 ||
@@ -171,6 +172,11 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 	var written *sandboxv1.WriteFileResponse
 	var exitCodeChanged bool
 	switch call.Operation {
+	case "Edit":
+		if !harbor {
+			return fmt.Errorf("replay call %d has unknown operation", call.Sequence)
+		}
+		return replayHarborEdit(ctx, client, call, skipResponseCheck)
 	case "Exec":
 		response, callErr := client.Exec(ctx, &sandboxv1.ExecRequest{Script: call.Script, Stdin: call.Body, Login: call.Login})
 		if harbor || skipResponseCheck {

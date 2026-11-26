@@ -500,8 +500,11 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 				return call, time.Time{}, time.Time{}, errors.New("native output fields are not Harbor evidence")
 			}
 		}
-		if record.OperationClass != kindExec && record.OperationClass != kindFileRead {
+		if record.OperationClass != kindExec && record.OperationClass != kindFileRead && record.OperationClass != kindHarborEdit {
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call has an unsupported operation")
+		}
+		if record.OperationClass != kindHarborEdit && fields["edit"] != nil {
+			return call, started, stamped, errors.New("unexpected Harbor Edit evidence")
 		}
 		if fields["harbor_patch"] != nil || fields["harbor_truncated"] != nil {
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call has legacy evidence fields")
@@ -532,6 +535,15 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 	}
 	call.ResponseSHA256, call.ResponseBytes, call.ResponseCode = record.ResponseSHA256, record.ResponseBytes, record.GRPCCode
 	switch record.OperationClass {
+	case kindHarborEdit:
+		if !harbor {
+			return call, started, stamped, errors.New("unknown replay operation")
+		}
+		call.Operation, call.Path = "Edit", record.Path
+		call.Edit, err = parseHarborEdit(fields, call.Path, skipResponseCheck)
+		if err != nil {
+			return call, started, stamped, err
+		}
 	case kindExec:
 		if fields["exit_code"] != nil || !harbor && !skipResponseCheck {
 			if !validReplayNumber(fields["exit_code"]) || record.ExitCode < 0 || record.ExitCode > int(^uint8(0)) {

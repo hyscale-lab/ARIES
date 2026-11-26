@@ -136,7 +136,8 @@ Changed native `Exec` output appears in private `aries.log` and stderr,
 not `run-result.json`.
 
 Harbor entries identify `source_sequence` and `status`. They do not report hashes
-or output text. `matched` means comparable `Exec` output matches byte for byte.
+or output text. `matched` means comparable `Exec` output matches byte for byte,
+or an `Edit` completed and published the patch-checked replacement.
 `drifted` means comparable output differs without a change in length.
 `length_matched` means both streams
 contain output and their combined length matches, but their order is unknown.

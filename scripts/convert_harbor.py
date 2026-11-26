@@ -27,6 +27,9 @@ MAX_METADATA_BYTES = 64 << 20
 MAX_RECORD_BYTES = MAX_METADATA_BYTES * 2
 MAX_LOG_BYTES = 256 << 20
 MAX_PLAN_BYTES = 512 << 20
+# Match the bridge's Exec stdin bound. Reserve room for the field framing.
+MAX_EDIT_BYTES = 16 << 20
+EDIT_FIELD_OVERHEAD = 64
 REPLAY_ORIGIN_BYTES = len(',"replay_at":"2006-01-02T15:04:05.999999999Z"')
 MAX_INT64 = (1 << 63) - 1
 MAX_DURATION_NS = MAX_INT64
@@ -189,6 +192,8 @@ def staged_call_size(record, sequence, call_id, target):
     if record["operation_class"] == "read":
         call.update(operation="ReadLines", path=record["path"],
                     first_line=record["first_line"], max_lines=record["max_lines"])
+    elif record["operation_class"] == "edit":
+        call.update(operation="Edit", path=record["path"], edit=record["edit"])
     else:
         call.update(operation="Exec", workdir=record["workdir"], script=record["command"])
     if target is not None:
@@ -305,6 +310,8 @@ def atif_record(call, result, context, response_check):
         return bash_record(call, extra, metadata, context, response_check)
     if name == "Read":
         return read_record(call, extra, metadata, response_check)
+    if name == "Edit" and "raw_tool_result" in metadata:
+        return edit_record(call, extra, metadata, response_check)
     raise Unsupported("unsupported tool request or outcome")
 
 
@@ -434,6 +441,119 @@ def read_record(call, extra, metadata, response_check):
             "Read result range differs from request")
     require(not response_check, "missing response_sha256 byte-exact Read comparison evidence; use --drop-response-check")
     return dict(operation_class="read", status="completed", path=path, first_line=offset, max_lines=limit)
+
+
+def edit_text(value):
+    return isinstance(value, str) and not re.search(r"[\0\ud800-\udfff]", value)
+
+
+def edit_hunk(hunk, last):
+    invalid = "invalid Edit patch hunk"
+    require(isinstance(hunk, dict) and hunk.keys() == {"oldStart", "newStart", "oldLines", "newLines", "lines"},
+            invalid)
+    require(all(type(hunk[key]) is int and 0 <= hunk[key] <= MAX_EDIT_BYTES + 1
+                for key in ("oldStart", "newStart", "oldLines", "newLines")), invalid)
+    require(isinstance(hunk["lines"], list), invalid)
+    before, after, terminated, previous = [], [], set(), ""
+    for row in hunk["lines"]:
+        require(edit_text(row) and row and "\n" not in row, invalid)
+        if row == r"\ No newline at end of file":
+            require(previous, invalid)
+            for side, parts in (("-", before), ("+", after)):
+                if previous in (side, " "):
+                    parts[-1] = parts[-1].removesuffix("\n")
+                    terminated.add(side)
+            previous = ""
+            continue
+        previous = row[0]
+        require(previous in (" ", "-", "+"), invalid)
+        for side, parts in (("-", before), ("+", after)):
+            if previous in (side, " "):
+                require(side not in terminated, invalid)
+                parts.append(row[1:] + "\n")
+    require(len(before) == hunk["oldLines"] and len(after) == hunk["newLines"], invalid)
+    require(hunk["oldStart"] > 0 and hunk["newStart"] > 0, invalid)
+    require(not terminated or last, "Edit patch continues after EOF")
+    return dict(old_start=hunk["oldStart"], new_start=hunk["newStart"],
+                before="".join(before), after="".join(after))
+
+
+def single_edit_matches(before, after, old, new):
+    if len(after) != len(before) - len(old) + len(new):
+        return False
+    # Only consider offsets that leave the shared prefix and suffix unchanged.
+    prefix = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), min(len(before), len(after)))
+    suffix = next((i for i, (a, b) in enumerate(zip(reversed(before), reversed(after))) if a != b),
+                  min(len(before), len(after)))
+    first = max(0, len(before) - suffix - len(old))
+    end = prefix + len(old)
+    match = before.find(old, first, end)
+    found = False
+    while match >= 0:
+        if after.startswith(new, match):
+            if found:
+                return False
+            found = True
+        match = before.find(old, match + 1, end)
+    return found
+
+
+def edit_line_count(text):
+    return text.count("\n") + bool(text and not text.endswith("\n"))
+
+
+def edit_record(call, extra, metadata, response_check):
+    arguments = call["arguments"]
+    require(arguments.keys() == {"file_path", "old_string", "new_string", "replace_all"},
+            "invalid Edit arguments")
+    path, old, new, replace_all = (arguments[key] for key in ("file_path", "old_string", "new_string", "replace_all"))
+    require(edit_text(path) and path.startswith("/") and all(
+        part not in ("", ".", "..") for part in path[1:].split("/")), "invalid Edit file_path")
+    require(edit_text(old) and old and edit_text(new) and type(replace_all) is bool,
+            "invalid Edit text or replacement mode")
+    raw = metadata["raw_tool_result"]
+    success = (f"The file {path} has been updated successfully. "
+               "(file state is current in your context — no need to Read it back)")
+    require(isinstance(raw, dict) and raw.get("type") == "tool_result"
+            and raw.get("tool_use_id") == call["tool_call_id"] and raw.get("content") == success,
+            "invalid or unlinked Edit raw_tool_result")
+    require(all(fields.get(key, False) is False for fields, key in (
+        (extra, "tool_result_is_error"), (metadata, "is_error"), (raw, "is_error")
+    )), "invalid or contradictory Edit success flags")
+    edit = dict(old_string=old, new_string=new, replace_all=replace_all)
+    size = EDIT_FIELD_OVERHEAD + len(path.encode()) + len(old.encode()) + len(new.encode())
+    hunks = []
+    outcome = metadata.get("tool_use_result")
+    repeated = dict(filePath=path, oldString=old, newString=new, replaceAll=replace_all,
+                    originalFile=None, userModified=False)
+    require(isinstance(outcome, dict) and outcome.keys() <= repeated.keys() | {"structuredPatch"}
+            and all(key in outcome and same_json(value, outcome[key]) for key, value in repeated.items()),
+            "Edit result is missing, contradicts request, or has unsupported fields")
+    patch = outcome.get("structuredPatch", [])
+    require(isinstance(patch, list) and (replace_all or len(patch) <= 1), "invalid Edit patch")
+    old_end = new_end = 1
+    for index, value in enumerate(patch):
+        hunk = edit_hunk(value, last=index == len(patch) - 1)
+        before, after = hunk["before"], hunk["after"]
+        size += EDIT_FIELD_OVERHEAD + len(before.encode()) + len(after.encode())
+        require(size <= MAX_EDIT_BYTES, "Edit input exceeds the bound")
+        gap = hunk["old_start"] - old_end
+        require(gap >= 0 and hunk["new_start"] - new_end == gap, "invalid Edit patch positions")
+        old_end = hunk["old_start"] + edit_line_count(before)
+        new_end = hunk["new_start"] + edit_line_count(after)
+        if replace_all:
+            count = before.count(old)
+            valid = (count > 0 and len(after) == len(before) + count * (len(new) - len(old))
+                     and before.replace(old, new) == after)
+        else:
+            valid = single_edit_matches(before, after, old, new)
+        require(before != after and valid, "Edit patch contradicts replacement")
+        hunks.append(hunk)
+    require(size <= MAX_EDIT_BYTES, "Edit input exceeds the bound")
+    require(hunks or not response_check, "missing Edit patch comparison evidence; use --drop-response-check")
+    if hunks:
+        edit["hunks"] = hunks
+    return dict(operation_class="edit", status="completed", path=path, edit=edit)
 
 
 def convert(trial, response_check):

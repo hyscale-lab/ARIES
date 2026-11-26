@@ -85,6 +85,20 @@ def atif_refusal(call_id):
     return {"source_call_id": call_id, "content": EDIT_REFUSAL, "extra": {"tool_result_is_error": True}}
 
 
+def atif_edit_success(call_id, arguments, patch):
+    path = arguments["file_path"]
+    call = dict(tool_call_id=call_id, function_name="Edit", arguments=arguments,
+                extra=dict(raw_arguments=dict(arguments), tool_use_name="Edit"))
+    outcome = dict(filePath=path, oldString=arguments["old_string"], newString=arguments["new_string"],
+                   replaceAll=arguments["replace_all"], originalFile=None, userModified=False, structuredPatch=patch)
+    raw = dict(type="tool_result", tool_use_id=call_id, content=(
+        f"The file {path} has been updated successfully. "
+        "(file state is current in your context — no need to Read it back)"))
+    metadata = dict(tool_use_result=outcome, raw_tool_result=raw)
+    return call, dict(source_call_id=call_id, content="Rendered display",
+                      extra=dict(tool_result_metadata=metadata))
+
+
 def atif_bash(call_id):
     return {"tool_call_id": call_id, "function_name": "Bash", "arguments": {"command": SCRIPT}}
 
@@ -262,6 +276,77 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assert_no_publication(self.invoke("--harbor-trial", trial),
                                            trial.name, f"call {call_id}: missing {field} comparison evidence",
                                            "--drop-response-check")
+
+    def test_edit_checks_linked_structured_change(self):
+        call_id = "call-edit"
+        first_line = 1
+        arguments = dict(file_path=READ_PATH, old_string="old", new_string="new", replace_all=False)
+        before, after = "prefix\nold\n", "prefix\nnew\n"
+        hunk = dict(oldStart=first_line, newStart=first_line,
+                    oldLines=before.count("\n"), newLines=after.count("\n"),
+                    lines=[" prefix", "-old", "+new"])
+        call, observation = atif_edit_success(call_id, arguments, [hunk])
+        metadata = observation["extra"]["tool_result_metadata"]
+        outcome, raw = metadata["tool_use_result"], metadata["raw_tool_result"]
+        for name, request, result, raw_result, options, reason in (
+            ("checked", call, outcome, raw, (), None),
+            ("missing-checked-result", call, None, raw, (), "Edit result"),
+            ("missing-unchecked-result", call, None, raw, ("--drop-response-check",), "Edit result"),
+            ("no-patch", call, dict(outcome, structuredPatch=[]), raw, (), "comparison evidence"),
+            ("unchecked", call, dict(outcome, structuredPatch=[]), raw, ("--drop-response-check",), None),
+            ("conflict", call, dict(outcome, newString="different"), raw, ("--drop-response-check",), "Edit result"),
+            ("patch-conflict", call, dict(outcome, structuredPatch=[dict(hunk, lines=[" prefix", "-old", "+bad"])]),
+             raw, ("--drop-response-check",), "Edit patch"),
+            ("raw-link", call, outcome, dict(raw, tool_use_id="other"), (), "Edit raw_tool_result"),
+            ("bad-path", dict(call, arguments=dict(arguments, file_path="/app/../example"),
+                              extra={}), outcome, raw, (), "Edit file_path"),
+            ("bad-text", dict(call, arguments=dict(arguments, new_string="new\0"), extra={}),
+             outcome, raw, (), "Edit text"),
+        ):
+            with self.subTest(name=name):
+                self.output = self.parent / f"source-{name}"
+                metadata = dict(raw_tool_result=raw_result)
+                if result is not None:
+                    metadata["tool_use_result"] = result
+                observation = dict(source_call_id=call_id, content="Rendered display",
+                                   extra=dict(tool_result_metadata=metadata))
+                trial = write_atif_trial(self.parent, [atif_step([request], [observation])], name=f"{TRIAL}-{name}")
+                converted = self.invoke("--harbor-trial", trial, *options)
+                if reason is not None:
+                    self.assert_no_publication(converted, trial.name, call_id, reason)
+                    continue
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record["operation_class"], "edit")
+                expected = dict(old_string="old", new_string="new", replace_all=False)
+                if not options:
+                    expected["hunks"] = [dict(old_start=first_line, new_start=first_line,
+                                              before=before, after=after)]
+                self.assertEqual(record["edit"], expected)
+                self.assertEqual(record["path"], READ_PATH)
+                self.assertNotIn("harbor_output", record)
+
+    def test_edit_rejects_hunks_after_eof(self):
+        call_id = "call-edit"
+        first_line = one_line = 1
+        next_line = first_line + one_line
+        marker = r"\ No newline at end of file"
+        for side, old, new, rows, later in (
+            ("old", "old", "new\n", ["-old", marker, "+new"], ["-old", "+new", "+"]),
+            ("new", "old\n", "new", ["-old", "+new", marker], ["-old", "-tail", "+newtail"]),
+        ):
+            arguments = dict(file_path=READ_PATH, old_string=old, new_string=new, replace_all=True)
+            hunks = [dict(oldStart=line, newStart=line, lines=lines,
+                          oldLines=sum(row.startswith("-") for row in lines),
+                          newLines=sum(row.startswith("+") for row in lines))
+                     for line, lines in ((first_line, rows), (next_line, later))]
+            call, result = atif_edit_success(call_id, arguments, hunks)
+            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{side}")
+            for mode, options in (("checked", ()), ("unchecked", ("--drop-response-check",))):
+                with self.subTest(side=side, mode=mode):
+                    self.output = self.parent / f"source-{side}-{mode}"
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                               trial.name, call_id, "Edit patch continues after EOF")
 
     def test_read_window_requires_unchecked_conversion_and_keeps_only_request(self):
         call_id = "read-window"

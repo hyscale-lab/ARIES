@@ -21,6 +21,7 @@ type Call struct {
 	Login           bool          `json:"login,omitempty"`
 	Workdir         string        `json:"workdir,omitempty"`
 	Path            string        `json:"path,omitempty"`
+	Edit            *TextEdit     `json:"edit,omitempty"`
 	Body            []byte        `json:"body,omitempty"`
 	MaxBytes        int64         `json:"max_bytes,omitempty"`
 	FirstLine       int64         `json:"first_line,omitempty"`
@@ -36,6 +37,22 @@ type Call struct {
 	ResponseDebug   bool          `json:"-"`
 	ResponseStdout  []byte        `json:"-"`
 	ResponseStderr  []byte        `json:"-"`
+}
+
+// TextEdit is a literal replacement admitted from Harbor ATIF.
+type TextEdit struct {
+	OldString  string     `json:"old_string"`
+	NewString  string     `json:"new_string"`
+	ReplaceAll bool       `json:"replace_all"`
+	Hunks      []EditHunk `json:"hunks,omitempty"`
+}
+
+// EditHunk holds complete patch text at the recorded one-based line starts.
+type EditHunk struct {
+	OldStart int    `json:"old_start"`
+	NewStart int    `json:"new_start"`
+	Before   string `json:"before"`
+	After    string `json:"after"`
 }
 
 // StrictExitCode reads the expected exit in a preflighted plan.

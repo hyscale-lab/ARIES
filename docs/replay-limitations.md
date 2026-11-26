@@ -70,6 +70,29 @@ The limits below describe current behavior, not the
   observations, conflicting evidence, or unsupported operations.
   Replay still requires a successful ReadLines RPC with exactly one final
   summary and a finalized bridge audit.
+- A successful Claude `Edit` needs an absolute path with no empty, `.` or
+  `..` components, NUL-free UTF-8 replacement strings, and a nonempty old
+  string. The linked structured result must match the request in both modes.
+  Replay replaces literal bytes in a regular file. It rejects
+  symlinks anywhere on the path, files with hard links, and files with NUL
+  bytes. Input, live file, and replacement sizes are each limited to 16 MiB.
+  The input bound includes the patch and field separators.
+- Keep the file and all its path components stable during the edit. No
+  background process may change them. Replay stages the replacement in
+  the same directory, retains its mode, checks the original bytes again,
+  and renames the replacement atomically. The check and rename are separate.
+  Replay does not preserve the inode or promise to preserve other metadata.
+  The sandbox needs Bash, GNU `stat`, `mktemp`, `chmod`, `mv`, `rm`, and `cmp`.
+- With `replace_all: true`, replay replaces all non-overlapping matches.
+  With `replace_all: false`, an ambiguous match needs a patch with unique,
+  matching context. A line number alone is not enough. Checked replay needs
+  a patch. In both modes, any supplied patch must agree with the live change
+  before replay writes the file. One replacement must fit in one hunk. The
+  converter rejects a supplied patch that splits one replacement across
+  hunks. If the patch is absent, successful edits require the explicit
+  comparison opt-out.
+  The opt-out does not waive RPC, execution, or write success. Replay does
+  not retry an edit when its write status is unknown.
 - The converter omits a linked `Edit` result only when the ATIF evidence
   confirms the specific unread-file refusal before sandbox dispatch.
   A generic error does not establish a refusal. An omitted refusal produces

@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -491,6 +493,253 @@ func harborExecSource(t *testing.T) string {
 	return source
 }
 
+func harborEditSource(t *testing.T, path, old, replacement string, all, checked bool, hunks []map[string]any) string {
+	t.Helper()
+	source := harborExecSource(t)
+	updateReplayMetadata(t, source, "response_check", checked)
+	rewriteReplayRecord(t, source, func(fields map[string]any) {
+		for key := range fields {
+			switch key {
+			case "sequence", "status", "stdin_encoding", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at":
+			default:
+				delete(fields, key)
+			}
+		}
+		edit := map[string]any{"old_string": old, "new_string": replacement, "replace_all": all}
+		if len(hunks) != 0 {
+			edit["hunks"] = hunks
+		}
+		fields["operation_class"], fields["path"], fields["edit"] = "edit", path, edit
+	})
+	return source
+}
+
+func TestHarborEditPreflightRejectsInvalidEvidence(t *testing.T) {
+	const (
+		path      = "/app/example.txt"
+		firstLine = 1
+	)
+	for _, tc := range []struct {
+		name string
+		edit map[string]any
+	}{
+		{name: "missing comparison"},
+		{name: "null mode", edit: map[string]any{"replace_all": nil}},
+		{name: "empty old", edit: map[string]any{"old_string": ""}},
+		{name: "embedded NUL", edit: map[string]any{"new_string": "\x00new"}},
+		{name: "unknown field", edit: map[string]any{"script": "unused"}},
+		{name: "contradictory patch", edit: map[string]any{"hunks": []map[string]any{
+			{"old_start": firstLine, "new_start": firstLine, "before": "old\n", "after": "different\n"},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checked := tc.edit == nil
+			source := harborEditSource(t, path, "old", "new", false, checked, nil)
+			rewriteReplayRecord(t, source, func(fields map[string]any) {
+				maps.Copy(fields["edit"].(map[string]any), tc.edit)
+			})
+			_, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, checked)
+			if err == nil || !strings.Contains(err.Error(), "Edit") {
+				t.Fatalf("preflight error = %v, want Edit evidence rejection", err)
+			}
+		})
+	}
+}
+
+func TestHarborEditPreflightRejectsHunksAfterEOF(t *testing.T) {
+	const (
+		path       = "/app/example.txt"
+		firstLine  = 1
+		secondLine = firstLine + 1
+	)
+	for _, tc := range []struct {
+		side, old, replacement, laterBefore, laterAfter string
+	}{
+		{side: "before", old: "old", replacement: "new\n", laterBefore: "old\n", laterAfter: "new\n\n"},
+		{side: "after", old: "old\n", replacement: "new", laterBefore: "old\ntail\n", laterAfter: "newtail\n"},
+	} {
+		for _, checked := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/checked=%t", tc.side, checked), func(t *testing.T) {
+				hunks := []map[string]any{
+					{"old_start": firstLine, "new_start": firstLine, "before": tc.old, "after": tc.replacement},
+					{"old_start": secondLine, "new_start": secondLine, "before": tc.laterBefore, "after": tc.laterAfter},
+				}
+				source := harborEditSource(t, path, tc.old, tc.replacement, true, checked, hunks)
+				_, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+					replayBenchmark, replayRevisions, nil, checked)
+				if err == nil || !strings.Contains(err.Error(), "Edit patch continues after EOF") {
+					t.Fatalf("preflight error = %v, want Edit patch EOF rejection", err)
+				}
+			})
+		}
+	}
+}
+
+func TestHarborEditReplay(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Harbor Edit uses Linux file utilities")
+	}
+	if _, err := os.Stat(bridgekit.RemoteShellPath); err != nil {
+		t.Skip("Bash is not installed")
+	}
+	const (
+		needle = "$*\né\n"
+		value  = `$(false) & \ * ?` + "\n\n"
+		header = "header\n"
+		tail   = "unchanged\n\n"
+		mode   = 0o640
+		first  = 1
+		second = first + 1
+	)
+	hunk := func(line int, before, after string) map[string]any {
+		return map[string]any{"old_start": line, "new_start": line, "before": before, "after": after}
+	}
+	for _, tc := range []struct {
+		name, before, after string
+		link, failure       string
+		all, checked        bool
+		hunks               []map[string]any
+	}{
+		{name: "single", before: header + needle + tail, after: header + value + tail},
+		{name: "all", before: needle + header + needle + tail, after: value + header + value + tail, all: true},
+		{name: "checked all", before: needle + header + needle + tail, after: value + header + value + tail,
+			all: true, checked: true, hunks: []map[string]any{
+				hunk(first, needle, value), hunk(second+strings.Count(needle, "\n"), needle, value),
+			}},
+		{name: "patch disambiguates", before: needle + header + needle + tail, after: needle + header + value + tail,
+			checked: true, hunks: []map[string]any{hunk(second+strings.Count(needle, "\n")-1, header+needle, header+value)}},
+		{name: "bad live context", before: needle + tail + needle, hunks: []map[string]any{hunk(first, header+needle, header+value)}},
+		{name: "unique single conflicts with supplied patch", before: tail + needle,
+			hunks: []map[string]any{hunk(first, header+needle, header+value)}},
+		{name: "replace all conflicts with supplied patch", before: needle + tail + needle, all: true,
+			hunks: []map[string]any{hunk(first, header+needle, header+value)}},
+		{name: "replace all patch omits a match", before: needle + tail + needle, all: true,
+			hunks: []map[string]any{hunk(first, needle, value)}},
+		{name: "duplicate patch context", before: header + needle + header + needle,
+			hunks: []map[string]any{hunk(first, header+needle, header+value)}},
+		{name: "ambiguous", before: needle + header + needle + tail},
+		{name: "no match", before: tail},
+		{name: "binary", before: needle + "\x00"},
+		{name: "target symlink", before: needle, link: "target"},
+		{name: "parent symlink", before: needle, link: "parent"},
+		{name: "hard link", before: needle, link: "hard"},
+		{name: "RPC failure", before: needle, failure: "rpc"},
+		{name: "execution incomplete", before: needle, failure: "reason"},
+		{name: "publication fails", before: needle, failure: "mv"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, `file & '$(false)'`)
+			if err := os.WriteFile(target, []byte(tc.before), mode); err != nil {
+				t.Fatal(err)
+			}
+			initial, err := os.Stat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := target
+			switch tc.link {
+			case "target", "hard":
+				path = filepath.Join(dir, "alias")
+				link := os.Symlink
+				if tc.link == "hard" {
+					link = os.Link
+				}
+				if err := link(target, path); err != nil {
+					t.Fatal(err)
+				}
+			case "parent":
+				alias := filepath.Join(t.TempDir(), "alias")
+				if err := os.Symlink(dir, alias); err != nil {
+					t.Fatal(err)
+				}
+				path = filepath.Join(alias, filepath.Base(target))
+			}
+			source := harborEditSource(t, path, needle, value, tc.all, tc.checked, tc.hunks)
+			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, tc.checked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selection.Load(t.Context(), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var environment []string
+			if tc.failure == "mv" {
+				bin := t.TempDir()
+				for _, utility := range []string{"stat", "cmp", "mktemp", "chmod", "false", "rm"} {
+					executable, err := exec.LookPath(utility)
+					if err != nil {
+						t.Fatal(err)
+					}
+					name := utility
+					if name == "false" {
+						name = "mv"
+					}
+					if err := os.Symlink(executable, filepath.Join(bin, name)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				environment = append(os.Environ(), "PATH="+bin)
+			}
+			var calls atomic.Int32
+			server := &replayServer{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+				calls.Add(1)
+				switch tc.failure {
+				case "rpc":
+					return nil, status.Error(codes.Unavailable, "unknown write state")
+				case "reason":
+					return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_SANDBOX_ERROR}, nil
+				}
+				if request.GetLogin() || strings.Contains(request.GetScript(), path) ||
+					!bytes.Contains(request.GetStdin(), []byte(needle+"\x00")) {
+					return nil, status.Error(codes.InvalidArgument, "Edit did not keep data in stdin")
+				}
+				command := exec.CommandContext(ctx, bridgekit.RemoteShellPath, "-c", request.GetScript())
+				command.Env = environment
+				command.Stdin = bytes.NewReader(request.GetStdin())
+				output, err := command.CombinedOutput()
+				response := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output}
+				if exit, ok := err.(*exec.ExitError); ok {
+					response.ExitCode = int32(exit.ExitCode())
+				} else if err != nil {
+					return nil, err
+				}
+				return response, nil
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			err = ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), plan)
+			success := tc.after != ""
+			if (err == nil) != success || calls.Load() != first {
+				t.Errorf("replay error = %v, want success %t; Exec calls = %d", err, success, calls.Load())
+			}
+			want := tc.before
+			if success {
+				want = tc.after
+			}
+			body, err := os.ReadFile(target)
+			if err != nil || string(body) != want {
+				t.Fatalf("file = %q, want %q: %v", body, want, err)
+			}
+			info, err := os.Stat(target)
+			if err != nil || info.Mode().Perm() != mode || os.SameFile(initial, info) == success {
+				t.Fatalf("file mode or inode does not match atomic publication: %v, %v", info, err)
+			}
+			entries, err := os.ReadDir(dir)
+			wantEntries := first
+			if tc.link == "target" || tc.link == "hard" {
+				wantEntries++
+			}
+			if err != nil || len(entries) != wantEntries {
+				t.Fatalf("unexpected staging files: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
 func TestLoadHarborExecCompletion(t *testing.T) {
 	const nonzeroExit = 7
 	source := harborExecSource(t)
@@ -573,13 +822,21 @@ func TestHarborATIFConverterPreflight(t *testing.T) {
 from pathlib import Path
 import sys
 from test_convert_harbor import (
-    START, atif_bash, atif_bash_result, atif_edit, atif_refusal,
+    START, atif_bash, atif_bash_result, atif_edit, atif_edit_success, atif_refusal,
     atif_read, atif_read_result, atif_step, write_atif_run_result, write_atif_trial,
 )
 
 job = Path(sys.argv[1])
 if sys.argv[2] == "checked":
     trial = write_atif_trial(job, [atif_step([atif_edit("refused")], [atif_refusal("refused")])])
+elif sys.argv[2] == "edit":
+    request = dict(file_path="/app/edit.txt", old_string="before", new_string="after", replace_all=False)
+    first_line = 1
+    marker = r"\ No newline at end of file"
+    patch = [dict(oldStart=first_line, newStart=first_line, oldLines=first_line, newLines=first_line,
+                  lines=["-before", marker, "+after", marker])]
+    call, result = atif_edit_success("edit", request, patch)
+    trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
 else:
     trial = write_atif_trial(job, [
         atif_step([atif_bash("first"), atif_bash("second"), atif_read("read")],
@@ -597,14 +854,11 @@ write_atif_run_result(job, trial)
 	const readPath, readFirst, readLimit = "/app/example.txt", 75, 25
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, check := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/checked=%t", mode, check), func(t *testing.T) {
+		for _, scenario := range []string{"checked", "edit", "unchecked"} {
+			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
-				scenario := "unchecked"
-				if check {
-					scenario = "checked"
-				}
+				check := scenario != "unchecked"
 				run := func(args ...string) {
 					t.Helper()
 					command := exec.CommandContext(t.Context(), python, args...)
@@ -645,7 +899,20 @@ write_atif_run_result(job, trial)
 						plan.SkipResponseCheck == check || plan.Evaluation.Status != core.StatusSucceeded {
 						t.Fatalf("wrong source binding, phase end, policy, or grade: %+v", plan)
 					}
-					if check {
+					if scenario == "edit" {
+						const onlyCall = 1
+						if len(plan.Calls) != onlyCall {
+							t.Fatalf("converted Edit count = %d, want %d", len(plan.Calls), onlyCall)
+						}
+						call := plan.Calls[0]
+						if call.Operation != "Edit" || call.Path != "/app/edit.txt" || call.Edit == nil ||
+							call.Edit.OldString != "before" || call.Edit.NewString != "after" || call.Edit.ReplaceAll ||
+							len(call.Edit.Hunks) != onlyCall || call.Edit.Hunks[0].Before != "before" || call.Edit.Hunks[0].After != "after" {
+							t.Fatalf("converted Edit changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "checked" {
 						if len(plan.Calls) != 0 || !plan.StartedAt.IsZero() || plan.ATIF.SourceAt != nil {
 							t.Fatalf("checked refusal-only source has a call or a clock: %+v", plan)
 						}

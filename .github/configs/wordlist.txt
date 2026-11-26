@@ -258,6 +258,10 @@ RPC
 resumable
 executables
 symlinks
+inode
+NUL
+preimage
+postimage
 multibyte
 busybox
 coreutils

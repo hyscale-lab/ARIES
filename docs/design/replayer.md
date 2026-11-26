@@ -378,6 +378,16 @@ result must confirm the same path and range. The caller reads the full stream
 and checks the final summary and RPC status. Bridge audit finalization still
 applies.
 
+**Replay literal text edits.** A supported Claude `Edit` becomes one typed
+operation. The converter checks the linked success and repeated request fields.
+It validates each patch against the full old and new hunk text. Preflight
+checks the normalized request again. The caller uses one `Exec` to run fixed
+Bash. It sends the path, strings, and any patch data through stdin, not as
+shell syntax. The script checks the live file before it stages the replacement.
+It keeps the mode and publishes by atomic rename. The target and its path
+must not change concurrently. See the
+[file limits](../replay-limitations.md#harbor-conversion-limits).
+
 **Use the ATIF step schedule.** The converter uses each trial's first
 dispatched step timestamp as its clock anchor. If that step is untimed, it
 uses the agent phase start when available. It sorts trials by anchor, then
@@ -405,6 +415,11 @@ captured output. Missing output is not an empty string. The currently supported
 Bash observations lack one of these comparison fields. The Read observations
 lack a byte-exact response fingerprint. Their line text and rendered display
 do not prove the native response bytes.
+
+Checked `Edit` requires a recorded patch, not the rendered success text.
+Both modes require a matching structured result. Both check any supplied
+patch against the live file and require the edit to complete and publish
+the replacement.
 
 The `--drop-response-check` flag allows missing comparison fields when all
 available evidence establishes the dispatched operation. It marks the source as
