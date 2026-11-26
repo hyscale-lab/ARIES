@@ -96,11 +96,11 @@ func executionTimeout(plan replay.Plan, callTimeout time.Duration) (time.Duratio
 	// Allow scheduling and response processing outside RPC timeouts and the recorded final wait.
 	budget := callTimeout + plan.FinalWait + startTimeout
 	if plan.ATIF != nil {
-		count := time.Duration(len(plan.Calls))
-		if count > (maxDuration-startTimeout)/callTimeout {
+		count := int64(len(plan.Calls))
+		if count > int64((maxDuration-startTimeout)/callTimeout) {
 			return 0, errors.New("invalid replay schedule")
 		}
-		budget = count*callTimeout + startTimeout
+		budget = time.Duration(count*callTimeout.Nanoseconds()) + startTimeout
 	}
 	last := time.Duration(0)
 	if plan.ATIF == nil {
