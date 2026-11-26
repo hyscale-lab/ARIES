@@ -50,10 +50,12 @@ The limits below describe current behavior, not the
   `step.extra.cwd`. Replay uses `/bin/bash -c` and preserves the script.
   The converter validates and omits `timeout` and `dangerouslyDisableSandbox`.
   These fields do not change ARIES deadlines or task isolation.
-- Bounded text `Read` needs an absolute `file_path`, a positive one-based
-  `offset`, and a positive `limit`. The linked successful text result must
-  confirm the path and window. Replay uses `ReadLines` without a line-byte
-  limit. Whole-file reads, other result types, and failed reads are not supported.
+- Bounded text `Read` needs an absolute `file_path` and a positive integer
+  `limit`. An absent `offset` defaults to 1. An explicit `offset` must be a
+  positive one-based integer, not `null`. The linked successful text result
+  must confirm the path and window. Replay uses `ReadLines` without a
+  line-byte limit. Whole-file reads, other result types, and failed reads are
+  not supported.
 - Each operation needs an observation with the same call ID in the same step.
   Repeated request or result evidence must agree. The converter accepts
   linked Bash results that establish uninterrupted completion or an explicit

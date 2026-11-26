@@ -21,6 +21,7 @@ SOURCE_SCHEMA = 2
 PRIVATE_DIR = 0o700
 PRIVATE_FILE = 0o600
 MAX_EXIT_CODE = 255
+DEFAULT_READ_OFFSET = 1
 # Match the ARIES source loader's file and call record bounds.
 MAX_METADATA_BYTES = 64 << 20
 MAX_RECORD_BYTES = MAX_METADATA_BYTES * 2
@@ -405,9 +406,10 @@ def bash_record(call, extra, metadata, context, response_check):
 
 def read_record(call, extra, metadata, response_check):
     arguments = call["arguments"]
-    require(arguments.keys() == {"file_path", "offset", "limit"},
-            "Read requires exactly file_path, offset and limit")
-    path, offset, limit = (arguments[key] for key in ("file_path", "offset", "limit"))
+    require(arguments.keys() in ({"file_path", "limit"}, {"file_path", "offset", "limit"}),
+            "Read requires file_path and limit, with optional offset")
+    path, limit = arguments["file_path"], arguments["limit"]
+    offset = arguments.get("offset", DEFAULT_READ_OFFSET)
     require(isinstance(path, str) and path.startswith("/") and "\0" not in path, "invalid Read file_path")
     require(all(type(value) is int and 0 < value <= MAX_INT64 for value in (offset, limit)),
             "invalid Read window")

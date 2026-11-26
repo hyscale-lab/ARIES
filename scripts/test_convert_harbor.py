@@ -29,6 +29,8 @@ BASH_TIMEOUT_MS = 600_000
 READ_PATH = "/app/example.txt"
 READ_OFFSET = 75
 READ_LIMIT = 25
+READ_FIRST_LINE = 1
+READ_DEFAULT_OFFSET_LIMIT = 45
 READ_TOTAL = 120
 EDIT_REFUSAL = (
     "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
@@ -116,9 +118,9 @@ def atif_read(call_id):
                 extra=dict(raw_arguments=dict(arguments)))
 
 
-def atif_read_result(call_id, *, error_flags=True):
-    file = dict(filePath=READ_PATH, startLine=READ_OFFSET, numLines=READ_LIMIT,
-                totalLines=READ_TOTAL, content="\n".join(["synthetic text"] * READ_LIMIT))
+def atif_read_result(call_id, *, error_flags=True, first_line=READ_OFFSET, limit=READ_LIMIT):
+    file = dict(filePath=READ_PATH, startLine=first_line, numLines=limit,
+                totalLines=READ_TOTAL, content="\n".join(["synthetic text"] * limit))
     display = "Rendered display"
     raw = dict(type="tool_result", tool_use_id=call_id, content=display)
     metadata = dict(raw_tool_result=raw, tool_use_result=dict(type="text", file=file))
@@ -281,6 +283,22 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertNotIn("synthetic text", log.read_text())
                 self.assertNotIn("Rendered display", log.read_text())
 
+    def test_read_window_defaults_omitted_offset_to_first_line(self):
+        call_id = "read-default-offset"
+        arguments = dict(file_path=READ_PATH, limit=READ_DEFAULT_OFFSET_LIMIT)
+        call = dict(tool_call_id=call_id, function_name="Read", arguments=arguments,
+                    extra=dict(raw_arguments=dict(arguments)))
+        result = atif_read_result(call_id, first_line=READ_FIRST_LINE, limit=READ_DEFAULT_OFFSET_LIMIT)
+        trial = write_atif_trial(self.parent, [atif_step([call], [result])])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), call_id,
+                                   "missing response_sha256", "--drop-response-check")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        record = json.loads(log.read_bytes())
+        self.assertEqual((record["operation_class"], record["path"], record["first_line"], record["max_lines"]),
+                         ("read", READ_PATH, READ_FIRST_LINE, READ_DEFAULT_OFFSET_LIMIT))
+
     def test_unchecked_read_window_rejects_present_non_false_flags(self):
         call_id = "read-window"
         numeric_zero = 0
@@ -303,10 +321,16 @@ class ConvertATIFTest(unittest.TestCase):
 
     def test_unchecked_read_window_rejects_unproved_shapes(self):
         for scenario, change, reason in (
-            ("whole file", lambda a, r, m, f: a.pop("offset"), "Read requires"),
+            ("whole file", lambda a, r, m, f: (a.pop("offset"), a.pop("limit")), "Read requires"),
+            ("missing limit", lambda a, r, m, f: a.pop("limit"), "Read requires"),
             ("relative path", lambda a, r, m, f: a.update(file_path="relative"), "Read file_path"),
             ("boolean limit", lambda a, r, m, f: a.update(limit=True), "Read window"),
             ("empty limit", lambda a, r, m, f: a.update(limit=0), "Read window"),
+            ("null offset", lambda a, r, m, f: (a.update(offset=None), f.update(startLine=READ_FIRST_LINE)),
+             "Read window"),
+            ("zero offset", lambda a, r, m, f: a.update(offset=READ_FIRST_LINE - 1), "Read window"),
+            ("boolean offset", lambda a, r, m, f: a.update(offset=True), "Read window"),
+            ("float offset", lambda a, r, m, f: a.update(offset=float(READ_FIRST_LINE)), "Read window"),
             ("large offset", lambda a, r, m, f: a.update(offset=sys.maxsize + 1), "Read window"),
             ("unknown argument", lambda a, r, m, f: a.update(pages="1"), "Read requires"),
             ("unlinked observation", lambda a, r, m, f: r.update(source_call_id="other"),
@@ -319,6 +343,10 @@ class ConvertATIFTest(unittest.TestCase):
             ("wrong path", lambda a, r, m, f: f.update(filePath="/other"), "Read result path"),
             ("wrong start", lambda a, r, m, f: f.update(startLine=READ_OFFSET + 1), "Read result range"),
             ("short before EOF", lambda a, r, m, f: f.update(numLines=READ_LIMIT - 1), "Read result range"),
+            ("wrong default start", lambda a, r, m, f: a.pop("offset"), "Read result range"),
+            ("short default range",
+             lambda a, r, m, f: (a.pop("offset"), f.update(startLine=READ_FIRST_LINE, numLines=READ_LIMIT - 1)),
+             "Read result range"),
             ("past EOF", lambda a, r, m, f: f.update(totalLines=READ_OFFSET - 1), "Read result range"),
         ):
             with self.subTest(scenario=scenario):
@@ -335,6 +363,15 @@ class ConvertATIFTest(unittest.TestCase):
         trial = write_atif_trial(self.parent, [atif_step([call], [result])])
         self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                    "inconsistent", "raw_arguments contradict")
+
+        call_id = "raw-inserts-offset"
+        call = atif_read(call_id)
+        call["arguments"].pop("offset")
+        call["extra"]["raw_arguments"]["offset"] = READ_FIRST_LINE
+        result = atif_read_result(call_id, first_line=READ_FIRST_LINE)
+        trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=call_id)
+        self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                   call_id, "raw_arguments contradict")
 
     def test_unchecked_bash_keeps_request_order_and_only_observed_response_fields(self):
         root = self.parent / "harbor-job"
