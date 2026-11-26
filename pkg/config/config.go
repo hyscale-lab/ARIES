@@ -105,9 +105,9 @@ type ResourceOverrides struct {
 }
 
 type ReplayConfig struct {
-	Source            string           `json:"source"`
-	Deployment        DeploymentConfig `json:"deployment"`
-	MustCheckResponse bool             `json:"must_check_response"`
+	Source        string           `json:"source"`
+	Deployment    DeploymentConfig `json:"deployment"`
+	ResponseCheck bool             `json:"response_check"`
 }
 
 type ProfileModel struct {
@@ -752,11 +752,11 @@ func Decode(r io.Reader) (Config, error) {
 		if err := checkUniqueReplayField(data, "replay"); err != nil {
 			return Config{}, err
 		}
-		if err := checkUniqueReplayField(fields["replay"], "must_check_response"); err != nil {
+		if err := checkUniqueReplayField(fields["replay"], "response_check"); err != nil {
 			return Config{}, err
 		}
-		if value, exists := replayFields["must_check_response"]; exists && string(value) != "true" && string(value) != "false" {
-			return Config{}, errors.New("replay.must_check_response must be a boolean")
+		if value, exists := replayFields["response_check"]; exists && string(value) != "true" && string(value) != "false" {
+			return Config{}, errors.New("replay.response_check must be a boolean")
 		}
 		var executionFields map[string]json.RawMessage
 		if execution, exists := fields["execution"]; exists {
@@ -774,7 +774,7 @@ func Decode(r io.Reader) (Config, error) {
 	}
 	cfg := Config{Execution: ExecutionConfig{Concurrency: 1}}
 	if replay {
-		cfg.Replay = &ReplayConfig{MustCheckResponse: true}
+		cfg.Replay = &ReplayConfig{ResponseCheck: true}
 	}
 	if err := decodeStrictJSON(bytes.NewReader(data), &cfg, "experiment config"); err != nil {
 		return Config{}, err

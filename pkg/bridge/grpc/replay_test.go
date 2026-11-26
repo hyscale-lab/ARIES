@@ -491,9 +491,9 @@ func TestPreflightRejectsAmbiguousNativeResponseFields(t *testing.T) {
 							continue
 						}
 						if selection != nil || err == nil {
-							t.Errorf("must_check_response=%t: invalid source admitted", checked)
+							t.Errorf("response checks enabled=%t: invalid source admitted", checked)
 						} else if spelling != "absent" && !strings.Contains(err.Error(), "duplicate or noncanonical replay response field") {
-							t.Errorf("must_check_response=%t: unexpected error: %v", checked, err)
+							t.Errorf("response checks enabled=%t: unexpected error: %v", checked, err)
 						}
 					}
 				})

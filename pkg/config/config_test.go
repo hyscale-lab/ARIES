@@ -69,11 +69,11 @@ func TestReplayProfileResponseCheck(t *testing.T) {
 		t.Run(tc.value, func(t *testing.T) {
 			profile := validReplayConfig()
 			if tc.value != "" {
-				profile = strings.Replace(profile, `"replay":{`, `"replay":{"must_check_response":`+tc.value+`,`, 1)
+				profile = strings.Replace(profile, `"replay":{`, `"replay":{"response_check":`+tc.value+`,`, 1)
 			}
 			cfg, err := Decode(strings.NewReader(profile))
 			if !tc.valid {
-				if err == nil || !strings.Contains(err.Error(), "must_check_response") {
+				if err == nil || !strings.Contains(err.Error(), "replay.response_check must be a boolean") {
 					t.Fatalf("invalid response check: %v", err)
 				}
 				return
@@ -81,25 +81,32 @@ func TestReplayProfileResponseCheck(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Replay.MustCheckResponse != tc.check {
-				t.Fatalf("response check = %t, want %t", cfg.Replay.MustCheckResponse, tc.check)
+			if cfg.Replay.ResponseCheck != tc.check {
+				t.Fatalf("response check = %t, want %t", cfg.Replay.ResponseCheck, tc.check)
 			}
 		})
 	}
 }
 
+func TestReplayProfileRejectsOldResponseKey(t *testing.T) {
+	profile := strings.Replace(validReplayConfig(), `"replay":{`, `"replay":{"must_check_response":false,`, 1)
+	if _, err := Decode(strings.NewReader(profile)); err == nil || !strings.Contains(err.Error(), `unknown field "must_check_response"`) {
+		t.Fatalf("expected unknown field error for the old response key, got %v", err)
+	}
+}
+
 func TestReplayProfileRejectsDuplicateResponsePolicy(t *testing.T) {
-	for _, tc := range []struct{ name, replacement string }{
-		{"merged replay", `"replay":{"must_check_response":false},"replay":{`},
-		{"merged replay alias", `"Replay":{"must_check_response":false},"replay":{`},
-		{"null then false", `"replay":{"must_check_response":null,"must_check_response":false,`},
-		{"folded policy alias", `"replay":{"muſt_check_response":false,"must_check_response":true,`},
-		{"escaped duplicate", `"replay":{"must_check_response":true,"must_check_respons\u0065":false,`},
+	for _, tc := range []struct{ name, replacement, wantError string }{
+		{"merged replay", `"replay":{"response_check":false},"replay":{`, `duplicate or noncanonical replay profile field "replay"`},
+		{"merged replay alias", `"Replay":{"response_check":false},"replay":{`, `must use canonical name "replay"`},
+		{"null then false", `"replay":{"response_check":null,"response_check":false,`, `duplicate or noncanonical replay profile field "response_check"`},
+		{"folded policy alias", `"replay":{"reſponse_check":false,"response_check":true,`, `duplicate or noncanonical replay profile field "response_check"`},
+		{"escaped duplicate", `"replay":{"response_check":true,"response_chec\u006b":false,`, `duplicate or noncanonical replay profile field "response_check"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := strings.Replace(validReplayConfig(), `"replay":{`, tc.replacement, 1)
-			if _, err := Decode(strings.NewReader(profile)); err == nil {
-				t.Fatal("ambiguous replay profile accepted")
+			if _, err := Decode(strings.NewReader(profile)); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("expected %q, got %v", tc.wantError, err)
 			}
 		})
 	}

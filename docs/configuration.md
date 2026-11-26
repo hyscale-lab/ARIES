@@ -375,6 +375,7 @@ new profile file:
   "bridge": { "type": "hermes-grpc", "mode": "managed", "deployment": { "backend": "docker" } },
   "replay": {
     "source": "../runs/SOURCE_RUN/fix-git-001",
+    "response_check": true,
     "deployment": { "backend": "docker", "docker": { "socket": "/var/run/docker.sock" } }
   }
 }
@@ -386,7 +387,7 @@ and `bridge/runtime.json` files, plus a unique matching occurrence in its parent
 `run-result.json`. The source grade is optional.
 See [source validation requirements](replay-limitations.md#workload-and-source-limits).
 
-`replay.must_check_response` is an optional boolean. The default is `true`.
+`replay.response_check` is an optional boolean. The default is `true`.
 In this mode, preflight rejects any occurrence without the required response
 evidence. Set it to `false` to skip historical response comparisons.
 Source integrity, request validation, scheduling, execution errors, and cleanup

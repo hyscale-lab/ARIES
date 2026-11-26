@@ -114,7 +114,7 @@ See [timing calculations and clock requirements](design/replayer.md#5-replayer-c
 before comparing measurements.
 
 `tasks[0].replay.responses.status` is `available` or `unavailable` with a `reason`
-when comparison is enabled. With `replay.must_check_response: false`, the status
+when comparison is enabled. With `replay.response_check: false`, the status
 is `skipped` and there are no per-call comparisons. Timing, execution errors,
 isolation, and cleanup are still reported.
 Each `calls` entry identifies `source_sequence` and records `expected_sha256`,
