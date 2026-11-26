@@ -34,6 +34,17 @@ EDIT_REFUSAL = (
     "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
     "\n\n[error] tool reported failure"
 )
+PLAN_INPUT = (
+    'const p = await tools.update_plan({plan:[\n'
+    '  {step:"Check \\"sample\\" text",status:"in_progress"},\n'
+    '  {step:"Next",status:"pending"}\n'
+    ']});\n'
+    'text(p);'
+)
+PLAN_RESULT = (
+    r"[{'type': 'input_text', 'text': 'Script completed\nWall time 0.0 seconds\nOutput:\n'}, "
+    r"{'type': 'input_text', 'text': '{}'}]"
+)
 
 
 def write_json(path, value):
@@ -89,6 +100,14 @@ def atif_bash_result(call_id, *, error=False, output=OUTPUT):
 
 def atif_step(calls, results, **fields):
     return {"extra": {"cwd": WORKDIR}, "tool_calls": calls, "observation": {"results": results}, **fields}
+
+
+def atif_plan_step(call_id):
+    call = dict(tool_call_id=call_id, function_name="exec", arguments={"input": PLAN_INPUT})
+    result = dict(source_call_id=call_id, content=PLAN_RESULT)
+    step = atif_step([call], [result], timestamp=START)
+    step["extra"]["tool_call_details"] = {call_id: dict(raw_arguments=PLAN_INPUT, status="completed")}
+    return step
 
 
 def atif_read(call_id):
@@ -430,6 +449,87 @@ class ConvertATIFTest(unittest.TestCase):
             with self.subTest(options=options):
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
                                            trial.name, call_id, "unsupported tool request")
+
+    def test_verified_plan_only_trial_has_a_checked_empty_log(self):
+        step = atif_plan_step("call-plan")
+        trial = write_atif_trial(self.parent, [step])
+        converted = self.invoke("--harbor-trial", trial)
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        bridge = self.output / trial.name / "bridge"
+        log = (bridge / "tool-calls.jsonl").read_bytes()
+        runtime = json.loads((bridge / "runtime.json").read_bytes())
+        self.assertEqual(log, b"")
+        self.assertIs(runtime["response_check"], True)
+        self.assertEqual(runtime["tool_calls_bytes"], len(log))
+        self.assertEqual(runtime["tool_calls_sha256"], hashlib.sha256(log).hexdigest())
+
+    def test_plan_omission_keeps_recorded_calls_in_step_order(self):
+        step = atif_plan_step("call-plan")
+        del step["extra"]["tool_call_details"]
+        calls = step["tool_calls"]
+        results = step["observation"]["results"]
+        hook_id, read_id = "call-z-hook", "call-a-read"
+        calls.extend([atif_bash(hook_id), atif_read(read_id)])
+        results[:0] = [atif_read_result(read_id), atif_bash_result(hook_id)]
+        trial = write_atif_trial(self.parent, [step])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                   hook_id, "missing exit_code comparison evidence")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        path = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        records = [json.loads(line) for line in path.read_bytes().splitlines()]
+        self.assertEqual([record["tool_call_id"] for record in records], [hook_id, read_id])
+        self.assertEqual([record["sequence"] for record in records], list(range(1, len(calls))))
+        self.assertEqual([record.get("step_target_at") for record in records], [START, None])
+        self.assertEqual(records[0]["argv"], ["/bin/bash", "-c", SCRIPT])
+
+    def test_plan_omission_rejects_oversized_completion_in_both_modes(self):
+        plan_id = "call-plan"
+        long_wall_time_digits = 256
+        step = atif_plan_step(plan_id)
+        step["observation"]["results"][0]["content"] = PLAN_RESULT.replace("0.0", "9" * long_wall_time_digits)
+        trial = write_atif_trial(self.parent, [step])
+        for options in ((), ("--drop-response-check",)):
+            with self.subTest(options=options):
+                self.output = self.parent / ("unchecked" if options else "checked")
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                           plan_id, "invalid plan completion envelope")
+
+    def test_plan_omission_rejects_unproved_or_mixed_calls(self):
+        plan_id = "call-plan"
+        for label, change, reason in (
+            ("raw-conflict", lambda a, r, d: d.update(raw_arguments="text(p);"), "raw_arguments contradict"),
+            ("raw-type", lambda a, r, d: d.update(raw_arguments=dict(a)), "raw_arguments contradict"),
+            ("status-conflict", lambda a, r, d: d.update(status="failed"), "status contradicts"),
+            ("failed-wrapper", lambda a, r, d: r.update(content=PLAN_RESULT.replace("completed", "failed")),
+             "plan completion envelope"),
+            ("other-output", lambda a, r, d: r.update(content=PLAN_RESULT.replace("'{}'", "'null'")),
+             "plan completion envelope"),
+            ("display-only", lambda a, r, d: r.update(content="Script completed\nWall time 0.0 seconds\nOutput:\n{}"),
+             "plan completion envelope"),
+            ("extra-output", lambda a, r, d: r.update(content=PLAN_RESULT + " []"), "plan completion envelope"),
+            ("result-extra", lambda a, r, d: r.update(extra={"tool_result_is_error": True}),
+             "plan completion envelope"),
+            ("wrong-link", lambda a, r, d: r.update(source_call_id="other"), "observation has no request"),
+            ("argument-field", lambda a, r, d: a.update(other=True), "unsupported tool request"),
+            ("computed-step", lambda a, r, d: a.update(input=PLAN_INPUT.replace('"Next"', '"Ne" + "xt"')),
+             "unsupported tool request"),
+            ("mixed-wrapper", lambda a, r, d: a.update(input=PLAN_INPUT + "\nawait tools.exec_command({cmd:\":\"});"),
+             "unsupported tool request"),
+        ):
+            step = atif_plan_step(plan_id)
+            arguments = step["tool_calls"][0]["arguments"]
+            result = step["observation"]["results"][0]
+            details = step["extra"]["tool_call_details"][plan_id]
+            change(arguments, result, details)
+            if arguments["input"] != PLAN_INPUT:
+                details["raw_arguments"] = arguments["input"]
+            trial = write_atif_trial(self.parent, [step], name=label)
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(label=label, options=options):
+                    self.output = self.parent / f"source-{label}{'-unchecked' if options else ''}"
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                               result["source_call_id"], reason)
 
     def test_run_rejects_phase_end_outside_shared_duration(self):
         root = self.parent / "harbor-job"

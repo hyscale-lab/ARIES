@@ -72,9 +72,15 @@ The limits below describe current behavior, not the
   confirms the specific unread-file refusal before sandbox dispatch.
   A generic error does not establish a refusal. An omitted refusal produces
   no replay request, bridge audit entry, or replay result entry.
+- The converter omits a standalone Codex `update_plan` call only if the
+  complete literal request and linked completion match the supported ATIF
+  form. It does not run JavaScript or omit a request that also calls a sandbox
+  tool. Separately recorded sandbox calls, including supported hook commands,
+  keep their order and use the same admission rules. This does not establish
+  whether an unrecorded hook ran.
 - Missing, ambiguous, or unsupported evidence stops conversion at the first
   failure. Check stderr for the trial, reason, and call when available.
-  A complete ATIF trace with no calls or only confirmed refusals is valid.
+  A complete ATIF trace with no calls or only verified omissions is valid.
   A missing trace is not.
   The converter does not publish partial output or skip a bad trial.
 - Harbor v1 sources are invalid. Reconvert them from the original ATIF.

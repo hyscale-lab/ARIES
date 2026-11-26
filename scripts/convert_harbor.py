@@ -42,6 +42,22 @@ NANOSECOND_DIGITS = 9
 EDIT_UNREAD_REASON = "File has not been read yet. Read it first before writing to it."
 EDIT_UNREAD_DISPLAY = f"<tool_use_error>{EDIT_UNREAD_REASON}</tool_use_error>"
 EDIT_UNREAD_REFUSAL = EDIT_UNREAD_DISPLAY + "\n\n[error] tool reported failure"
+PLAN_STEP = (
+    r'\{\s*step\s*:\s*"(?:[^"\\\x00-\x1f\u2028\u2029]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
+    r'\s*,\s*status\s*:\s*"(?:pending|in_progress|completed)"\s*\}'
+)
+PLAN_INPUT = re.compile(
+    rf"\s*const\s+p\s*=\s*await\s+tools\.update_plan\(\s*\{{\s*plan\s*:\s*\[\s*"
+    rf"{PLAN_STEP}(?:\s*,\s*{PLAN_STEP})*\s*\]\s*\}}\s*\);\s*text\(p\);\s*",
+    re.ASCII,
+)
+# The fixed text fits in half this limit, leaving room for the decimal wall time.
+MAX_PLAN_RECEIPT_CHARS = 256
+PLAN_RESULT = re.compile(
+    r"\[\{'type': 'input_text', 'text': 'Script completed\\n"
+    r"Wall time [0-9]+(?:\.[0-9]+)? seconds\\nOutput:\\n'\}, "
+    r"\{'type': 'input_text', 'text': '\{\}'\}\]"
+)
 
 
 class Unsupported(ValueError):
@@ -279,11 +295,31 @@ def atif_record(call, result, context, response_check):
         if "tool_use_result" in metadata:
             require(metadata["tool_use_result"] == "Error: " + EDIT_UNREAD_REASON, reason)
         return None
+    if name == "exec" and arguments.keys() == {"input"}:
+        script = arguments["input"]
+        if isinstance(script, str) and PLAN_INPUT.fullmatch(script):
+            check_plan_result(call["tool_call_id"], script, result, context)
+            return None
     if name == "Bash":
         return bash_record(call, extra, metadata, context, response_check)
     if name == "Read":
         return read_record(call, extra, metadata, response_check)
     raise Unsupported("unsupported tool request or outcome")
+
+
+def check_plan_result(call_id, script, result, context):
+    content = result.get("content")
+    require(result.keys() == {"source_call_id", "content"}
+            and isinstance(content, str) and len(content) <= MAX_PLAN_RECEIPT_CHARS
+            and PLAN_RESULT.fullmatch(content),
+            "invalid plan completion envelope")
+    require(isinstance(context, dict), "invalid plan step extra")
+    details = context.get("tool_call_details", {})
+    require(isinstance(details, dict) and isinstance(details.get(call_id, {}), dict),
+            "invalid plan tool_call_details")
+    evidence = details.get(call_id, {})
+    require(evidence.get("raw_arguments", script) == script, "plan raw_arguments contradict input")
+    require(evidence.get("status", "completed") == "completed", "plan status contradicts completion")
 
 
 def check_workdir(workdir):
