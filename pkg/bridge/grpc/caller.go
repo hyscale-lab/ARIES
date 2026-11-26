@@ -152,7 +152,7 @@ launch:
 
 func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor, skipResponseCheck bool) error {
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||
-		call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "Edit" ||
+		call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "Edit" && call.Operation != "AddFile" ||
 		call.Operation == "Edit" && (call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated || call.ExitCode != nil) ||
 		call.Operation == "Exec" && !skipResponseCheck && call.HarborOutput == nil ||
 		call.Operation == "WriteFile" && (call.HarborOutput != nil || call.HarborTruncated) ||
@@ -172,6 +172,12 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 	var written *sandboxv1.WriteFileResponse
 	var exitCodeChanged bool
 	switch call.Operation {
+	case "AddFile":
+		if !harbor || !skipResponseCheck || call.HarborOutput != nil || call.HarborToolError != nil ||
+			call.HarborTruncated || call.ExitCode != nil || call.Edit != nil || call.Script != "" || call.Login {
+			return fmt.Errorf("replay call %d has invalid Add File evidence", call.Sequence)
+		}
+		return replayHarborAdd(ctx, client, call)
 	case "Edit":
 		if !harbor {
 			return fmt.Errorf("replay call %d has unknown operation", call.Sequence)

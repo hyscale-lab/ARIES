@@ -18,6 +18,7 @@ import (
 	"time"
 
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
+	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/replay"
 	"github.com/sirupsen/logrus"
@@ -398,6 +399,52 @@ func TestReplayHarborFinalizedEdit(t *testing.T) {
 				t.Fatalf("finalized response = %+v, want %s", results, tc.name)
 			}
 		})
+	}
+}
+
+func TestReplayHarborAddFramedBoundAndFinalizedAudit(t *testing.T) {
+	const (
+		sequence  = 1
+		callID    = "add-fixture"
+		path      = "/app/café.txt"
+		framing   = len("\x00\x00")
+		overBound = len("\n")
+	)
+	target := newFakeExecutor(nil)
+	manager, client, endpoint := startBridge(t, target, Options{CaptureReplay: true, OmitRawLog: true})
+	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+	defer cancel()
+	inputLimit := bridgekit.MaxRecordedInputBytes
+	body := bytes.Repeat([]byte("\n"), inputLimit-len(path)-framing+overBound)
+	plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, Calls: []replay.Call{{
+		Operation: "AddFile", Sequence: sequence, ToolCallID: callID, Path: path, Body: body[:len(body)-overBound],
+	}}}
+	if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err != nil {
+		t.Fatalf("Add File at the framed bound: %v", err)
+	}
+	plan.Calls[0].Body = body
+	if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err == nil || !strings.Contains(err.Error(), "Add File input exceeds the bound") {
+		t.Fatalf("Add File above the framed bound: %v", err)
+	}
+	stop(t, manager)
+	records := readToolCalls(t, endpoint.LogPaths[0])
+	if len(records) != len(plan.Calls) {
+		t.Fatalf("audit has %d calls; only the request at the bound must reach the bridge", len(records))
+	}
+	record := records[0]
+	for key, want := range map[string]any{
+		"operation_class": kindExec, "status": "completed", "grpc_code": codes.OK.String(),
+		"exit_code": float64(0), "replay_source_sequence": float64(sequence), "tool_call_id": callID,
+		"stdin_bytes": float64(inputLimit), "stdin_encoding": "binary-omitted", "replay_error": "stdin-omitted",
+	} {
+		if record[key] != want {
+			t.Errorf("audit %s = %v, want %v", key, record[key], want)
+		}
+	}
+	digest, _ := record["response_sha256"].(string)
+	size, _ := record["response_bytes"].(float64)
+	if !validReplayDigest(digest) || size <= 0 {
+		t.Fatal("finalized audit has no live Exec response fingerprint")
 	}
 }
 

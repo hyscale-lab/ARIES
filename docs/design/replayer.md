@@ -388,6 +388,14 @@ It keeps the mode and publishes by atomic rename. The target and its path
 must not change concurrently. See the
 [file limits](../replay-limitations.md#harbor-conversion-limits).
 
+**Replay literal single-add patches.** The converter reads the literal as data.
+It checks the repeated input, completion status, and linked success receipt.
+Each added line contributes its exact bytes and one line feed. Preflight
+checks the path and byte count. The caller sends the path and bytes through
+stdin in one fixed `Exec`. The script checks the live path and creates missing
+parents. It overwrites the target in place, so hard links retain the same inode
+and see the new bytes. It does not use the atomic `Edit` or `WriteFile` path.
+
 **Use the ATIF step schedule.** The converter uses each trial's first
 dispatched step timestamp as its clock anchor. If that step is untimed, it
 uses the agent phase start when available. It sorts trials by anchor, then
@@ -420,6 +428,11 @@ Checked `Edit` requires a recorded patch, not the rendered success text.
 Both modes require a matching structured result. Both check any supplied
 patch against the live file and require the edit to complete and publish
 the replacement.
+
+The Add File receipt proves only reported patch success. It does not supply
+write response bytes for comparison. Add File requires the converter opt-out
+and an unchecked profile. Replay still requires a completed `Exec` with exit
+zero.
 
 The `--drop-response-check` flag allows missing comparison fields when all
 available evidence establishes the dispatched operation. It marks the source as

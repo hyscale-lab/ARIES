@@ -119,6 +119,15 @@ def atif_step(calls, results, **fields):
     return {"extra": {"cwd": WORKDIR}, "tool_calls": calls, "observation": {"results": results}, **fields}
 
 
+def atif_add_step(call_id, patch):
+    wrapper = f"const patch = {json.dumps(patch)};\ntext(await tools.apply_patch(patch));\n"
+    call = dict(tool_call_id=call_id, function_name="exec", arguments={"input": wrapper})
+    result = dict(source_call_id=call_id, content=PLAN_RESULT)
+    step = atif_step([call], [result], timestamp=START)
+    step["extra"]["tool_call_details"] = {call_id: dict(raw_arguments=wrapper, status="completed")}
+    return step
+
+
 def atif_plan_step(call_id):
     call = dict(tool_call_id=call_id, function_name="exec", arguments={"input": PLAN_INPUT})
     result = dict(source_call_id=call_id, content=PLAN_RESULT)
@@ -600,17 +609,56 @@ class ConvertATIFTest(unittest.TestCase):
                 for option in ("description", "timeout", "dangerouslyDisableSandbox"):
                     self.assertNotIn(option, record)
 
-    def test_successful_literal_add_is_not_an_equivalent_write(self):
+    def test_successful_literal_add_requires_opt_out_and_keeps_exact_bytes(self):
         call_id = "call-add"
-        patch = "*** Begin Patch\n*** Add File: /app/example.txt\n+example\n*** End Patch"
-        wrapper = f"const patch = {json.dumps(patch)};\ntext(await tools.apply_patch(patch));\n"
-        call = {"tool_call_id": call_id, "function_name": "exec", "arguments": {"input": wrapper}}
-        result = {"source_call_id": call_id, "content": "Script completed\nWall time 0.1 seconds\nOutput:\n{}"}
-        trial = write_atif_trial(self.parent, [atif_step([call], [result], timestamp=START)])
-        for options in ((), ("--drop-response-check",)):
-            with self.subTest(options=options):
-                self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
-                                           trial.name, call_id, "unsupported tool request")
+        patch = '*** Begin Patch\n*** Add File: /app/example.txt\n+  café "$HOME" \\  \n+\n++end\n*** End Patch'
+        trial = write_atif_trial(self.parent, [atif_add_step(call_id, patch)])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), trial.name, call_id,
+                                   "missing Add File response comparison evidence")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        bridge = self.output / trial.name / "bridge"
+        record = json.loads((bridge / "tool-calls.jsonl").read_bytes())
+        body = '  café "$HOME" \\  \n\n+end\n'
+        self.assertEqual(record, {
+            "operation_class": "add", "status": "completed", "path": "/app/example.txt",
+            "stdin": body, "stdin_bytes": len(body.encode()), "sequence": 1, "run_id": RUN,
+            "task_id": trial.name, "sandbox_id": THREAD, "tool_call_id": call_id,
+            "stdin_encoding": "utf-8", "step_target_at": START,
+        })
+        self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+
+    def test_literal_add_rejects_unsupported_or_conflicting_evidence(self):
+        call_id = "call-add"
+        prefix = "*** Begin Patch\n*** Add File: /app/example.txt\n"
+        end = "*** End Patch"
+        patch = prefix + "+example\n" + end
+        for name, source, change, reason in (
+            ("mixed", patch, lambda a, r, d: a.update(input=a["input"] + "text('extra');"),
+             "unsupported tool request"),
+            ("missing-metadata", patch, lambda a, r, d: d.clear(), "Add File raw_arguments"),
+            ("input-conflict", patch, lambda a, r, d: d.update(raw_arguments="different"), "Add File raw_arguments"),
+            ("failed-status", patch, lambda a, r, d: d.update(status="failed"), "Add File status"),
+            ("failed-result", patch, lambda a, r, d: r.update(content=PLAN_RESULT.replace("completed", "failed")),
+             "Add File completion"),
+            ("extra-output", patch, lambda a, r, d: r.update(content=PLAN_RESULT.replace("'{}'", "'other'")),
+             "Add File completion"),
+            ("display-only", patch, lambda a, r, d: r.update(content="Script completed\nOutput:\n{}"),
+             "Add File completion"),
+            ("wrong-link", patch, lambda a, r, d: r.update(source_call_id="other"), "observation has no request"),
+            ("second-section", prefix + "+text\n*** Delete File: /app/other\n" + end, None, "Add File patch"),
+            ("bad-line", prefix + "not an add line\n" + end, None, "Add File patch"),
+            ("relative", patch.replace("/app/example.txt", "example.txt"), None, "Add File path"),
+            ("parent", patch.replace("/app/example.txt", "/app/../example.txt"), None, "Add File path"),
+        ):
+            with self.subTest(name=name):
+                step = atif_add_step(call_id, source)
+                result = step["observation"]["results"][0]
+                if change:
+                    change(step["tool_calls"][0]["arguments"], result, step["extra"]["tool_call_details"][call_id])
+                trial = write_atif_trial(self.parent, [step], name=name)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           trial.name, result["source_call_id"], reason)
 
     def test_verified_plan_only_trial_has_a_checked_empty_log(self):
         step = atif_plan_step("call-plan")

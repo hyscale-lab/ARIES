@@ -547,6 +547,242 @@ func TestHarborEditPreflightRejectsInvalidEvidence(t *testing.T) {
 	}
 }
 
+func harborAddSource(t *testing.T, path, body string, checked bool) string {
+	t.Helper()
+	source := harborExecSource(t)
+	updateReplayMetadata(t, source, "response_check", checked)
+	rewriteReplayRecord(t, source, func(fields map[string]any) {
+		for key := range fields {
+			switch key {
+			case "sequence", "status", "stdin_encoding", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at":
+			default:
+				delete(fields, key)
+			}
+		}
+		fields["operation_class"], fields["path"], fields["stdin"], fields["stdin_bytes"] = "add", path, body, len(body)
+	})
+	return source
+}
+
+func TestHarborAddPreflight(t *testing.T) {
+	const target, body = "/app/example.txt", "first  \n\ncafé\n"
+	for _, tc := range []struct {
+		name          string
+		checkResponse bool
+		sourceChecked bool
+		change        map[string]any
+		want          string
+	}{
+		{name: "valid"},
+		{name: "checked profile", checkResponse: true, want: "export response_check is false"},
+		{name: "checked source under unchecked profile", sourceChecked: true, want: "comparison evidence"},
+		{name: "relative path", change: map[string]any{"path": "example.txt"}, want: "path"},
+		{name: "unclean path", change: map[string]any{"path": "/app/../example.txt"}, want: "path"},
+		{name: "incorrect length", change: map[string]any{"stdin_bytes": len(body) - 1}, want: "input"},
+		{name: "wrong encoding", change: map[string]any{"stdin_encoding": "base64"}, want: "input"},
+		{name: "non-LF ending", change: map[string]any{"stdin": "x", "stdin_bytes": len("x")}, want: "body"},
+		{name: "NUL in body", change: map[string]any{"stdin": "\x00\n", "stdin_bytes": len("\x00\n")}, want: "body"},
+		{name: "CRLF in body", change: map[string]any{"stdin": "x\r\n", "stdin_bytes": len("x\r\n")}, want: "body"},
+		{name: "fake output", change: map[string]any{"harbor_output": "{}"}, want: "unsupported fields"},
+		{name: "fake exit", change: map[string]any{"exit_code": 0}, want: "unsupported fields"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborAddSource(t, target, body, tc.sourceChecked)
+			if tc.change != nil {
+				rewriteReplayRecord(t, source, func(fields map[string]any) { maps.Copy(fields, tc.change) })
+			}
+			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, tc.checkResponse)
+			if tc.want != "" {
+				if selected != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("preflight = %v, %v; want %s", selected, err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selected.Load(t.Context(), 0)
+			const onlyCall = 1
+			if err != nil || len(plan.Calls) != onlyCall || !plan.SkipResponseCheck {
+				t.Fatalf("load = %+v, %v", plan, err)
+			}
+			call := plan.Calls[0]
+			if call.Operation != "AddFile" || call.Path != target || string(call.Body) != body || call.ExitCode != nil {
+				t.Fatalf("loaded Add File = %+v", call)
+			}
+		})
+	}
+}
+
+func TestHarborAddReplay(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Harbor Add File uses Linux file utilities")
+	}
+	const body = "  café $(printf literal) \\\n\n+end\n"
+	const old = "existing file content that must not survive the write\n"
+	const mode = 0o640
+	const restrictedParentMode = 0o477
+	const oneCall = 1
+	for _, scenario := range []string{
+		"create", "parents", "overwrite", "hard-link", "symlink", "dangling-target", "symlink-parent",
+		"directory-target", "file-parent", "truncated-input", "mkdir-failure", "parent-umask", "write-failure",
+		"rpc", "timeout", "nonzero", "checked", "native",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			if scenario == "parent-umask" && os.Geteuid() == 0 {
+				t.Skip("root can traverse a parent without execute permission")
+			}
+			dir := t.TempDir()
+			target := filepath.Join(dir, "target $file")
+			name := target
+			var initial os.FileInfo
+			hardLink := filepath.Join(dir, "hard-link")
+			want := body
+			switch scenario {
+			case "checked", "native", "rpc", "timeout", "nonzero", "truncated-input", "write-failure",
+				"overwrite", "hard-link", "symlink", "symlink-parent", "file-parent":
+				if err := os.WriteFile(target, []byte(old), mode); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				initial, err = os.Stat(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch scenario {
+			case "parents", "mkdir-failure", "parent-umask":
+				target = filepath.Join(dir, "new", "parent", filepath.Base(name))
+				name = target
+			case "write-failure":
+				want = ""
+			case "hard-link":
+				if err := os.Link(target, hardLink); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink", "dangling-target":
+				name = filepath.Join(dir, "alias")
+				if err := os.Symlink(target, name); err != nil {
+					t.Fatal(err)
+				}
+				want = old
+			case "symlink-parent":
+				alias := filepath.Join(dir, "alias")
+				if err := os.Symlink(dir, alias); err != nil {
+					t.Fatal(err)
+				}
+				name = filepath.Join(alias, "must-not-create", filepath.Base(target))
+				want = old
+			case "directory-target":
+				if err := os.Mkdir(target, replayDirectoryMode); err != nil {
+					t.Fatal(err)
+				}
+			case "file-parent":
+				name, want = filepath.Join(target, "child"), old
+			case "truncated-input", "rpc", "timeout", "nonzero", "checked", "native":
+				want = old
+			}
+			calls := new(atomic.Int32)
+			server := &replayServer{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+				calls.Add(1)
+				if request.GetLogin() || strings.Contains(request.GetScript(), name) || strings.Contains(request.GetScript(), body) ||
+					string(request.GetStdin()) != name+"\x00"+body+"\x00" {
+					return nil, status.Error(codes.InvalidArgument, "Add File did not keep data in stdin")
+				}
+				switch scenario {
+				case "rpc":
+					return nil, status.Error(codes.Unavailable, "unknown write state")
+				case "timeout":
+					return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_TIMED_OUT}, nil
+				case "nonzero":
+					const failedExit = 1
+					return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, ExitCode: failedExit}, nil
+				}
+				input := request.GetStdin()
+				if scenario == "truncated-input" {
+					input = bytes.TrimSuffix(input, []byte{0})
+				}
+				script := request.GetScript()
+				if scenario == "write-failure" {
+					// Forbid file data writes but let Bash report the error.
+					script = "ulimit -f 0; trap '' XFSZ\n" + script
+				} else if scenario == "parent-umask" {
+					script = "umask 0300\n" + script
+				}
+				command := exec.CommandContext(ctx, bridgekit.RemoteShellPath, "-c", script)
+				if scenario == "mkdir-failure" {
+					command.Env = append(os.Environ(), "PATH="+dir)
+				}
+				command.Stdin = bytes.NewReader(input)
+				output, err := command.CombinedOutput()
+				response := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output}
+				if exit, ok := err.(*exec.ExitError); ok {
+					response.ExitCode = int32(exit.ExitCode())
+				} else if err != nil {
+					return nil, err
+				}
+				return response, nil
+			}}
+			plan := replay.Plan{
+				OriginType: replay.OriginHarbor, SkipResponseCheck: scenario != "checked",
+				Calls: []replay.Call{{Operation: "AddFile", Path: name, Body: []byte(body), Sequence: oneCall}},
+			}
+			if scenario == "native" {
+				plan.OriginType = replay.OriginARIES
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			err := ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), plan)
+			success := scenario == "create" || scenario == "parents" || scenario == "overwrite" || scenario == "hard-link"
+			wantCalls := int32(oneCall)
+			if scenario == "checked" || scenario == "native" {
+				wantCalls = 0
+			}
+			if (err == nil) != success || calls.Load() != wantCalls {
+				t.Fatalf("replay error = %v, want success %t; Exec calls = %d, want %d", err, success, calls.Load(), wantCalls)
+			}
+			if scenario == "parent-umask" {
+				parent, err := os.Lstat(filepath.Join(dir, "new"))
+				if err != nil || parent.Mode().Perm() != restrictedParentMode {
+					t.Fatalf("new parent mode = %v; want %o: %v", parent, restrictedParentMode, err)
+				}
+				return
+			}
+			if scenario == "dangling-target" || scenario == "symlink-parent" || scenario == "mkdir-failure" {
+				missing := target
+				if scenario == "symlink-parent" {
+					missing = filepath.Join(dir, "must-not-create")
+				} else if scenario == "mkdir-failure" {
+					missing = filepath.Join(dir, "new")
+				}
+				if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+					t.Fatalf("precondition failure created a path: %v", err)
+				}
+			}
+			if scenario == "directory-target" || scenario == "dangling-target" || scenario == "mkdir-failure" {
+				return
+			}
+			actual, err := os.ReadFile(target)
+			if err != nil || string(actual) != want {
+				t.Fatalf("file = %q, want %q: %v", actual, want, err)
+			}
+			if initial != nil {
+				info, err := os.Stat(target)
+				if err != nil || info.Mode().Perm() != initial.Mode().Perm() || !os.SameFile(initial, info) {
+					t.Fatalf("target mode or inode changed: %v, %v", info, err)
+				}
+			}
+			if scenario == "hard-link" {
+				actual, err := os.ReadFile(hardLink)
+				if err != nil || string(actual) != want {
+					t.Fatalf("hard link = %q, want %q: %v", actual, want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestHarborEditPreflightRejectsHunksAfterEOF(t *testing.T) {
 	const (
 		path       = "/app/example.txt"
@@ -822,7 +1058,7 @@ func TestHarborATIFConverterPreflight(t *testing.T) {
 from pathlib import Path
 import sys
 from test_convert_harbor import (
-    START, atif_bash, atif_bash_result, atif_edit, atif_edit_success, atif_refusal,
+    START, atif_add_step, atif_bash, atif_bash_result, atif_edit, atif_edit_success, atif_refusal,
     atif_read, atif_read_result, atif_step, write_atif_run_result, write_atif_trial,
 )
 
@@ -837,6 +1073,9 @@ elif sys.argv[2] == "edit":
                   lines=["-before", marker, "+after", marker])]
     call, result = atif_edit_success("edit", request, patch)
     trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
+elif sys.argv[2] == "add":
+    patch = "*** Begin Patch\n*** Add File: /app/add.txt\n+café\n+\n*** End Patch"
+    trial = write_atif_trial(job, [atif_add_step("add", patch)])
 else:
     trial = write_atif_trial(job, [
         atif_step([atif_bash("first"), atif_bash("second"), atif_read("read")],
@@ -854,11 +1093,11 @@ write_atif_run_result(job, trial)
 	const readPath, readFirst, readLimit = "/app/example.txt", 75, 25
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "unchecked"} {
+		for _, scenario := range []string{"checked", "edit", "add", "unchecked"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
-				check := scenario != "unchecked"
+				check := scenario != "unchecked" && scenario != "add"
 				run := func(args ...string) {
 					t.Helper()
 					command := exec.CommandContext(t.Context(), python, args...)
@@ -909,6 +1148,18 @@ write_atif_run_result(job, trial)
 							call.Edit.OldString != "before" || call.Edit.NewString != "after" || call.Edit.ReplaceAll ||
 							len(call.Edit.Hunks) != onlyCall || call.Edit.Hunks[0].Before != "before" || call.Edit.Hunks[0].After != "after" {
 							t.Fatalf("converted Edit changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "add" {
+						const onlyCall = 1
+						if len(plan.Calls) != onlyCall {
+							t.Fatalf("converted Add File count = %d, want %d", len(plan.Calls), onlyCall)
+						}
+						call := plan.Calls[0]
+						if call.Operation != "AddFile" || call.Path != "/app/add.txt" || string(call.Body) != "café\n\n" ||
+							call.ExitCode != nil || call.HarborOutput != nil {
+							t.Fatalf("converted Add File changed: %+v", call)
 						}
 						continue
 					}

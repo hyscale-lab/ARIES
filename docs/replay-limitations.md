@@ -103,6 +103,22 @@ The limits below describe current behavior, not the
   tool. Separately recorded sandbox calls, including supported hook commands,
   keep their order and use the same admission rules. This does not establish
   whether an unrecorded hook ran.
+- A Codex `Add File` import needs one literal patch in the supported
+  `apply_patch` wrapper. The linked result must report `Script completed`
+  with the nested `{}` success receipt. The receipt has no comparable write
+  response bytes. Use `--drop-response-check` and `replay.response_check: false`.
+- The Add File path must be absolute and fit the Linux path length limit.
+  It cannot have empty, `.` or `..` components.
+  Replay accepts an absent target or a regular file. It rejects symbolic
+  links in the target and parent path. Keep the target and all path
+  components stable during the call. The checks do not prevent concurrent
+  path changes.
+- The sandbox needs Bash and `mkdir`. The script reads bounded input before
+  it creates missing parents and writes in place. It uses the replay
+  sandbox's umask for new paths. An existing hard-link alias sees the new
+  bytes. Require a completed `Exec` with exit zero. A timeout or write
+  failure can leave new directories or a truncated file. Replay does not roll
+  back or retry the write.
 - Missing, ambiguous, or unsupported evidence stops conversion at the first
   failure. Check stderr for the trial, reason, and call when available.
   A complete ATIF trace with no calls or only verified omissions is valid.

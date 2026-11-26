@@ -1,6 +1,7 @@
 """Convert supported Harbor trial or run evidence into a private ARIES replay source."""
 
 import argparse
+from base64 import b64encode
 from contextlib import suppress
 import ctypes
 from datetime import datetime
@@ -27,9 +28,12 @@ MAX_METADATA_BYTES = 64 << 20
 MAX_RECORD_BYTES = MAX_METADATA_BYTES * 2
 MAX_LOG_BYTES = 256 << 20
 MAX_PLAN_BYTES = 512 << 20
-# Match the bridge's Exec stdin bound. Reserve room for the field framing.
-MAX_EDIT_BYTES = 16 << 20
+# Match the bridge's Exec stdin bound.
+MAX_EXEC_INPUT_BYTES = 16 << 20
+MAX_EDIT_BYTES = MAX_EXEC_INPUT_BYTES
 EDIT_FIELD_OVERHEAD = 64
+# Linux PATH_MAX includes the terminating NUL.
+LINUX_PATH_MAX = 4096
 REPLAY_ORIGIN_BYTES = len(',"replay_at":"2006-01-02T15:04:05.999999999Z"')
 MAX_INT64 = (1 << 63) - 1
 MAX_DURATION_NS = MAX_INT64
@@ -55,9 +59,11 @@ PLAN_INPUT = re.compile(
     rf"{PLAN_STEP}(?:\s*,\s*{PLAN_STEP})*\s*\]\s*\}}\s*\);\s*text\(p\);\s*",
     re.ASCII,
 )
+ADD_INPUT_PREFIX = "const patch = "
+ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
 # The fixed text fits in half this limit, leaving room for the decimal wall time.
-MAX_PLAN_RECEIPT_CHARS = 256
-PLAN_RESULT = re.compile(
+MAX_COMPLETION_RECEIPT_CHARS = 256
+COMPLETION_RESULT = re.compile(
     r"\[\{'type': 'input_text', 'text': 'Script completed\\n"
     r"Wall time [0-9]+(?:\.[0-9]+)? seconds\\nOutput:\\n'\}, "
     r"\{'type': 'input_text', 'text': '\{\}'\}\]"
@@ -194,6 +200,10 @@ def staged_call_size(record, sequence, call_id, target):
                     first_line=record["first_line"], max_lines=record["max_lines"])
     elif record["operation_class"] == "edit":
         call.update(operation="Edit", path=record["path"], edit=record["edit"])
+    elif record["operation_class"] == "add":
+        call.update(operation="AddFile", path=record["path"])
+        if record["stdin"]:
+            call["body"] = b64encode(record["stdin"].encode()).decode("ascii")
     else:
         call.update(operation="Exec", workdir=record["workdir"], script=record["command"])
     if target is not None:
@@ -306,6 +316,8 @@ def atif_record(call, result, context, response_check):
         if isinstance(script, str) and PLAN_INPUT.fullmatch(script):
             check_plan_result(call["tool_call_id"], script, result, context)
             return None
+        if isinstance(script, str) and script.startswith(ADD_INPUT_PREFIX):
+            return add_record(call["tool_call_id"], script, result, context, response_check)
     if name == "Bash":
         return bash_record(call, extra, metadata, context, response_check)
     if name == "Read":
@@ -315,12 +327,15 @@ def atif_record(call, result, context, response_check):
     raise Unsupported("unsupported tool request or outcome")
 
 
-def check_plan_result(call_id, script, result, context):
+def completed_code_mode(result):
     content = result.get("content")
-    require(result.keys() == {"source_call_id", "content"}
-            and isinstance(content, str) and len(content) <= MAX_PLAN_RECEIPT_CHARS
-            and PLAN_RESULT.fullmatch(content),
-            "invalid plan completion envelope")
+    return (result.keys() == {"source_call_id", "content"}
+            and isinstance(content, str) and len(content) <= MAX_COMPLETION_RECEIPT_CHARS
+            and COMPLETION_RESULT.fullmatch(content))
+
+
+def check_plan_result(call_id, script, result, context):
+    require(completed_code_mode(result), "invalid plan completion envelope")
     require(isinstance(context, dict), "invalid plan step extra")
     details = context.get("tool_call_details", {})
     require(isinstance(details, dict) and isinstance(details.get(call_id, {}), dict),
@@ -328,6 +343,42 @@ def check_plan_result(call_id, script, result, context):
     evidence = details.get(call_id, {})
     require(evidence.get("raw_arguments", script) == script, "plan raw_arguments contradict input")
     require(evidence.get("status", "completed") == "completed", "plan status contradicts completion")
+
+
+def add_record(call_id, script, result, context, response_check):
+    wrapper = script.removesuffix("\n")
+    invalid = "unsupported tool request: invalid Add File wrapper"
+    require(wrapper.endswith(ADD_INPUT_SUFFIX), invalid)
+    literal = wrapper[len(ADD_INPUT_PREFIX):-len(ADD_INPUT_SUFFIX)]
+    require(literal.startswith('"') and literal.endswith('"') and not re.search(r"[\u2028\u2029]", literal), invalid)
+    try:
+        patch = json.loads(literal)
+    except json.JSONDecodeError:
+        raise Unsupported(invalid) from None
+    require(completed_code_mode(result), "invalid Add File completion envelope")
+    details = context.get("tool_call_details") if isinstance(context, dict) else None
+    evidence = details.get(call_id) if isinstance(details, dict) else None
+    require(isinstance(evidence, dict) and evidence.get("raw_arguments") == script,
+            "missing or contradictory Add File raw_arguments")
+    require(evidence.get("status") == "completed", "missing or contradictory Add File status")
+    require(edit_text(patch) and "\r" not in patch, "invalid Add File patch text")
+    invalid = "invalid Add File patch"
+    try:
+        begin, header, *added, end = patch.removesuffix("\n").split("\n")
+    except ValueError:
+        raise Unsupported(invalid) from None
+    prefix = "*** Add File: "
+    require(begin == "*** Begin Patch" and header.startswith(prefix) and end == "*** End Patch", invalid)
+    path = header[len(prefix):]
+    path_size = len(path.encode())
+    require(path_size < LINUX_PATH_MAX and path.startswith("/") and path == path.strip() and all(
+        part not in ("", ".", "..") for part in path[1:].split("/")), "invalid Add File path")
+    require(all(line.startswith("+") for line in added), "invalid Add File patch line")
+    body = "".join(line[1:] + "\n" for line in added)
+    size = len(body.encode())
+    require(path_size + size + len(b"\0\0") <= MAX_EXEC_INPUT_BYTES, "Add File input exceeds the bound")
+    require(not response_check, "missing Add File response comparison evidence; use --drop-response-check")
+    return dict(operation_class="add", status="completed", path=path, stdin=body, stdin_bytes=size)
 
 
 def check_workdir(workdir):
