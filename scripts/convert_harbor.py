@@ -375,12 +375,12 @@ def read_record(call, extra, metadata, response_check):
     require(isinstance(path, str) and path.startswith("/") and "\0" not in path, "invalid Read file_path")
     require(all(type(value) is int and 0 < value <= MAX_INT64 for value in (offset, limit)),
             "invalid Read window")
-    require(extra.get("tool_result_is_error") is False and metadata.get("is_error", False) is False,
-            "missing or contradictory successful Read result flags")
+    require(extra.get("tool_result_is_error", False) is False and metadata.get("is_error", False) is False,
+            "invalid or contradictory successful Read result flags")
     if "raw_tool_result" in metadata:
         raw = metadata["raw_tool_result"]
         require(isinstance(raw, dict) and raw.get("tool_use_id") == call["tool_call_id"]
-                and raw.get("is_error") is False and isinstance(raw.get("content"), str),
+                and raw.get("is_error", False) is False and isinstance(raw.get("content"), str),
                 "invalid or unlinked Read raw_tool_result")
     outcome = metadata.get("tool_use_result")
     require(isinstance(outcome, dict) and outcome.keys() == {"type", "file"} and outcome["type"] == "text",

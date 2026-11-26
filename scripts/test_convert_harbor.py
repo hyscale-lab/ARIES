@@ -97,14 +97,16 @@ def atif_read(call_id):
                 extra=dict(raw_arguments=dict(arguments)))
 
 
-def atif_read_result(call_id):
+def atif_read_result(call_id, *, error_flags=True):
     file = dict(filePath=READ_PATH, startLine=READ_OFFSET, numLines=READ_LIMIT,
                 totalLines=READ_TOTAL, content="\n".join(["synthetic text"] * READ_LIMIT))
     display = "Rendered display"
-    raw = dict(type="tool_result", tool_use_id=call_id, is_error=False, content=display)
-    metadata = dict(is_error=False, raw_tool_result=raw, tool_use_result=dict(type="text", file=file))
-    return dict(source_call_id=call_id, content=display,
-                extra=dict(tool_result_is_error=False, tool_result_metadata=metadata))
+    raw = dict(type="tool_result", tool_use_id=call_id, content=display)
+    metadata = dict(raw_tool_result=raw, tool_use_result=dict(type="text", file=file))
+    extra = dict(tool_result_metadata=metadata)
+    if error_flags:
+        extra["tool_result_is_error"] = metadata["is_error"] = raw["is_error"] = False
+    return dict(source_call_id=call_id, content=display, extra=extra)
 
 
 def write_atif_run_result(root, *trials):
@@ -242,49 +244,72 @@ class ConvertATIFTest(unittest.TestCase):
 
     def test_read_window_requires_unchecked_conversion_and_keeps_only_request(self):
         call_id = "read-window"
-        trial = write_atif_trial(self.parent, [atif_step([atif_read(call_id)], [atif_read_result(call_id)])])
-        self.assert_no_publication(self.invoke("--harbor-trial", trial),
-                                   call_id, "response_sha256", "--drop-response-check")
-        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
-        self.assertEqual(converted.returncode, 0, converted.stderr)
-        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
-        record = json.loads(log.read_text())
-        self.assertEqual((record["tool_call_id"], record["operation_class"], record["path"],
-                          record["first_line"], record["max_lines"], record.get("max_line_bytes", 0)),
-                         (call_id, "read", READ_PATH, READ_OFFSET, READ_LIMIT, 0))
-        self.assertFalse({"response_sha256", "response_bytes", "total_lines", "harbor_output"} & record.keys())
-        self.assertNotIn("synthetic text", log.read_text())
-        self.assertNotIn("Rendered display", log.read_text())
+        for label, error_flags in (("explicit-false", True), ("absent", False)):
+            with self.subTest(error_flags=label):
+                self.output = self.parent / f"source-{label}"
+                result = atif_read_result(call_id, error_flags=error_flags)
+                trial = write_atif_trial(self.parent, [atif_step([atif_read(call_id)], [result])], name=label)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                           call_id, "response_sha256", "--drop-response-check")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+                record = json.loads(log.read_text())
+                self.assertEqual((record["tool_call_id"], record["operation_class"], record["path"],
+                                  record["first_line"], record["max_lines"], record.get("max_line_bytes", 0)),
+                                 (call_id, "read", READ_PATH, READ_OFFSET, READ_LIMIT, 0))
+                self.assertFalse({"response_sha256", "response_bytes", "total_lines", "harbor_output"} & record.keys())
+                self.assertNotIn("synthetic text", log.read_text())
+                self.assertNotIn("Rendered display", log.read_text())
+
+    def test_unchecked_read_window_rejects_present_non_false_flags(self):
+        call_id = "read-window"
+        numeric_zero = 0
+        for value in (True, None, numeric_zero, "false"):
+            result = atif_read_result(call_id, error_flags=False)
+            extra = result["extra"]
+            metadata = extra["tool_result_metadata"]
+            for label, fields, key, reason in (
+                ("extra", extra, "tool_result_is_error", "successful Read"),
+                ("metadata", metadata, "is_error", "successful Read"),
+                ("raw", metadata["raw_tool_result"], "is_error", "raw_tool_result"),
+            ):
+                with self.subTest(layer=label, value=value):
+                    fields[key] = value
+                    steps = [atif_step([atif_read(call_id)], [result])]
+                    trial = write_atif_trial(self.parent, steps, name=f"{label}-{value}")
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                               call_id, reason)
+                    del fields[key]
 
     def test_unchecked_read_window_rejects_unproved_shapes(self):
         for scenario, change, reason in (
-            ("whole file", lambda a, e, m, f: a.pop("offset"), "Read requires"),
-            ("relative path", lambda a, e, m, f: a.update(file_path="relative"), "Read file_path"),
-            ("boolean limit", lambda a, e, m, f: a.update(limit=True), "Read window"),
-            ("empty limit", lambda a, e, m, f: a.update(limit=0), "Read window"),
-            ("large offset", lambda a, e, m, f: a.update(offset=sys.maxsize + 1), "Read window"),
-            ("unknown argument", lambda a, e, m, f: a.update(pages="1"), "Read requires"),
-            ("failed", lambda a, e, m, f: e.update(tool_result_is_error=True), "successful Read"),
-            ("contradictory result", lambda a, e, m, f: m.update(is_error=True), "successful Read"),
-            ("unlinked raw result", lambda a, e, m, f: m["raw_tool_result"].update(tool_use_id="other"),
+            ("whole file", lambda a, r, m, f: a.pop("offset"), "Read requires"),
+            ("relative path", lambda a, r, m, f: a.update(file_path="relative"), "Read file_path"),
+            ("boolean limit", lambda a, r, m, f: a.update(limit=True), "Read window"),
+            ("empty limit", lambda a, r, m, f: a.update(limit=0), "Read window"),
+            ("large offset", lambda a, r, m, f: a.update(offset=sys.maxsize + 1), "Read window"),
+            ("unknown argument", lambda a, r, m, f: a.update(pages="1"), "Read requires"),
+            ("unlinked observation", lambda a, r, m, f: r.update(source_call_id="other"),
+             "observation has no request"),
+            ("unlinked raw result", lambda a, r, m, f: m["raw_tool_result"].update(tool_use_id="other"),
              "raw_tool_result"),
-            ("no structured result", lambda a, e, m, f: m.pop("tool_use_result"), "Read text result"),
-            ("image", lambda a, e, m, f: m["tool_use_result"].update(type="image"), "Read text result"),
-            ("invalid content", lambda a, e, m, f: f.update(content=[]), "Read text file"),
-            ("wrong path", lambda a, e, m, f: f.update(filePath="/other"), "Read result path"),
-            ("wrong start", lambda a, e, m, f: f.update(startLine=READ_OFFSET + 1), "Read result range"),
-            ("short before EOF", lambda a, e, m, f: f.update(numLines=READ_LIMIT - 1), "Read result range"),
-            ("past EOF", lambda a, e, m, f: f.update(totalLines=READ_OFFSET - 1), "Read result range"),
+            ("no structured result", lambda a, r, m, f: m.pop("tool_use_result"), "Read text result"),
+            ("image", lambda a, r, m, f: m["tool_use_result"].update(type="image"), "Read text result"),
+            ("invalid content", lambda a, r, m, f: f.update(content=[]), "Read text file"),
+            ("wrong path", lambda a, r, m, f: f.update(filePath="/other"), "Read result path"),
+            ("wrong start", lambda a, r, m, f: f.update(startLine=READ_OFFSET + 1), "Read result range"),
+            ("short before EOF", lambda a, r, m, f: f.update(numLines=READ_LIMIT - 1), "Read result range"),
+            ("past EOF", lambda a, r, m, f: f.update(totalLines=READ_OFFSET - 1), "Read result range"),
         ):
             with self.subTest(scenario=scenario):
-                call, result = atif_read("read-window"), atif_read_result("read-window")
-                extra = result["extra"]
-                metadata = extra["tool_result_metadata"]
-                change(call["arguments"], extra, metadata, metadata["tool_use_result"]["file"])
+                call, result = atif_read("read-window"), atif_read_result("read-window", error_flags=False)
+                metadata = result["extra"]["tool_result_metadata"]
+                change(call["arguments"], result, metadata, metadata["tool_use_result"]["file"])
                 call["extra"]["raw_arguments"] = dict(call["arguments"])
                 trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=scenario)
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
-                                           "read-window", reason)
+                                           result["source_call_id"], reason)
 
         call, result = atif_read("inconsistent"), atif_read_result("inconsistent")
         call["extra"]["raw_arguments"]["limit"] += 1
