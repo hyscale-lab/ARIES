@@ -238,9 +238,6 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 				return replay.Plan{}, errors.New("replay call start offset is not representable")
 			}
 			plan.Calls[index].StartOffset = offset
-			if _, valid := plan.Calls[index].ScheduleEnd(); !valid {
-				return replay.Plan{}, errors.New("replay rejection return offset is not representable")
-			}
 		}
 		plan.FinalWait = completed.Sub(latest)
 		if plan.FinalWait < 0 || !latest.Add(plan.FinalWait).Equal(completed) {
@@ -427,27 +424,10 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 		return call, time.Time{}, time.Time{}, errors.New("replay call has invalid tool call ID")
 	}
 	call.Sequence, call.ToolCallID = sequence, record.ToolCallID
-	if harbor && record.OperationClass == "source_rejection" {
-		duration := stamped.Sub(started)
-		if !started.Add(duration).Equal(stamped) || call.ToolCallID == "" ||
-			string(fields["operation"]) != `"Edit"` || string(fields["rejection_reason"]) != `"`+replay.RejectionFileNotRead+`"` {
-			return replay.Call{}, time.Time{}, time.Time{}, errors.New("invalid Harbor source rejection")
-		}
-		for key := range fields {
-			switch key {
-			case "operation_class", "operation", "rejection_reason", "sequence", "run_id", "task_id", "sandbox_id", "tool_call_id", "started_at", "timestamp":
-			default:
-				return replay.Call{}, time.Time{}, time.Time{}, errors.New("unexpected field in Harbor source rejection")
-			}
-		}
-		call.Operation = "Edit"
-		call.SourceRejection = &replay.SourceRejection{Reason: replay.RejectionFileNotRead, Duration: duration}
-		return call, started, stamped, nil
-	}
-	if harbor && (fields["operation"] != nil || fields["rejection_reason"] != nil || fields["source_rejection"] != nil) {
-		return call, time.Time{}, time.Time{}, errors.New("replay call has misplaced source rejection fields")
-	}
 	if origin == replay.OriginHarbor {
+		if fields["operation"] != nil || fields["rejection_reason"] != nil || fields["source_rejection"] != nil {
+			return call, time.Time{}, time.Time{}, errors.New("Harbor call has unsupported fields")
+		}
 		if record.Status != "completed" && !(record.OperationClass == kindExec && fields["status"] == nil && fields["harbor_tool_error"] != nil) {
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call did not complete at the source")
 		}

@@ -20,9 +20,8 @@ import (
 
 // ReplayCallStart keeps timing and identity without a recorded request payload.
 type ReplayCallStart struct {
-	Sequence          uint64
-	StartOffset       time.Duration
-	rejectionDuration time.Duration
+	Sequence    uint64
+	StartOffset time.Duration
 }
 
 // ReplayOccurrence describes one selected source on the shared source timeline.
@@ -211,11 +210,7 @@ func preflightReplaySource(ctx context.Context, sourceDir string, tasks []core.T
 		}
 		occurrence := ReplayOccurrence{SourceTaskID: plan.SourceTaskID, LogicalTaskID: task.ID, StartedAt: plan.StartedAt}
 		for _, call := range plan.Calls {
-			start := ReplayCallStart{Sequence: call.Sequence, StartOffset: call.StartOffset}
-			if call.SourceRejection != nil {
-				start.rejectionDuration = call.SourceRejection.Duration
-			}
-			occurrence.Calls = append(occurrence.Calls, start)
+			occurrence.Calls = append(occurrence.Calls, ReplayCallStart{Sequence: call.Sequence, StartOffset: call.StartOffset})
 		}
 		if len(plan.Calls) != 0 {
 			if !hasCalls || plan.StartedAt.Before(selection.StartedAt) {
@@ -256,9 +251,6 @@ func preflightReplaySource(ctx context.Context, sourceDir string, tasks []core.T
 			offset := started.Sub(selection.StartedAt)
 			if offset < 0 || !selection.StartedAt.Add(offset).Equal(started) {
 				return nil, errors.New("replay global call offset is not representable")
-			}
-			if returned := started.Add(call.rejectionDuration); !selection.StartedAt.Add(returned.Sub(selection.StartedAt)).Equal(returned) {
-				return nil, errors.New("replay global rejection return offset is not representable")
 			}
 			// Only the encoded offset number changes when the source timeline expands.
 			planBytes += len(fmt.Sprint(offset.Nanoseconds())) - len(fmt.Sprint(call.StartOffset.Nanoseconds()))

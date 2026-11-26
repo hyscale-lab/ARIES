@@ -552,8 +552,12 @@ class ConvertHarborTest(unittest.TestCase):
         write_claude_transcript(agent / "claude-code.txt", raw)
         self.assert_rejected(trial, f"call {CALL} Edit:")
 
-    def test_claude_preserves_only_confirmed_unread_file_rejection(self):
-        trial = write_trial(self.parent)
+    def test_claude_omits_only_confirmed_unread_file_rejection(self):
+        root = self.parent / "harbor-job"
+        trial = write_trial(root)
+        trial_count = 1
+        write_json(root / "result.json", dict(id=RUN, started_at="2026-11-05T12:00:00Z", finished_at=END,
+                   n_total_trials=trial_count, stats=dict(n_completed_trials=trial_count)))
         agent = trial / "agent"
         (agent / "codex.txt").unlink()
         rollout_path(trial).unlink()
@@ -566,8 +570,13 @@ class ConvertHarborTest(unittest.TestCase):
         reason = "File has not been read yet. Read it first before writing to it."
         display = f"<tool_use_error>{reason}</tool_use_error>"
         wrapper = "Error: " + reason
+        before_start, before_return = "2026-11-05T12:00:00Z", "2026-11-05T12:00:01Z"
+        after_start, after_return = PATCH_START, END
+        bash_args = {"command": "printf fixture"}
+        before_id, after_id = "call-before", "call-after"
         for name, content, raw_wrapper, is_error in (
             ("confirmed", display, wrapper, True),
+            ("between", display, wrapper, True),
             ("successful", "File was updated", {"filePath": PATCH_PATH}, False),
             ("generic", "<tool_use_error>Cannot edit</tool_use_error>", "Error: Cannot edit", True),
             ("contradictory-wrapper", display, "Error: Cannot edit", True),
@@ -588,15 +597,27 @@ class ConvertHarborTest(unittest.TestCase):
                 calls = [dict(tool_call_id=CALL, function_name="Edit", arguments=args)]
                 results = [dict(source_call_id=CALL, content=content,
                                 extra=dict(tool_result_is_error=is_error and name != "trajectory-conflict"))]
+                expected = []
+                if name == "between":
+                    bash_events = []
+                    for call_id, started, returned in ((before_id, before_start, before_return),
+                                                       (after_id, after_start, after_return)):
+                        write_raw_bash(trial, bash_args, call_id=call_id, start=started, returned=returned,
+                                       stdout="fixture")
+                        bash_events.append(read_lines(session))
+                        calls.append(dict(tool_call_id=call_id, function_name="Bash", arguments=bash_args))
+                        results.append(dict(source_call_id=call_id))
+                        expected.append((call_id, started, returned))
+                    events = [*bash_events[0], *events, *bash_events[1]]
                 if name == "overlap":
                     bash_id = "call-overlap"
-                    bash_args = {"command": "printf fixture"}
                     bash_session = write_raw_bash(trial, bash_args, call_id=bash_id, start="2026-11-05T12:00:01.5Z",
                                                   returned=PATCH_START, stdout="fixture")
                     bash_request, bash_result = read_lines(bash_session)
                     events = [request, bash_request, result, bash_result]
                     calls.append(dict(tool_call_id=bash_id, function_name="Bash", arguments=bash_args))
                     results.append(dict(source_call_id=bash_id))
+                    expected.append((bash_id, bash_request["timestamp"], bash_result["timestamp"]))
                 write_lines(session, events)
                 transcript = agent / "claude-code.txt"
                 trace = write_claude_transcript(transcript, events)
@@ -608,25 +629,19 @@ class ConvertHarborTest(unittest.TestCase):
                     write_lines(transcript, trace)
                 write_json(agent / "trajectory.json", dict(schema_version="ATIF-v1.7", session_id=THREAD,
                     steps=[dict(tool_calls=calls, observation=dict(results=results))]))
-                if name not in {"confirmed", "overlap"}:
+                if name not in {"confirmed", "between", "overlap"}:
                     self.assert_rejected(trial, CALL)
                     continue
-                converted = self.convert(trial)
-                self.assertEqual(converted.returncode, 0, converted.stderr)
-                _, _, records = self.read_source()
-                call = records[0]
-                if name == "overlap":
-                    self.assertEqual([record["tool_call_id"] for record in records], [CALL, bash_id])
-                    self.assertEqual(records[-1]["started_at"], bash_request["timestamp"])
-                else:
-                    self.assertEqual(len(records), 1)
-                self.assertEqual(call.pop("operation_class"), "source_rejection")
-                self.assertEqual(call.pop("operation"), "Edit")
-                self.assertEqual(call.pop("rejection_reason"), "file_not_read")
-                self.assertEqual(call.pop("tool_call_id"), CALL)
-                self.assertEqual(call.pop("started_at"), START)
-                self.assertEqual(call.pop("timestamp"), RETURN)
-                self.assertEqual(set(call), {"sequence", "run_id", "task_id", "sandbox_id"})
+                for mode, convert, source in (("trial", self.convert, trial), ("run", self.convert_run, root)):
+                    with self.subTest(mode=mode):
+                        self.output = self.parent / f"{name}-{mode}"
+                        converted = convert(source)
+                        self.assertEqual(converted.returncode, 0, converted.stderr)
+                        _, _, records = self.read_source()
+                        self.assertEqual([(call["tool_call_id"], call["started_at"], call["timestamp"])
+                                          for call in records], expected)
+                        self.assertEqual([call["sequence"] for call in records], list(range(1, len(expected) + 1)))
+                        self.assertTrue(all(call["operation_class"] == "exec" for call in records))
 
     def test_claude_bash_options_do_not_change_the_replay_call(self):
         root = self.parent / "harbor-job"

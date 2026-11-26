@@ -229,8 +229,8 @@ metadata ID because it has no calls to prove the binding.
 The loader reads `origin_type` from the occurrence metadata. Only an absent
 field defaults to `aries`. The plan retains the origin and any
 `task_package_digest`. Harbor metadata requires explicit `run_id` and
-`occurrence_id`. The loader accepts converted Harbor `Exec`, successful
-add-file records, and [confirmed source refusals](#94-harbor-conversion-and-replay).
+`occurrence_id`. The loader accepts converted Harbor `Exec` and successful
+add-file records.
 See the [synthetic occurrence and exact field contract](../../pkg/bridge/grpc/testdata/harbor-source/README.md).
 
 ### 9.3 Starting-state checks and application flow
@@ -261,12 +261,10 @@ confirms their identity and successful trace completion. A missing tool result
 is not completion evidence. Missing or ambiguous request evidence and
 unsupported operations fail conversion.
 See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
-The source includes confirmed tool handler refusals before dispatch on the same
-timeline as sandbox requests. A refusal keeps its recorded request and return
-times. It can overlap a dispatched call and can set the end of the timed work
-before the final wait. A trace of only refusals still uses the replay clock.
-No refusal produces a bridge audit entry. Without a shared clock, the first
-dispatched call sets the local baseline for bridge drift.
+The converter omits confirmed tool handler refusals before sandbox dispatch.
+It keeps the recorded times of admitted calls. A trial with only confirmed
+refusals becomes a zero-call occurrence with no scheduled wait.
+Convert older sources again if they contain refusal records.
 The supported benchmark source is Terminal-Bench 2.1. Each trial ID remains a
 separate source occurrence, even for repeated logical task IDs. The converted parent index and each
 occurrence's binding use the [ordinary replay layout](#92-source-occurrence-and-recorded-artifacts).

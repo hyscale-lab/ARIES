@@ -349,16 +349,6 @@ type ReplayResponses struct {
 	Reason string               `json:"reason,omitempty"`
 }
 
-// ReplaySourceRejection reports a recorded refusal, not a replayed response.
-type ReplaySourceRejection struct {
-	SourceSequence   uint64    `json:"source_sequence"`
-	ToolCallID       string    `json:"tool_call_id"`
-	Operation        string    `json:"operation"`
-	Reason           string    `json:"reason"`
-	SourceStartedAt  time.Time `json:"source_started_at"`
-	SourceReturnedAt time.Time `json:"source_returned_at"`
-}
-
 // ReplayResult records sandbox-call execution separately from the source grade.
 type ReplayResult struct {
 	Status       string           `json:"status"`
@@ -367,8 +357,6 @@ type ReplayResult struct {
 	SourceTaskID string           `json:"source_task_id,omitempty"`
 	Timing       *ReplayTiming    `json:"timing,omitempty"`
 	Responses    *ReplayResponses `json:"responses,omitempty"`
-
-	SourceRejections []ReplaySourceRejection `json:"source_rejections,omitempty"`
 }
 
 // ObserverResult records observer-only evidence composed outside the Runner.

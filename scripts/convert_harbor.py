@@ -358,7 +358,7 @@ def claude_calls(path, transcript, completed):
                                 and event.get("toolUseResult") == "Error: " + EDIT_UNREAD_REASON,
                                 "unsupported Edit result: no confirmed unread-file rejection")
                         edit_rejections.add(call_id)
-                        record = dict(operation_class="source_rejection", operation="Edit", rejection_reason="file_not_read")
+                        record = None
                     else:
                         _, argv, workdir, sandbox_override = pending
                         command = argv[-1]
@@ -417,7 +417,8 @@ def claude_calls(path, transcript, completed):
     # Equal timestamps can mask opposite event order. Compare the matched intervals directly.
     check_precedence([(starts[call_id], returns[call_id], raw_starts[call_id], raw_returns[call_id], call_id)
                       for _, call_id, _, _ in calls], "Claude transcript and raw session", allow_equal=True)
-    return thread, calls
+    # Confirmed refusals support evidence checks but do not enter the replay schedule.
+    return thread, [call for call in calls if call[0] is not None]
 
 
 def check_raw_bash_result(event, block, item, output, sandbox_override):
@@ -1000,7 +1001,7 @@ def go_json_size(value):
                for chunk in ENCODER.iterencode(value))
 
 
-def staged_call_size(record, sequence, call_id, offset, duration):
+def staged_call_size(record, sequence, call_id, offset):
     call = dict(sequence=sequence, tool_call_id=call_id, start_offset=offset)
     if record["operation_class"] == "exec":
         call.update(operation="Exec", workdir=record["workdir"])
@@ -1014,8 +1015,6 @@ def staged_call_size(record, sequence, call_id, offset, duration):
             call["login"] = True
         if "exit_code" in record:
             call["exit_code"] = record["exit_code"]
-    elif record["operation_class"] == "source_rejection":
-        call.update(operation=record["operation"], source_rejection=dict(reason=record["rejection_reason"], duration=duration))
     else:
         call.update(operation="WriteFile", path=record["path"])
         if record["stdin_bytes"]:
@@ -1126,18 +1125,14 @@ def convert(trial):
             require(returned[1] <= completed[1], "call return is after agent phase end")
             offset = started[1] - first
             require(offset <= MAX_DURATION_NS, "start offset exceeds Go duration limit")
-            duration = returned[1] - started[1]
-            require(record["operation_class"] != "source_rejection" or offset + duration <= MAX_DURATION_NS,
-                    "rejection return exceeds Go duration limit")
             bound = dict(record, sequence=sequence, run_id=run, task_id=occurrence,
-                         sandbox_id=thread, tool_call_id=call_id, started_at=started[0], timestamp=returned[0])
-            if record["operation_class"] != "source_rejection":
-                bound["stdin_encoding"] = "utf-8"
+                         sandbox_id=thread, tool_call_id=call_id, started_at=started[0], timestamp=returned[0],
+                         stdin_encoding="utf-8")
             line = encoded(bound)
             require(len(line) <= MAX_RECORD_BYTES + len(b"\n"), "call record exceeds ARIES size limit")
-            call_bytes += staged_call_size(record, sequence, call_id, offset, duration)
+            call_bytes += staged_call_size(record, sequence, call_id, offset)
             records.append(line)
-            offsets.append((offset, call_id, duration if record["operation_class"] == "source_rejection" else 0))
+            offsets.append((offset, call_id))
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             reason = str(error) if isinstance(error, Unsupported) else "incomplete or invalid call fields"
             raise Unsupported(f"call {call_id}: {reason}") from None
@@ -1202,11 +1197,10 @@ def publish(output, trials, run=None):
                 plan_bytes += SKIP_RESPONSE_CHECK_BYTES if unchecked else 0
                 plan_bytes += REPLAY_ORIGIN_BYTES if first is not None else 0
                 require(plan_bytes <= MAX_PLAN_BYTES, f"{trial_label}: global plan exceeds ARIES size limit")
-                for offset, call_id, duration in offsets:
+                for offset, call_id in offsets:
                     shared = first - origin + offset
                     label = f"{trial_label}, call {call_id}"
                     require(shared <= MAX_DURATION_NS, f"{label}: global call offset exceeds Go duration limit")
-                    require(shared + duration <= MAX_DURATION_NS, f"{label}: global call return exceeds Go duration limit")
                     plan_bytes += len(str(shared)) - len(str(offset))
                     require(plan_bytes <= MAX_PLAN_BYTES, f"{label}: global plan exceeds ARIES size limit")
         index = encoded(dict(run_id=run, tasks=[item[1] for item in entries]))

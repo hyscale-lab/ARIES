@@ -75,12 +75,12 @@ The limits below describe current behavior, not the
   Diagnostic text after that line is not captured process output.
   A tool success flag is not a numeric exit code. Replay of
   partial response evidence requires `replay.response_check: false`.
-- For Claude `Edit`, conversion preserves only the confirmed unread-file
+- For Claude `Edit`, the converter omits only a confirmed unread-file
   refusal. The raw result must link to the request and carry the specific
   refusal in both its error display and its result wrapper. The CLI transcript
   and any trajectory must confirm the event. A generic error or successful
-  edit does not qualify. Replay retains this source event in both response
-  modes, but does not apply the edit or recreate the tool handler's read state.
+  edit fails conversion. An omitted refusal produces no replay request, bridge
+  audit entry, or replay result entry.
 - The converter validates and omits historical Bash `timeout` and
   `dangerouslyDisableSandbox` values. These options do not change ARIES
   deadlines or task isolation. See the [Claude Bash examples](design/replayer.md#claude-bash-examples).

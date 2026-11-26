@@ -144,13 +144,8 @@ output. `length_mismatch`, `exit_mismatch`, `rpc_failed`, and `operation_failed`
 identify distinct failures when the finalized bridge audit records them.
 The caller reports execution failures even when the bridge audit has no record.
 
-`tasks[0].replay.source_rejections` lists confirmed refusals from the recording
-in both response modes. Each entry gives the source sequence, tool call ID,
-operation, reason, and source request and return times. For a Claude `Edit`,
-`file_not_read` identifies the source tool handler's refusal before sandbox
-dispatch. Replay sends no request and records no bridge start, drift, or response
-comparison for that event. The entry is historical evidence, not a new failure
-or an independent check. It includes no file path or content.
+Confirmed Harbor refusals before sandbox dispatch do not enter the replay
+source. They have no call entries in the replay result.
 
 ## Measurement availability
 

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-	"testing/synctest"
 	"time"
 
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
@@ -506,12 +505,10 @@ func TestLoadHarborExecCompletion(t *testing.T) {
 	}
 }
 
-func TestHarborSourceRejectionLoadsAndDoesNotDispatch(t *testing.T) {
+func TestReplayPreflightRejectsRemovedHarborRefusal(t *testing.T) {
 	const duration = time.Second
 	const finalWait = 2 * duration
 	const callID = "toolu_fixture"
-	const firstSequence = 1
-	const occurrence = 0
 	at, err := time.Parse(time.RFC3339Nano, replaySourceTime)
 	if err != nil {
 		t.Fatal(err)
@@ -532,48 +529,8 @@ func TestHarborSourceRejectionLoadsAndDoesNotDispatch(t *testing.T) {
 		updateReplayMetadata(t, source, "harness_completed_at", at.Add(duration+finalWait))
 		tasks := []core.Task{replayTask}
 		selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil, check)
-		if err != nil {
-			t.Fatal(err)
-		}
-		plan, err := selection.Load(t.Context(), occurrence)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !selection.StartedAt.Equal(at) || len(plan.Calls) != 1 || plan.FinalWait != finalWait ||
-			plan.SkipResponseCheck == check || plan.Calls[occurrence].Sequence != firstSequence ||
-			plan.Calls[occurrence].ToolCallID != callID {
-			t.Fatalf("lost rejection schedule or binding: %+v", plan)
-		}
-		data, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Contains(data, []byte(`"source_rejection":{"reason":"file_not_read","duration":1000000000}`)) {
-			t.Fatalf("private plan lacks rejection evidence: %s", data)
-		}
-		var staged replay.Plan
-		if err := json.Unmarshal(data, &staged); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
-			defer cancel()
-			start := time.Now()
-			// A nil client proves this call cannot reach an RPC.
-			if err := ReplayCalls(ctx, replayTestDeadline, nil, staged); err != nil {
-				t.Fatal(err)
-			}
-			if got := time.Since(start); got != duration+finalWait {
-				t.Fatalf("elapsed = %v, want recorded duration and final wait", got)
-			}
-		})
-		rewriteReplayRecord(t, source, func(fields map[string]any) { fields["tool_call_id"] = "other" })
-		if _, err := selection.Load(t.Context(), occurrence); err == nil || !strings.Contains(err.Error(), "changed after preflight") {
-			t.Fatalf("accepted changed rejection identity: %v", err)
-		}
-		rewriteReplayRecord(t, source, func(fields map[string]any) { fields["command"] = "not a rejection field" })
-		if _, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil, check); err == nil {
-			t.Fatal("accepted rejection with command payload")
+		if selection != nil || err == nil {
+			t.Errorf("preflight admitted a removed refusal with response check %t: %v", check, err)
 		}
 	}
 }

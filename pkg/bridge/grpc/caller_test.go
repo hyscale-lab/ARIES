@@ -267,50 +267,6 @@ func TestReplayHarborFinalizedWriteWithoutRetainedBody(t *testing.T) {
 	}
 }
 
-func TestReplayHarborSourceRejectionOverlapsDispatchedCalls(t *testing.T) {
-	const firstSequence = 1
-	const rejectionSequence = firstSequence + 1
-	const lastSequence = rejectionSequence + 1
-	const dispatched = lastSequence - 1
-	const interval = 40 * time.Millisecond
-	const action = "/app/example.txt"
-	const original = "original content"
-	for _, skip := range []bool{false, true} {
-		target := newFakeExecutor(fstest.MapFS{"app/example.txt": {Data: []byte(original)}})
-		manager, client, endpoint := startBridge(t, target, Options{CaptureReplay: true, OmitRawLog: true})
-		plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: skip, Calls: []replay.Call{
-			{Sequence: firstSequence, Operation: "Exec", Script: "true", HarborOutput: new(string)},
-			{Sequence: rejectionSequence, Operation: "Edit", ToolCallID: "toolu_fixture", StartOffset: interval,
-				SourceRejection: &replay.SourceRejection{Reason: replay.RejectionFileNotRead, Duration: interval + interval}},
-			{Sequence: lastSequence, Operation: "Exec", Script: "true", HarborOutput: new(string), StartOffset: interval + interval},
-		}, FinalWait: interval}
-		ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
-		start := time.Now()
-		err := ReplayCalls(ctx, replayTestDeadline, client, plan)
-		cancel()
-		if err != nil || time.Since(start) < interval*time.Duration(lastSequence)+plan.FinalWait {
-			t.Fatalf("missing the rejection's source return or final wait: %v", err)
-		}
-		stop(t, manager)
-		timing := replay.ReadTiming(endpoint.LogPaths[0], plan)
-		if timing.Status != "available" || len(timing.Calls) != dispatched ||
-			timing.Calls[0].SourceSequence != firstSequence || timing.Calls[1].SourceSequence != lastSequence {
-			t.Fatalf("unexpected bridge starts: %+v", timing)
-		}
-		if !skip {
-			responses := replay.ReadResponses(endpoint.LogPaths[0], plan, logrus.New())
-			if responses.Status != "available" || len(responses.Calls) != dispatched ||
-				responses.Calls[0].SourceSequence != firstSequence || responses.Calls[1].SourceSequence != lastSequence {
-				t.Fatalf("unexpected bridge responses: %+v", responses)
-			}
-		}
-		file := target.files[fsName(action)]
-		if file == nil || string(file.Data) != original || target.fileOps != 0 || len(target.commands) != dispatched {
-			t.Fatal("replay changed the file or made an unexpected sandbox call")
-		}
-	}
-}
-
 func TestReplayUncheckedKeepsRPCAndWriteFailures(t *testing.T) {
 	const path = "/app/example.txt"
 	const body = "synthetic"
@@ -938,33 +894,6 @@ type scheduledReplayClient struct {
 
 func (client scheduledReplayClient) Exec(ctx context.Context, _ *sandboxv1.ExecRequest, _ ...grpc.CallOption) (*sandboxv1.ExecResponse, error) {
 	return client.exec(ctx)
-}
-
-func TestReplayCallsDoNotBlockDispatchDuringSourceRejection(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const step = time.Second
-		const budget = 6 * step
-		started := time.Now()
-		origin := started.Add(step)
-		ctx, cancel := context.WithTimeout(t.Context(), budget)
-		defer cancel()
-		client := scheduledReplayClient{exec: func(context.Context) (*sandboxv1.ExecResponse, error) {
-			if elapsed := time.Since(origin); elapsed != step {
-				t.Errorf("RPC launched at %s, want %s", elapsed, step)
-			}
-			return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
-		}}
-		plan := replay.Plan{OriginType: replay.OriginHarbor, ReplayAt: &origin, FinalWait: step, Calls: []replay.Call{
-			{Operation: "Edit", SourceRejection: &replay.SourceRejection{Reason: replay.RejectionFileNotRead, Duration: step + step}},
-			{Operation: "Exec", StartOffset: step, HarborOutput: new(string)},
-		}}
-		if err := ReplayCalls(ctx, step, client, plan); err != nil {
-			t.Fatal(err)
-		}
-		if elapsed := time.Since(origin); elapsed != plan.Calls[0].SourceRejection.Duration+plan.FinalWait {
-			t.Fatalf("caller returned at %s, want source return plus final wait", elapsed)
-		}
-	})
 }
 
 func TestReplayCallsShareOriginAcrossDelayedCallers(t *testing.T) {

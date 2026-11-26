@@ -82,7 +82,7 @@ func ReadResponses(path string, plan Plan, logger *logrus.Logger) core.ReplayRes
 	if path == "" {
 		return unavailable("replay bridge audit is missing")
 	}
-	count := plan.DispatchCount()
+	count := len(plan.Calls)
 	var records map[uint64]auditResponse
 	err := readPrivateAudit(path, false, func(decoder *json.Decoder) error {
 		records = make(map[uint64]auditResponse, count)
@@ -105,9 +105,6 @@ func ReadResponses(path string, plan Plan, logger *logrus.Logger) core.ReplayRes
 	}
 	responses := core.ReplayResponses{Status: "available"}
 	for _, call := range plan.Calls {
-		if call.SourceRejection != nil {
-			continue
-		}
 		record, exists := records[call.Sequence]
 		if !exists {
 			responses.Status, responses.Reason = "unavailable", "replay bridge audit has missing calls"

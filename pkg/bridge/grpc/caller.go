@@ -27,16 +27,6 @@ func ReplayCalls(ctx context.Context, callTimeout time.Duration, client sandboxv
 	if _, bounded := ctx.Deadline(); !bounded {
 		return errors.New("replay caller requires a deadline")
 	}
-	var lastRejection time.Duration
-	for _, call := range plan.Calls {
-		if rejection := call.SourceRejection; rejection != nil {
-			end, valid := call.ScheduleEnd()
-			if !valid || plan.OriginType != replay.OriginHarbor || call.Operation != "Edit" || rejection.Reason != replay.RejectionFileNotRead {
-				return fmt.Errorf("replay call %d has invalid source rejection", call.Sequence)
-			}
-			lastRejection = max(lastRejection, end)
-		}
-	}
 	callsCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan error, len(plan.Calls))
@@ -102,9 +92,6 @@ launch:
 			fail(err)
 			break launch
 		}
-		if call.SourceRejection != nil {
-			continue
-		}
 		active++
 		callCtx, done := context.WithTimeout(callsCtx, callTimeout)
 		go func() {
@@ -124,15 +111,6 @@ launch:
 	}
 	if failure != nil {
 		return failure
-	}
-	if wait := time.Until(origin.Add(lastRejection)); lastRejection > 0 && wait > 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
 	}
 	if plan.FinalWait > 0 {
 		timer := time.NewTimer(plan.FinalWait)

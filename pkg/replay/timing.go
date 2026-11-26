@@ -21,7 +21,7 @@ func ReadTiming(path string, plan Plan) core.ReplayTiming {
 	if path == "" {
 		return unavailable("replay bridge audit is missing")
 	}
-	count := plan.DispatchCount()
+	count := len(plan.Calls)
 	var starts map[uint64]time.Time
 	var first time.Time
 	err := readPrivateAudit(path, false, func(decoder *json.Decoder) error {
@@ -66,11 +66,7 @@ func ReadTiming(path string, plan Plan) core.ReplayTiming {
 		first = plan.ReplayAt.Round(0)
 	}
 	timing := core.ReplayTiming{Status: "available", Basis: basis}
-	var firstDispatchOffset time.Duration
 	for _, call := range plan.Calls {
-		if call.SourceRejection != nil {
-			continue
-		}
 		started, exists := starts[call.Sequence]
 		if !exists || call.Sequence == 0 || call.StartOffset < 0 {
 			return unavailable("replay bridge audit has an unknown source sequence")
@@ -79,13 +75,8 @@ func ReadTiming(path string, plan Plan) core.ReplayTiming {
 		if !first.Add(offset).Equal(started) {
 			return unavailable("replay bridge audit start offset is not representable")
 		}
-		// Local drift compares the first bridge start in each trace.
-		if plan.ReplayAt == nil && len(timing.Calls) == 0 && plan.Calls[0].SourceRejection != nil {
-			firstDispatchOffset = call.StartOffset
-		}
-		sourceOffset := call.StartOffset - firstDispatchOffset
-		drift := offset - sourceOffset
-		if sourceOffset < 0 || drift > offset {
+		drift := offset - call.StartOffset
+		if drift > offset {
 			return unavailable("replay bridge audit start drift is not representable")
 		}
 		timing.Calls = append(timing.Calls, core.ReplayCallTiming{SourceSequence: call.Sequence, DriftNS: drift.Nanoseconds()})
