@@ -179,7 +179,7 @@ HARBOR_RUN=/path/to/harbor/job
 TRIAL_ID=fix-git__replace_with_trial_id
 mkdir -p runs/harbor-import
 
-# Convert a complete job with supported Bash calls. Replay the job or one trial.
+# Convert a complete job with supported Bash calls or bounded text reads.
 python3 scripts/convert_harbor.py --harbor-run "$HARBOR_RUN" \
   --drop-response-check --output-dir runs/harbor-import/job
 
@@ -191,7 +191,8 @@ python3 scripts/convert_harbor.py --harbor-trial "$HARBOR_RUN/$TRIAL_ID" \
 Each destination must be new and its parent must exist. The converter rejects
 unsupported or incomplete evidence without publishing a partial source.
 The supported Bash results lack an exit code or captured process output.
-For those results, use `--drop-response-check` and set
+The supported bounded text Read results lack byte-exact response evidence.
+For these results, use `--drop-response-check` and set
 `"response_check": false` in the replay profile, as shown below.
 For a complete zero-call source, you can omit the flag and the profile field
 to keep checks enabled. Neither mode accepts a missing trace or an unsupported

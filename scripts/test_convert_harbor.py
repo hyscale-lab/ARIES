@@ -26,6 +26,10 @@ SCRIPT = "  printf '%s\\n' 'héllo' \n"
 OUTPUT = "  héllo\r\n\n"
 NONZERO = 7
 BASH_TIMEOUT_MS = 600_000
+READ_PATH = "/app/example.txt"
+READ_OFFSET = 75
+READ_LIMIT = 25
+READ_TOTAL = 120
 EDIT_REFUSAL = (
     "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
     "\n\n[error] tool reported failure"
@@ -85,6 +89,22 @@ def atif_bash_result(call_id, *, error=False, output=OUTPUT):
 
 def atif_step(calls, results, **fields):
     return {"extra": {"cwd": WORKDIR}, "tool_calls": calls, "observation": {"results": results}, **fields}
+
+
+def atif_read(call_id):
+    arguments = dict(file_path=READ_PATH, offset=READ_OFFSET, limit=READ_LIMIT)
+    return dict(tool_call_id=call_id, function_name="Read", arguments=arguments,
+                extra=dict(raw_arguments=dict(arguments)))
+
+
+def atif_read_result(call_id):
+    file = dict(filePath=READ_PATH, startLine=READ_OFFSET, numLines=READ_LIMIT,
+                totalLines=READ_TOTAL, content="\n".join(["synthetic text"] * READ_LIMIT))
+    display = "Rendered display"
+    raw = dict(type="tool_result", tool_use_id=call_id, is_error=False, content=display)
+    metadata = dict(is_error=False, raw_tool_result=raw, tool_use_result=dict(type="text", file=file))
+    return dict(source_call_id=call_id, content=display,
+                extra=dict(tool_result_is_error=False, tool_result_metadata=metadata))
 
 
 def write_atif_run_result(root, *trials):
@@ -220,6 +240,58 @@ class ConvertATIFTest(unittest.TestCase):
                                            trial.name, f"call {call_id}: missing {field} comparison evidence",
                                            "--drop-response-check")
 
+    def test_read_window_requires_unchecked_conversion_and_keeps_only_request(self):
+        call_id = "read-window"
+        trial = write_atif_trial(self.parent, [atif_step([atif_read(call_id)], [atif_read_result(call_id)])])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                   call_id, "response_sha256", "--drop-response-check")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        record = json.loads(log.read_text())
+        self.assertEqual((record["tool_call_id"], record["operation_class"], record["path"],
+                          record["first_line"], record["max_lines"], record.get("max_line_bytes", 0)),
+                         (call_id, "read", READ_PATH, READ_OFFSET, READ_LIMIT, 0))
+        self.assertFalse({"response_sha256", "response_bytes", "total_lines", "harbor_output"} & record.keys())
+        self.assertNotIn("synthetic text", log.read_text())
+        self.assertNotIn("Rendered display", log.read_text())
+
+    def test_unchecked_read_window_rejects_unproved_shapes(self):
+        for scenario, change, reason in (
+            ("whole file", lambda a, e, m, f: a.pop("offset"), "Read requires"),
+            ("relative path", lambda a, e, m, f: a.update(file_path="relative"), "Read file_path"),
+            ("boolean limit", lambda a, e, m, f: a.update(limit=True), "Read window"),
+            ("empty limit", lambda a, e, m, f: a.update(limit=0), "Read window"),
+            ("large offset", lambda a, e, m, f: a.update(offset=sys.maxsize + 1), "Read window"),
+            ("unknown argument", lambda a, e, m, f: a.update(pages="1"), "Read requires"),
+            ("failed", lambda a, e, m, f: e.update(tool_result_is_error=True), "successful Read"),
+            ("contradictory result", lambda a, e, m, f: m.update(is_error=True), "successful Read"),
+            ("unlinked raw result", lambda a, e, m, f: m["raw_tool_result"].update(tool_use_id="other"),
+             "raw_tool_result"),
+            ("no structured result", lambda a, e, m, f: m.pop("tool_use_result"), "Read text result"),
+            ("image", lambda a, e, m, f: m["tool_use_result"].update(type="image"), "Read text result"),
+            ("invalid content", lambda a, e, m, f: f.update(content=[]), "Read text file"),
+            ("wrong path", lambda a, e, m, f: f.update(filePath="/other"), "Read result path"),
+            ("wrong start", lambda a, e, m, f: f.update(startLine=READ_OFFSET + 1), "Read result range"),
+            ("short before EOF", lambda a, e, m, f: f.update(numLines=READ_LIMIT - 1), "Read result range"),
+            ("past EOF", lambda a, e, m, f: f.update(totalLines=READ_OFFSET - 1), "Read result range"),
+        ):
+            with self.subTest(scenario=scenario):
+                call, result = atif_read("read-window"), atif_read_result("read-window")
+                extra = result["extra"]
+                metadata = extra["tool_result_metadata"]
+                change(call["arguments"], extra, metadata, metadata["tool_use_result"]["file"])
+                call["extra"]["raw_arguments"] = dict(call["arguments"])
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=scenario)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           "read-window", reason)
+
+        call, result = atif_read("inconsistent"), atif_read_result("inconsistent")
+        call["extra"]["raw_arguments"]["limit"] += 1
+        trial = write_atif_trial(self.parent, [atif_step([call], [result])])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                   "inconsistent", "raw_arguments contradict")
+
     def test_unchecked_bash_keeps_request_order_and_only_observed_response_fields(self):
         root = self.parent / "harbor-job"
         first, second, untimed, late = ("call-z", "call-a", "call-untimed", "call-late")
@@ -354,6 +426,8 @@ class ConvertATIFTest(unittest.TestCase):
         root = self.parent / "harbor-job"
         call_id, run = "c", "r"
         escaped = "<>&é\u2028\u2029"
+        read_path = f"/app/{escaped}"
+        read_id = "read"
         padded_target = "2026-11-05T12:00:02.120000000Z"
         padded_end = "2026-11-05T12:00:04.000000000Z"
         for name, command, output, target in (
@@ -361,6 +435,13 @@ class ConvertATIFTest(unittest.TestCase):
         ):
             call = dict(atif_bash(call_id), arguments={"command": command})
             steps = [atif_step([call], [atif_bash_result(call_id, output=output)], timestamp=target)]
+            if name == "b":
+                read, result = atif_read(read_id), atif_read_result(read_id)
+                read["arguments"]["file_path"] = read_path
+                read["extra"]["raw_arguments"]["file_path"] = read_path
+                result["extra"]["tool_result_metadata"]["tool_use_result"]["file"]["filePath"] = read_path
+                steps[0]["tool_calls"].append(read)
+                steps[0]["observation"]["results"].append(result)
             trial = write_atif_trial(root, steps, name=name, run=run)
             config_path = trial / "config.json"
             config = json.loads(config_path.read_bytes())
@@ -375,10 +456,9 @@ class ConvertATIFTest(unittest.TestCase):
         index = root / "result.json"
         write_json(index, dict(json.loads(index.read_bytes()), id=run))
 
-        # At d2747d8, compact Go JSON for b is 510 bytes locally, including
-        # skip_response_check. The shared source_at adds seven and replay_at
-        # reserves 45. Go escapes five code points and keeps é as UTF-8.
-        go_plan_bytes = 562
+        # Go JSON for the Bash-only plan used 562 bytes with shared timing.
+        # Go encodes the second call in 155 bytes, plus the separating comma.
+        go_plan_bytes = 718
         for limit in (go_plan_bytes - 1, go_plan_bytes):
             with self.subTest(limit=limit):
                 self.output = self.parent / f"source-{limit}"
@@ -395,10 +475,12 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertEqual(converted.returncode, 0, converted.stderr)
                 bridge = self.output / "b" / "bridge"
                 runtime = json.loads((bridge / "runtime.json").read_bytes())
-                record = json.loads((bridge / "tool-calls.jsonl").read_bytes())
+                bash, read = map(json.loads, (bridge / "tool-calls.jsonl").read_bytes().splitlines())
                 self.assertNotIn("agent_started_at", runtime)
                 self.assertEqual(runtime["harness_completed_at"], padded_end)
-                self.assertEqual(record["step_target_at"], padded_target)
+                self.assertEqual(bash["step_target_at"], padded_target)
+                self.assertEqual(read["path"], read_path)
+                self.assertNotIn("step_target_at", read)
 
     def test_run_checks_common_metadata(self):
         root = self.parent / "harbor-job"

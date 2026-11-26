@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +37,10 @@ const (
 	harborFinalWait    = 3 * time.Second
 	harborTimingSlack  = time.Second
 	harborTestTimeout  = 2 * time.Minute
+	harborReadPath     = "/tmp/harbor-replay.txt"
+	harborReadOffset   = 2
+	harborReadLimit    = 1
+	harborTargetLine   = "target\n"
 )
 
 func TestHarborConversionToCLIReplay(t *testing.T) {
@@ -242,12 +248,18 @@ func checkHarborSchedule(t *testing.T, ctx context.Context, source string, task 
 			}
 			continue
 		}
-		const callCount = 3
+		const callCount = 4
+		const readIndex = callCount - 2
 		if len(plan.Calls) != callCount || plan.Calls[0].StepTargetAt == nil || plan.Calls[1].StepTargetAt != nil ||
-			plan.Calls[2].StepTargetAt == nil || plan.ATIF.SourceAt == nil {
+			plan.Calls[readIndex].StepTargetAt != nil || plan.Calls[callCount-1].StepTargetAt == nil || plan.ATIF.SourceAt == nil {
 			t.Fatalf("%s: invalid step schedule: %+v", id, plan)
 		}
-		first, last := *plan.Calls[0].StepTargetAt, *plan.Calls[2].StepTargetAt
+		read := plan.Calls[readIndex]
+		if read.ToolCallID != "read" || read.Operation != "ReadLines" || read.Path != harborReadPath ||
+			read.FirstLine != harborReadOffset || read.MaxLines != harborReadLimit || read.MaxLineBytes != 0 {
+			t.Fatalf("%s: incorrect read window: %+v", id, read)
+		}
+		first, last := *plan.Calls[0].StepTargetAt, *plan.Calls[callCount-1].StepTargetAt
 		var offset time.Duration
 		if len(ids) > 1 && id == harborLater {
 			offset = harborTrialOffset
@@ -303,7 +315,7 @@ func checkHarborStarts(t *testing.T, audit string, timing *core.ReplayTiming, em
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"write", "verify", "last"}
+	want := []string{"write", "verify", "read", "last"}
 	if empty {
 		want = nil
 	}
@@ -317,14 +329,32 @@ func checkHarborStarts(t *testing.T, audit string, timing *core.ReplayTiming, em
 			Completed time.Time `json:"timestamp"`
 			ExitCode  *int      `json:"exit_code"`
 			Status    string    `json:"status"`
+			GRPCCode  string    `json:"grpc_code"`
+			Class     string    `json:"operation_class"`
+			Path      string    `json:"path"`
+			FirstLine int64     `json:"first_line"`
+			MaxLines  int64     `json:"max_lines"`
+			Total     *int64    `json:"total_lines"`
+			Size      int       `json:"stdout_bytes"`
+			Digest    string    `json:"sha256"`
 		}
 		if err := decoder.Decode(&call); err != nil {
 			t.Fatal(err)
 		}
 		const firstSequence = 1
 		if call.Sequence != index+firstSequence || call.ID != id || call.Started.IsZero() || call.Started.Before(completed) ||
-			call.Completed.Before(call.Started) || call.ExitCode == nil || *call.ExitCode != 0 || call.Status != "completed" {
+			call.Completed.Before(call.Started) || call.Status != "completed" || call.GRPCCode != "OK" {
 			t.Fatalf("finalized call %q did not complete in order: %+v", id, call)
+		}
+		if id == "read" {
+			digest := sha256.Sum256([]byte(harborTargetLine))
+			if call.Class != "read" || call.Path != harborReadPath || call.FirstLine != harborReadOffset ||
+				call.MaxLines != harborReadLimit || call.Total == nil || *call.Total != harborReadOffset ||
+				call.Size != len(harborTargetLine) || call.Digest != hex.EncodeToString(digest[:]) {
+				t.Fatalf("finalized read does not match the target window: %+v", call)
+			}
+		} else if call.Class != "exec" || call.ExitCode == nil || *call.ExitCode != 0 {
+			t.Fatalf("finalized Bash call %q did not exit successfully: %+v", id, call)
 		}
 		if index == 0 {
 			firstStart = call.Started

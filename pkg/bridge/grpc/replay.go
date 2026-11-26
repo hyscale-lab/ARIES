@@ -500,7 +500,7 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 				return call, time.Time{}, time.Time{}, errors.New("native output fields are not Harbor evidence")
 			}
 		}
-		if record.OperationClass != kindExec {
+		if record.OperationClass != kindExec && record.OperationClass != kindFileRead {
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call has an unsupported operation")
 		}
 		if fields["harbor_patch"] != nil || fields["harbor_truncated"] != nil {
@@ -577,7 +577,25 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 		case kindFileStat:
 			call.Operation = "Stat"
 		case kindFileRead:
-			if record.FirstLine == 0 && record.MaxLines == 0 {
+			if harbor {
+				if !skipResponseCheck {
+					return replay.Call{}, time.Time{}, time.Time{}, errors.New("Harbor ReadLines comparison evidence is missing")
+				}
+				for field := range fields {
+					switch field {
+					case "sequence", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at",
+						"operation_class", "status", "stdin_encoding", "path", "first_line", "max_lines", "max_line_bytes":
+					default:
+						return replay.Call{}, time.Time{}, time.Time{}, errors.New("Harbor ReadLines has unsupported fields")
+					}
+				}
+				if !validReplayNumber(fields["first_line"]) || !validReplayNumber(fields["max_lines"]) ||
+					record.FirstLine <= 0 || record.MaxLines <= 0 ||
+					fields["max_line_bytes"] != nil && string(fields["max_line_bytes"]) != "0" {
+					return replay.Call{}, time.Time{}, time.Time{}, errors.New("Harbor ReadLines window is invalid")
+				}
+			}
+			if !harbor && record.FirstLine == 0 && record.MaxLines == 0 {
 				if record.MaxBytes < 0 {
 					return replay.Call{}, time.Time{}, time.Time{}, errors.New("replay ReadFile limit is invalid")
 				}

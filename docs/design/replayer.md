@@ -372,6 +372,12 @@ a dispatched outcome. It validates and omits historical timeout and sandbox
 options. ARIES uses its own deadlines and isolation rules.
 See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
 
+**Replay bounded text reads.** A supported `Read` becomes one `ReadLines` with
+the recorded absolute path, one-based offset, and limit. The linked text
+result must confirm the same path and range. The caller reads the full stream
+and checks the final summary and RPC status. Bridge audit finalization still
+applies.
+
 **Use the ATIF step schedule.** The converter uses each trial's first
 dispatched step timestamp as its clock anchor. If that step is untimed, it
 uses the agent phase start when available. It sorts trials by anchor, then
@@ -396,7 +402,9 @@ Checked conversion needs both the numeric exit code and captured process
 output for each dispatched Bash call. A tool success flag is not exit zero.
 A linked `Exit code N` result can establish a nonzero exit without supplying
 captured output. Missing output is not an empty string. The currently supported
-Bash observations lack one of these comparison fields.
+Bash observations lack one of these comparison fields. The Read observations
+lack a byte-exact response fingerprint. Their line text and rendered display
+do not prove the native response bytes.
 
 The `--drop-response-check` flag allows missing comparison fields when all
 available evidence establishes the dispatched operation. It marks the source as

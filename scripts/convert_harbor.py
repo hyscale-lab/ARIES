@@ -27,7 +27,8 @@ MAX_RECORD_BYTES = MAX_METADATA_BYTES * 2
 MAX_LOG_BYTES = 256 << 20
 MAX_PLAN_BYTES = 512 << 20
 REPLAY_ORIGIN_BYTES = len(',"replay_at":"2006-01-02T15:04:05.999999999Z"')
-MAX_DURATION_NS = (1 << 63) - 1
+MAX_INT64 = (1 << 63) - 1
+MAX_DURATION_NS = MAX_INT64
 MIN_DURATION_NS = -MAX_DURATION_NS - 1
 NANOSECONDS_PER_SECOND = 10**9
 SECONDS_PER_DAY = 24 * 60 * 60
@@ -167,8 +168,12 @@ def canonical_plan_time(value):
 
 
 def staged_call_size(record, sequence, call_id, target):
-    call = dict(sequence=sequence, tool_call_id=call_id, start_offset=0,
-                operation="Exec", workdir=record["workdir"], script=record["command"])
+    call = dict(sequence=sequence, tool_call_id=call_id, start_offset=0)
+    if record["operation_class"] == "read":
+        call.update(operation="ReadLines", path=record["path"],
+                    first_line=record["first_line"], max_lines=record["max_lines"])
+    else:
+        call.update(operation="Exec", workdir=record["workdir"], script=record["command"])
     if target is not None:
         call["step_target_at"] = canonical_plan_time(target[0])
     for field in ("harbor_output", "harbor_tool_error", "exit_code"):
@@ -276,6 +281,8 @@ def atif_record(call, result, context, response_check):
         return None
     if name == "Bash":
         return bash_record(call, extra, metadata, context, response_check)
+    if name == "Read":
+        return read_record(call, extra, metadata, response_check)
     raise Unsupported("unsupported tool request or outcome")
 
 
@@ -358,6 +365,37 @@ def bash_record(call, extra, metadata, context, response_check):
         missing = "exit_code"
     require(not response_check, f"missing {missing} comparison evidence; use --drop-response-check")
     return record
+
+
+def read_record(call, extra, metadata, response_check):
+    arguments = call["arguments"]
+    require(arguments.keys() == {"file_path", "offset", "limit"},
+            "Read requires exactly file_path, offset and limit")
+    path, offset, limit = (arguments[key] for key in ("file_path", "offset", "limit"))
+    require(isinstance(path, str) and path.startswith("/") and "\0" not in path, "invalid Read file_path")
+    require(all(type(value) is int and 0 < value <= MAX_INT64 for value in (offset, limit)),
+            "invalid Read window")
+    require(extra.get("tool_result_is_error") is False and metadata.get("is_error", False) is False,
+            "missing or contradictory successful Read result flags")
+    if "raw_tool_result" in metadata:
+        raw = metadata["raw_tool_result"]
+        require(isinstance(raw, dict) and raw.get("tool_use_id") == call["tool_call_id"]
+                and raw.get("is_error") is False and isinstance(raw.get("content"), str),
+                "invalid or unlinked Read raw_tool_result")
+    outcome = metadata.get("tool_use_result")
+    require(isinstance(outcome, dict) and outcome.keys() == {"type", "file"} and outcome["type"] == "text",
+            "missing or unsupported Read text result")
+    file = outcome["file"]
+    require(isinstance(file, dict) and file.keys() == {"filePath", "content", "startLine", "numLines", "totalLines"}
+            and isinstance(file["content"], str) and not re.search(r"[\0\ud800-\udfff]", file["content"]),
+            "invalid Read text file evidence")
+    require(file["filePath"] == path, "Read result path differs from request")
+    first, count, total = (file[key] for key in ("startLine", "numLines", "totalLines"))
+    require(all(type(value) is int and 0 < value <= MAX_INT64 for value in (first, count, total))
+            and first == offset and count == min(limit, total - offset + 1),
+            "Read result range differs from request")
+    require(not response_check, "missing response_sha256 byte-exact Read comparison evidence; use --drop-response-check")
+    return dict(operation_class="read", status="completed", path=path, first_line=offset, max_lines=limit)
 
 
 def convert(trial, response_check):

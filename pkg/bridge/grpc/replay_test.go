@@ -574,7 +574,7 @@ from pathlib import Path
 import sys
 from test_convert_harbor import (
     START, atif_bash, atif_bash_result, atif_edit, atif_refusal,
-    atif_step, write_atif_run_result, write_atif_trial,
+    atif_read, atif_read_result, atif_step, write_atif_run_result, write_atif_trial,
 )
 
 job = Path(sys.argv[1])
@@ -582,8 +582,8 @@ if sys.argv[2] == "checked":
     trial = write_atif_trial(job, [atif_step([atif_edit("refused")], [atif_refusal("refused")])])
 else:
     trial = write_atif_trial(job, [
-        atif_step([atif_bash("first"), atif_bash("second")],
-                  [atif_bash_result("second", error=True), atif_bash_result("first")],
+        atif_step([atif_bash("first"), atif_bash("second"), atif_read("read")],
+                  [atif_bash_result("second", error=True), atif_read_result("read"), atif_bash_result("first")],
                   timestamp=START),
     ])
 write_atif_run_result(job, trial)
@@ -594,6 +594,7 @@ write_atif_run_result(job, trial)
 	const script = "  printf '%s\\n' 'héllo' \n"
 	const captured = "  héllo\r\n\n"
 	const reportedExit = 7
+	const readPath, readFirst, readLimit = "/app/example.txt", 75, 25
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
 		for _, check := range []bool{true, false} {
@@ -650,14 +651,20 @@ write_atif_run_result(job, trial)
 						}
 						continue
 					}
-					if len(plan.Calls) != len(wantIDs) {
-						t.Fatalf("call count = %d, want %d", len(plan.Calls), len(wantIDs))
+					if len(plan.Calls) != len(wantIDs)+1 {
+						t.Fatalf("call count = %d, want %d", len(plan.Calls), len(wantIDs)+1)
 					}
-					for index, call := range plan.Calls {
+					for index, call := range plan.Calls[:len(wantIDs)] {
 						if call.ToolCallID != wantIDs[index] || call.Operation != "Exec" || call.Script != script ||
 							call.Login || call.Workdir != "/app" || len(call.Body) != 0 {
 							t.Fatalf("request %d changed: %+v", index, call)
 						}
+					}
+					read := plan.Calls[len(wantIDs)]
+					if read.ToolCallID != "read" || read.Operation != "ReadLines" || read.Path != readPath ||
+						read.FirstLine != readFirst || read.MaxLines != readLimit || read.MaxLineBytes != 0 ||
+						read.StepTargetAt != nil || read.HarborOutput != nil || read.ResponseSHA256 != "" {
+						t.Fatalf("converted read window changed: %+v", read)
 					}
 					first, second := plan.Calls[0], plan.Calls[1]
 					if first.StepTargetAt == nil || first.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
@@ -1001,6 +1008,75 @@ func TestLoadHarborExecEvidence(t *testing.T) {
 	call := staged.Calls[0]
 	if string(call["harbor_output"]) != `"é\n"` || call["response_sha256"] != nil || call["response_bytes"] != nil || call["response_code"] != nil {
 		t.Fatal("staged Harbor Exec evidence differs from source")
+	}
+}
+
+func TestPreflightHarborReadWindow(t *testing.T) {
+	const first, limit = 75, 25
+	const readPath = "/app/<read>.txt"
+	const occurrence = 0
+	for _, tc := range []struct {
+		name, field, want string
+		value             any
+		checkedExport     bool
+	}{
+		{name: "unchecked"},
+		{name: "checked export", checkedExport: true, want: "comparison evidence is missing"},
+		{name: "whole-file fields", field: "max_bytes", value: 0, want: "unsupported fields"},
+		{name: "missing limit", field: "max_lines", want: "window is invalid"},
+		{name: "null first line", field: "first_line", value: json.RawMessage("null"), want: "window is invalid"},
+		{name: "bad first line", field: "first_line", value: -first, want: "window is invalid"},
+		{name: "clamped", field: "max_line_bytes", value: limit, want: "window is invalid"},
+		{name: "bad path", field: "path", value: "relative", want: "path is invalid"},
+		{name: "failed call", field: "status", value: "failed", want: "did not complete"},
+		{name: "display output", field: "harbor_output", value: "rendered", want: "unsupported fields"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborExecSource(t)
+			updateReplayMetadata(t, source, "response_check", tc.checkedExport)
+			rewriteReplayRecord(t, source, func(fields map[string]any) {
+				for key := range fields {
+					switch key {
+					case "sequence", "status", "stdin_encoding", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at":
+					default:
+						delete(fields, key)
+					}
+				}
+				fields["operation_class"], fields["path"] = kindFileRead, readPath
+				fields["first_line"], fields["max_lines"] = first, limit
+				if tc.field != "" {
+					if tc.value == nil {
+						delete(fields, tc.field)
+					} else {
+						fields[tc.field] = tc.value
+					}
+				}
+			})
+			tasks := []core.Task{replayTask}
+			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil, false)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("preflight error = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selected.Load(t.Context(), occurrence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := plan.Calls[occurrence]
+			if !plan.SkipResponseCheck || call.Operation != "ReadLines" || call.Path != readPath || call.FirstLine != first ||
+				call.MaxLines != limit || call.MaxLineBytes != 0 || call.ResponseSHA256 != "" || call.HarborOutput != nil {
+				t.Fatalf("incorrect unchecked window: %+v", call)
+			}
+			if _, err := PreflightReplaySource(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil); err == nil ||
+				!strings.Contains(err.Error(), "export response_check is false") {
+				t.Fatalf("checked preflight accepted unchecked read: %v", err)
+			}
+		})
 	}
 }
 

@@ -1,10 +1,12 @@
 package grpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"time"
 
@@ -150,9 +152,12 @@ launch:
 
 func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor, skipResponseCheck bool) error {
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||
-		call.Operation != "Exec" && call.Operation != "WriteFile" ||
+		call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" ||
 		call.Operation == "Exec" && !skipResponseCheck && call.HarborOutput == nil ||
-		call.Operation == "WriteFile" && (call.HarborOutput != nil || call.HarborTruncated)) {
+		call.Operation == "WriteFile" && (call.HarborOutput != nil || call.HarborTruncated) ||
+		call.Operation == "ReadLines" && (!skipResponseCheck || call.FirstLine <= 0 || call.MaxLines <= 0 ||
+			call.MaxLineBytes != 0 || call.MaxBytes != 0 || len(call.Body) != 0 || call.ExitCode != nil ||
+			call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated)) {
 		return fmt.Errorf("replay call %d has invalid Harbor evidence", call.Sequence)
 	}
 	if call.Sequence != 0 {
@@ -223,6 +228,12 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 		}
 		var stream sandboxv1.Sandbox_ReadLinesClient
 		stream, err = client.ReadLines(ctx, &sandboxv1.ReadLinesRequest{Path: call.Path, FirstLine: call.FirstLine, MaxLines: call.MaxLines, MaxLineBytes: call.MaxLineBytes})
+		if harbor {
+			if err != nil {
+				return replayRPCError(call, err)
+			}
+			return checkHarborReadLines(call, stream)
+		}
 		if err == nil {
 			chunks := &chunkWriter{send: func(body []byte) error {
 				outcome.message(&sandboxv1.ReadLinesResponse{Part: &sandboxv1.ReadLinesResponse_Chunk{Chunk: body}})
@@ -299,6 +310,72 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 		return fmt.Errorf("replay call %d %s response mismatch", call.Sequence, call.Operation)
 	}
 	return nil
+}
+
+func checkHarborReadLines(call replay.Call, stream sandboxv1.Sandbox_ReadLinesClient) error {
+	var summary *sandboxv1.ReadLinesSummary
+	var size, lineFeeds int64
+	var endsWithLF bool
+	for {
+		response, err := stream.Recv()
+		if err != nil {
+			if err != io.EOF {
+				return replayRPCError(call, err)
+			}
+			if summary != nil && validHarborReadLinesWindow(call, summary, size, lineFeeds, endsWithLF) {
+				return nil
+			}
+			break
+		}
+		if summary != nil {
+			break
+		}
+		if chunk, ok := response.GetPart().(*sandboxv1.ReadLinesResponse_Chunk); ok {
+			body := chunk.Chunk
+			if int64(len(body)) > math.MaxInt64-size {
+				break
+			}
+			if len(body) > 0 {
+				size += int64(len(body))
+				lineFeeds += int64(bytes.Count(body, newlineByte))
+				endsWithLF = bytes.HasSuffix(body, newlineByte)
+			}
+			continue
+		}
+		summary = response.GetSummary()
+		if summary == nil {
+			break
+		}
+	}
+	return fmt.Errorf("replay call %d has an invalid ReadLines stream", call.Sequence)
+}
+
+func validHarborReadLinesWindow(call replay.Call, summary *sandboxv1.ReadLinesSummary, size, lineFeeds int64, endsWithLF bool) bool {
+	hasTail := !summary.EndsWithNewline && summary.Size > 0
+	if summary.TotalLines < 0 || summary.Size < summary.TotalLines ||
+		summary.EndsWithNewline && summary.TotalLines == 0 ||
+		hasTail && summary.Size == summary.TotalLines {
+		return false
+	}
+	// TotalLines counts LF bytes. A nonempty unterminated last line adds one logical line.
+	remainingLF := summary.TotalLines - (call.FirstLine - 1)
+	wantLF := min(max(remainingLF, 0), call.MaxLines)
+	if lineFeeds != wantLF || summary.More != (remainingLF > call.MaxLines) {
+		return false
+	}
+	tailInWindow := hasTail && remainingLF >= 0 && remainingLF < call.MaxLines
+	minWindow, minOutside := wantLF, summary.TotalLines-wantLF
+	if tailInWindow {
+		minWindow++
+	} else if hasTail {
+		minOutside++
+	}
+	// A window that selects no lines has no bytes. A full window has every byte.
+	if minWindow == 0 {
+		return size == 0
+	}
+	return size >= minWindow && size <= summary.Size-minOutside &&
+		(minOutside != 0 || size == summary.Size) && endsWithLF != tailInWindow
 }
 
 func checkHarborExec(call replay.Call, response *sandboxv1.ExecResponse, err error, skipResponseCheck bool) error {

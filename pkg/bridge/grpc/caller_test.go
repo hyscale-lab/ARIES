@@ -110,6 +110,105 @@ func TestReplayCallsRejectsUnsupportedOriginBeforeRPC(t *testing.T) {
 	}
 }
 
+func TestReplayHarborReadLinesStream(t *testing.T) {
+	const first, limit, sequence = 75, 25, 1
+	const path, id = "/app/read.txt", "read-window"
+	const input = "sample\n"
+	const total = first + limit
+	chunkFrame := func(body string) *sandboxv1.ReadLinesResponse {
+		return &sandboxv1.ReadLinesResponse{Part: &sandboxv1.ReadLinesResponse_Chunk{Chunk: []byte(body)}}
+	}
+	summaryFrame := func(lines, size int64, newline, more bool) *sandboxv1.ReadLinesResponse {
+		return &sandboxv1.ReadLinesResponse{Part: &sandboxv1.ReadLinesResponse_Summary{
+			Summary: &sandboxv1.ReadLinesSummary{TotalLines: lines, Size: size, EndsWithNewline: newline, More: more},
+		}}
+	}
+	chunk := chunkFrame(strings.Repeat(input, limit))
+	summary := summaryFrame(total, int64(total*len(input)), true, true)
+	empty := summaryFrame(0, 0, false, false)
+	badSummary := summaryFrame(0, 0, false, true)
+	const tail = "last"
+	beforeTail := chunkFrame(strings.Repeat(input, limit-1))
+	tailFrame := chunkFrame(tail)
+	tailTotal := int64(first + limit - 2)
+	tailSummary := summaryFrame(tailTotal, tailTotal*int64(len(input))+int64(len(tail)), false, false)
+	const firstFileLine = 1
+	for _, tc := range []struct {
+		name, want string
+		frames     []*sandboxv1.ReadLinesResponse
+		code       codes.Code
+		checked    bool
+		whole      bool
+	}{
+		{name: "complete", frames: []*sandboxv1.ReadLinesResponse{chunk, summary}},
+		{name: "empty file", frames: []*sandboxv1.ReadLinesResponse{empty}},
+		{name: "out of range", frames: []*sandboxv1.ReadLinesResponse{summaryFrame(first-2, first-1, false, false)}},
+		{name: "unterminated last line", frames: []*sandboxv1.ReadLinesResponse{beforeTail, tailFrame, tailSummary}},
+		{name: "only the unterminated last line", frames: []*sandboxv1.ReadLinesResponse{
+			tailFrame, summaryFrame(first-1, first-1+int64(len(tail)), false, false),
+		}},
+		{name: "unterminated line is past the window", frames: []*sandboxv1.ReadLinesResponse{
+			chunk, summaryFrame(total-1, int64((total-1)*len(input)+len(tail)), false, false),
+		}},
+		{name: "missing unterminated line", frames: []*sandboxv1.ReadLinesResponse{beforeTail, tailSummary}, want: "invalid ReadLines stream"},
+		{name: "missing data", frames: []*sandboxv1.ReadLinesResponse{summary}, want: "invalid ReadLines stream"},
+		{name: "excess LF", frames: []*sandboxv1.ReadLinesResponse{chunk, chunkFrame(input), summary}, want: "invalid ReadLines stream"},
+		{name: "excess bytes outside window", frames: []*sandboxv1.ReadLinesResponse{chunk, summaryFrame(total, int64(len(chunk.GetChunk())), true, true)}, want: "invalid ReadLines stream"},
+		{name: "excess unterminated data", frames: []*sandboxv1.ReadLinesResponse{chunk, tailFrame, summary}, want: "invalid ReadLines stream"},
+		{name: "missing bytes in whole window", whole: true, frames: []*sandboxv1.ReadLinesResponse{
+			chunkFrame("\n"), summaryFrame(firstFileLine, int64(len(input)), true, false),
+		}, want: "invalid ReadLines stream"},
+		{name: "missing summary", frames: []*sandboxv1.ReadLinesResponse{chunk}, want: "invalid ReadLines stream"},
+		{name: "duplicate summary", frames: []*sandboxv1.ReadLinesResponse{chunk, summary, summary}, want: "invalid ReadLines stream"},
+		{name: "late chunk", frames: []*sandboxv1.ReadLinesResponse{chunk, summary, chunk}, want: "invalid ReadLines stream"},
+		{name: "missing part", frames: []*sandboxv1.ReadLinesResponse{{}, summary}, want: "invalid ReadLines stream"},
+		{name: "contradictory summary", frames: []*sandboxv1.ReadLinesResponse{badSummary}, want: "invalid ReadLines stream"},
+		{name: "failed after summary", frames: []*sandboxv1.ReadLinesResponse{chunk, summary}, code: codes.Internal, want: "RPC failed (Internal)"},
+		{name: "failed before data", code: codes.NotFound, want: "RPC failed (NotFound)"},
+		{name: "checked", checked: true, want: "invalid Harbor evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			offset := int64(first)
+			if tc.whole {
+				offset = firstFileLine
+			}
+			var reached atomic.Bool
+			client := replayEndpoint(t, &replayServer{readLines: func(request *sandboxv1.ReadLinesRequest, stream grpc.ServerStreamingServer[sandboxv1.ReadLinesResponse]) error {
+				reached.Store(true)
+				want := &sandboxv1.ReadLinesRequest{Path: path, FirstLine: offset, MaxLines: limit}
+				if !proto.Equal(request, want) {
+					t.Errorf("request = %v, want %v", request, want)
+				}
+				md, _ := metadata.FromIncomingContext(stream.Context())
+				if got := md.Get(toolCallIDKey); len(got) != 1 || got[0] != id {
+					t.Errorf("tool call ID metadata = %v", got)
+				}
+				if got := md.Get(replaySourceSequenceKey); len(got) != 1 || got[0] != strconv.Itoa(sequence) {
+					t.Errorf("source sequence metadata = %v", got)
+				}
+				for _, frame := range tc.frames {
+					if err := stream.Send(frame); err != nil {
+						return err
+					}
+				}
+				return status.Error(tc.code, "private target detail")
+			}})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			call := replay.Call{Operation: "ReadLines", Path: path, FirstLine: offset, MaxLines: limit, Sequence: sequence, ToolCallID: id}
+			plan := replay.Plan{OriginType: replay.OriginHarbor, ATIF: &replay.ATIFSchedule{}, SkipResponseCheck: !tc.checked, Calls: []replay.Call{call}}
+			err := ReplayCalls(ctx, replayTestDeadline, client, plan)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) ||
+				strings.Contains(err.Error(), "private target detail")) {
+				t.Fatalf("replay error = %v, want %q", err, tc.want)
+			}
+			if reached.Load() == tc.checked {
+				t.Fatal("unexpected ReadLines dispatch")
+			}
+		})
+	}
+}
+
 func TestReplayHarborExec(t *testing.T) {
 	const privateText = "é\n"
 	const changedExit = 7

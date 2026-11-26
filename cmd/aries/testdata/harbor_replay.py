@@ -17,6 +17,9 @@ STEP_OFFSET = timedelta(seconds=2)
 FINAL_WAIT = timedelta(seconds=3)
 WRITE_DELAY_SECONDS = 0.3
 FILE = "/tmp/harbor-replay.txt"
+READ_OFFSET = 2
+READ_LIMIT = 1
+TARGET_LINE = "target"
 
 
 def write_json(path, value):
@@ -37,6 +40,21 @@ def step(at, *calls):
                 observation={"results": results[::-1]})
 
 
+def add_read(window_step):
+    call_id = "read"
+    arguments = dict(file_path=FILE, offset=READ_OFFSET, limit=READ_LIMIT)
+    display = "Rendered text"
+    file = dict(filePath=FILE, startLine=READ_OFFSET, numLines=READ_LIMIT,
+                totalLines=READ_OFFSET, content="recorded text")
+    raw = dict(type="tool_result", tool_use_id=call_id, is_error=False, content=display)
+    metadata = dict(raw_tool_result=raw, tool_use_result=dict(type="text", file=file))
+    window_step["tool_calls"].append(dict(tool_call_id=call_id, function_name="Read", arguments=arguments,
+                                          extra=dict(raw_arguments=dict(arguments))))
+    window_step["observation"]["results"].insert(0, dict(source_call_id=call_id, content=display,
+                                                        extra=dict(tool_result_is_error=False,
+                                                                   tool_result_metadata=metadata)))
+
+
 def trial(root, name, start, grade, *, empty=False):
     directory = root / name
     agent = directory / "agent"
@@ -45,10 +63,12 @@ def trial(root, name, start, grade, *, empty=False):
                   task={"name": TASK, "source": SOURCE})
     steps = [] if empty else [
         step(start,
-             ("write", f"sleep {WRITE_DELAY_SECONDS}; printf ready > {FILE}", ""),
-             ("verify", f"test \"$(cat {FILE})\" = ready", "")),
+             ("write", f"sleep {WRITE_DELAY_SECONDS}; printf 'ready\\n{TARGET_LINE}\\n' > {FILE}", ""),
+             ("verify", f"test \"$(head -n 1 {FILE})\" = ready", "")),
         step(start + STEP_OFFSET, ("last", "printf done", "done")),
     ]
+    if steps:
+        add_read(steps[0])
     write_json(agent / "trajectory.json", dict(schema_version="ATIF-v1.7", session_id=THREAD, steps=steps))
     write_json(directory / "config.json", config)
     write_json(directory / "result.json", dict(

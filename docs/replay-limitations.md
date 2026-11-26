@@ -46,21 +46,28 @@ The limits below describe current behavior, not the
   `lock.json` must agree with the trial package evidence. A job input also
   needs a job `result.json` that accounts for every trial directory.
   Transcripts, rollouts, and raw sessions are not alternative inputs.
-- The supported operation is direct `Bash` with a complete script and a valid
+- Direct `Bash` needs a complete script and a valid
   `step.extra.cwd`. Replay uses `/bin/bash -c` and preserves the script.
   The converter validates and omits `timeout` and `dangerouslyDisableSandbox`.
   These fields do not change ARIES deadlines or task isolation.
+- Bounded text `Read` needs an absolute `file_path`, a positive one-based
+  `offset`, and a positive `limit`. The linked successful text result must
+  confirm the path and window. Replay uses `ReadLines` without a line-byte
+  limit. Whole-file reads, other result types, and failed reads are not supported.
 - Each operation needs an observation with the same call ID in the same step.
   Repeated request or result evidence must agree. The converter accepts
   linked Bash results that establish uninterrupted completion or an explicit
   nonzero exit. It does not infer exit zero from a tool success flag or
   treat tool diagnostics as captured process output. If both process output
   streams contain data, it rejects the evidence rather than infer their order.
-- The supported Bash results lack a required comparison field.
+- The supported Bash and Read results lack required comparison fields. The
+  Read result supplies line text, not the byte-exact stream or its fingerprint.
   `--drop-response-check` permits export of those results only after the
   linked evidence establishes a dispatched operation. The replay profile then
   needs `replay.response_check: false`. The flag does not waive missing
   observations, conflicting evidence, or unsupported operations.
+  Replay still requires a successful ReadLines RPC with exactly one final
+  summary and a finalized bridge audit.
 - The converter omits a linked `Edit` result only when the ATIF evidence
   confirms the specific unread-file refusal before sandbox dispatch.
   A generic error does not establish a refusal. An omitted refusal produces
