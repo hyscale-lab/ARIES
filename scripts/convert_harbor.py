@@ -392,7 +392,11 @@ def bash_record(call, extra, metadata, context, response_check):
         require(isinstance(outcome, dict) and outcome.get("interrupted") is False,
                 "Bash result does not establish an uninterrupted exit")
         require(outcome.keys() <= {"stdout", "stderr", "interrupted", "isImage", "noOutputExpected",
-                                   "dangerouslyDisableSandbox"}, "unrecognized Bash result fields")
+                                   "dangerouslyDisableSandbox", "returnCodeInterpretation"},
+                "unrecognized Bash result fields")
+        if "returnCodeInterpretation" in outcome:
+            interpretation = outcome["returnCodeInterpretation"]
+            require(isinstance(interpretation, str) and interpretation, "invalid Bash returnCodeInterpretation")
         stdout, stderr = outcome.get("stdout"), outcome.get("stderr")
         require(isinstance(stdout, str) and isinstance(stderr, str) and not (stdout and stderr),
                 "invalid or ambiguous Bash output streams")

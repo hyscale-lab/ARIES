@@ -24,6 +24,7 @@ PRIVATE_FILE = 0o600
 WORKDIR = "/app"
 SCRIPT = "  printf '%s\\n' 'héllo' \n"
 OUTPUT = "  héllo\r\n\n"
+BASH_RETURN_DESCRIPTION = "The command found no matches."
 NONZERO = 7
 BASH_TIMEOUT_MS = 600_000
 READ_PATH = "/app/example.txt"
@@ -277,6 +278,42 @@ class ConvertATIFTest(unittest.TestCase):
                                            trial.name, f"call {call_id}: missing {field} comparison evidence",
                                            "--drop-response-check")
 
+    def test_bash_return_interpretation_is_not_comparison_evidence(self):
+        call_id = "call-bash"
+        result = atif_bash_result(call_id)
+        outcome = result["extra"]["tool_result_metadata"]["tool_use_result"]
+        outcome["returnCodeInterpretation"] = BASH_RETURN_DESCRIPTION
+        trial = write_atif_trial(self.parent, [atif_step([atif_bash(call_id)], [result])])
+
+        with self.subTest(response_check=True):
+            self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                       trial.name, call_id, "missing exit_code comparison evidence")
+        with self.subTest(response_check=False):
+            converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+            self.assertEqual(converted.returncode, 0, converted.stderr)
+            bridge = self.output / trial.name / "bridge"
+            self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+            record = json.loads((bridge / "tool-calls.jsonl").read_bytes())
+            self.assertEqual(record["argv"], ["/bin/bash", "-c", SCRIPT])
+            self.assertEqual(record["command"], SCRIPT)
+            self.assertEqual(record["harbor_output"], OUTPUT)
+            self.assertNotIn("exit_code", record)
+            self.assertNotIn(BASH_RETURN_DESCRIPTION, json.dumps(record))
+
+    def test_bash_rejects_invalid_return_interpretation_in_both_modes(self):
+        call_id = "call-bash"
+        result = atif_bash_result(call_id)
+        outcome = result["extra"]["tool_result_metadata"]["tool_use_result"]
+        for name, invalid in (("empty", ""), ("null", None), ("number", NONZERO),
+                              ("boolean", True), ("object", {}), ("array", [])):
+            outcome["returnCodeInterpretation"] = invalid
+            trial = write_atif_trial(self.parent, [atif_step([atif_bash(call_id)], [result])],
+                                     name=f"{TRIAL}-{name}")
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(name=name, options=options):
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                               trial.name, call_id, "invalid Bash returnCodeInterpretation")
+
     def test_edit_checks_linked_structured_change(self):
         call_id = "call-edit"
         first_line = 1
@@ -509,6 +546,7 @@ class ConvertATIFTest(unittest.TestCase):
         metadata = extra["tool_result_metadata"]
         raw = metadata["raw_tool_result"]
         outcome = metadata["tool_use_result"]
+        outcome["returnCodeInterpretation"] = BASH_RETURN_DESCRIPTION
         for name, changes, reason in (
             ("missing-result", {"observation": None}, "missing observation"),
             ("bad-workdir", {"extra": {"cwd": "/app/../tmp"}}, "step.extra.cwd"),
@@ -523,6 +561,8 @@ class ConvertATIFTest(unittest.TestCase):
                 ("interrupted", dict(metadata, tool_use_result=dict(outcome, interrupted=True)), "uninterrupted exit"),
                 ("background", dict(metadata, tool_use_result=dict(outcome, backgroundTaskId="fixture")),
                  "unrecognized Bash result"),
+                ("missing-output", dict(metadata, tool_use_result=dict(outcome, stdout=None)),
+                 "invalid or ambiguous Bash output"),
                 ("both-streams", dict(metadata, tool_use_result=dict(outcome, stderr=OUTPUT)), "ambiguous Bash output"),
                 ("conflicting-output", dict(metadata, raw_tool_result=dict(raw, content="different")),
                  "Bash output contradicts"),
