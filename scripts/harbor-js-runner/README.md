@@ -1,0 +1,99 @@
+# Harbor JavaScript wrapper runner
+
+Run the supervisor and wrapper clients inside the existing Linux task
+sandbox, as the task command user. The sandbox supplies isolation. The
+private socket does not protect against other processes with the same user.
+Do not run recorded wrappers on the host.
+
+## Trial ownership
+
+Start one supervisor per trial:
+
+```text
+/path/to/node supervisor.cjs /absolute/private/trial.sock /path/to/codex
+```
+
+Provision a verified Codex `0.157.1` binary and a supported Node.js 24
+release for production. Use an empty, owner-only directory for the socket.
+The Linux socket path must fit in 107 UTF-8 bytes.
+
+The supervisor starts `codex exec-server --listen stdio://`. Its native
+child uses the private directory as `HOME`, `CODEX_HOME`, and workdir.
+The child does not inherit the supervisor's environment. Bash receives
+only the supervisor's `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`,
+`TERM`, `TMPDIR`, and `USER`, if set. Do not stage credentials in the
+directory or start the supervisor with model credentials.
+
+Wait for `{"ready":true}` on supervisor stdout. The supervisor sends this
+line after it confirms native initialization and binds the socket. Native
+initialization has a two-second limit. The trial owner must also bound the
+full startup, including process launch and receipt of the ready line.
+The supervisor sets the socket mode to `0700` without changing the umask
+of the launcher or Bash.
+
+Keep the supervisor open across wrappers. At trial teardown, signal it
+with `SIGTERM` and wait for exit. It closes the socket and the launcher's
+stdin. The launcher has two seconds to exit before the supervisor sends
+`SIGKILL` and reports failure. A successful supervisor exit confirms its
+launcher exited in this shutdown path. It does not confirm that all task
+processes stopped. Retain the sandbox removal gate for normal and partial
+start cleanup.
+
+## Wrapper client
+
+Run `/path/to/node runner.cjs /absolute/private/trial.sock`. Send one UTF-8
+JSON object on stdin and close stdin. Submit one wrapper at a time.
+
+- `script`: The unchanged JavaScript source.
+- `node_version`: The exact Node.js version of both processes, including `v`.
+- `login`: The resolved shell login setting. Do not infer it from omission
+  in the wrapper. If the wrapper has `login`, it must agree.
+- `workdir`: The resolved absolute command directory. It must agree with
+  the literal wrapper `workdir`.
+- `timeout_ms`: A positive wrapper deadline in milliseconds. It does not
+  limit the lifetime of a command after successful wrapper return.
+- `max_output_bytes`: A raw capture limit from zero to 1 MiB, inclusive.
+  The limit applies across both calls before nested truncation.
+
+The supervisor checks the wrapper shape and evaluates the original source.
+It allows one literal command and, optionally, a conditional empty wait.
+Bash starts without a PTY or writable stdin. The empty wait consumes only
+new output from the same command. The initial yield defaults to 10 seconds
+and is limited to 250 ms through 30 seconds. The empty wait is limited to
+five through 300 seconds and defaults to five seconds. After process exit,
+output collection waits at most 50 ms for closure, within the other limits.
+
+The request payload limit is 1 MiB. The client sends one JSON frame with
+one additional LF byte on the socket. It keeps its write side open until
+the reply. The native message limit is 1 MiB. The supervisor tracks at
+most 64 commands and stops retaining their output when the wrapper
+returns. It keeps reading native notifications until stream closure.
+It does not initiate a wait or send input after wrapper return.
+
+If the client disconnects during the wrapper, the supervisor cancels its
+command. It waits for a pending native start reply within the control
+limit, then terminates only that command. An unconfirmed native start or
+termination fails the supervisor. A disconnect after the supervisor
+starts a reply does not cancel a successful no-wait command.
+
+## Result
+
+- Exit `0`: One JSON line with `output`, the ordered strings passed to
+  `text`, and `exit_code`, the native command exit status. The status is
+  `null` if the wrapper returns before it observes command exit. The
+  launcher keeps that command. The result exposes no native process handle.
+- Exit `1`: One JSON line with `error` and no partial output. Treat missing
+  or malformed replies as failure. A nonzero command exit is not a
+  wrapper failure.
+
+An explicit `max_output_tokens` uses the [Codex nested formatter] on each
+collected chunk. Truncated bytes do not return in the next chunk. The
+output does not include the outer Codex envelope or establish historical
+output equality.
+
+Run `node --test scripts/harbor-js-runner/runner.test.cjs` to test with a
+mock of the [pinned protocol]. These tests do not verify native pipe
+behavior or the provisioned binaries.
+
+[pinned protocol]: https://github.com/openai/codex/blob/36650394c5b38c2990ccf2a3457165ca3e9d9726/codex-rs/exec-server/README.md
+[Codex nested formatter]: https://github.com/openai/codex/blob/44918ea10c0f99151c6710411b4322c2f5c96bea/codex-rs/utils/output-truncation/src/lib.rs#L12-L29

@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { constants: { signals } } = require('node:os');
+const { createInterface } = require('node:readline');
+const { fileURLToPath } = require('node:url');
+
+const SIGNAL_EXIT_BASE = 128;
+const VERSION = '0.157.1';
+const ORDER_FIXTURE = 'printf ordered';
+const START_REPLY_DELAY_MS = 500;
+const info = {
+  shell: { name: 'bash', path: '/bin/bash' }, executorVersion: VERSION, cwd: 'file:///',
+};
+const children = new Map();
+let initialized = false;
+
+assert.deepEqual(process.argv.slice(2), ['exec-server', '--listen', 'stdio://']);
+assert.equal(process.env.OPENAI_API_KEY, undefined);
+const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+
+function launch(id, params) {
+  const { processId, cwd, argv, env, tty, pipeStdin, arg0 } = params;
+  assert.equal(children.has(processId), false);
+  assert.equal(argv[0], '/bin/bash');
+  assert.equal(tty, false);
+  assert.equal(pipeStdin, false);
+  assert.equal(arg0, null);
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  if (argv.at(-1) === ORDER_FIXTURE) {
+    const events = [
+      ['process/output', { seq: 2, stream: 'stderr', chunk: 'bGF0ZQ==' }],
+      ['process/output', { seq: 1, stream: 'stdout', chunk: 'ZWFybHk=' }],
+      ['process/exited', { seq: 3, exitCode: 0, sandboxDenied: false }],
+      ['process/closed', { seq: 4 }],
+    ];
+    for (const [method, data] of events) send({ method, params: { processId, ...data } });
+    send({ id, result: { processId } });
+    return;
+  }
+  const child = spawn(argv[0], argv.slice(1), {
+    cwd: fileURLToPath(cwd), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let seq = 0;
+  const notify = (method, data) => send({ method, params: { processId, seq: ++seq, ...data } });
+  child.once('spawn', () => {
+    children.set(processId, child);
+    const reply = () => send({ id, result: { processId } });
+    if (argv.at(-1).endsWith('\n# delay start reply')) setTimeout(reply, START_REPLY_DELAY_MS).unref();
+    else reply();
+  });
+  child.once('error', () => send({ id, error: { code: -32603, message: 'mock launch failed' } }));
+  for (const stream of ['stdout', 'stderr']) {
+    child[stream].on('data', (bytes) => notify('process/output', { stream, chunk: bytes.toString('base64') }));
+  }
+  child.once('exit', (code, name) => notify('process/exited', {
+    exitCode: code ?? SIGNAL_EXIT_BASE + signals[name], sandboxDenied: false,
+  }));
+  child.once('close', () => {
+    if (children.delete(processId)) notify('process/closed', {});
+  });
+}
+
+function kill(child) {
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+}
+
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+lines.on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (method === 'initialize') {
+    assert.equal(initialized, false);
+    send({ id, result: { sessionId: '00000000-0000-4000-8000-000000000001', environmentInfo: info } });
+  } else if (method === 'initialized') {
+    assert.equal(id, undefined);
+    assert.equal(initialized, false);
+    initialized = true;
+  } else {
+    assert.equal(initialized, true);
+    switch (method) {
+      case 'environment/info':
+        send({ id, result: info });
+        break;
+      case 'process/start':
+        launch(id, params);
+        break;
+      case 'process/terminate': {
+        const child = children.get(params.processId);
+        if (child) kill(child);
+        send({ id, result: { running: Boolean(child) } });
+        break;
+      }
+      default:
+        assert.fail(`unexpected native method: ${method}`);
+    }
+  }
+});
+lines.on('close', () => {
+  for (const child of children.values()) kill(child);
+});
