@@ -35,10 +35,21 @@ function deferred() {
 }
 
 async function verifyLauncherVersion(launcher, options, signal) {
-  const { stdout } = await execFileAsync(launcher, ['--version'], {
-    ...options, signal, timeout: CONTROL_TIMEOUT_MS, maxBuffer: MAX_VERSION_BYTES, killSignal: 'SIGKILL',
-  }).catch(() => { throw new Error('native launcher version check failed'); });
-  requireValue(stdout === `codex-cli ${VERSION}\n`, 'unexpected native launcher release');
+  signal.throwIfAborted();
+  const probe = execFileAsync(launcher, ['--version'], {
+    ...options, timeout: CONTROL_TIMEOUT_MS, maxBuffer: MAX_VERSION_BYTES, killSignal: 'SIGKILL',
+  });
+  const stop = () => probe.child.kill('SIGKILL');
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    const { stdout } = await probe.catch(() => {
+      signal.throwIfAborted();
+      throw new Error('native launcher version check failed');
+    });
+    requireValue(stdout === `codex-cli ${VERSION}\n`, 'unexpected native launcher release');
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
 }
 
 function nativeLauncher(launcher, options, controller) {
@@ -274,13 +285,13 @@ async function main() {
     await closed;
     client = undefined;
   });
-  let stopping = false;
-  const stop = () => {
-    stopping = true;
-    controller.abort(new Error('supervisor stopping'));
-  };
+  const stopReason = new Error('supervisor stopping');
+  const stop = () => controller.abort(stopReason);
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
+  process.stdin.once('end', stop);
+  process.stdin.on('error', () => controller.abort(new Error('could not read supervisor owner stream')));
+  process.stdin.resume();
   server.on('error', () => controller.abort(new Error('could not bind supervisor socket')));
   try {
     await verifyLauncherVersion(launcher, launcherOptions, signal);
@@ -296,11 +307,17 @@ async function main() {
     const stopped = once(signal, 'abort');
     process.stdout.write('{"ready":true}\n');
     await stopped;
-    if (!stopping) throw signal.reason;
+    signal.throwIfAborted();
+  } catch (error) {
+    if (error !== stopReason && error?.cause !== stopReason) throw error;
   } finally {
+    process.stdin.destroy();
     server.close();
     client?.destroy();
-    if (native && !await native.shutdown()) process.exitCode = 1;
+    if (native && !await native.shutdown()) {
+      process.exitCode = 1;
+      process.stderr.write('native launcher shutdown unconfirmed\n');
+    }
   }
 }
 

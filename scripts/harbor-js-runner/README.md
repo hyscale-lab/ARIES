@@ -37,13 +37,18 @@ owner must also bound the full startup, including receipt of the ready line.
 The supervisor sets the socket mode to `0700` without changing the umask
 of the launcher or Bash.
 
-Keep the supervisor open across wrappers. At trial teardown, signal it
-with `SIGTERM` and wait for exit. It closes the socket and the launcher's
-stdin. The launcher has two seconds to exit before the supervisor sends
-`SIGKILL` and reports failure. A successful supervisor exit confirms its
-launcher exited in this shutdown path. It does not confirm that all task
-processes stopped. Retain the sandbox removal gate for normal and partial
-start cleanup.
+Keep supervisor stdin open from launch through all wrappers. Send no data
+on this private ownership channel. It is not shell input. At trial
+teardown, close this channel and wait for supervisor exit within a
+deadline. EOF requests the same shutdown as `SIGTERM`, including during
+startup. The supervisor closes the socket and the launcher's stdin. The
+launcher has two seconds to exit before the supervisor sends `SIGKILL`
+and reports failure.
+
+EOF alone does not confirm termination. Successful supervisor exit
+confirms that it joined any launcher it started. It does not confirm
+that all task processes stopped. Retain the sandbox removal gate for
+normal and partial start cleanup.
 
 ## Wrapper client
 

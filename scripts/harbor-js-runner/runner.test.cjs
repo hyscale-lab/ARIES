@@ -36,15 +36,17 @@ const WAIT = 'if (r.session_id) text((await tools.write_stdin({session_id:r.sess
 
 let socketPath;
 let stopTrial;
+let launcherPID;
 test.beforeEach(async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'aries-wrapper-'));
   socketPath = join(directory, 'trial.sock');
+  writeFileSync(join(directory, 'mock-mode'), 'record-pid');
   const savedUmask = process.umask(COMMAND_UMASK);
   let child;
   try {
     child = spawn(process.execPath, [SUPERVISOR, socketPath, MOCK], {
       env: { ...process.env, OPENAI_API_KEY: 'synthetic-only' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
   } finally {
     process.umask(savedUmask);
@@ -52,19 +54,17 @@ test.beforeEach(async (t) => {
   const closed = once(child, 'close');
   let diagnostic = '';
   child.stderr.setEncoding('utf8').on('data', (chunk) => { diagnostic += chunk; });
-  let stopping;
-  stopTrial = () => {
-    if (!stopping) {
-      child.kill('SIGTERM');
-      stopping = closed;
-    }
-    return stopping;
+  stopTrial = (method) => {
+    if (method === 'EOF') child.stdin.end();
+    else child.kill('SIGTERM');
+    return Promise.race([closed, delay(TEST_TIMEOUT_MS, null, { ref: false })]);
   };
   t.after(async () => {
     try {
-      const result = await Promise.race([stopTrial(), delay(TEST_TIMEOUT_MS, null, { ref: false })]);
+      const result = await stopTrial();
       if (!result) {
         child.kill('SIGKILL');
+        await closed;
         assert.fail('supervisor did not stop');
       }
     } finally {
@@ -78,6 +78,8 @@ test.beforeEach(async (t) => {
   ]);
   assert.deepEqual(JSON.parse(ready), { ready: true });
   assert.equal(statSync(socketPath).mode & PERMISSION_MASK, PRIVATE_SOCKET_MODE);
+  launcherPID = Number(readFileSync(join(directory, 'mock-server-pid'), 'utf8'));
+  assert.ok(launcherPID > 0);
 });
 
 function requestJSON(script, overrides = {}) {
@@ -110,29 +112,34 @@ function wrapper(cmd, options = {}) {
     + 'text(r.output);\n';
 }
 
-test('keeps a no-wait command alive until trial shutdown', async (t) => {
-  const workdir = mkdtempSync(join(tmpdir(), 'aries command-'));
-  t.after(() => rmSync(workdir, { recursive: true, force: true }));
-  const marker = join(workdir, 'effect');
-  const cmd = `printf 'pid:%s' "$$"; while [ ! -f release ]; do sleep ${POLL_MS / SECONDS_TO_MS}; done
+for (const method of ['SIGTERM', 'EOF']) {
+  test(`keeps a no-wait command alive until trial shutdown on ${method}`, async (t) => {
+    const workdir = mkdtempSync(join(tmpdir(), 'aries command-'));
+    t.after(() => rmSync(workdir, { recursive: true, force: true }));
+    const marker = join(workdir, 'effect');
+    const cmd = `printf 'pid:%s' "$$"; while [ ! -f release ]; do sleep ${POLL_MS / SECONDS_TO_MS}; done
 printf persisted > effect; exec sleep ${LONG_SLEEP_SECONDS}`;
-  const result = run(wrapper(cmd, { workdir, yield_time_ms: INITIAL_YIELD_MS }), { workdir });
-  assert.equal(result.status, 0, JSON.stringify(result.result));
-  const pid = Number(/^pid:(\d+)$/.exec(result.result.output[0])?.[1]);
-  assert.ok(pid > 0);
-  assert.deepEqual(result.result, { output: [`pid:${pid}`], exit_code: null });
-  assert.doesNotThrow(() => process.kill(pid, 0));
-  assert.equal(existsSync(marker), false);
-  writeFileSync(join(workdir, 'release'), '');
-  const deadline = Date.now() + TIMEOUT_MS;
-  while (!existsSync(marker) && Date.now() < deadline) await delay(POLL_MS);
-  assert.equal(readFileSync(marker, 'utf8'), 'persisted');
-  assert.deepEqual(run(wrapper('printf next')).result, { output: ['next'], exit_code: 0 });
-  assert.doesNotThrow(() => process.kill(pid, 0));
-  assert.deepEqual(await stopTrial(), [0, null]);
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
-  assert.equal(existsSync(socketPath), false);
-});
+    const result = run(wrapper(cmd, { workdir, yield_time_ms: INITIAL_YIELD_MS }), { workdir });
+    assert.equal(result.status, 0, JSON.stringify(result.result));
+    const pid = Number(/^pid:(\d+)$/.exec(result.result.output[0])?.[1]);
+    assert.ok(pid > 0);
+    assert.deepEqual(result.result, { output: [`pid:${pid}`], exit_code: null });
+    assert.doesNotThrow(() => process.kill(pid, 0));
+    assert.equal(existsSync(marker), false);
+    writeFileSync(join(workdir, 'release'), '');
+    const deadline = Date.now() + TIMEOUT_MS;
+    while (!existsSync(marker) && Date.now() < deadline) await delay(POLL_MS);
+    assert.equal(readFileSync(marker, 'utf8'), 'persisted');
+    assert.deepEqual(run(wrapper('printf next')).result, { output: ['next'], exit_code: 0 });
+    assert.doesNotThrow(() => process.kill(pid, 0));
+    const stopped = await stopTrial(method);
+    assert.ok(stopped, `supervisor did not stop on ${method}`);
+    assert.deepEqual(stopped, [0, null]);
+    assert.throws(() => process.kill(launcherPID, 0), { code: 'ESRCH' });
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.equal(existsSync(socketPath), false);
+  });
+}
 
 for (const delayed of [false, true]) {
   test(`client loss cancels only its active command (${delayed ? 'pending start reply' : 'running'})`, async (t) => {

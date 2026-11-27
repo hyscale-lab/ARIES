@@ -7,6 +7,7 @@ const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const { constants: { signals } } = require('node:os');
 const { createInterface } = require('node:readline');
 const { fileURLToPath } = require('node:url');
+const { CONTROL_TIMEOUT_MS } = require('./runner.cjs');
 
 const SIGNAL_EXIT_BASE = 128;
 const CLI_VERSION = 'codex-cli 0.157.1';
@@ -14,6 +15,7 @@ const EXECUTOR_VERSION = '0.0.0';
 const ORDER_FIXTURE = 'printf ordered';
 const START_REPLY_DELAY_MS = 500;
 const VERSION_STALL_MS = 6_000;
+const SHUTDOWN_STALL_MS = CONTROL_TIMEOUT_MS * 3;
 const mode = existsSync('mock-mode') ? readFileSync('mock-mode', 'utf8') : '';
 const info = {
   shell: { name: 'bash', path: '/bin/bash' }, executorVersion: EXECUTOR_VERSION, cwd: 'file:///',
@@ -121,4 +123,5 @@ lines.on('line', (line) => {
 });
 lines.on('close', () => {
   for (const child of children.values()) kill(child);
+  if (mode === 'stalled-shutdown') setTimeout(() => {}, SHUTDOWN_STALL_MS);
 });
