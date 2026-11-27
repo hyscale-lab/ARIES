@@ -568,7 +568,7 @@ def bash_record(call, extra, metadata, context, response_check):
             interpretation = outcome["returnCodeInterpretation"]
             require(isinstance(interpretation, str) and interpretation, "invalid Bash returnCodeInterpretation")
         stdout, stderr = outcome.get("stdout"), outcome.get("stderr")
-        require(isinstance(stdout, str) and isinstance(stderr, str) and not (stdout and stderr),
+        require(isinstance(stdout, str) and isinstance(stderr, str) and not (response_check and stdout and stderr),
                 "invalid or ambiguous Bash output streams")
         no_output_expected = outcome.get("noOutputExpected", False)
         require(outcome.get("isImage", False) is False
@@ -578,7 +578,7 @@ def bash_record(call, extra, metadata, context, response_check):
             override = outcome["dangerouslyDisableSandbox"]
             require(type(override) is bool and arguments.get("dangerouslyDisableSandbox", override) is override,
                     "Bash result dangerouslyDisableSandbox contradicts request")
-        output = stdout or stderr
+        output = stdout + stderr
         require(content == output or (not output and content == "(Bash completed with no output)"),
                 "Bash output contradicts raw_tool_result.content")
         record["harbor_output"] = output

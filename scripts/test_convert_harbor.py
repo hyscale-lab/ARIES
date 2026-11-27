@@ -742,6 +742,33 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertIs(record["harbor_tool_error"], False)
                 self.assertEqual(record["harbor_output"], OUTPUT)
 
+    def test_bash_two_streams_require_unchecked_mode_and_exact_raw_output(self):
+        stdout, stderr = "  hello\r\n", "warning\n\n"
+        output = "  hello\r\nwarning\n\n"
+        for name, raw_content, options, reason in (
+            ("matching", output, ("--drop-response-check",), None),
+            ("checked", output, (), "ambiguous Bash output"),
+            ("reverse", "warning\n\n  hello\r\n", ("--drop-response-check",), "Bash output contradicts"),
+            ("extra-separator", "  hello\r\n\nwarning\n\n", ("--drop-response-check",), "Bash output contradicts"),
+        ):
+            with self.subTest(name=name):
+                self.output = self.parent / f"source-{name}"
+                result = atif_bash_result(name, output=raw_content)
+                metadata = result["extra"]["tool_result_metadata"]
+                metadata["tool_use_result"].update(stdout=stdout, stderr=stderr)
+                trial = write_atif_trial(self.parent, [atif_step([atif_bash(name)], [result])], name=name)
+                converted = self.invoke("--harbor-trial", trial, *options)
+                if reason is not None:
+                    self.assert_no_publication(converted, name, reason)
+                    continue
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+                record = json.loads((bridge / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record["harbor_output"], output)
+                self.assertIs(record["harbor_tool_error"], False)
+                self.assertNotIn("exit_code", record)
+
     def test_bash_no_output_hint_is_unchecked_metadata_only(self):
         empty_result = "(Bash completed with no output)"
         numeric_true, numeric_false = 1, 0
@@ -816,7 +843,7 @@ class ConvertATIFTest(unittest.TestCase):
                  "unrecognized Bash result"),
                 ("missing-output", dict(metadata, tool_use_result=dict(outcome, stdout=None)),
                  "invalid or ambiguous Bash output"),
-                ("both-streams", dict(metadata, tool_use_result=dict(outcome, stderr=OUTPUT)), "ambiguous Bash output"),
+                 ("both-streams", dict(metadata, tool_use_result=dict(outcome, stderr=OUTPUT)), "Bash output contradicts"),
                 ("conflicting-output", dict(metadata, raw_tool_result=dict(raw, content="different")),
                  "Bash output contradicts"),
             )),

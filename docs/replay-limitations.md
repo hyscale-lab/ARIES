@@ -62,8 +62,10 @@ The limits below describe current behavior, not the
   Repeated request or result evidence must agree. The converter accepts
   linked Bash results that establish uninterrupted completion or an explicit
   nonzero exit. It does not infer exit zero from a tool success flag or
-  treat tool diagnostics as captured process output. If both process output
-  streams contain data, it rejects the evidence rather than infer their order.
+  treat tool diagnostics as captured process output. If both streams contain
+  data, only unchecked conversion accepts them. The linked raw result must equal
+  `stdout + stderr` exactly. The converter preserves that text, which does not
+  show the order of process writes.
 - The supported Bash and Read results lack required comparison fields. The
   Read result supplies line text, not the byte-exact stream or its fingerprint.
   `--drop-response-check` permits export of those results only after the
