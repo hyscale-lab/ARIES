@@ -372,6 +372,26 @@ a dispatched outcome. It validates and omits historical timeout and sandbox
 options. ARIES uses its own deadlines and isolation rules.
 See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
 
+**Replay a staged Codex wrapper.** Unchecked Harbor v2 replay accepts a
+private `wrapper` row with the original script, a resolved boolean `login`,
+and an absolute `workdir`. The converter does not emit these rows yet. Go
+checks the request fields and encoded size. The pinned sandbox runner checks
+the JavaScript and its agreement with the resolved settings before execution.
+The caller sends one fixed `Exec` per wrapper. The JavaScript goes in stdin.
+
+Only a trial with wrapper calls starts a supervisor. The Docker task image
+must supply the verified Node `v24.22.3` and Codex `0.157.1` executables,
+`runner.cjs`, and `supervisor.cjs` under `/opt/aries/codex-replay`. ARIES
+does not install them. The supervisor runs as the sandbox command user and
+uses an owner-only local socket. A wrapper can return before its shell exits.
+ARIES does not add a wait or send input to that shell.
+
+After caller stop and bridge release, the session closes the supervisor
+owner stream and checks for a clean join. A lost attachment does not confirm
+exit. A failed join still permits audit collection after confirmed release;
+it remains a cleanup failure. Replay must confirm sandbox removal in all
+cases. A clean join does not prove absence of all descendants before removal.
+
 **Replay text reads.** The linked successful text result must confirm the
 absolute path and range. A path-only request with a complete result becomes
 one `ReadFile` with `max_bytes=0`. The historical line count does not limit

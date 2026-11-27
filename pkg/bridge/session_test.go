@@ -9,6 +9,7 @@ import (
 	v1 "github.com/hyscale-lab/aries/pkg/bridge/control/v1"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
+	"github.com/hyscale-lab/aries/pkg/replay"
 	"github.com/hyscale-lab/aries/pkg/runner"
 	"google.golang.org/grpc"
 	"io"
@@ -18,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 type lifecycleRuntime struct {
@@ -30,8 +33,11 @@ type lifecycleRuntime struct {
 func (r *lifecycleRuntime) Running(context.Context, string) (bool, error) { return r.running, nil }
 func (r *lifecycleRuntime) Stop(context.Context, string) error            { r.stops++; return r.stopErr }
 func (r *lifecycleRuntime) Close() error                                  { r.closes++; return r.closeErr }
-func (r *lifecycleRuntime) DownloadArchive(context.Context, string, string) (io.ReadCloser, deployment.FileInfo, error) {
+func (r *lifecycleRuntime) DownloadArchive(ctx context.Context, _, _ string) (io.ReadCloser, deployment.FileInfo, error) {
 	r.downloads++
+	if err := ctx.Err(); err != nil {
+		return nil, deployment.FileInfo{}, err
+	}
 	if r.downloadErr != nil {
 		return nil, deployment.FileInfo{}, r.downloadErr
 	}
@@ -44,6 +50,11 @@ type releaseClient struct {
 	err           error
 	completionErr error
 	calls         int
+	register      func(*v1.RegisterSandboxRequest) (*v1.SandboxAccess, error)
+}
+
+func (c *releaseClient) RegisterSandbox(_ context.Context, req *v1.RegisterSandboxRequest, _ ...grpc.CallOption) (*v1.SandboxAccess, error) {
+	return c.register(req)
 }
 
 func (c *releaseClient) ReleaseSandbox(context.Context, *v1.SandboxRequest, ...grpc.CallOption) (*v1.SandboxAccess, error) {
@@ -431,6 +442,180 @@ func TestSandboxStagingIsRemovedOnlyAfterConfirmedRelease(t *testing.T) {
 	}
 	if err := s.Stop(context.Background()); err != nil || staging.removes != 2 {
 		t.Fatalf("repeated Stop removed again: %v removes=%d", err, staging.removes)
+	}
+}
+
+type wrapperSandbox struct {
+	runner.Sandbox
+	target core.BridgeTarget
+	stream func(context.Context, core.Command, io.Reader, io.Writer) (core.CommandResult, error)
+}
+
+func (s wrapperSandbox) ExportBridgeTarget() (core.BridgeTarget, error) { return s.target, nil }
+
+func (s wrapperSandbox) ExecStream(ctx context.Context, cmd core.Command, stdin io.Reader, stdout, _ io.Writer) (core.CommandResult, error) {
+	return s.stream(ctx, cmd, stdin, stdout)
+}
+
+func (*lifecycleRuntime) TaskAddress(context.Context, string, int) (string, error) {
+	return "bridge:5000", nil
+}
+
+func TestReplayWrapperSessionOwnsAttachment(t *testing.T) {
+	const ready, joined = "{\"ready\":true}\n", "{\"joined\":true}\n"
+	const replayOwnerTestDeadline = 10 * time.Second
+	const shortCleanupBudget = 4 * time.Second
+	const nativePort = 5000
+	for _, scenario := range []struct {
+		name, frame                   string
+		launch, register, join, audit bool
+		loss, premature, execError    bool
+		hang, lateJoin                bool
+	}{
+		{name: "empty trial", register: true, audit: true},
+		{name: "one launcher for two calls", frame: ready, launch: true, register: true, join: true, audit: true},
+		{name: "lost attachment with zero exit", frame: ready, launch: true, register: true, audit: true, loss: true},
+		{name: "marker before EOF", frame: ready, launch: true, register: true, audit: true, premature: true},
+		{name: "attachment failure after marker", frame: ready, launch: true, register: true, audit: true, execError: true},
+		{name: "join timeout still collects audit", frame: ready, launch: true, register: true, audit: true, hang: true},
+		{name: "malformed readiness", frame: "not ready\n", launch: true},
+		{name: "silent readiness timeout", launch: true},
+		{name: "readiness timeout with clean join", launch: true, lateJoin: true, join: true},
+		{name: "partial start exits", launch: true, loss: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			s, runtime, client := fixtureSession(t)
+			synctest.Test(t, func(t *testing.T) {
+				s.registered = false
+				s.service.transport = "grpc"
+				s.service.options.CaptureReplay = true
+				s.service.options.RunID = "run"
+				s.service.options.Launch.Config.Backend = "docker"
+				d := core.BridgeTarget{Backend: "docker", RunID: "run", TaskID: "task", SandboxID: "sandbox", RuntimeID: "runtime", Workdir: "/app", ExecUser: "1000:1000"}
+				started, registered := 0, 0
+				lost := make(chan struct{})
+				sandbox := wrapperSandbox{target: d, stream: func(ctx context.Context, cmd core.Command, stdin io.Reader, stdout io.Writer) (core.CommandResult, error) {
+					started++
+					if stdin == nil || cmd.User != d.ExecUser || cmd.Timeout != 0 {
+						t.Errorf("invalid owner exec: %+v", cmd)
+					}
+					if scenario.frame == "" && scenario.loss {
+						return core.CommandResult{}, nil
+					}
+					for _, part := range strings.SplitAfter(scenario.frame, ":") {
+						_, _ = io.WriteString(stdout, part)
+					}
+					if scenario.loss || scenario.premature {
+						<-lost
+						if scenario.premature {
+							_, _ = io.WriteString(stdout, joined)
+						} else {
+							return core.CommandResult{}, nil
+						}
+					}
+					data, err := io.ReadAll(stdin)
+					if len(data) != 0 || err != nil || ctx.Err() != nil {
+						t.Errorf("owner received data or cancellation before EOF: %q %v %v", data, err, ctx.Err())
+					}
+					if scenario.register && client.calls == 0 {
+						t.Error("owner EOF before bridge release")
+					}
+					if scenario.hang {
+						<-ctx.Done()
+						return core.CommandResult{}, ctx.Err()
+					}
+					if (scenario.frame == ready || scenario.lateJoin) && !scenario.premature {
+						_, _ = io.WriteString(stdout, joined)
+					}
+					if scenario.execError {
+						return core.CommandResult{}, errors.New("attachment failed")
+					}
+					return core.CommandResult{}, nil
+				}}
+				client.register = func(req *v1.RegisterSandboxRequest) (*v1.SandboxAccess, error) {
+					registered++
+					if scenario.launch && started != 1 {
+						t.Error("registration preceded launcher")
+					}
+					return &v1.SandboxAccess{SandboxId: d.SandboxID, State: v1.State_READY,
+						Endpoint: &v1.Endpoint{Transport: "grpc", User: "aries", Port: nativePort}}, nil
+				}
+				plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ATIF: &replay.ATIFSchedule{}}
+				if scenario.launch {
+					call := replay.Call{Operation: replay.WrapperOperation, Wrapper: &replay.Wrapper{Script: "synthetic", Workdir: "/app"}}
+					plan.Calls = []replay.Call{call, call}
+				}
+				if err := s.PrepareReplay(plan); err != nil {
+					t.Fatal(err)
+				}
+				output := s.local
+				s.outputRoot = output
+				runCtx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				_, startErr := s.Start(runCtx, sandbox)
+				if (startErr == nil) != scenario.register || (registered == 1) != scenario.register {
+					t.Errorf("start error = %v, registrations = %d", startErr, registered)
+				}
+				cancel()
+				close(lost)
+				synctest.Wait()
+				cleanupBudget := replayOwnerTestDeadline
+				if scenario.hang {
+					cleanupBudget = shortCleanupBudget
+				}
+				cleanup, stop := context.WithTimeout(t.Context(), cleanupBudget)
+				defer stop()
+				err := s.Stop(cleanup)
+				if (err == nil) != (!scenario.launch || scenario.join) {
+					t.Errorf("stop error = %v", err)
+				}
+				_, auditErr := os.Stat(filepath.Join(output, d.TaskID, "bridge", "tool-calls.jsonl"))
+				if (auditErr == nil) != scenario.audit || (runtime.downloads == 1) != scenario.audit {
+					t.Errorf("audit downloads = %d, file error = %v", runtime.downloads, auditErr)
+				}
+				if scenario.hang && cleanup.Err() != nil {
+					t.Errorf("join used the entire cleanup budget: %v", cleanup.Err())
+				}
+				if (started == 1) != scenario.launch {
+					t.Errorf("owner execs = %d", started)
+				}
+				if again := s.Stop(cleanup); (again == nil) != (err == nil) {
+					t.Errorf("join state changed on retry: %v, %v", err, again)
+				}
+			})
+		})
+	}
+}
+
+type wrapperWritesContext struct {
+	context.Context
+	written <-chan struct{}
+}
+
+func (c wrapperWritesContext) Deadline() (time.Time, bool) {
+	<-c.written
+	return c.Context.Deadline()
+}
+
+func TestReplayWrapperRejectsObservedMalformedControl(t *testing.T) {
+	written := make(chan struct{})
+	// The stage must see both writes before it can take the provisional readiness signal.
+	ctx := wrapperWritesContext{Context: t.Context(), written: written}
+	target := core.BridgeTarget{Backend: "docker"}
+	sandbox := wrapperSandbox{target: target, stream: func(_ context.Context, _ core.Command, stdin io.Reader, stdout io.Writer) (core.CommandResult, error) {
+		_, _ = io.WriteString(stdout, "{\"ready\":true}\n")
+		_, _ = io.WriteString(stdout, "malformed control\n")
+		close(written)
+		_, _ = io.Copy(io.Discard, stdin)
+		return core.CommandResult{}, nil
+	}}
+	var owner replayWrapperOwner
+	err := owner.Stage(ctx, sandbox, target)
+	if cleanupErr := owner.Remove(t.Context(), sandbox, target); cleanupErr == nil {
+		t.Error("malformed control confirmed owner join")
+	}
+	if err == nil || !strings.Contains(err.Error(), "invalid readiness") {
+		t.Fatalf("stage = %v; want invalid readiness before registration", err)
 	}
 }
 

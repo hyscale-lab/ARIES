@@ -493,6 +493,97 @@ func harborExecSource(t *testing.T) string {
 	return source
 }
 
+const harborWrapperFixture = "const r = await tools.exec_command({cmd:\"printf ok\",workdir:\"/app\",login:false});\ntext(r.output);\n"
+
+func harborWrapperSource(t *testing.T, checked bool) string {
+	t.Helper()
+	source := harborExecSource(t)
+	updateReplayMetadata(t, source, "response_check", checked)
+	rewriteReplayRecord(t, source, func(fields map[string]any) {
+		for key := range fields {
+			switch key {
+			case "sequence", "status", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at":
+			default:
+				delete(fields, key)
+			}
+		}
+		fields["operation_class"] = "wrapper"
+		fields["wrapper"] = map[string]any{"script": harborWrapperFixture, "login": false, "workdir": "/app"}
+	})
+	return source
+}
+
+func TestHarborWrapperPreflightPreservesRequest(t *testing.T) {
+	source := harborWrapperSource(t, false)
+	selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+		replayBenchmark, replayRevisions, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const occurrenceIndex = 0
+	plan, err := selected.Load(t.Context(), occurrenceIndex)
+	const onlyCall = 1
+	if err != nil || len(plan.Calls) != onlyCall || !plan.SkipResponseCheck || plan.ATIF == nil {
+		t.Fatalf("load = %+v, %v; want one unchecked ATIF wrapper", plan, err)
+	}
+	encoded, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staged replay.Plan
+	if err := json.Unmarshal(encoded, &staged); err != nil {
+		t.Fatal(err)
+	}
+	call := staged.Calls[0]
+	if !staged.HasWrapper() || *call.Wrapper != (replay.Wrapper{Script: harborWrapperFixture, Workdir: "/app", Login: false}) {
+		t.Fatalf("staged plan does not preserve wrapper: %+v", call.Wrapper)
+	}
+	rewriteReplayRecord(t, source, func(fields map[string]any) {
+		fields["wrapper"].(map[string]any)["login"] = true
+	})
+	if _, err := selected.Load(t.Context(), occurrenceIndex); err == nil || !strings.Contains(err.Error(), "changed after preflight") {
+		t.Fatalf("reload changed wrapper: %v", err)
+	}
+}
+
+func TestHarborWrapperPreflightRejectsInvalidEnvelope(t *testing.T) {
+	const runnerRequestBound = 1 << 20
+	for _, tc := range []struct {
+		name, want      string
+		edit            func(map[string]any, map[string]any)
+		source, profile bool
+	}{
+		{name: "checked export", source: true, want: "comparison evidence"},
+		{name: "checked replay", profile: true, want: "export response_check is false"},
+		{name: "missing wrapper", want: "fields are invalid", edit: func(row, _ map[string]any) { delete(row, "wrapper") }},
+		{name: "missing login", want: "fields are invalid", edit: func(_, request map[string]any) { delete(request, "login") }},
+		{name: "null login", want: "fields are invalid", edit: func(_, request map[string]any) { request["login"] = nil }},
+		{name: "relative path", want: "request is invalid", edit: func(_, request map[string]any) { request["workdir"] = "app" }},
+		{name: "path is not normalized", want: "workdir is not normalized", edit: func(_, request map[string]any) { request["workdir"] = "/app/../tmp" }},
+		{name: "blank script", want: "request is invalid", edit: func(_, request map[string]any) { request["script"] = " " }},
+		{name: "deployment field", want: "fields are invalid", edit: func(_, request map[string]any) { request["socket"] = "/tmp/socket" }},
+		{name: "conflicting operation", want: "unexpected Harbor wrapper", edit: func(row, _ map[string]any) { row["operation_class"] = "exec" }},
+		{name: "conflicting row field", want: "unsupported fields", edit: func(row, _ map[string]any) { row["command"] = "true" }},
+		{name: "encoded request too large", want: "encoded bound", edit: func(_, request map[string]any) {
+			request["script"] = strings.Repeat(`\`, runnerRequestBound/len(`\\`))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborWrapperSource(t, tc.source)
+			if tc.edit != nil {
+				rewriteReplayRecord(t, source, func(row map[string]any) {
+					tc.edit(row, row["wrapper"].(map[string]any))
+				})
+			}
+			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, tc.profile)
+			if selection != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("preflight = %v, %v; want %s", selection, err, tc.want)
+			}
+		})
+	}
+}
+
 func harborEditSource(t *testing.T, path, old, replacement string, all, checked bool, hunks []map[string]any) string {
 	t.Helper()
 	source := harborExecSource(t)

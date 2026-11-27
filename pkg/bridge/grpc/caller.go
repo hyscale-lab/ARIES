@@ -26,6 +26,9 @@ func ReplayCalls(ctx context.Context, callTimeout time.Duration, client sandboxv
 	if plan.OriginType != "" && plan.OriginType != replay.OriginARIES && plan.OriginType != replay.OriginHarbor {
 		return errors.New("replay caller does not support the plan origin")
 	}
+	if plan.HasWrapper() && plan.ATIF == nil {
+		return errors.New("Harbor wrapper replay requires the ATIF schedule")
+	}
 	if _, bounded := ctx.Deadline(); !bounded {
 		return errors.New("replay caller requires a deadline")
 	}
@@ -151,8 +154,12 @@ launch:
 }
 
 func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor, skipResponseCheck bool) error {
+	wrapper := call.Operation == replay.WrapperOperation
+	if (wrapper || call.Wrapper != nil) && (!wrapper || !harbor || !skipResponseCheck || call.Wrapper == nil) {
+		return fmt.Errorf("replay call %d has invalid wrapper evidence", call.Sequence)
+	}
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||
-		call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "ReadFile" && call.Operation != "Edit" && call.Operation != "AddFile" ||
+		!wrapper && call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "ReadFile" && call.Operation != "Edit" && call.Operation != "AddFile" ||
 		call.Operation == "Edit" && (call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated || call.ExitCode != nil) ||
 		call.Operation == "Exec" && !skipResponseCheck && call.HarborOutput == nil ||
 		call.Operation == "WriteFile" && (call.HarborOutput != nil || call.HarborTruncated) ||
@@ -174,6 +181,8 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 	var written *sandboxv1.WriteFileResponse
 	var exitCodeChanged bool
 	switch call.Operation {
+	case replay.WrapperOperation:
+		return replayHarborWrapper(ctx, client, call)
 	case "AddFile":
 		if !harbor || !skipResponseCheck || call.HarborOutput != nil || call.HarborToolError != nil ||
 			call.HarborTruncated || call.ExitCode != nil || call.Edit != nil || call.Script != "" || call.Login {

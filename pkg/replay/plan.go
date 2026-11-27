@@ -22,6 +22,7 @@ type Call struct {
 	Workdir         string        `json:"workdir,omitempty"`
 	Path            string        `json:"path,omitempty"`
 	Edit            *TextEdit     `json:"edit,omitempty"`
+	Wrapper         *Wrapper      `json:"wrapper,omitempty"`
 	Body            []byte        `json:"body,omitempty"`
 	MaxBytes        int64         `json:"max_bytes,omitempty"`
 	FirstLine       int64         `json:"first_line,omitempty"`
@@ -37,6 +38,27 @@ type Call struct {
 	ResponseDebug   bool          `json:"-"`
 	ResponseStdout  []byte        `json:"-"`
 	ResponseStderr  []byte        `json:"-"`
+}
+
+const WrapperOperation = "Wrapper"
+
+// Wrapper holds verbatim JavaScript and its resolved execution settings.
+type Wrapper struct {
+	Script  string `json:"script"`
+	Login   bool   `json:"login"`
+	Workdir string `json:"workdir"`
+}
+
+// HasWrapper reports whether the selected Harbor trial needs a launcher.
+func (plan Plan) HasWrapper() bool {
+	if plan.OriginType == OriginHarbor {
+		for _, call := range plan.Calls {
+			if call.Operation == WrapperOperation && call.Wrapper != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // TextEdit is a literal replacement admitted from Harbor ATIF.

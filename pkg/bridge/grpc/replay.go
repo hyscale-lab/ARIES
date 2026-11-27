@@ -485,6 +485,9 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 	}
 	call.Sequence, call.ToolCallID = sequence, record.ToolCallID
 	if harbor {
+		if fields["wrapper"] != nil && record.OperationClass != kindHarborWrapper {
+			return call, started, stamped, errors.New("unexpected Harbor wrapper evidence")
+		}
 		if fields["operation"] != nil || fields["rejection_reason"] != nil || fields["source_rejection"] != nil {
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call has unsupported fields")
 		}
@@ -501,7 +504,7 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 			}
 		}
 		if record.OperationClass != kindExec && record.OperationClass != kindFileRead &&
-			record.OperationClass != kindHarborEdit && record.OperationClass != kindHarborAdd {
+			record.OperationClass != kindHarborEdit && record.OperationClass != kindHarborAdd && record.OperationClass != kindHarborWrapper {
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call has an unsupported operation")
 		}
 		if record.OperationClass != kindHarborEdit && fields["edit"] != nil {
@@ -536,6 +539,15 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 	}
 	call.ResponseSHA256, call.ResponseBytes, call.ResponseCode = record.ResponseSHA256, record.ResponseBytes, record.GRPCCode
 	switch record.OperationClass {
+	case kindHarborWrapper:
+		if !harbor {
+			return call, started, stamped, errors.New("unknown replay operation")
+		}
+		call.Operation = replay.WrapperOperation
+		call.Wrapper, err = parseHarborWrapper(fields, skipResponseCheck)
+		if err != nil {
+			return call, started, stamped, err
+		}
 	case kindHarborAdd:
 		if !harbor {
 			return call, started, stamped, errors.New("unknown replay operation")

@@ -1134,6 +1134,64 @@ type scheduledReplayClient struct {
 	exec func(context.Context) (*sandboxv1.ExecResponse, error)
 }
 
+func TestReplayCallsUseFixedWrapperExec(t *testing.T) {
+	const script = `const r = await tools.exec_command({cmd:"printf ok",workdir:"/app"}); text(r.output);
+if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:""})).output);`
+	const fixed = "exec /opt/aries/codex-replay/node /opt/aries/codex-replay/runner.cjs /tmp/aries-codex-replay/trial.sock"
+	const calls = 2
+	for _, tc := range []struct {
+		name, output string
+		exit         int32
+		want         string
+	}{
+		{name: "active child", output: `{"output":["ok"],"exit_code":null}`},
+		{name: "two output strings", output: `{"output":["initial","waited"],"exit_code":0}`},
+		{name: "command failed", output: `{"output":[""],"exit_code":7}`},
+		{name: "runner failed", output: `{"error":"fixture failure"}`, exit: 1, want: "wrapper client failed"},
+		{name: "invalid reply", output: `{"output":[null],"exit_code":null}`, want: "invalid wrapper reply"},
+		{name: "empty output list", output: `{"output":[],"exit_code":null}`, want: "invalid wrapper reply"},
+		{name: "too many output strings", output: `{"output":["one","two","three"],"exit_code":0}`, want: "invalid wrapper reply"},
+		{name: "extra reply", output: `{"output":["ok"],"exit_code":null} {}`, want: "invalid wrapper reply"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent atomic.Int32
+			client := replayEndpoint(t, &replayServer{exec: func(_ context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+				sent.Add(1)
+				var input struct {
+					Script      string `json:"script"`
+					Login       *bool  `json:"login"`
+					Workdir     string `json:"workdir"`
+					NodeVersion string `json:"node_version"`
+					TimeoutMS   int64  `json:"timeout_ms"`
+					MaxOutput   int    `json:"max_output_bytes"`
+				}
+				if err := json.Unmarshal(request.Stdin, &input); err != nil || request.Script != fixed || request.Login ||
+					input.Script != script || input.Login == nil || *input.Login || input.Workdir != "/app" ||
+					input.NodeVersion != "v24.22.3" || input.TimeoutMS <= 0 || input.MaxOutput != 1<<20 {
+					t.Errorf("invalid fixed Exec or request: %+v, %+v, %v", request, input, err)
+				}
+				return &sandboxv1.ExecResponse{Stdout: []byte(tc.output + "\n"), ExitCode: tc.exit, Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+			}})
+			plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ATIF: &replay.ATIFSchedule{}}
+			for sequence := range calls {
+				plan.Calls = append(plan.Calls, replay.Call{Operation: replay.WrapperOperation, Sequence: uint64(sequence + 1),
+					Wrapper: &replay.Wrapper{Script: script, Workdir: "/app"}})
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			err := ReplayCalls(ctx, replayTestDeadline, client, plan)
+			if tc.want != "" {
+				const attempted = 1
+				if err == nil || !strings.Contains(err.Error(), tc.want) || sent.Load() != attempted {
+					t.Fatalf("sent %d calls, error = %v; want %s", sent.Load(), err, tc.want)
+				}
+			} else if err != nil || sent.Load() != calls {
+				t.Fatalf("sent %d calls, error = %v", sent.Load(), err)
+			}
+		})
+	}
+}
+
 func (client scheduledReplayClient) Exec(ctx context.Context, _ *sandboxv1.ExecRequest, _ ...grpc.CallOption) (*sandboxv1.ExecResponse, error) {
 	return client.exec(ctx)
 }

@@ -128,6 +128,10 @@ The limits below describe current behavior, not the
   A missing trace is not.
   The converter does not publish partial output or skip a bad trial.
 - Harbor v1 sources are invalid. Reconvert them from the original ATIF.
+- The converter does not export Codex command wrappers. Replay accepts
+  the [private staged wrapper rows](design/replayer.md#94-harbor-conversion-and-replay)
+  only with response checks disabled and a Docker task image that supplies
+  the pinned runner and supervisor.
 
 ## Size and capture bounds
 
