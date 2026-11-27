@@ -29,6 +29,9 @@ BASH_APPROVAL_HEADER = "This Bash command contains multiple operations. The foll
 BASH_APPROVAL_OPERATION = "printf hello"
 BASH_APPROVAL_COMMAND = f"{BASH_APPROVAL_OPERATION} && printf world"
 BASH_APPROVAL_RECEIPT = f"{BASH_APPROVAL_HEADER}\n{BASH_APPROVAL_OPERATION}\nprintf world"
+BASH_EXPLICIT_APPROVAL = "This requires explicit approval and cannot be auto-allowed by permission rules."
+BASH_RM_REFUSAL = f"Dangerous rm operation detected\n\n{BASH_EXPLICIT_APPROVAL}"
+BASH_RMDIR_REFUSAL = f"Dangerous rmdir operation detected\n\n{BASH_EXPLICIT_APPROVAL}"
 NONZERO = 7
 BASH_TIMEOUT_MS = 600_000
 READ_PATH = "/app/example.txt"
@@ -117,8 +120,10 @@ def atif_bash(call_id):
     return {"tool_call_id": call_id, "function_name": "Bash", "arguments": {"command": SCRIPT}}
 
 
-def atif_bash_result(call_id, *, error=False, output=OUTPUT):
-    diagnostic = f"Exit code {NONZERO}\nTool diagnostic" if error else output
+def atif_bash_result(call_id, *, error=False, output=None):
+    if output is None:
+        output = "Tool diagnostic" if error else OUTPUT
+    diagnostic = f"Exit code {NONZERO}\n{output}" if error else output
     raw = {"tool_use_id": call_id, "is_error": error, "content": diagnostic}
     result = ("Error: " + diagnostic if error else
               {"stdout": output, "stderr": "", "interrupted": False})
@@ -322,15 +327,18 @@ class ConvertATIFTest(unittest.TestCase):
     def test_bash_approval_refusal_without_retry_produces_no_calls(self):
         call_id = "bash-refused"
         call = dict(atif_bash(call_id), arguments=dict(command=BASH_APPROVAL_COMMAND))
-        trial = write_atif_trial(self.parent, [atif_step([call], [atif_bash_refusal(call_id)], timestamp=START)])
-        for checked, options in ((True, ()), (False, ("--drop-response-check",))):
-            with self.subTest(checked=checked):
-                self.output = self.parent / f"source-{checked}"
-                converted = self.invoke("--harbor-trial", trial, *options)
-                self.assertEqual(converted.returncode, 0, converted.stderr)
-                bridge = self.output / trial.name / "bridge"
-                self.assertEqual((bridge / "tool-calls.jsonl").read_bytes(), b"")
-                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], checked)
+        for name, content in (("list", BASH_APPROVAL_RECEIPT), ("rm", BASH_RM_REFUSAL),
+                              ("rmdir", BASH_RMDIR_REFUSAL)):
+            steps = [atif_step([call], [atif_bash_refusal(call_id, content)], timestamp=START)]
+            trial = write_atif_trial(self.parent, steps, name=f"{TRIAL}-{name}")
+            for checked, options in ((True, ()), (False, ("--drop-response-check",))):
+                with self.subTest(name=name, checked=checked):
+                    self.output = self.parent / f"source-{name}-{checked}"
+                    converted = self.invoke("--harbor-trial", trial, *options)
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+                    bridge = self.output / trial.name / "bridge"
+                    self.assertEqual((bridge / "tool-calls.jsonl").read_bytes(), b"")
+                    self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], checked)
 
     def test_bash_approval_retry_uses_its_own_dispatch_evidence(self):
         call_id, retry_id = "bash-refused", "bash-retry"
@@ -364,12 +372,19 @@ class ConvertATIFTest(unittest.TestCase):
             ("empty-list", BASH_APPROVAL_HEADER + "\n \t", {}, {}),
             ("dispatched", BASH_APPROVAL_RECEIPT,
              {"tool_use_result": dict(stdout=OUTPUT, stderr="", interrupted=False)}, {}),
+            ("explicit-unlinked", BASH_RM_REFUSAL, {}, {"tool_use_id": "different-call"}),
+            ("explicit-flag-conflict", BASH_RMDIR_REFUSAL, {"is_error": False}, {}),
+            ("explicit-dispatched", BASH_RM_REFUSAL,
+             {"tool_use_result": dict(stdout=OUTPUT, stderr="", interrupted=False)}, {}),
+            ("sentence-only", BASH_EXPLICIT_APPROVAL, {}, {}),
+            ("wrong-heading", "Bash failed\n\n" + BASH_EXPLICIT_APPROVAL, {}, {}),
+            ("extra-text", BASH_RM_REFUSAL + "\nAdditional text", {}, {}),
         ):
             result = atif_bash_refusal(call_id, content)
             metadata = result["extra"]["tool_result_metadata"]
             metadata.update(metadata_fields)
             metadata["raw_tool_result"].update(raw_fields)
-            result["content"] = BASH_APPROVAL_RECEIPT
+            result["content"] = BASH_RM_REFUSAL
             trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{name}")
             for checked, options in ((True, ()), (False, ("--drop-response-check",))):
                 with self.subTest(name=name, checked=checked):
@@ -386,6 +401,19 @@ class ConvertATIFTest(unittest.TestCase):
         self.assertEqual(converted.returncode, 0, converted.stderr)
         record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
         self.assertEqual((record["tool_call_id"], record["harbor_output"]), (call_id, output))
+
+    def test_bash_nonzero_exit_with_explicit_approval_text_is_dispatched(self):
+        call_id = "bash-dispatched"
+        trial = write_atif_trial(self.parent, [
+            atif_step([atif_bash(call_id)], [atif_bash_result(call_id, error=True, output=BASH_RM_REFUSAL)]),
+        ])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), call_id, "missing harbor_output comparison")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+        self.assertEqual(record["tool_call_id"], call_id)
+        self.assertEqual(record["operation_class"], "exec")
+        self.assertEqual(record["exit_code"], NONZERO)
 
     def test_bash_return_interpretation_is_not_comparison_evidence(self):
         call_id = "call-bash"
