@@ -1682,6 +1682,124 @@ func TestLoadHarborExecEvidence(t *testing.T) {
 	}
 }
 
+func TestPreflightHarborRequestOnly(t *testing.T) {
+	const occurrence = 0
+	const firstSequence = 1
+	const readPath = "/app/input.txt"
+	const firstLine, maxLines = 3, 5
+	const unlimited, zeroExit = 0, 0
+	const emptyStdin = ""
+	const script = "printf '%s' ok"
+	for _, tc := range []struct {
+		name, operation, field, want  string
+		value                         any
+		checkedSource, checkedProfile bool
+		followedByRead                bool
+	}{
+		{name: "whole-file Read before another call", operation: "ReadFile", followedByRead: true},
+		{name: "bounded Read", operation: "ReadLines"},
+		{name: "final Bash", operation: "Exec"},
+		{name: "checked source", checkedSource: true, want: "requires response checks to be disabled"},
+		{name: "checked profile", checkedProfile: true, want: "export response_check is false"},
+		{name: "nonfinal Bash", followedByRead: true, want: "must be the final staged call"},
+		{name: "unsupported kind", field: "operation_class", value: kindFileStat, want: "unsupported operation"},
+		{name: "exit code", field: "exit_code", value: zeroExit, want: "unsupported field"},
+		{name: "empty output", field: "harbor_output", value: "", want: "unsupported field"},
+		{name: "false tool error", field: "harbor_tool_error", value: false, want: "unsupported field"},
+		{name: "null response", field: "response_bytes", want: "unsupported field"},
+		{name: "completion error", field: "error", value: "failed", want: "unsupported field"},
+		{name: "Read digest", operation: "ReadFile", field: "sha256", value: "digest", want: "unsupported field"},
+		{name: "bad workdir", field: "workdir", value: "relative", want: "Exec input is incomplete"},
+		{name: "bad command hash", field: "command_hash", value: "wrong", want: "Exec input is incomplete"},
+		{name: "empty command", field: "command", value: "", want: "invalid Bash command"},
+		{name: "NUL command", field: "command", value: script + "\x00", want: "invalid Bash command"},
+		{name: "bad Read path", operation: "ReadFile", field: "path", value: "relative", want: "file path is invalid"},
+		{name: "wrong sandbox", field: "sandbox_id", value: "other", want: "incomplete or rejected evidence"},
+		{name: "legacy completion time", field: "timestamp", value: replaySourceTime, want: "legacy call timestamps"},
+		{name: "invalid step time", field: "step_target_at", value: "invalid", want: "invalid ATIF timestamp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding := map[string]any{
+				"sequence": firstSequence, "run_id": replayRunID, "task_id": replayTaskID, "sandbox_id": replaySandboxID,
+				"tool_call_id": "fixture-call", "step_target_at": replaySourceTime, "status": "request_only",
+				"stdin_encoding": "utf-8",
+			}
+			record := maps.Clone(binding)
+			switch tc.operation {
+			case "ReadFile":
+				record["operation_class"], record["path"], record["max_bytes"] = kindFileRead, readPath, unlimited
+			case "ReadLines":
+				record["operation_class"], record["path"] = kindFileRead, readPath
+				record["first_line"], record["max_lines"] = firstLine, maxLines
+			default:
+				record["operation_class"], record["path"], record["workdir"] = kindExec, bridgekit.RemoteShellPath, testWorkdir
+				record["command"], record["command_hash"] = script, bridgekit.CommandHash(script)
+				record["argv"] = []string{bridgekit.RemoteShellPath, "-c", script}
+				record["stdin"], record["stdin_bytes"] = emptyStdin, len(emptyStdin)
+			}
+			if tc.field != "" {
+				record[tc.field] = tc.value
+			}
+			if tc.field == "command" {
+				command := tc.value.(string)
+				record["command_hash"] = bridgekit.CommandHash(command)
+				record["argv"] = []string{bridgekit.RemoteShellPath, "-c", command}
+			}
+			var log bytes.Buffer
+			encoder := json.NewEncoder(&log)
+			if err := encoder.Encode(record); err != nil {
+				t.Fatal(err)
+			}
+			if tc.followedByRead {
+				binding["sequence"], binding["tool_call_id"] = firstSequence+1, "next-call"
+				binding["operation_class"], binding["path"], binding["max_bytes"] = kindFileRead, readPath, unlimited
+				if err := encoder.Encode(binding); err != nil {
+					t.Fatal(err)
+				}
+			}
+			source := harborExecSource(t)
+			updateReplayMetadata(t, source, "response_check", tc.checkedSource)
+			writeReplayRecordLine(t, source, bytes.TrimSuffix(log.Bytes(), []byte("\n")))
+			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, tc.checkedProfile)
+			if tc.want != "" {
+				if selection != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("preflight error = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selection.Load(t.Context(), occurrence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := plan.Calls[occurrence]
+			if !plan.SkipResponseCheck || call.Operation != tc.operation || call.ToolCallID != "fixture-call" ||
+				call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != replaySourceTime ||
+				call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil ||
+				call.ResponseCode != "" || call.ResponseSHA256 != "" || call.ResponseBytes != 0 {
+				t.Fatalf("incorrect request-only plan: %+v", call)
+			}
+			switch tc.operation {
+			case "Exec":
+				if call.Script != script || call.Workdir != testWorkdir || call.Login || len(call.Body) != 0 {
+					t.Fatalf("incorrect Bash request: %+v", call)
+				}
+			case "ReadFile":
+				if call.Path != readPath || call.MaxBytes != unlimited {
+					t.Fatalf("incorrect whole-file request: %+v", call)
+				}
+			case "ReadLines":
+				if call.Path != readPath || call.FirstLine != firstLine || call.MaxLines != maxLines {
+					t.Fatalf("incorrect Read window: %+v", call)
+				}
+			}
+		})
+	}
+}
+
 func TestPreflightHarborReadWindow(t *testing.T) {
 	const first, limit = 75, 25
 	const readPath = "/app/<read>.txt"

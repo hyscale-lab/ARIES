@@ -396,9 +396,9 @@ exit. A failed join still permits audit collection after confirmed release;
 it remains a cleanup failure. Replay must confirm sandbox removal in all
 cases. A clean join does not prove absence of all descendants before removal.
 
-**Replay text reads.** The linked successful text result must confirm the
-absolute path and range. A path-only request with a complete result becomes
-one `ReadFile` with `max_bytes=0`. The historical line count does not limit
+**Replay text reads.** The converter requires a linked successful text result
+that confirms the absolute path and range. A path-only request with a complete
+result becomes one `ReadFile` with `max_bytes=0`. The historical line count does not limit
 the live read. The caller requires one untruncated header, the declared byte
 count, and successful stream completion. A bounded request becomes one
 `ReadLines` with the recorded offset and limit. The caller checks the final
@@ -465,6 +465,19 @@ available evidence establishes the dispatched operation. It marks the source as
 unchecked. Preflight requires the [replay profile](../configuration.md#sandbox-call-replay)
 to set `replay.response_check: false` for that source. It still rejects an
 export that claims to be checked but lacks required evidence.
+
+**Request-only Harbor evidence.** The loader accepts `status: "request_only"`
+in a finalized Harbor v2 call log only when `bridge/runtime.json` has
+`response_check: false` and the profile has `replay.response_check: false`.
+It accepts supported `ReadFile` and bounded `ReadLines` requests. It also
+accepts a Bash request without outcome fields as the last row of that
+occurrence's finalized call log. The converter does not yet emit these rows.
+Request-only rows prove neither historical dispatch nor completion.
+The loader keeps the normal source integrity, request, and timing checks.
+It stages ordinary replay calls without historical outcomes. It does not copy
+the source status into the replay plan or audit. Native replay, response
+comparison, and the RPC API are unchanged.
+
 Unchecked replay reports RPC and completion failures. A nonzero exit from a
 completed command is not itself a dispatch or completion failure.
 Response policy does not change source integrity, request checks, cleanup, or the

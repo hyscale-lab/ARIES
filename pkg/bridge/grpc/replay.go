@@ -34,6 +34,7 @@ const replayFileMode os.FileMode = 0o600
 const replayDirectoryMode os.FileMode = 0o700
 const nativeReplaySchema = 1
 const atifReplaySchema = 2
+const harborRequestOnlyStatus = "request_only"
 
 type replaySourceMetadata struct {
 	OriginType         replaySourceOrigin `json:"origin_type"`
@@ -215,10 +216,12 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 	var first, latest time.Time
 	starts := make(map[uint64]time.Time)
 	harborCalls := make(map[string]struct{})
+	remaining := len(log)
 	for line := range bytes.Lines(log) {
 		if err := ctx.Err(); err != nil {
 			return replay.Plan{}, err
 		}
+		remaining -= len(line)
 		line = line[:len(line)-1]
 		number := len(plan.Calls) + 1
 		if len(line) == 0 || len(line) > 2*MaxMessageBytes {
@@ -233,6 +236,9 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 			return replay.Plan{}, fmt.Errorf("replay call %d: %w", number, err)
 		}
 		if harbor {
+			if record.Status == harborRequestOnlyStatus && record.OperationClass == kindExec && remaining != 0 {
+				return replay.Plan{}, fmt.Errorf("replay call %d: request-only Harbor Bash must be the final staged call", number)
+			}
 			if _, exists := harborCalls[call.ToolCallID]; exists {
 				return replay.Plan{}, fmt.Errorf("replay call %d: duplicate Harbor tool call ID", number)
 			}
@@ -491,7 +497,31 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 		if fields["operation"] != nil || fields["rejection_reason"] != nil || fields["source_rejection"] != nil {
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call has unsupported fields")
 		}
-		if record.Status != "completed" {
+		switch record.Status {
+		case "completed":
+		case harborRequestOnlyStatus:
+			if !skipResponseCheck {
+				return call, started, stamped, errors.New("request-only Harbor evidence requires response checks to be disabled")
+			}
+			switch record.OperationClass {
+			case kindFileRead:
+			case kindExec:
+				for field := range fields {
+					switch field {
+					case "sequence", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at",
+						"operation_class", "status", "path", "workdir", "argv", "command", "command_hash",
+						"stdin", "stdin_bytes", "stdin_encoding":
+					default:
+						return call, started, stamped, errors.New("request-only Harbor Bash has an unsupported field")
+					}
+				}
+				if record.Command == "" || strings.ContainsRune(record.Command, 0) {
+					return call, started, stamped, errors.New("request-only Harbor evidence has an invalid Bash command")
+				}
+			default:
+				return call, started, stamped, errors.New("request-only Harbor call has an unsupported operation")
+			}
+		default:
 			return call, time.Time{}, time.Time{}, errors.New("Harbor call did not complete at the source")
 		}
 		if record.ResponseSHA256 != "" || record.ResponseBytes != 0 || record.GRPCCode != "" ||

@@ -398,8 +398,13 @@ Harbor conversion does not read the profile. The converter marks an export
 made with `--drop-response-check` as unchecked. Preflight rejects an unchecked
 export unless the profile sets `replay.response_check: false`. Preflight
 rejects an export that claims to be checked but lacks required comparison
-evidence, even when replay comparisons are disabled. See
+evidence, even when replay comparisons are disabled.
+
+The loader accepts request-only Harbor v2 evidence only when both the
+export `response_check` and profile `replay.response_check` are `false`.
+The converter does not yet emit request-only rows. See
 [Harbor response comparison](design/replayer.md#harbor-response-comparison).
+
 An imported Codex shell wrapper requires unchecked Docker replay.
 The task image must supply the
 [pinned wrapper runtime](design/replayer.md#94-harbor-conversion-and-replay).
