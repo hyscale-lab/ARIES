@@ -70,6 +70,9 @@ The limits below describe current behavior, not the
   linked evidence establishes a dispatched operation. The replay profile then
   needs `replay.response_check: false`. The flag does not waive missing
   observations, conflicting evidence, or unsupported operations.
+  Only unchecked conversion accepts the Bash metadata hint
+  `noOutputExpected: true`. The hint does not establish dispatch or an exit
+  code and does not replace or erase observed output.
   Replay still requires a successful RPC and a finalized bridge audit.
   `ReadFile` needs one untruncated header followed by the declared byte
   count. `ReadLines` needs exactly one final summary that matches the stream.

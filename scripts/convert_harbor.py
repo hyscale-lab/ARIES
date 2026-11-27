@@ -570,8 +570,10 @@ def bash_record(call, extra, metadata, context, response_check):
         stdout, stderr = outcome.get("stdout"), outcome.get("stderr")
         require(isinstance(stdout, str) and isinstance(stderr, str) and not (stdout and stderr),
                 "invalid or ambiguous Bash output streams")
-        for key in ("isImage", "noOutputExpected"):
-            require(outcome.get(key, False) is False, "invalid Bash output mode")
+        no_output_expected = outcome.get("noOutputExpected", False)
+        require(outcome.get("isImage", False) is False
+                and (no_output_expected is False or (not response_check and no_output_expected is True)),
+                "invalid Bash output mode")
         if "dangerouslyDisableSandbox" in outcome:
             override = outcome["dangerouslyDisableSandbox"]
             require(type(override) is bool and arguments.get("dangerouslyDisableSandbox", override) is override,

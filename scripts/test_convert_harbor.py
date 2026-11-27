@@ -742,6 +742,56 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertIs(record["harbor_tool_error"], False)
                 self.assertEqual(record["harbor_output"], OUTPUT)
 
+    def test_bash_no_output_hint_is_unchecked_metadata_only(self):
+        empty_result = "(Bash completed with no output)"
+        numeric_true, numeric_false = 1, 0
+        for name, stdout, stderr, options, changes, reason in (
+            ("empty", "", "", ("--drop-response-check",), {}, None),
+            ("stdout", OUTPUT, "", ("--drop-response-check",), {}, None),
+            ("stderr", "", OUTPUT, ("--drop-response-check",), {}, None),
+            ("checked", "", "", (), {}, "invalid Bash output mode"),
+            ("image", "", "", ("--drop-response-check",), {"isImage": True}, "invalid Bash output mode"),
+            ("null", "", "", ("--drop-response-check",), {"noOutputExpected": None}, "invalid Bash output mode"),
+            ("string", "", "", ("--drop-response-check",), {"noOutputExpected": "true"}, "invalid Bash output mode"),
+            ("numeric-true", "", "", ("--drop-response-check",), {"noOutputExpected": numeric_true},
+             "invalid Bash output mode"),
+            ("numeric-false", "", "", ("--drop-response-check",), {"noOutputExpected": numeric_false},
+             "invalid Bash output mode"),
+            ("hint-only", "", "", ("--drop-response-check",), None, "uninterrupted exit"),
+            ("conflicting-output", OUTPUT, "", ("--drop-response-check",), {"stdout": "different"},
+             "Bash output contradicts"),
+        ):
+            with self.subTest(name=name):
+                self.output = self.parent / f"source-{name}"
+                output = stdout or stderr
+                raw_content = output or empty_result
+                result = atif_bash_result(name, output=raw_content)
+                result["content"] = raw_content + '\n\n[metadata] {"noOutputExpected": true}'
+                metadata = result["extra"]["tool_result_metadata"]
+                metadata["raw_tool_result"]["type"] = "tool_result"
+                outcome = {"noOutputExpected": True}
+                if changes is not None:
+                    outcome.update(stdout=stdout, stderr=stderr, interrupted=False, isImage=False)
+                    outcome.update(changes)
+                metadata["tool_use_result"] = outcome
+                call = atif_bash(name)
+                if not output:
+                    call["arguments"]["command"] = ":"
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=name)
+                converted = self.invoke("--harbor-trial", trial, *options)
+                if reason is not None:
+                    self.assert_no_publication(converted, name, reason)
+                    continue
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+                record = json.loads((bridge / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record["tool_call_id"], name)
+                self.assertEqual(record["harbor_output"], output)
+                self.assertIs(record["harbor_tool_error"], False)
+                self.assertNotIn("exit_code", record)
+                self.assertNotIn("noOutputExpected", record)
+
     def test_unchecked_bash_rejects_uncertain_requests_or_outcomes(self):
         call_id = "call-bash"
         result = atif_bash_result(call_id)
