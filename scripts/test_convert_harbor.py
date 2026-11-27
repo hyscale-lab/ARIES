@@ -25,6 +25,10 @@ WORKDIR = "/app"
 SCRIPT = "  printf '%s\\n' 'héllo' \n"
 OUTPUT = "  héllo\r\n\n"
 BASH_RETURN_DESCRIPTION = "The command found no matches."
+BASH_APPROVAL_HEADER = "This Bash command contains multiple operations. The following parts require approval:"
+BASH_APPROVAL_OPERATION = "printf hello"
+BASH_APPROVAL_COMMAND = f"{BASH_APPROVAL_OPERATION} && printf world"
+BASH_APPROVAL_RECEIPT = f"{BASH_APPROVAL_HEADER}\n{BASH_APPROVAL_OPERATION}\nprintf world"
 NONZERO = 7
 BASH_TIMEOUT_MS = 600_000
 READ_PATH = "/app/example.txt"
@@ -122,6 +126,14 @@ def atif_bash_result(call_id, *, error=False, output=OUTPUT):
             "extra": {"tool_result_is_error": error, "tool_result_metadata": {
                 "is_error": error, "raw_tool_result": raw, "tool_use_result": result,
             }}}
+
+
+def atif_bash_refusal(call_id, content=BASH_APPROVAL_RECEIPT):
+    result = atif_bash_result(call_id, error=True)
+    metadata = result["extra"]["tool_result_metadata"]
+    metadata["raw_tool_result"].update(type="tool_result", content=content)
+    metadata["tool_use_result"] = "Error: " + content
+    return result
 
 
 def atif_step(calls, results, **fields):
@@ -306,6 +318,74 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assert_no_publication(self.invoke("--harbor-trial", trial),
                                            trial.name, f"call {call_id}: missing {field} comparison evidence",
                                            "--drop-response-check")
+
+    def test_bash_approval_refusal_without_retry_produces_no_calls(self):
+        call_id = "bash-refused"
+        call = dict(atif_bash(call_id), arguments=dict(command=BASH_APPROVAL_COMMAND))
+        trial = write_atif_trial(self.parent, [atif_step([call], [atif_bash_refusal(call_id)], timestamp=START)])
+        for checked, options in ((True, ()), (False, ("--drop-response-check",))):
+            with self.subTest(checked=checked):
+                self.output = self.parent / f"source-{checked}"
+                converted = self.invoke("--harbor-trial", trial, *options)
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                self.assertEqual((bridge / "tool-calls.jsonl").read_bytes(), b"")
+                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], checked)
+
+    def test_bash_approval_retry_uses_its_own_dispatch_evidence(self):
+        call_id, retry_id = "bash-refused", "bash-retry"
+        call = dict(atif_bash(call_id), arguments=dict(command=BASH_APPROVAL_COMMAND))
+        retry = dict(atif_bash(retry_id), arguments=dict(command=BASH_APPROVAL_OPERATION))
+        retry_output = "hello"
+        steps = [
+            atif_step([call], [atif_bash_refusal(call_id)], timestamp=START),
+            atif_step([retry], [atif_bash_result(retry_id, output=retry_output)], timestamp=LATER),
+        ]
+        trial = write_atif_trial(self.parent, steps)
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), retry_id,
+                                   "missing exit_code comparison evidence")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+        self.assertEqual(record["operation_class"], "exec")
+        self.assertEqual(record["tool_call_id"], retry_id)
+        self.assertEqual(record["argv"], ["/bin/bash", "-c", BASH_APPROVAL_OPERATION])
+        self.assertEqual(record["harbor_output"], retry_output)
+        self.assertEqual(record["step_target_at"], LATER)
+
+    def test_bash_approval_refusal_requires_agreeing_raw_evidence(self):
+        call_id = "bash-refused"
+        call = dict(atif_bash(call_id), arguments=dict(command=BASH_APPROVAL_COMMAND))
+        for name, content, metadata_fields, raw_fields in (
+            ("wrong-raw-id", BASH_APPROVAL_RECEIPT, {}, {"tool_use_id": "different-call"}),
+            ("not-an-error", BASH_APPROVAL_RECEIPT, {}, {"is_error": False}),
+            ("nested-conflict", BASH_APPROVAL_RECEIPT, {"is_error": False}, {}),
+            ("generic-raw-error", "Bash failed", {}, {}),
+            ("empty-list", BASH_APPROVAL_HEADER + "\n \t", {}, {}),
+            ("dispatched", BASH_APPROVAL_RECEIPT,
+             {"tool_use_result": dict(stdout=OUTPUT, stderr="", interrupted=False)}, {}),
+        ):
+            result = atif_bash_refusal(call_id, content)
+            metadata = result["extra"]["tool_result_metadata"]
+            metadata.update(metadata_fields)
+            metadata["raw_tool_result"].update(raw_fields)
+            result["content"] = BASH_APPROVAL_RECEIPT
+            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{name}")
+            for checked, options in ((True, ()), (False, ("--drop-response-check",))):
+                with self.subTest(name=name, checked=checked):
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), trial.name, call_id)
+
+    def test_bash_approval_text_in_process_output_is_not_a_refusal(self):
+        call_id = "bash-dispatched"
+        output = BASH_APPROVAL_RECEIPT
+        trial = write_atif_trial(self.parent, [
+            atif_step([atif_bash(call_id)], [atif_bash_result(call_id, output=output)]),
+        ])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), call_id, "missing exit_code comparison")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+        self.assertEqual((record["tool_call_id"], record["harbor_output"]), (call_id, output))
 
     def test_bash_return_interpretation_is_not_comparison_evidence(self):
         call_id = "call-bash"

@@ -51,6 +51,7 @@ NANOSECOND_DIGITS = 9
 EDIT_UNREAD_REASON = "File has not been read yet. Read it first before writing to it."
 EDIT_UNREAD_DISPLAY = f"<tool_use_error>{EDIT_UNREAD_REASON}</tool_use_error>"
 EDIT_UNREAD_REFUSAL = EDIT_UNREAD_DISPLAY + "\n\n[error] tool reported failure"
+BASH_APPROVAL_HEADER = "This Bash command contains multiple operations. The following parts require approval:"
 PLAN_STEP = (
     r'\{\s*step\s*:\s*"(?:[^"\\\x00-\x1f\u2028\u2029]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
     r'\s*,\s*status\s*:\s*"(?:pending|in_progress|completed)"\s*\}'
@@ -533,6 +534,13 @@ def bash_record(call, extra, metadata, context, response_check):
     outcome = metadata.get("tool_use_result")
     record["harbor_tool_error"] = error
     if error:
+        if content.startswith(BASH_APPROVAL_HEADER):
+            operations = content.removeprefix(BASH_APPROVAL_HEADER)
+            require(operations and operations[0].isspace() and operations.strip() and edit_text(operations),
+                    "invalid Bash approval refusal operation list")
+            require("tool_use_result" not in metadata or outcome == "Error: " + content,
+                    "contradictory Bash approval refusal metadata")
+            return None
         exit_code = re.fullmatch(r"Exit code ([0-9]{1,3})", content.partition("\n")[0])
         require(exit_code and 0 < int(exit_code[1]) <= MAX_EXIT_CODE,
                 "Bash result does not establish a dispatched exit")

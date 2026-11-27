@@ -98,8 +98,12 @@ The limits below describe current behavior, not the
   not retry an edit when its write status is unknown.
 - The converter omits a linked `Edit` result only when the ATIF evidence
   confirms the specific unread-file refusal before sandbox dispatch.
-  A generic error does not establish a refusal. An omitted refusal produces
-  no replay request, bridge audit entry, or replay result entry.
+- The converter omits a `Bash` approval refusal in either response mode.
+  It requires a linked raw error receipt that lists the operations that
+  require approval. A later retry uses its own linked dispatch evidence.
+- A generic error or rendered output does not establish a refusal. An
+  omitted refusal produces no replay request, bridge audit entry, or replay
+  result entry.
 - The converter omits a standalone Codex `update_plan` call only if the
   complete literal request and linked completion match the supported ATIF
   form. It does not run JavaScript or omit a request that also calls a sandbox
