@@ -372,11 +372,13 @@ a dispatched outcome. It validates and omits historical timeout and sandbox
 options. ARIES uses its own deadlines and isolation rules.
 See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
 
-**Replay bounded text reads.** A supported `Read` becomes one `ReadLines` with
-the recorded absolute path, one-based offset, and limit. The linked text
-result must confirm the same path and range. The caller reads the full stream
-and checks the final summary and RPC status. Bridge audit finalization still
-applies.
+**Replay text reads.** The linked successful text result must confirm the
+absolute path and range. A path-only request with a complete result becomes
+one `ReadFile` with `max_bytes=0`. The historical line count does not limit
+the live read. The caller requires one untruncated header, the declared byte
+count, and successful stream completion. A bounded request becomes one
+`ReadLines` with the recorded offset and limit. The caller checks the final
+summary and RPC status. Bridge audit finalization still applies to both.
 
 **Replay literal text edits.** A supported Claude `Edit` becomes one typed
 operation. The converter checks the linked success and repeated request fields.

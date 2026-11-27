@@ -111,6 +111,67 @@ func TestReplayCallsRejectsUnsupportedOriginBeforeRPC(t *testing.T) {
 	}
 }
 
+func TestReplayHarborReadFileStream(t *testing.T) {
+	const path, body = "/app/whole.txt", "some bytes\nunterminated tail"
+	const invalid = "invalid ReadFile stream"
+	header := func(size int64, truncated bool) *sandboxv1.ReadFileResponse {
+		return &sandboxv1.ReadFileResponse{Part: &sandboxv1.ReadFileResponse_Header{
+			Header: &sandboxv1.ReadFileHeader{Size: size, Truncated: truncated},
+		}}
+	}
+	chunk := &sandboxv1.ReadFileResponse{Part: &sandboxv1.ReadFileResponse_Chunk{Chunk: []byte(body)}}
+	full := header(int64(len(body)), false)
+	for _, tc := range []struct {
+		name, want string
+		frames     []*sandboxv1.ReadFileResponse
+		code       codes.Code
+		checked    bool
+	}{
+		{name: "complete", frames: []*sandboxv1.ReadFileResponse{full, chunk}},
+		{name: "empty file", frames: []*sandboxv1.ReadFileResponse{header(0, false)}},
+		{name: "missing header", frames: []*sandboxv1.ReadFileResponse{chunk}, want: invalid},
+		{name: "late header", frames: []*sandboxv1.ReadFileResponse{chunk, full}, want: invalid},
+		{name: "duplicate header", frames: []*sandboxv1.ReadFileResponse{full, full, chunk}, want: invalid},
+		{name: "truncated", frames: []*sandboxv1.ReadFileResponse{header(int64(len(body)), true), chunk}, want: invalid},
+		{name: "missing part", frames: []*sandboxv1.ReadFileResponse{full, {}, chunk}, want: invalid},
+		{name: "short body", frames: []*sandboxv1.ReadFileResponse{full}, want: invalid},
+		{name: "long body", frames: []*sandboxv1.ReadFileResponse{full, chunk, chunk}, want: invalid},
+		{name: "negative size", frames: []*sandboxv1.ReadFileResponse{header(-int64(len(body)), false)}, want: invalid},
+		{name: "failed before header", code: codes.NotFound, want: "RPC failed (NotFound)"},
+		{name: "failed after body", frames: []*sandboxv1.ReadFileResponse{full, chunk}, code: codes.Internal, want: "RPC failed (Internal)"},
+		{name: "checked", checked: true, want: "invalid Harbor evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reached atomic.Bool
+			client := replayEndpoint(t, &replayServer{readFile: func(request *sandboxv1.ReadFileRequest, stream grpc.ServerStreamingServer[sandboxv1.ReadFileResponse]) error {
+				reached.Store(true)
+				want := &sandboxv1.ReadFileRequest{Path: path}
+				if !proto.Equal(request, want) {
+					t.Errorf("request = %v, want %v", request, want)
+				}
+				for _, frame := range tc.frames {
+					if err := stream.Send(frame); err != nil {
+						return err
+					}
+				}
+				return status.Error(tc.code, "private target detail")
+			}})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			call := replay.Call{Operation: "ReadFile", Path: path}
+			plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: !tc.checked, Calls: []replay.Call{call}}
+			err := ReplayCalls(ctx, replayTestDeadline, client, plan)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) ||
+				strings.Contains(err.Error(), "private target detail")) {
+				t.Fatalf("replay error = %v, want %q", err, tc.want)
+			}
+			if reached.Load() == tc.checked {
+				t.Fatal("unexpected ReadFile dispatch")
+			}
+		})
+	}
+}
+
 func TestReplayHarborReadLinesStream(t *testing.T) {
 	const first, limit, sequence = 75, 25, 1
 	const path, id = "/app/read.txt", "read-window"

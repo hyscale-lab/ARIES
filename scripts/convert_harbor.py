@@ -196,8 +196,9 @@ def canonical_plan_time(value):
 def staged_call_size(record, sequence, call_id, target):
     call = dict(sequence=sequence, tool_call_id=call_id, start_offset=0)
     if record["operation_class"] == "read":
-        call.update(operation="ReadLines", path=record["path"],
-                    first_line=record["first_line"], max_lines=record["max_lines"])
+        call.update(operation="ReadFile", path=record["path"])
+        if "first_line" in record:
+            call.update(operation="ReadLines", first_line=record["first_line"], max_lines=record["max_lines"])
     elif record["operation_class"] == "edit":
         call.update(operation="Edit", path=record["path"], edit=record["edit"])
     elif record["operation_class"] == "add":
@@ -321,7 +322,7 @@ def atif_record(call, result, context, response_check):
     if name == "Bash":
         return bash_record(call, extra, metadata, context, response_check)
     if name == "Read":
-        return read_record(call, extra, metadata, response_check)
+        return read_record(call, result, extra, metadata, response_check)
     if name == "Edit" and "raw_tool_result" in metadata:
         return edit_record(call, extra, metadata, response_check)
     raise Unsupported("unsupported tool request or outcome")
@@ -466,19 +467,20 @@ def bash_record(call, extra, metadata, context, response_check):
     return record
 
 
-def read_record(call, extra, metadata, response_check):
+def read_record(call, result, extra, metadata, response_check):
     arguments = call["arguments"]
-    require(arguments.keys() in ({"file_path", "limit"}, {"file_path", "offset", "limit"}),
-            "Read requires file_path and limit, with optional offset")
-    path, limit = arguments["file_path"], arguments["limit"]
+    whole = arguments.keys() == {"file_path"}
+    require(whole or arguments.keys() in ({"file_path", "limit"}, {"file_path", "offset", "limit"}),
+            "Read requires file_path alone or with limit and optional offset")
+    path, limit = arguments["file_path"], arguments.get("limit")
     offset = arguments.get("offset", DEFAULT_READ_OFFSET)
     require(isinstance(path, str) and path.startswith("/") and "\0" not in path, "invalid Read file_path")
-    require(all(type(value) is int and 0 < value <= MAX_INT64 for value in (offset, limit)),
+    require(whole or all(type(value) is int and 0 < value <= MAX_INT64 for value in (offset, limit)),
             "invalid Read window")
     require(extra.get("tool_result_is_error", False) is False and metadata.get("is_error", False) is False,
             "invalid or contradictory successful Read result flags")
+    raw = metadata.get("raw_tool_result", {})
     if "raw_tool_result" in metadata:
-        raw = metadata["raw_tool_result"]
         require(isinstance(raw, dict) and raw.get("tool_use_id") == call["tool_call_id"]
                 and raw.get("is_error", False) is False and isinstance(raw.get("content"), str),
                 "invalid or unlinked Read raw_tool_result")
@@ -492,10 +494,21 @@ def read_record(call, extra, metadata, response_check):
     require(file["filePath"] == path, "Read result path differs from request")
     first, count, total = (file[key] for key in ("startLine", "numLines", "totalLines"))
     require(all(type(value) is int and 0 < value <= MAX_INT64 for value in (first, count, total))
-            and first == offset and count == min(limit, total - offset + 1),
+            and first == offset and count == (total if whole else min(limit, total - offset + 1)),
             "Read result range differs from request")
+    if whole:
+        require(all(evidence.get(key, False) is False for evidence in (result, extra, metadata, raw)
+                    for key in ("truncated", "is_truncated", "isTruncated")), "invalid or truncated Read result")
+        content = file["content"]
+        lines = content.count("\n") + DEFAULT_READ_OFFSET
+        require(lines - content.endswith("\n") <= count <= lines, "Read result line count differs from content")
     require(not response_check, "missing response_sha256 byte-exact Read comparison evidence; use --drop-response-check")
-    return dict(operation_class="read", status="completed", path=path, first_line=offset, max_lines=limit)
+    record = dict(operation_class="read", status="completed", path=path)
+    if whole:
+        record["max_bytes"] = 0  # ReadFile uses zero for no byte limit.
+    else:
+        record.update(first_line=offset, max_lines=limit)
+    return record
 
 
 def edit_text(value):

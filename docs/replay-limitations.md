@@ -50,12 +50,14 @@ The limits below describe current behavior, not the
   `step.extra.cwd`. Replay uses `/bin/bash -c` and preserves the script.
   The converter validates and omits `timeout` and `dangerouslyDisableSandbox`.
   These fields do not change ARIES deadlines or task isolation.
-- Bounded text `Read` needs an absolute `file_path` and a positive integer
-  `limit`. An absent `offset` defaults to 1. An explicit `offset` must be a
-  positive one-based integer, not `null`. The linked successful text result
-  must confirm the path and window. Replay uses `ReadLines` without a
-  line-byte limit. Whole-file reads, other result types, and failed reads are
-  not supported.
+- Text `Read` needs an absolute `file_path` and a linked successful text
+  result that confirms the path. A path-only request needs a complete,
+  untruncated result starting at line 1, with equal returned and total line
+  counts. Replay uses `ReadFile` with no byte or line limit.
+  A bounded request needs a positive integer `limit` and matching result
+  window. An absent `offset` defaults to 1. An explicit `offset` must be a
+  positive one-based integer, not `null`. Replay uses `ReadLines` without a
+  line-byte limit. Other result types and failed reads are not supported.
 - Each operation needs an observation with the same call ID in the same step.
   Repeated request or result evidence must agree. The converter accepts
   linked Bash results that establish uninterrupted completion or an explicit
@@ -68,8 +70,9 @@ The limits below describe current behavior, not the
   linked evidence establishes a dispatched operation. The replay profile then
   needs `replay.response_check: false`. The flag does not waive missing
   observations, conflicting evidence, or unsupported operations.
-  Replay still requires a successful ReadLines RPC with exactly one final
-  summary and a finalized bridge audit.
+  Replay still requires a successful RPC and a finalized bridge audit.
+  `ReadFile` needs one untruncated header followed by the declared byte
+  count. `ReadLines` needs exactly one final summary that matches the stream.
 - A successful Claude `Edit` needs an absolute path with no empty, `.` or
   `..` components, NUL-free UTF-8 replacement strings, and a nonempty old
   string. The linked structured result must match the request in both modes.

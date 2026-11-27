@@ -598,25 +598,39 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 		case kindFileStat:
 			call.Operation = "Stat"
 		case kindFileRead:
+			wholeFile := record.FirstLine == 0 && record.MaxLines == 0
 			if harbor {
+				wholeFile = fields["max_bytes"] != nil
+				operation := "ReadLines"
+				if wholeFile {
+					operation = "ReadFile"
+				}
 				if !skipResponseCheck {
-					return replay.Call{}, time.Time{}, time.Time{}, errors.New("Harbor ReadLines comparison evidence is missing")
+					return replay.Call{}, time.Time{}, time.Time{}, fmt.Errorf("Harbor %s comparison evidence is missing", operation)
 				}
 				for field := range fields {
 					switch field {
 					case "sequence", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at",
-						"operation_class", "status", "stdin_encoding", "path", "first_line", "max_lines", "max_line_bytes":
-					default:
-						return replay.Call{}, time.Time{}, time.Time{}, errors.New("Harbor ReadLines has unsupported fields")
+						"operation_class", "status", "stdin_encoding", "path", "max_bytes":
+						continue
+					case "first_line", "max_lines", "max_line_bytes":
+						if !wholeFile {
+							continue
+						}
 					}
+					return replay.Call{}, time.Time{}, time.Time{}, fmt.Errorf("Harbor %s has unsupported fields", operation)
 				}
-				if !validReplayNumber(fields["first_line"]) || !validReplayNumber(fields["max_lines"]) ||
+				if wholeFile {
+					if string(fields["max_bytes"]) != "0" {
+						return replay.Call{}, time.Time{}, time.Time{}, errors.New("Harbor ReadFile limit is invalid")
+					}
+				} else if !validReplayNumber(fields["first_line"]) || !validReplayNumber(fields["max_lines"]) ||
 					record.FirstLine <= 0 || record.MaxLines <= 0 ||
 					fields["max_line_bytes"] != nil && string(fields["max_line_bytes"]) != "0" {
 					return replay.Call{}, time.Time{}, time.Time{}, errors.New("Harbor ReadLines window is invalid")
 				}
 			}
-			if !harbor && record.FirstLine == 0 && record.MaxLines == 0 {
+			if wholeFile {
 				if record.MaxBytes < 0 {
 					return replay.Call{}, time.Time{}, time.Time{}, errors.New("replay ReadFile limit is invalid")
 				}

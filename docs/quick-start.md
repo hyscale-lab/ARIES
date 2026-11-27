@@ -191,7 +191,9 @@ python3 scripts/convert_harbor.py --harbor-trial "$HARBOR_RUN/$TRIAL_ID" \
 Each destination must be new and its parent must exist. The converter rejects
 unsupported or incomplete evidence without publishing a partial source.
 The supported Bash results lack an exit code or captured process output.
-The supported bounded text Read results lack byte-exact response evidence.
+Supported text `Read` results lack byte-exact response evidence.
+A verified path-only `Read` reads the entire live file, not the recorded
+number of lines. An explicit `limit` keeps the recorded line window.
 Edit results without a comparison patch and Codex `Add File` results also
 need the opt-out.
 For these results, use `--drop-response-check` and set

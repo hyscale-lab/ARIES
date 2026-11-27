@@ -430,6 +430,60 @@ class ConvertATIFTest(unittest.TestCase):
         self.assertEqual((record["operation_class"], record["path"], record["first_line"], record["max_lines"]),
                          ("read", READ_PATH, READ_FIRST_LINE, READ_DEFAULT_OFFSET_LIMIT))
 
+    def test_read_whole_file_requires_unchecked_conversion_and_keeps_only_request(self):
+        call_id = "read-whole-file"
+        arguments = dict(file_path=READ_PATH)
+        call = dict(tool_call_id=call_id, function_name="Read", arguments=arguments,
+                    extra=dict(raw_arguments=dict(arguments)))
+        result = atif_read_result(call_id, first_line=READ_FIRST_LINE, limit=READ_TOTAL)
+        trial = write_atif_trial(self.parent, [atif_step([call], [result])])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), call_id,
+                                   "missing response_sha256", "--drop-response-check")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        record = json.loads(log.read_bytes())
+        self.assertEqual((record["operation_class"], record["path"], record["max_bytes"]),
+                         ("read", READ_PATH, 0))
+        self.assertFalse({"first_line", "max_lines", "max_line_bytes", "total_lines", "response_sha256",
+                          "response_bytes", "harbor_output"} & record.keys())
+        self.assertNotIn("synthetic text", log.read_text())
+        self.assertNotIn("Rendered display", log.read_text())
+
+    def test_unchecked_read_whole_file_rejects_incomplete_or_conflicting_evidence(self):
+        for scenario, change, reason in (
+            ("partial", lambda r, m, f: f.update(totalLines=READ_TOTAL + READ_FIRST_LINE), "Read result range"),
+            ("wrong start", lambda r, m, f: f.update(startLine=READ_OFFSET), "Read result range"),
+            ("short content", lambda r, m, f: f.update(content="only one line"), "Read result line count"),
+            ("wrong path", lambda r, m, f: f.update(filePath="/other"), "Read result path"),
+            ("truncated", lambda r, m, f: m["raw_tool_result"].update(truncated=True), "truncated Read"),
+            ("unlinked", lambda r, m, f: r.update(source_call_id="other"), "observation has no request"),
+            ("unlinked raw", lambda r, m, f: m["raw_tool_result"].update(tool_use_id="other"), "raw_tool_result"),
+            ("failed", lambda r, m, f: r["extra"].update(tool_result_is_error=True), "successful Read"),
+            ("not text", lambda r, m, f: m["tool_use_result"].update(type="image"), "Read text result"),
+        ):
+            with self.subTest(scenario=scenario):
+                call_id = "read-whole-file"
+                call = dict(tool_call_id=call_id, function_name="Read", arguments=dict(file_path=READ_PATH))
+                result = atif_read_result(call_id, first_line=READ_FIRST_LINE, limit=READ_TOTAL)
+                metadata = result["extra"]["tool_result_metadata"]
+                change(result, metadata, metadata["tool_use_result"]["file"])
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=scenario)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
+
+    def test_unchecked_read_whole_file_rejects_non_false_is_truncated(self):
+        call_id = "read-whole-file"
+        call = dict(tool_call_id=call_id, function_name="Read", arguments=dict(file_path=READ_PATH))
+        numeric_zero = 0
+        for value in (True, None, numeric_zero, "false"):
+            with self.subTest(value=value):
+                result = atif_read_result(call_id, first_line=READ_FIRST_LINE, limit=READ_TOTAL)
+                result["extra"]["tool_result_metadata"]["isTruncated"] = value
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"truncated-{value}")
+                self.output = self.parent / f"source-{value}"
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, call_id, "truncated Read")
+
     def test_unchecked_read_window_rejects_present_non_false_flags(self):
         call_id = "read-window"
         numeric_zero = 0
@@ -452,7 +506,7 @@ class ConvertATIFTest(unittest.TestCase):
 
     def test_unchecked_read_window_rejects_unproved_shapes(self):
         for scenario, change, reason in (
-            ("whole file", lambda a, r, m, f: (a.pop("offset"), a.pop("limit")), "Read requires"),
+            ("partial path-only", lambda a, r, m, f: (a.pop("offset"), a.pop("limit")), "Read result range"),
             ("missing limit", lambda a, r, m, f: a.pop("limit"), "Read requires"),
             ("relative path", lambda a, r, m, f: a.update(file_path="relative"), "Read file_path"),
             ("boolean limit", lambda a, r, m, f: a.update(limit=True), "Read window"),

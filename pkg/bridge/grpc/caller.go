@@ -152,11 +152,13 @@ launch:
 
 func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor, skipResponseCheck bool) error {
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||
-		call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "Edit" && call.Operation != "AddFile" ||
+		call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "ReadFile" && call.Operation != "Edit" && call.Operation != "AddFile" ||
 		call.Operation == "Edit" && (call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated || call.ExitCode != nil) ||
 		call.Operation == "Exec" && !skipResponseCheck && call.HarborOutput == nil ||
 		call.Operation == "WriteFile" && (call.HarborOutput != nil || call.HarborTruncated) ||
-		call.Operation == "ReadLines" && (!skipResponseCheck || call.FirstLine <= 0 || call.MaxLines <= 0 ||
+		call.Operation == "ReadLines" && (call.FirstLine <= 0 || call.MaxLines <= 0) ||
+		call.Operation == "ReadFile" && (call.FirstLine != 0 || call.MaxLines != 0) ||
+		(call.Operation == "ReadLines" || call.Operation == "ReadFile") && (!skipResponseCheck ||
 			call.MaxLineBytes != 0 || call.MaxBytes != 0 || len(call.Body) != 0 || call.ExitCode != nil ||
 			call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated)) {
 		return fmt.Errorf("replay call %d has invalid Harbor evidence", call.Sequence)
@@ -209,6 +211,12 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 		}
 		var stream sandboxv1.Sandbox_ReadFileClient
 		stream, err = client.ReadFile(ctx, &sandboxv1.ReadFileRequest{Path: call.Path, MaxBytes: call.MaxBytes})
+		if harbor {
+			if err != nil {
+				return replayRPCError(call, err)
+			}
+			return checkHarborReadFile(call, stream)
+		}
 		if err == nil {
 			chunks := &chunkWriter{send: func(body []byte) error {
 				outcome.message(&sandboxv1.ReadFileResponse{Part: &sandboxv1.ReadFileResponse_Chunk{Chunk: body}})
@@ -322,6 +330,39 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 		return fmt.Errorf("replay call %d %s response mismatch", call.Sequence, call.Operation)
 	}
 	return nil
+}
+
+func checkHarborReadFile(call replay.Call, stream sandboxv1.Sandbox_ReadFileClient) error {
+	invalid := fmt.Errorf("replay call %d has an invalid ReadFile stream", call.Sequence)
+	response, err := stream.Recv()
+	if err != nil {
+		if err == io.EOF {
+			return invalid
+		}
+		return replayRPCError(call, err)
+	}
+	header := response.GetHeader()
+	if header == nil || header.Size < 0 || header.Truncated {
+		return invalid
+	}
+	remaining := header.Size
+	for {
+		response, err := stream.Recv()
+		if err == io.EOF {
+			if remaining == 0 {
+				return nil
+			}
+			return invalid
+		}
+		if err != nil {
+			return replayRPCError(call, err)
+		}
+		chunk, ok := response.GetPart().(*sandboxv1.ReadFileResponse_Chunk)
+		if !ok || int64(len(chunk.Chunk)) > remaining {
+			return invalid
+		}
+		remaining -= int64(len(chunk.Chunk))
+	}
 }
 
 func checkHarborReadLines(call replay.Call, stream sandboxv1.Sandbox_ReadLinesClient) error {

@@ -1598,6 +1598,85 @@ func TestPreflightHarborReadWindow(t *testing.T) {
 	}
 }
 
+func TestPreflightHarborReadWholeFile(t *testing.T) {
+	const path = "/app/whole.txt"
+	const occurrence, unlimited = 0, 0
+	const historicalText = "recorded line\n"
+	const liveText = historicalText + "additional line\nlast line"
+	for _, tc := range []struct {
+		name, field, want string
+		value             any
+		checked           bool
+	}{
+		{name: "unchecked reads to EOF"},
+		{name: "checked", checked: true, want: "comparison evidence is missing"},
+		{name: "ambiguous without byte limit field", field: "max_bytes", want: "window is invalid"},
+		{name: "null limit", field: "max_bytes", value: json.RawMessage("null"), want: "limit is invalid"},
+		{name: "nonzero limit", field: "max_bytes", value: len(historicalText), want: "limit is invalid"},
+		{name: "line limit", field: "max_lines", value: strings.Count(historicalText, "\n"), want: "unsupported fields"},
+		{name: "explicit zero offset", field: "first_line", value: unlimited, want: "unsupported fields"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborExecSource(t)
+			updateReplayMetadata(t, source, "response_check", tc.checked)
+			rewriteReplayRecord(t, source, func(fields map[string]any) {
+				for key := range fields {
+					switch key {
+					case "sequence", "status", "stdin_encoding", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at":
+					default:
+						delete(fields, key)
+					}
+				}
+				fields["operation_class"], fields["path"], fields["max_bytes"] = kindFileRead, path, unlimited
+				if tc.value != nil {
+					fields[tc.field] = tc.value
+				} else {
+					delete(fields, tc.field)
+				}
+			})
+			tasks := []core.Task{replayTask}
+			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil, false)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("preflight error = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selected.Load(t.Context(), occurrence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := plan.Calls[occurrence]
+			if !plan.SkipResponseCheck || call.Operation != "ReadFile" || call.Path != path ||
+				call.MaxBytes != unlimited || call.FirstLine != 0 || call.MaxLines != 0 || call.MaxLineBytes != 0 ||
+				call.ResponseSHA256 != "" || call.HarborOutput != nil {
+				t.Fatalf("incorrect whole-file request: %+v", call)
+			}
+			if _, err := PreflightReplaySource(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil); err == nil ||
+				!strings.Contains(err.Error(), "export response_check is false") {
+				t.Fatalf("checked preflight accepted unchecked read: %v", err)
+			}
+			executor := newFakeExecutor(fstest.MapFS{path[1:]: &fstest.MapFile{Data: []byte(liveText)}})
+			manager, client, endpoint := startBridge(t, executor, Options{CaptureReplay: true, OmitRawLog: true})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err != nil {
+				t.Fatal(err)
+			}
+			stop(t, manager)
+			digest := sha256.Sum256([]byte(liveText))
+			records := readToolCalls(t, endpoint.LogPaths[0])
+			if len(records) != len(plan.Calls) || records[occurrence]["sha256"] != hex.EncodeToString(digest[:]) ||
+				records[occurrence]["grpc_code"] != codes.OK.String() {
+				t.Fatalf("finalized audit did not record all live bytes: %v", records)
+			}
+		})
+	}
+}
+
 func TestPreflightUncheckedHarborKeepsBindingAndRequestValidation(t *testing.T) {
 	for _, root := range []bool{false, true} {
 		source := harborExecSource(t)
