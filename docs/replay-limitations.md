@@ -101,8 +101,9 @@ The limits below describe current behavior, not the
 - The converter omits a `Bash` approval refusal in either response mode.
   It requires a linked raw error receipt and matching error flags. The
   receipt must list operations that require approval or use the exact
-  `Dangerous rm operation detected` or `Dangerous rmdir operation detected`
-  heading, a blank line, and the exact permission rules explanation.
+  `Dangerous rm operation detected:` or `Dangerous rmdir operation detected:`
+  heading with a nonempty, single-line target in single quotes. A blank line
+  and the exact two-sentence permission rules explanation must follow.
   A later retry uses its own linked dispatch evidence.
 - A generic error or rendered output does not establish a refusal. An
   omitted refusal produces no replay request, bridge audit entry, or replay

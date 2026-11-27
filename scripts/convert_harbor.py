@@ -52,10 +52,13 @@ EDIT_UNREAD_REASON = "File has not been read yet. Read it first before writing t
 EDIT_UNREAD_DISPLAY = f"<tool_use_error>{EDIT_UNREAD_REASON}</tool_use_error>"
 EDIT_UNREAD_REFUSAL = EDIT_UNREAD_DISPLAY + "\n\n[error] tool reported failure"
 BASH_APPROVAL_HEADER = "This Bash command contains multiple operations. The following parts require approval:"
-BASH_EXPLICIT_APPROVAL = "This requires explicit approval and cannot be auto-allowed by permission rules."
-BASH_EXPLICIT_APPROVAL_RECEIPTS = (
-    f"Dangerous rm operation detected\n\n{BASH_EXPLICIT_APPROVAL}",
-    f"Dangerous rmdir operation detected\n\n{BASH_EXPLICIT_APPROVAL}",
+BASH_EXPLICIT_APPROVAL = (
+    "This command would remove a critical system directory. "
+    "This requires explicit approval and cannot be auto-allowed by permission rules."
+)
+BASH_EXPLICIT_APPROVAL_RECEIPTS = re.compile(
+    r"Dangerous (?:rm|rmdir) operation detected: '[^'\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+'\n\n"
+    + re.escape(BASH_EXPLICIT_APPROVAL)
 )
 PLAN_STEP = (
     r'\{\s*step\s*:\s*"(?:[^"\\\x00-\x1f\u2028\u2029]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
@@ -540,7 +543,7 @@ def bash_record(call, extra, metadata, context, response_check):
     record["harbor_tool_error"] = error
     if error:
         has_approval_list = content.startswith(BASH_APPROVAL_HEADER)
-        if has_approval_list or content in BASH_EXPLICIT_APPROVAL_RECEIPTS:
+        if has_approval_list or (BASH_EXPLICIT_APPROVAL_RECEIPTS.fullmatch(content) and edit_text(content)):
             if has_approval_list:
                 operations = content.removeprefix(BASH_APPROVAL_HEADER)
                 require(operations and operations[0].isspace() and operations.strip() and edit_text(operations),

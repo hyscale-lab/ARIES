@@ -30,8 +30,10 @@ BASH_APPROVAL_OPERATION = "printf hello"
 BASH_APPROVAL_COMMAND = f"{BASH_APPROVAL_OPERATION} && printf world"
 BASH_APPROVAL_RECEIPT = f"{BASH_APPROVAL_HEADER}\n{BASH_APPROVAL_OPERATION}\nprintf world"
 BASH_EXPLICIT_APPROVAL = "This requires explicit approval and cannot be auto-allowed by permission rules."
-BASH_RM_REFUSAL = f"Dangerous rm operation detected\n\n{BASH_EXPLICIT_APPROVAL}"
-BASH_RMDIR_REFUSAL = f"Dangerous rmdir operation detected\n\n{BASH_EXPLICIT_APPROVAL}"
+BASH_APPROVAL_EXPLANATION = f"This command would remove a critical system directory. {BASH_EXPLICIT_APPROVAL}"
+BASH_APPROVAL_TARGET = "/example/dummy target"
+BASH_RM_REFUSAL = f"Dangerous rm operation detected: '{BASH_APPROVAL_TARGET}'\n\n{BASH_APPROVAL_EXPLANATION}"
+BASH_RMDIR_REFUSAL = f"Dangerous rmdir operation detected: '{BASH_APPROVAL_TARGET}'\n\n{BASH_APPROVAL_EXPLANATION}"
 NONZERO = 7
 BASH_TIMEOUT_MS = 600_000
 READ_PATH = "/app/example.txt"
@@ -378,6 +380,15 @@ class ConvertATIFTest(unittest.TestCase):
              {"tool_use_result": dict(stdout=OUTPUT, stderr="", interrupted=False)}, {}),
             ("sentence-only", BASH_EXPLICIT_APPROVAL, {}, {}),
             ("wrong-heading", "Bash failed\n\n" + BASH_EXPLICIT_APPROVAL, {}, {}),
+            ("short-receipt", f"Dangerous rm operation detected\n\n{BASH_EXPLICIT_APPROVAL}", {}, {}),
+            ("missing-explanation", BASH_RM_REFUSAL.replace(BASH_APPROVAL_EXPLANATION, BASH_EXPLICIT_APPROVAL), {}, {}),
+            ("empty-target", BASH_RM_REFUSAL.replace(BASH_APPROVAL_TARGET, ""), {}, {}),
+            ("unquoted-target", BASH_RM_REFUSAL.replace(f"'{BASH_APPROVAL_TARGET}'", BASH_APPROVAL_TARGET), {}, {}),
+            ("multiline-target", BASH_RM_REFUSAL.replace(BASH_APPROVAL_TARGET, "/example/\ndummy"), {}, {}),
+            ("line-separator-target", BASH_RM_REFUSAL.replace(BASH_APPROVAL_TARGET, "/example/\u2028dummy"), {}, {}),
+            ("nul-target", BASH_RM_REFUSAL.replace(BASH_APPROVAL_TARGET, "/example/\0dummy"), {}, {}),
+            ("surrogate-target", BASH_RMDIR_REFUSAL.replace(BASH_APPROVAL_TARGET, "/example/\ud800dummy"), {}, {}),
+            ("extra-prefix", "Additional text\n" + BASH_RM_REFUSAL, {}, {}),
             ("extra-text", BASH_RM_REFUSAL + "\nAdditional text", {}, {}),
         ):
             result = atif_bash_refusal(call_id, content)
@@ -388,11 +399,12 @@ class ConvertATIFTest(unittest.TestCase):
             trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{name}")
             for checked, options in ((True, ()), (False, ("--drop-response-check",))):
                 with self.subTest(name=name, checked=checked):
+                    self.output = self.parent / f"source-{name}-{checked}"
                     self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), trial.name, call_id)
 
     def test_bash_approval_text_in_process_output_is_not_a_refusal(self):
         call_id = "bash-dispatched"
-        output = BASH_APPROVAL_RECEIPT
+        output = BASH_RM_REFUSAL
         trial = write_atif_trial(self.parent, [
             atif_step([atif_bash(call_id)], [atif_bash_result(call_id, output=output)]),
         ])
