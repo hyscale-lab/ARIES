@@ -819,6 +819,146 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertNotIn("exit_code", record)
                 self.assertNotIn("noOutputExpected", record)
 
+    def test_bash_false_background_flag_requires_linked_foreground_execution(self):
+        call_id = "bash-foreground"
+        call = atif_bash(call_id)
+        call["arguments"]["run_in_background"] = False
+        result = atif_bash_result(call_id)
+        zero = 0
+        for name, arguments, receipt, reason in (
+            ("unlinked", call["arguments"], dict(result, source_call_id="other"), "observation has no request"),
+            ("refused", call["arguments"], atif_bash_refusal(call_id), "foreground"),
+            ("true", dict(call["arguments"], run_in_background=True), result, "run_in_background"),
+            ("null", dict(call["arguments"], run_in_background=None), result, "run_in_background"),
+            ("zero", dict(call["arguments"], run_in_background=zero), result, "run_in_background"),
+            ("foreground", call["arguments"], result, None),
+        ):
+            with self.subTest(name=name):
+                request = dict(call, arguments=arguments, extra=dict(raw_arguments=arguments, tool_use_name="Bash"))
+                trial = write_atif_trial(self.parent, [atif_step([request], [receipt])], name=name)
+                self.output = self.parent / f"source-{name}"
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if reason is not None:
+                    self.assert_no_publication(converted, reason)
+                    continue
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                record = json.loads((self.output / name / "bridge" / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record["argv"], ["/bin/bash", "-c", SCRIPT])
+                self.assertEqual(record["harbor_output"], OUTPUT)
+                self.assertNotIn("run_in_background", record)
+                self.assertNotIn("exit_code", record)
+
+    def test_bash_background_launch_is_rejected_even_without_true_request_flag(self):
+        for name, arguments in (("absent", {}), ("false", {"run_in_background": False})):
+            with self.subTest(name=name):
+                handle = "fixture"
+                content = f"Background task {handle} is running. Output: /tmp/{handle}.output"
+                call = atif_bash(name)
+                call["arguments"].update(arguments)
+                result = atif_bash_result(name, output=content)
+                metadata = result["extra"]["tool_result_metadata"]
+                del metadata["is_error"]
+                metadata["raw_tool_result"]["type"] = "tool_result"
+                metadata["tool_use_result"].update(
+                    stdout="", stderr="", isImage=False, noOutputExpected=False,
+                    backgroundTaskId=handle, assistantAutoBackgrounded=False)
+                result["content"] = content
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=name)
+                for options in ((), ("--drop-response-check",)):
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                               name, "unrecognized Bash result fields")
+
+    def test_bash_git_metadata_does_not_change_exec_or_supply_exit_code(self):
+        commit = {"kind": "committed", "sha": "abcdef0"}
+        push = {"branch": "fixture/example"}
+        for name, operation, reason in (
+            ("commit", {"commit": commit}, None),
+            ("push", {"push": push}, None),
+            ("commit-and-push", {"commit": commit, "push": push}, None),
+            ("null", None, "invalid Bash gitOperation"),
+            ("empty", {}, "invalid Bash gitOperation"),
+            ("extra-operation", {"commit": commit, "fetch": {}}, "invalid Bash gitOperation"),
+            ("commit-kind", {"commit": dict(commit, kind="pending")}, "invalid Bash gitOperation"),
+            ("commit-sha-type", {"commit": dict(commit, sha=None)}, "invalid Bash gitOperation"),
+            ("commit-sha-case", {"commit": dict(commit, sha=commit["sha"].upper())}, "invalid Bash gitOperation"),
+            ("commit-sha-width", {"commit": dict(commit, sha=commit["sha"] + "a")}, "invalid Bash gitOperation"),
+            ("commit-extra-field", {"commit": dict(commit, branch=push["branch"])}, "invalid Bash gitOperation"),
+            ("push-branch", {"push": {"branch": ""}}, "invalid Bash gitOperation"),
+            ("push-extra-field", {"push": dict(push, remote="fixture")}, "invalid Bash gitOperation"),
+            ("override-conflict", {"push": push}, "dangerouslyDisableSandbox contradicts"),
+        ):
+            with self.subTest(name=name):
+                call, result = atif_bash(name), atif_bash_result(name)
+                metadata = result["extra"]["tool_result_metadata"]
+                del metadata["is_error"]
+                metadata["raw_tool_result"]["type"] = "tool_result"
+                outcome = metadata["tool_use_result"]
+                outcome.update(isImage=False, noOutputExpected=False, gitOperation=operation)
+                if operation and "push" in operation:
+                    outcome["dangerouslyDisableSandbox"] = True
+                    call["arguments"]["dangerouslyDisableSandbox"] = name != "override-conflict"
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=name)
+                self.output = self.parent / f"source-{name}"
+                if reason is None:
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                               name, "missing exit_code comparison evidence")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if reason is not None:
+                    self.assert_no_publication(converted, name, reason)
+                    continue
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                record = json.loads((self.output / name / "bridge" / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record["operation_class"], "exec")
+                self.assertEqual(record["argv"], ["/bin/bash", "-c", SCRIPT])
+                self.assertEqual(record["command"], SCRIPT)
+                self.assertEqual(record["workdir"], WORKDIR)
+                self.assertEqual(record["harbor_output"], OUTPUT)
+                for field in ("gitOperation", "dangerouslyDisableSandbox", "exit_code"):
+                    self.assertNotIn(field, record)
+
+    def test_bash_stderr_only_allows_one_leading_lf_display_difference(self):
+        warning = "éxample\twarning\nnext line"
+        stderr = "\n" + warning
+        for name, stdout, structured_stderr, raw_content, accepted in (
+            ("one-lf", "", stderr, warning, True),
+            ("override", "", stderr, warning, True),
+            ("space", "", " " + warning, warning, False),
+            ("tab", "", "\t" + warning, warning, False),
+            ("crlf", "", "\r\n" + warning, warning, False),
+            ("two-lf", "", "\n" + stderr, warning, False),
+            ("trailing", "", stderr + "\n", warning, False),
+            ("both-streams", OUTPUT, stderr, OUTPUT + warning, False),
+            ("stdout-only", stderr, "", warning, False),
+            ("other-difference", "", stderr, "other warning", False),
+        ):
+            with self.subTest(name=name):
+                call = atif_bash(name)
+                result = atif_bash_result(name, output=raw_content)
+                metadata = result["extra"]["tool_result_metadata"]
+                del metadata["is_error"]
+                metadata["raw_tool_result"]["type"] = "tool_result"
+                display_metadata = {"noOutputExpected": False}
+                if name == "override":
+                    display_metadata["dangerouslyDisableSandbox"] = True
+                    call["arguments"]["dangerouslyDisableSandbox"] = True
+                metadata["tool_use_result"].update(
+                    stdout=stdout, stderr=structured_stderr, isImage=False, **display_metadata)
+                result["content"] = (
+                    f"{raw_content}\n\n[stderr]\n{structured_stderr}\n[metadata] {json.dumps(display_metadata)}")
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=name)
+                self.output = self.parent / f"source-{name}"
+                if accepted:
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                               name, "missing exit_code comparison evidence")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if not accepted:
+                    self.assert_no_publication(converted, name, "Bash output contradicts")
+                    continue
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                record = json.loads((self.output / name / "bridge" / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record["harbor_output"], stderr)
+                self.assertNotIn("exit_code", record)
+
     def test_unchecked_bash_rejects_uncertain_requests_or_outcomes(self):
         call_id = "call-bash"
         result = atif_bash_result(call_id)

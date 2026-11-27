@@ -50,6 +50,8 @@ The limits below describe current behavior, not the
   `step.extra.cwd`. Replay uses `/bin/bash -c` and preserves the script.
   The converter validates and omits `timeout` and `dangerouslyDisableSandbox`.
   These fields do not change ARIES deadlines or task isolation.
+  An explicit `run_in_background: false` requires linked evidence of
+  foreground execution.
 - Confirmed background Bash launches are unsupported. The converter does not
   skip them or convert them to foreground calls. If any trial contains an
   unsupported launch, full-job conversion fails and publishes no partial
@@ -67,9 +69,13 @@ The limits below describe current behavior, not the
   linked Bash results that establish uninterrupted completion or an explicit
   nonzero exit. It does not infer exit zero from a tool success flag or
   treat tool diagnostics as captured process output. If both streams contain
-  data, only unchecked conversion accepts them. The linked raw result must equal
-  `stdout + stderr` exactly. The converter preserves that text, which does not
-  show the order of process writes.
+  data, only unchecked conversion accepts them. The linked raw result must
+  equal `stdout + stderr` exactly. For stderr alone, the raw display may
+  omit one leading line feed before non-whitespace text. The converter
+  preserves the original structured output. This output does not show the
+  order of process writes.
+  The converter validates descriptive Git metadata for a commit, a push,
+  or both. This metadata does not supply an exit code or add a Git operation.
 - The supported Bash and Read results lack required comparison fields. The
   Read result supplies line text, not the byte-exact stream or its fingerprint.
   `--drop-response-check` permits export of those results only after the

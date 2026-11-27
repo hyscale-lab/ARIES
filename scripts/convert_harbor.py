@@ -44,6 +44,7 @@ SECONDS_PER_DAY = 24 * 60 * 60
 GO_JSON_ESCAPES = {character: len(f"\\u{ord(character):04x}") - len(character.encode())
                    for character in "<>&\u2028\u2029"}
 CALL_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")  # ARIES tool call ID contract.
+BASH_GIT_SHORT_SHA = re.compile(r"[0-9a-f]{7}")
 UTC = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.([0-9]{1,9}))?(?:Z|\+00:00)")
 JOB_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
                       r"(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-5][0-9])?")
@@ -522,8 +523,24 @@ def same_json(left, right):
     return type(left) is type(right) and left == right
 
 
+def check_bash_git_operation(operation):
+    invalid = "invalid Bash gitOperation"
+    require(isinstance(operation, dict) and operation and operation.keys() <= {"commit", "push"}, invalid)
+    if "commit" in operation:
+        commit = operation["commit"]
+        require(isinstance(commit, dict) and commit.keys() == {"kind", "sha"}
+                and commit["kind"] == "committed" and isinstance(commit["sha"], str)
+                and BASH_GIT_SHORT_SHA.fullmatch(commit["sha"]), invalid)
+    if "push" in operation:
+        push = operation["push"]
+        require(isinstance(push, dict) and push.keys() == {"branch"}
+                and isinstance(push["branch"], str) and push["branch"], invalid)
+
+
 def bash_record(call, extra, metadata, context, response_check):
-    arguments = call["arguments"]
+    arguments = call["arguments"].copy()
+    explicit_foreground = "run_in_background" in arguments
+    require(arguments.pop("run_in_background", False) is False, "unsupported Bash run_in_background")
     argv = raw_bash_argv(arguments)
     workdir = context.get("cwd") if isinstance(context, dict) else None
     check_workdir(workdir)
@@ -550,6 +567,7 @@ def bash_record(call, extra, metadata, context, response_check):
                         "invalid Bash approval refusal operation list")
             require("tool_use_result" not in metadata or outcome == "Error: " + content,
                     "contradictory Bash approval refusal metadata")
+            require(not explicit_foreground, "Bash run_in_background requires foreground execution evidence")
             return None
         exit_code = re.fullmatch(r"Exit code ([0-9]{1,3})", content.partition("\n")[0])
         require(exit_code and 0 < int(exit_code[1]) <= MAX_EXIT_CODE,
@@ -560,10 +578,12 @@ def bash_record(call, extra, metadata, context, response_check):
         missing = "harbor_output"
     else:
         require(isinstance(outcome, dict) and outcome.get("interrupted") is False,
-                "Bash result does not establish an uninterrupted exit")
+                 "Bash result does not establish an uninterrupted exit")
         require(outcome.keys() <= {"stdout", "stderr", "interrupted", "isImage", "noOutputExpected",
-                                   "dangerouslyDisableSandbox", "returnCodeInterpretation"},
-                "unrecognized Bash result fields")
+                                   "dangerouslyDisableSandbox", "returnCodeInterpretation", "gitOperation"},
+                 "unrecognized Bash result fields")
+        if "gitOperation" in outcome:
+            check_bash_git_operation(outcome["gitOperation"])
         if "returnCodeInterpretation" in outcome:
             interpretation = outcome["returnCodeInterpretation"]
             require(isinstance(interpretation, str) and interpretation, "invalid Bash returnCodeInterpretation")
@@ -579,8 +599,9 @@ def bash_record(call, extra, metadata, context, response_check):
             require(type(override) is bool and arguments.get("dangerouslyDisableSandbox", override) is override,
                     "Bash result dangerouslyDisableSandbox contradicts request")
         output = stdout + stderr
-        require(content == output or (not output and content == "(Bash completed with no output)"),
-                "Bash output contradicts raw_tool_result.content")
+        stderr_display = not stdout and content and not content[0].isspace() and stderr == "\n" + content
+        require(content == output or stderr_display or (not output and content == "(Bash completed with no output)"),
+                 "Bash output contradicts raw_tool_result.content")
         record["harbor_output"] = output
         missing = "exit_code"
     require(not response_check, f"missing {missing} comparison evidence; use --drop-response-check")
