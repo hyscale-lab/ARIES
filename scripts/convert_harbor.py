@@ -52,6 +52,21 @@ NANOSECOND_DIGITS = 9
 EDIT_UNREAD_REASON = "File has not been read yet. Read it first before writing to it."
 EDIT_UNREAD_DISPLAY = f"<tool_use_error>{EDIT_UNREAD_REASON}</tool_use_error>"
 EDIT_UNREAD_REFUSAL = EDIT_UNREAD_DISPLAY + "\n\n[error] tool reported failure"
+EDIT_STALE_DISPLAY = (
+    "<tool_use_error>File has been modified since read, either by the user or by a linter. "
+    "Read it again before attempting to write it.</tool_use_error>"
+)
+BASH_SLEEP_GUARD = re.compile(
+    r"<tool_use_error>Blocked: sleep 0*[1-9][0-9]* followed by: ([^\n]+)"
+    + re.escape(
+        ". To wait for a condition, use Monitor with an until-loop (e.g. `until <check>; do sleep 2; done`). "
+        "To wait for a command you started, use run_in_background: true. "
+        "Do not chain shorter sleeps to work around this block.</tool_use_error>"
+    )
+)
+BASH_SINGULAR_APPROVAL = "This Bash command contains multiple operations. The following part requires approval: "
+BASH_NUL_REFUSAL_PREFIX = "The argument 'args[1]' must be a string without null bytes. Received \""
+UNSAFE_REFUSAL_DISPLAY = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 BASH_APPROVAL_HEADER = "This Bash command contains multiple operations. The following parts require approval:"
 BASH_EXPLICIT_APPROVAL = (
     "This command would remove a critical system directory. "
@@ -328,6 +343,53 @@ def atif_calls(path, started, completed, response_check):
     return thread, records
 
 
+def verified_refusal(call, result, request_extra, extra, metadata, raw):
+    if not (result.keys() == {"source_call_id", "content", "extra"}
+            and extra.keys() == {"tool_result_is_error", "tool_result_metadata"}
+            and metadata.keys() == {"is_error", "raw_tool_result"}
+            and extra["tool_result_is_error"] is True and metadata["is_error"] is True
+            and isinstance(raw, dict) and raw.keys() == {"type", "tool_use_id", "is_error", "content"}
+            and raw["type"] == "tool_result" and raw["tool_use_id"] == call["tool_call_id"]
+            and raw["is_error"] is True and isinstance(raw["content"], str)
+            and result.get("content") == raw["content"] + "\n\n[error] tool reported failure"
+            and {"raw_arguments", "tool_use_name"} <= request_extra.keys()):
+        return False
+    name, arguments, content = call.get("function_name"), call["arguments"], raw["content"]
+    if name == "Edit":
+        return (content == EDIT_STALE_DISPLAY
+                and arguments.keys() == {"file_path", "old_string", "new_string", "replace_all"}
+                and all(isinstance(arguments[key], str) for key in ("file_path", "old_string", "new_string"))
+                and type(arguments["replace_all"]) is bool)
+    if name == "Bash":
+        return verified_bash_refusal(arguments, content)
+    return (isinstance(name, str) and name.isidentifier() and name not in {"Read", "exec"}
+            and content == f"<tool_use_error>Error: No such tool available: {name}</tool_use_error>")
+
+
+def verified_bash_refusal(arguments, content):
+    command = arguments.get("command")
+    if not (isinstance(command, str) and command and isinstance(arguments.get("description"), str)
+            and "run_in_background" not in arguments):
+        return False
+    if content.startswith(BASH_NUL_REFUSAL_PREFIX):
+        # Check the reflected value without using it as a command.
+        return (arguments.keys() == {"command", "description"} and "\0" in command
+                and content.endswith('"') and "\0" in content[len(BASH_NUL_REFUSAL_PREFIX):-1])
+    sleep_guard = BASH_SLEEP_GUARD.fullmatch(content)
+    if sleep_guard:
+        display = sleep_guard[1]
+        if not (display.strip() == display and not UNSAFE_REFUSAL_DISPLAY.search(display)
+                and len(display.encode()) <= MAX_EXEC_INPUT_BYTES):
+            return False
+    else:
+        display = content.removeprefix(BASH_SINGULAR_APPROVAL)
+        if (display == content or "\n" not in display or display.strip() != display
+                or UNSAFE_REFUSAL_DISPLAY.search(display) or display not in command):
+            return False
+    raw_bash_argv(arguments)
+    return True
+
+
 def atif_record(call, result, context, response_check):
     name, arguments = call.get("function_name"), call.get("arguments")
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -344,6 +406,8 @@ def atif_record(call, result, context, response_check):
     raw = metadata.get("raw_tool_result")
     if isinstance(raw, dict):
         require(raw.get("type", "tool_result") == "tool_result", "invalid raw_tool_result.type")
+    if verified_refusal(call, result, request_extra, extra, metadata, raw):
+        return None
     if (name == "Edit" and result.get("content") == EDIT_UNREAD_REFUSAL
             and extra.get("tool_result_is_error") is True):
         reason = "contradictory Edit refusal metadata"

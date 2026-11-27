@@ -112,14 +112,26 @@ The limits below describe current behavior, not the
   The opt-out does not waive RPC, execution, or write success. Replay does
   not retry an edit when its write status is unknown.
 - The converter omits a linked `Edit` result only when the ATIF evidence
-  confirms the specific unread-file refusal before sandbox dispatch.
+  confirms the specific unread-file or stale-read refusal before sandbox
+  dispatch.
 - The converter omits a `Bash` approval refusal in either response mode.
-  It requires a linked raw error receipt and matching error flags. The
-  receipt must list operations that require approval or use the exact
+  It requires a linked raw error receipt and matching error flags. A
+  supported receipt lists operations that require approval or uses the exact
   `Dangerous rm operation detected:` or `Dangerous rmdir operation detected:`
   heading with a nonempty, single-line target in single quotes. A blank line
   and the exact two-sentence permission rules explanation must follow.
   A later retry uses its own linked dispatch evidence.
+- Newer receipt forms require matching repeated request fields, linked raw
+  and rendered errors, three true error flags, and the exact result fields
+  without a structured tool result. In either response mode, the converter
+  omits only the verified refused call.
+  These forms cover stale-read `Edit`, the foreground `Bash` sleep guard,
+  singular `Bash` approval with a multiline display from the request, `Bash`
+  argument rejection with an actual NUL in both the command and the quoted
+  receipt value, and a tool lookup refusal with the exact requested name.
+  The sleep guard confirms that this request did not dispatch. It does not
+  change the status of an earlier background launch. The converter never
+  exports a NUL-containing command or makes an unknown tool executable.
 - A generic error or rendered output does not establish a refusal. An
   omitted refusal produces no replay request, bridge audit entry, or replay
   result entry.

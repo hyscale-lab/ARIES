@@ -46,6 +46,24 @@ EDIT_REFUSAL = (
     "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
     "\n\n[error] tool reported failure"
 )
+STALE_EDIT = (
+    "<tool_use_error>File has been modified since read, either by the user or by a linter. "
+    "Read it again before attempting to write it.</tool_use_error>"
+)
+SLEEP_DURATION = 25
+SLEEP_DISPLAY = "printf 'sample…'"
+SLEEP_GUARD = (
+    f"<tool_use_error>Blocked: sleep {SLEEP_DURATION} followed by: {SLEEP_DISPLAY}. "
+    "To wait for a condition, use Monitor with an until-loop (e.g. `until <check>; do sleep 2; done`). "
+    "To wait for a command you started, use run_in_background: true. "
+    "Do not chain shorter sleeps to work around this block.</tool_use_error>"
+)
+SINGULAR_HEADER = "This Bash command contains multiple operations. The following part requires approval: "
+SINGULAR_DISPLAY = "printf sample && printf '%s' \\\n  example.txt 2>&1"
+SINGULAR_APPROVAL = SINGULAR_HEADER + SINGULAR_DISPLAY
+NUL_COMMAND = "printf 'sample\0text'"
+NUL_ERROR = "The argument 'args[1]' must be a string without null bytes. Received \"sample\nvalue\0\""
+UNKNOWN_TOOL = "Tọol"
 PLAN_INPUT = (
     'const p = await tools.update_plan({plan:[\n'
     '  {step:"Check \\"sample\\" text",status:"in_progress"},\n'
@@ -141,6 +159,29 @@ def atif_bash_refusal(call_id, content=BASH_APPROVAL_RECEIPT):
     metadata["raw_tool_result"].update(type="tool_result", content=content)
     metadata["tool_use_result"] = "Error: " + content
     return result
+
+
+def atif_linked_refusal(call_id, name, arguments, content):
+    call = dict(tool_call_id=call_id, function_name=name, arguments=arguments,
+                extra=dict(raw_arguments=dict(arguments), tool_use_name=name))
+    raw = dict(type="tool_result", tool_use_id=call_id, is_error=True, content=content)
+    result = dict(source_call_id=call_id, content=content + "\n\n[error] tool reported failure",
+                  extra=dict(tool_result_is_error=True,
+                             tool_result_metadata=dict(is_error=True, raw_tool_result=raw)))
+    return call, result
+
+
+def new_refusal_fixtures():
+    return {
+        "stale-edit": ("Edit", dict(atif_edit("stale-edit")["arguments"], replace_all=False), STALE_EDIT),
+        "sleep-guard": ("Bash", dict(command=f"sleep {SLEEP_DURATION}\nprintf sample", description="Sample",
+                                    timeout=BASH_TIMEOUT_MS, dangerouslyDisableSandbox=False), SLEEP_GUARD),
+        "singular": ("Bash", dict(command=":\n" + SINGULAR_DISPLAY, description="Sample", timeout=BASH_TIMEOUT_MS),
+                     SINGULAR_APPROVAL),
+        "nul-rejection": ("Bash", dict(command=NUL_COMMAND, description="Sample"), NUL_ERROR),
+        "lookup": (UNKNOWN_TOOL, dict(command=SCRIPT, description="Sample"),
+                   f"<tool_use_error>Error: No such tool available: {UNKNOWN_TOOL}</tool_use_error>"),
+    }
 
 
 def atif_step(calls, results, **fields):
@@ -426,6 +467,118 @@ class ConvertATIFTest(unittest.TestCase):
         self.assertEqual(record["tool_call_id"], call_id)
         self.assertEqual(record["operation_class"], "exec")
         self.assertEqual(record["exit_code"], NONZERO)
+
+    def test_new_linked_refusals_are_omitted_in_both_modes(self):
+        for call_id, (name, arguments, content) in new_refusal_fixtures().items():
+            call, result = atif_linked_refusal(call_id, name, arguments, content)
+            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{call_id}")
+            for checked, options in ((True, ()), (False, ("--drop-response-check",))):
+                with self.subTest(call=call_id, checked=checked):
+                    self.output = self.parent / f"source-{call_id}-{checked}"
+                    converted = self.invoke("--harbor-trial", trial, *options)
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+                    bridge = self.output / trial.name / "bridge"
+                    self.assertEqual((bridge / "tool-calls.jsonl").read_bytes(), b"")
+                    self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], checked)
+
+    def test_new_refusal_evidence_must_agree(self):
+        call_id = "singular"
+        name, arguments, content = new_refusal_fixtures()[call_id]
+        for label, part, key, fields in (
+            ("wrong-name", "request", "tool_use_name", {"tool_use_name": "Other"}),
+            ("no-name", "request", "tool_use_name", {}),
+            ("wrong-arguments", "request", "raw_arguments", {"raw_arguments": dict(arguments, command=SCRIPT)}),
+            ("no-arguments", "request", "raw_arguments", {}),
+            ("wrong-outer", "result", "content", {"content": content}),
+            ("no-outer", "result", "content", {}),
+            ("outer-execution", "result", "executed", {"executed": True}),
+            ("wrong-link", "raw", "tool_use_id", {"tool_use_id": "different-call"}),
+            ("no-link", "raw", "tool_use_id", {}),
+            ("wrong-type", "raw", "type", {"type": "other"}),
+            ("no-type", "raw", "type", {}),
+            ("outer-false", "extra", "tool_result_is_error", {"tool_result_is_error": False}),
+            ("outer-missing", "extra", "tool_result_is_error", {}),
+            ("metadata-false", "metadata", "is_error", {"is_error": False}),
+            ("metadata-missing", "metadata", "is_error", {}),
+            ("raw-false", "raw", "is_error", {"is_error": False}),
+            ("raw-missing", "raw", "is_error", {}),
+            ("structured-launch", "metadata", "tool_use_result",
+             {"tool_use_result": {"backgroundTaskId": "fixture"}}),
+        ):
+            call, result = atif_linked_refusal(call_id, name, arguments, content)
+            extra = result["extra"]
+            metadata = extra["tool_result_metadata"]
+            fields_at = dict(request=call["extra"], result=result, extra=extra, metadata=metadata,
+                             raw=metadata["raw_tool_result"])[part]
+            fields_at.pop(key, None)
+            fields_at.update(fields)
+            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{label}")
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(label=label, options=options):
+                    self.output = self.parent / f"source-{label}-{bool(options)}"
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), trial.name, call_id)
+
+    def test_similar_receipts_do_not_omit_calls(self):
+        fixtures = new_refusal_fixtures()
+        for label, fixture, arguments, content in (
+            ("stale-short", "stale-edit", {}, STALE_EDIT.removesuffix("</tool_use_error>")),
+            ("sleep-zero", "sleep-guard", {}, SLEEP_GUARD.replace(f"sleep {SLEEP_DURATION}", "sleep 0")),
+            ("sleep-multiline", "sleep-guard", {}, SLEEP_GUARD.replace(SLEEP_DISPLAY, "one\ntwo")),
+            ("sleep-extra", "sleep-guard", {}, SLEEP_GUARD + "\nOther text"),
+            ("sleep-background", "sleep-guard", {"run_in_background": False}, SLEEP_GUARD),
+            ("singular-header", "singular", {}, SINGULAR_HEADER),
+            ("singular-single-line", "singular", {}, SINGULAR_HEADER + SINGULAR_DISPLAY.splitlines()[0]),
+            ("singular-unmatched", "singular", {}, SINGULAR_HEADER + "printf other\n  other.txt"),
+            ("nul-request", "nul-rejection", {"command": SCRIPT}, NUL_ERROR),
+            ("nul-receipt", "nul-rejection", {}, NUL_ERROR.replace("\0", r"\0")),
+            ("nul-unquoted", "nul-rejection", {}, NUL_ERROR.removesuffix('"')),
+            ("lookup-wrong-name", "lookup", {},
+             "<tool_use_error>Error: No such tool available: Other</tool_use_error>"),
+        ):
+            name, base_arguments, _ = fixtures[fixture]
+            call, result = atif_linked_refusal(label, name, base_arguments | arguments, content)
+            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{label}")
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(label=label, options=options):
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), trial.name, label)
+
+    def test_new_refusal_does_not_omit_retry_or_approval_text_from_execution(self):
+        call_id = "singular"
+        name, arguments, content = new_refusal_fixtures()[call_id]
+        refused, receipt = atif_linked_refusal(call_id, name, arguments, content)
+        retry_id, nonzero_id = "retry", "nonzero"
+        retry = dict(atif_bash(retry_id), arguments=arguments)
+        steps = [
+            atif_step([refused], [receipt], timestamp=START),
+            atif_step([retry, atif_bash(nonzero_id)], [
+                atif_bash_result(retry_id, output=content),
+                atif_bash_result(nonzero_id, error=True, output=content),
+            ], timestamp=LATER),
+        ]
+        trial = write_atif_trial(self.parent, steps)
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), retry_id, "missing exit_code comparison")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        records = (self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes().splitlines()
+        retry_record, nonzero_record = map(json.loads, records)
+        self.assertEqual((retry_record["tool_call_id"], retry_record["command"], retry_record["harbor_output"],
+                          retry_record["step_target_at"]), (retry_id, arguments["command"], content, LATER))
+        self.assertEqual((nonzero_record["tool_call_id"], nonzero_record["exit_code"]), (nonzero_id, NONZERO))
+
+    def test_later_sleep_refusal_does_not_hide_a_background_launch(self):
+        call_id = "sleep-guard"
+        name, arguments, content = new_refusal_fixtures()[call_id]
+        refused, receipt = atif_linked_refusal(call_id, name, arguments, content)
+        launch_id = "launch"
+        launch = atif_bash_result(launch_id)
+        launch["extra"]["tool_result_metadata"]["tool_use_result"]["backgroundTaskId"] = "fixture"
+        trial = write_atif_trial(self.parent, [
+            atif_step([atif_bash(launch_id)], [launch], timestamp=START),
+            atif_step([refused], [receipt], timestamp=LATER),
+        ])
+        for options in ((), ("--drop-response-check",)):
+            with self.subTest(options=options):
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), launch_id)
 
     def test_bash_return_interpretation_is_not_comparison_evidence(self):
         call_id = "call-bash"
