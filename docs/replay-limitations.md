@@ -94,7 +94,9 @@ The limits below describe current behavior, not the
   Replay replaces literal bytes in a regular file. It rejects
   symlinks anywhere on the path, files with hard links, and files with NUL
   bytes. Input, live file, and replacement sizes are each limited to 16 MiB.
-  The input bound includes the patch and field separators.
+  The input bound includes the patch and field separators. The converter
+  checks an optional `originalFile` snapshot and its result against the same
+  size bounds. It uses the snapshot only as evidence and does not export it.
 - Keep the file and all its path components stable during the edit. No
   background process may change them. Replay stages the replacement in
   the same directory, retains its mode, checks the original bytes again,
@@ -102,12 +104,21 @@ The limits below describe current behavior, not the
   Replay does not preserve the inode or promise to preserve other metadata.
   The sandbox needs Bash, GNU `stat`, `mktemp`, `chmod`, `mv`, `rm`, and `cmp`.
 - With `replace_all: true`, replay replaces all non-overlapping matches.
-  With `replace_all: false`, an ambiguous match needs a patch with unique,
-  matching context. A line number alone is not enough. Checked replay needs
-  a patch. In both modes, any supplied patch must agree with the live change
-  before replay writes the file. One replacement must fit in one hunk. The
-  converter rejects a supplied patch that splits one replacement across
-  hunks. If the patch is absent, successful edits require the explicit
+  With `replace_all: false`, an ambiguous match needs a complete ordered
+  patch that proves one placement, even if individual hunk contexts repeat.
+  A line number alone is not enough. Checked replay needs
+  a patch. A compact patch or multiple hunks can prove one literal
+  replacement. Omitted lines between hunks must come from the literal
+  request and must not change. In both modes, any supplied patch must agree
+  with the live change before replay writes the file. A second placement
+  that fits the complete patch prevents publication. Recorded line numbers
+  must agree with the placement, but cannot resolve a tie.
+  Conversion, preflight, and live matching each limit the additional
+  compact or multi-hunk search to 64 MiB of charged work. Conversion and
+  preflight charge the Edit input size per candidate. The separate snapshot
+  search also charges the snapshot size per candidate. Live matching charges
+  the unread search region, old text, and hunk context per scan.
+  If the patch is absent, successful edits require the explicit
   comparison opt-out.
   The opt-out does not waive RPC, execution, or write success. Replay does
   not retry an edit when its write status is unknown.

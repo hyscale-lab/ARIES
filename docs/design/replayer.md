@@ -406,10 +406,15 @@ summary and RPC status. Bridge audit finalization still applies to both.
 
 **Replay literal text edits.** A supported Claude `Edit` becomes one typed
 operation. The converter checks the linked success and repeated request fields.
-It validates each patch against the full old and new hunk text. Preflight
-checks the normalized request again. The caller uses one `Exec` to run fixed
+It checks any original file snapshot against the literal change and patch.
+It exports the request and hunks, not the snapshot. The converter and
+preflight each check that one literal replacement explains the complete
+ordered patch in single replacement mode. Compact hunks can omit unchanged
+lines within the request. The caller uses one `Exec` to run fixed
 Bash. It sends the path, strings, and any patch data through stdin, not as
-shell syntax. The script checks the live file before it stages the replacement.
+shell syntax. Before staging, the script checks that the patch and literal
+replacement give the same live bytes. An ambiguous placement fails, even if
+one candidate agrees with the recorded line numbers.
 It keeps the mode and publishes by atomic rename. The target and its path
 must not change concurrently. See the
 [file limits](../replay-limitations.md#harbor-conversion-limits).

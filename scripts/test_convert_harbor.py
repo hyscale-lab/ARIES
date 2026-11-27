@@ -665,6 +665,97 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertEqual(record["path"], READ_PATH)
                 self.assertNotIn("harbor_output", record)
 
+    def test_edit_links_exact_replace_all_receipt(self):
+        call_id = "call-edit"
+        first_line = one_line = 1
+        patch = [dict(oldStart=first_line, newStart=first_line, oldLines=one_line,
+                      newLines=one_line, lines=["-old old", "+new new"])]
+        receipt = (f"The file {READ_PATH} has been updated. All occurrences were successfully replaced. "
+                   "(file state is current in your context — no need to Read it back)")
+        for options in ((), ("--drop-response-check",)):
+            for name, replace_all, reported_all, content, reason in (
+                ("valid", True, True, receipt, None),
+                ("single", False, False, receipt, "Edit raw_tool_result"),
+                ("wrong-result", True, False, receipt, "Edit result"),
+                ("extra-text", True, True, receipt + ".", "Edit raw_tool_result"),
+            ):
+                with self.subTest(name=name, options=options):
+                    variant = f"{name}-{'unchecked' if options else 'checked'}"
+                    self.output = self.parent / f"source-{variant}"
+                    arguments = dict(file_path=READ_PATH, old_string="old", new_string="new",
+                                     replace_all=replace_all)
+                    call, observation = atif_edit_success(call_id, arguments, patch)
+                    metadata = observation["extra"]["tool_result_metadata"]
+                    metadata["raw_tool_result"]["content"] = content
+                    metadata["tool_use_result"]["replaceAll"] = reported_all
+                    trial = write_atif_trial(self.parent, [atif_step([call], [observation])],
+                                             name=f"{TRIAL}-{variant}")
+                    converted = self.invoke("--harbor-trial", trial, *options)
+                    if reason:
+                        self.assert_no_publication(converted, trial.name, call_id, reason)
+                    else:
+                        self.assertEqual(converted.returncode, 0, converted.stderr)
+                        record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+                        self.assertIs(record["edit"]["replace_all"], True)
+
+    def test_edit_proves_compact_and_joint_patches(self):
+        call_id = "call-edit"
+        first_line = one_line = 1
+        second_line = first_line + one_line
+        third_line = second_line + one_line
+
+        def hunk(line, before, after):
+            return dict(oldStart=line, newStart=line, oldLines=one_line, newLines=one_line,
+                        lines=["-" + before, "+" + after])
+
+        old, new = "old-A\nmiddle\nold-B\n", "new-A\nmiddle\nnew-B\n"
+        joint = [hunk(first_line, "old-A", "new-A"), hunk(third_line, "old-B", "new-B")]
+        with_context = [dict(joint[0], oldLines=second_line, newLines=second_line,
+                             lines=[" prefix", *joint[0]["lines"]]),
+                        hunk(third_line + one_line, "old-B", "new-B")]
+        proof_prefix_lines = 1 << 12
+        proof_prefix = "x\n" * proof_prefix_lines
+        for name, before, after, patch, snapshot, reason in (
+            ("compact", "start\nold\nend", "start\nnew\nend", [hunk(second_line, "old", "new")], None, None),
+            ("repeated-context", "a\na\nend", "a\nb\nend", [hunk(second_line, "a", "b")], None, None),
+            ("shifted", "a\na\nend", "a\nb\nend", [hunk(first_line, "a", "b")], None, "Edit patch"),
+            ("joint", old, new, joint, None, None),
+            ("joint-leading-context", old, new, with_context, "prefix\n" + old, None),
+            ("joint-unique-snapshot-placement", old, new, with_context, "prefix\n" + old + old, None),
+            ("joint-snapshot", old, new, joint, old + "private tail\n", None),
+            ("joint-duplicate-snapshot-placement", old, new, joint, old + old, "Edit snapshot placement is ambiguous"),
+            ("conflicting-snapshot", old, new, joint, old.replace("middle", "different"), "Edit snapshot"),
+            ("conflicting-line", old, new, [hunk(second_line, "old-A", "new-A"), joint[-1]], None, "Edit patch"),
+            ("conflicting-gap", old, new.replace("middle", "different"), joint, None, "Edit patch"),
+            ("conflicting-change", old, new, [joint[0], hunk(third_line, "old-B", "bad")], None, "Edit patch"),
+            ("matching-bound", proof_prefix + "old\n", proof_prefix + "new\n",
+             [hunk(first_line + proof_prefix_lines, "old", "new")], None, "matching exceeds the bound"),
+            ("ambiguous", "a\n", "a\na\n", [
+                dict(oldStart=first_line, newStart=first_line, oldLines=second_line,
+                     newLines=third_line, lines=[" a", "+a", " a"]),
+            ], None, "Edit patch"),
+        ):
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(name=name, options=options):
+                    variant = f"{name}-{'unchecked' if options else 'checked'}"
+                    self.output = self.parent / f"source-{variant}"
+                    arguments = dict(file_path=READ_PATH, old_string=before, new_string=after, replace_all=False)
+                    call, observation = atif_edit_success(call_id, arguments, patch)
+                    observation["extra"]["tool_result_metadata"]["tool_use_result"]["originalFile"] = snapshot
+                    trial = write_atif_trial(self.parent, [atif_step([call], [observation])], name=f"{TRIAL}-{variant}")
+                    converted = self.invoke("--harbor-trial", trial, *options)
+                    if reason:
+                        self.assert_no_publication(converted, trial.name, call_id, reason)
+                    else:
+                        self.assertEqual(converted.returncode, 0, converted.stderr)
+                        exported = (self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes()
+                        self.assertNotIn(b"private tail", exported)
+                        edit = json.loads(exported)["edit"]
+                        self.assertEqual(set(edit), {"old_string", "new_string", "replace_all", "hunks"})
+                        self.assertEqual(edit["old_string"], before)
+                        self.assertEqual(edit["new_string"], after)
+                        self.assertEqual(len(edit["hunks"]), len(patch))
+
     def test_edit_rejects_hunks_after_eof(self):
         call_id = "call-edit"
         first_line = one_line = 1

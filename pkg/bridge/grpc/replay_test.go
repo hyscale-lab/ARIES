@@ -905,6 +905,44 @@ func TestHarborEditPreflightRejectsHunksAfterEOF(t *testing.T) {
 	}
 }
 
+func TestHarborEditPreflightJointProof(t *testing.T) {
+	const (
+		path             = "/app/example.txt"
+		firstLine        = 1
+		secondLine       = firstLine + 1
+		thirdLine        = secondLine + 1
+		proofPrefixLines = 1 << 12
+	)
+	proofPrefix := strings.Repeat("x\n", proofPrefixLines)
+	hunk := func(line int, before, after string) map[string]any {
+		return map[string]any{"old_start": line, "new_start": line, "before": before, "after": after}
+	}
+	for _, tc := range []struct {
+		name, old, new, reason string
+		hunks                  []map[string]any
+	}{
+		{name: "shared gap changed", old: "old\nmiddle\nold\n", new: "new\nother\nnew\n",
+			reason: "contradicts replacement", hunks: []map[string]any{
+				hunk(firstLine, "old\n", "new\n"), hunk(thirdLine, "old\n", "new\n"),
+			}},
+		{name: "matching budget", old: proofPrefix + "old\n", new: proofPrefix + "new\n",
+			reason: "matching exceeds the bound", hunks: []map[string]any{
+				hunk(firstLine+proofPrefixLines, "old\n", "new\n"),
+			}},
+	} {
+		for _, checked := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/checked=%t", tc.name, checked), func(t *testing.T) {
+				source := harborEditSource(t, path, tc.old, tc.new, false, checked, tc.hunks)
+				_, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+					replayBenchmark, replayRevisions, nil, checked)
+				if err == nil || !strings.Contains(err.Error(), tc.reason) {
+					t.Fatalf("preflight error = %v, want %q", err, tc.reason)
+				}
+			})
+		}
+	}
+}
+
 func TestHarborEditReplay(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Harbor Edit uses Linux file utilities")
@@ -924,12 +962,15 @@ func TestHarborEditReplay(t *testing.T) {
 	hunk := func(line int, before, after string) map[string]any {
 		return map[string]any{"old_start": line, "new_start": line, "before": before, "after": after}
 	}
-	for _, tc := range []struct {
+	type editCase struct {
 		name, before, after string
+		old, replacement    string
 		link, failure       string
+		diagnostic          string
 		all, checked        bool
 		hunks               []map[string]any
-	}{
+	}
+	cases := []editCase{
 		{name: "single", before: header + needle + tail, after: header + value + tail},
 		{name: "all", before: needle + header + needle + tail, after: value + header + value + tail, all: true},
 		{name: "checked all", before: needle + header + needle + tail, after: value + header + value + tail,
@@ -956,8 +997,50 @@ func TestHarborEditReplay(t *testing.T) {
 		{name: "RPC failure", before: needle, failure: "rpc"},
 		{name: "execution incomplete", before: needle, failure: "reason"},
 		{name: "publication fails", before: needle, failure: "mv"},
-	} {
+	}
+	const (
+		oldA        = "old-A\n"
+		oldB        = "old-B\n"
+		newA        = "new-A\n"
+		newB        = "new-B\n"
+		gap         = "middle\n"
+		old         = oldA + gap + oldB
+		newText     = newA + gap + newB
+		fileContext = header + old + tail
+		distractors = header + oldA + tail + oldB + tail + old
+	)
+	joint := []map[string]any{
+		hunk(first, header+oldA, header+newA), hunk(second+strings.Count(header+gap, "\n"), oldB+tail, newB+tail),
+	}
+	const (
+		paddingBytes = 1 << 20
+		proofMiB     = 64
+	)
+	repeated := fileContext + strings.Repeat(old, proofMiB) + strings.Repeat("x", paddingBytes)
+	for _, checked := range []bool{true, false} {
+		cases = append(cases,
+			editCase{name: "compact", old: old, replacement: oldA + gap + newB, checked: checked,
+				before: fileContext, after: header + oldA + gap + newB + tail,
+				hunks: []map[string]any{hunk(second+strings.Count(header+gap, "\n"), oldB, newB)}},
+			editCase{name: "compact literal differs", old: old, replacement: oldA + gap + newB, checked: checked,
+				before:     header + oldA + header + oldB + tail + old,
+				diagnostic: "patch literal differs",
+				hunks:      []map[string]any{hunk(second+strings.Count(header+gap, "\n"), oldB, newB)}},
+			editCase{name: "joint", old: old, replacement: newText, checked: checked,
+				before: fileContext + distractors, after: header + newText + tail + distractors, hunks: joint},
+			editCase{name: "joint ambiguous", old: old, replacement: newText, checked: checked,
+				before: fileContext + fileContext, hunks: joint, diagnostic: "patch context is ambiguous"},
+			editCase{name: "joint recorded location differs", old: old, replacement: newText, checked: checked,
+				before: tail + fileContext, hunks: joint, diagnostic: "patch preimage differs"},
+			editCase{name: "joint live matching budget", old: old, replacement: newText, checked: checked,
+				before: repeated, hunks: joint, diagnostic: "patch matching exceeds the bound"},
+		)
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.old == "" {
+				tc.old, tc.replacement = needle, value
+			}
 			dir := t.TempDir()
 			target := filepath.Join(dir, `file & '$(false)'`)
 			if err := os.WriteFile(target, []byte(tc.before), mode); err != nil {
@@ -985,7 +1068,7 @@ func TestHarborEditReplay(t *testing.T) {
 				}
 				path = filepath.Join(alias, filepath.Base(target))
 			}
-			source := harborEditSource(t, path, needle, value, tc.all, tc.checked, tc.hunks)
+			source := harborEditSource(t, path, tc.old, tc.replacement, tc.all, tc.checked, tc.hunks)
 			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
 				replayBenchmark, replayRevisions, nil, tc.checked)
 			if err != nil {
@@ -1023,13 +1106,16 @@ func TestHarborEditReplay(t *testing.T) {
 					return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_SANDBOX_ERROR}, nil
 				}
 				if request.GetLogin() || strings.Contains(request.GetScript(), path) ||
-					!bytes.Contains(request.GetStdin(), []byte(needle+"\x00")) {
+					!bytes.Contains(request.GetStdin(), []byte(tc.old+"\x00")) {
 					return nil, status.Error(codes.InvalidArgument, "Edit did not keep data in stdin")
 				}
 				command := exec.CommandContext(ctx, bridgekit.RemoteShellPath, "-c", request.GetScript())
 				command.Env = environment
 				command.Stdin = bytes.NewReader(request.GetStdin())
 				output, err := command.CombinedOutput()
+				if tc.diagnostic != "" && !strings.Contains(string(output), tc.diagnostic) {
+					t.Errorf("Edit diagnostic = %q, want %q", output, tc.diagnostic)
+				}
 				response := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output}
 				if exit, ok := err.(*exec.ExitError); ok {
 					response.ExitCode = int32(exit.ExitCode())

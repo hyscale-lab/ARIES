@@ -33,6 +33,7 @@ MAX_PLAN_BYTES = 512 << 20
 MAX_EXEC_INPUT_BYTES = 16 << 20
 MAX_EDIT_BYTES = MAX_EXEC_INPUT_BYTES
 EDIT_FIELD_OVERHEAD = 64
+EDIT_PROOF_PASSES = 4
 # Linux PATH_MAX includes the terminating NUL.
 LINUX_PATH_MAX = 4096
 REPLAY_ORIGIN_BYTES = len(',"replay_at":"2006-01-02T15:04:05.999999999Z"')
@@ -751,28 +752,154 @@ def edit_hunk(hunk, last):
                 before="".join(before), after="".join(after))
 
 
+def edit_common_prefix(before, after):
+    return next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), min(len(before), len(after)))
+
+
 def single_edit_matches(before, after, old, new):
     if len(after) != len(before) - len(old) + len(new):
-        return False
+        return None
     # Only consider offsets that leave the shared prefix and suffix unchanged.
-    prefix = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), min(len(before), len(after)))
+    prefix = edit_common_prefix(before, after)
     suffix = next((i for i, (a, b) in enumerate(zip(reversed(before), reversed(after))) if a != b),
                   min(len(before), len(after)))
     first = max(0, len(before) - suffix - len(old))
     end = prefix + len(old)
     match = before.find(old, first, end)
-    found = False
+    found = None
     while match >= 0:
         if after.startswith(new, match):
-            if found:
-                return False
-            found = True
+            if found is not None:
+                return None
+            found = match
         match = before.find(old, match + 1, end)
     return found
 
 
 def edit_line_count(text):
     return text.count("\n") + bool(text and not text.endswith("\n"))
+
+
+def edit_witness(hunks, old, new, offset):
+    line, before, after = hunks[0]
+    prefix = old[:max(0, -offset)]
+    if prefix and (not prefix.endswith(b"\n") or prefix.count(b"\n") >= line):
+        return False
+    old_parts, new_parts = [prefix], [prefix]
+    old_at = max(0, -offset)
+    start = max(0, offset)
+    # Only request bytes can supply lines omitted between hunks.
+    for next_line, next_before, next_after in hunks[1:]:
+        old_parts.append(before)
+        new_parts.append(after)
+        old_at += len(before)
+        gap_start = gap_end = old_at - start
+        before_lines = before.count(b"\n") + bool(before and not before.endswith(b"\n"))
+        for _ in range(next_line - line - before_lines):
+            newline = old.find(b"\n", gap_end)
+            if newline < 0:
+                return False
+            gap_end = newline + 1
+        gap = old[gap_start:gap_end]
+        old_parts.append(gap)
+        new_parts.append(gap)
+        old_at += len(gap)
+        line, before, after = next_line, next_before, next_after
+    old_parts.append(before)
+    new_parts.append(after)
+    suffix = old[old_at + len(before) - start:]
+    if suffix and any(part and not part.endswith(b"\n") for part in (before, after)):
+        return False
+    old_parts.append(suffix)
+    new_parts.append(suffix)
+    preimage = b"".join(old_parts)
+    return (preimage.startswith(old, start)
+            and preimage[:start] + new + preimage[start + len(old):] == b"".join(new_parts))
+
+
+def edit_patch_offset(hunks, old, new, size):
+    line, before, after = hunks[0]
+    if len(hunks) == 1:
+        offset = single_edit_matches(before, after, old, new)
+        if offset is not None:
+            return offset
+    invalid = "Edit patch contradicts replacement or has ambiguous placement"
+    require(sum(len(after) - len(before) for _, before, after in hunks) == len(new) - len(old), invalid)
+    first = -edit_common_prefix(old, new) if line > 1 else 0
+    last = edit_common_prefix(before, after)
+    work = MAX_EDIT_BYTES * EDIT_PROOF_PASSES
+    found = None
+    # ponytail: Charge each candidate for one input pass. Index alignments if this bound rejects useful patches.
+    for offset in range(first, last + 1):
+        if offset < 0 and old[-offset - 1] != ord("\n"):
+            continue
+        work -= size
+        require(work >= 0, "Edit patch matching exceeds the bound")
+        if edit_witness(hunks, old, new, offset):
+            require(found is None, invalid)
+            found = offset
+    require(found is not None, invalid)
+    return found
+
+
+def edit_snapshot_postimage(snapshot, hunks, at):
+    if not 0 <= at <= len(snapshot) or (at and snapshot[at - 1] != ord("\n")):
+        return None
+    line, cursor = hunks[0][0], 0
+    patched = []
+    for next_line, before, after in hunks:
+        for _ in range(line, next_line):
+            newline = snapshot.find(b"\n", at)
+            if newline < 0:
+                return None
+            at = newline + 1
+        end = at + len(before)
+        if not snapshot.startswith(before, at) or (end != len(snapshot) and any(
+                part and not part.endswith(b"\n") for part in (before, after))):
+            return None
+        patched.extend((snapshot[cursor:at], after))
+        cursor = at = end
+        line = next_line + before.count(b"\n") + bool(before and not before.endswith(b"\n"))
+    return b"".join(patched + [snapshot[cursor:]])
+
+
+def check_edit_snapshot(snapshot, hunks, old, new, replace_all, offset, size):
+    invalid = "Edit snapshot contradicts request or patch"
+    require(edit_text(snapshot), "invalid Edit snapshot")
+    snapshot = snapshot.encode()
+    require(len(snapshot) <= MAX_EDIT_BYTES, "Edit snapshot exceeds the bound")
+    if replace_all:
+        count = snapshot.count(old)
+        require(count > 0, invalid)
+        require(len(snapshot) + count * (len(new) - len(old)) <= MAX_EDIT_BYTES,
+                "Edit snapshot replacement exceeds the bound")
+        if hunks:
+            at = 0
+            for _ in range(1, hunks[0][0]):
+                newline = snapshot.find(b"\n", at)
+                require(newline >= 0, invalid)
+                at = newline + 1
+            require(edit_snapshot_postimage(snapshot, hunks, at) == snapshot.replace(old, new), invalid)
+        return
+    require(len(snapshot) + len(new) - len(old) <= MAX_EDIT_BYTES,
+            "Edit snapshot replacement exceeds the bound")
+    start = snapshot.find(old)
+    if not hunks:
+        require(start >= 0 and snapshot.find(old, start + 1) < 0, invalid)
+        return
+    work = MAX_EDIT_BYTES * EDIT_PROOF_PASSES
+    placement = None
+    # Check the relative hunk layout at each match before checking absolute lines.
+    while start >= 0:
+        work -= size + len(snapshot)
+        require(work >= 0, "Edit snapshot matching exceeds the bound")
+        at = start - offset
+        patched = edit_snapshot_postimage(snapshot, hunks, at)
+        if patched is not None and patched == snapshot[:start] + new + snapshot[start + len(old):]:
+            require(placement is None, "Edit snapshot placement is ambiguous")
+            placement = at
+        start = snapshot.find(old, start + 1)
+    require(placement is not None and snapshot.count(b"\n", 0, placement) + 1 == hunks[0][0], invalid)
 
 
 def edit_record(call, extra, metadata, response_check):
@@ -785,10 +912,13 @@ def edit_record(call, extra, metadata, response_check):
     require(edit_text(old) and old and edit_text(new) and type(replace_all) is bool,
             "invalid Edit text or replacement mode")
     raw = metadata["raw_tool_result"]
-    success = (f"The file {path} has been updated successfully. "
-               "(file state is current in your context — no need to Read it back)")
+    suffix = " (file state is current in your context — no need to Read it back)"
+    success = {f"The file {path} has been updated successfully.{suffix}"}
+    if replace_all:
+        success.add(f"The file {path} has been updated. All occurrences were successfully replaced.{suffix}")
     require(isinstance(raw, dict) and raw.get("type") == "tool_result"
-            and raw.get("tool_use_id") == call["tool_call_id"] and raw.get("content") == success,
+            and raw.get("tool_use_id") == call["tool_call_id"]
+            and isinstance(raw.get("content"), str) and raw["content"] in success,
             "invalid or unlinked Edit raw_tool_result")
     require(all(fields.get(key, False) is False for fields, key in (
         (extra, "tool_result_is_error"), (metadata, "is_error"), (raw, "is_error")
@@ -797,13 +927,13 @@ def edit_record(call, extra, metadata, response_check):
     size = EDIT_FIELD_OVERHEAD + len(path.encode()) + len(old.encode()) + len(new.encode())
     hunks = []
     outcome = metadata.get("tool_use_result")
-    repeated = dict(filePath=path, oldString=old, newString=new, replaceAll=replace_all,
-                    originalFile=None, userModified=False)
-    require(isinstance(outcome, dict) and outcome.keys() <= repeated.keys() | {"structuredPatch"}
+    repeated = dict(filePath=path, oldString=old, newString=new, replaceAll=replace_all, userModified=False)
+    require(isinstance(outcome, dict) and "originalFile" in outcome
+            and outcome.keys() <= repeated.keys() | {"structuredPatch", "originalFile"}
             and all(key in outcome and same_json(value, outcome[key]) for key, value in repeated.items()),
             "Edit result is missing, contradicts request, or has unsupported fields")
     patch = outcome.get("structuredPatch", [])
-    require(isinstance(patch, list) and (replace_all or len(patch) <= 1), "invalid Edit patch")
+    require(isinstance(patch, list), "invalid Edit patch")
     old_end = new_end = 1
     for index, value in enumerate(patch):
         hunk = edit_hunk(value, last=index == len(patch) - 1)
@@ -814,16 +944,19 @@ def edit_record(call, extra, metadata, response_check):
         require(gap >= 0 and hunk["new_start"] - new_end == gap, "invalid Edit patch positions")
         old_end = hunk["old_start"] + edit_line_count(before)
         new_end = hunk["new_start"] + edit_line_count(after)
+        require(before != after, "Edit patch contradicts replacement")
         if replace_all:
             count = before.count(old)
-            valid = (count > 0 and len(after) == len(before) + count * (len(new) - len(old))
-                     and before.replace(old, new) == after)
-        else:
-            valid = single_edit_matches(before, after, old, new)
-        require(before != after and valid, "Edit patch contradicts replacement")
+            require(count > 0 and len(after) == len(before) + count * (len(new) - len(old))
+                    and before.replace(old, new) == after, "Edit patch contradicts replacement")
         hunks.append(hunk)
     require(size <= MAX_EDIT_BYTES, "Edit input exceeds the bound")
     require(hunks or not response_check, "missing Edit patch comparison evidence; use --drop-response-check")
+    byte_hunks = [(h["old_start"], h["before"].encode(), h["after"].encode()) for h in hunks]
+    old_bytes, new_bytes = old.encode(), new.encode()
+    offset = edit_patch_offset(byte_hunks, old_bytes, new_bytes, size) if hunks and not replace_all else 0
+    if outcome["originalFile"] is not None:
+        check_edit_snapshot(outcome["originalFile"], byte_hunks, old_bytes, new_bytes, replace_all, offset, size)
     if hunks:
         edit["hunks"] = hunks
     return dict(operation_class="edit", status="completed", path=path, edit=edit)

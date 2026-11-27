@@ -57,6 +57,8 @@ if (( hunk_count > 0 )); then
     line_offset=0
     cursor=0
     expected=
+    legacy=false
+    context_bytes=0
     for (( hunk=0; hunk<hunk_count; hunk++ )); do
         read_field start
         read_field before
@@ -69,13 +71,21 @@ if (( hunk_count > 0 )); then
         end=$((line_offset + ${#before}))
         [[ ${data:line_offset:${#before}} == "$before" ]] &&
             (( line_offset >= cursor && end <= size )) || fail 'patch preimage differs'
-        if [[ $before != *$'\n' ]] && (( end != size )); then
+        if [[ -n $before && $before != *$'\n' ]] && (( end != size )); then
             fail 'patch preimage ends within a line'
         fi
         if [[ -n $after && $after != *$'\n' ]] && (( end != size )); then
             fail 'patch postimage ends within a line'
         fi
-        if [[ $ambiguous == true && $before == *$'\n' ]]; then
+        if [[ $all == false ]] && (( hunk == 0 )); then
+            position=$((line_offset + edit_offset))
+            (( position >= 0 )) && [[ ${data:position:${#old}} == "$old" ]] || fail 'patch literal differs'
+            if (( hunk_count == 1 && edit_offset >= 0 )) &&
+                [[ ${before:edit_offset:${#old}} == "$old" && ${after:edit_offset:${#new}} == "$new" ]]; then
+                legacy=true
+            fi
+        fi
+        if [[ $ambiguous == true && $legacy == true && $before == *$'\n' ]]; then
             # Require unique line-aligned context, not a line number alone.
             context=$'\n'$data
             pattern=$'\n'$before
@@ -84,12 +94,48 @@ if (( hunk_count > 0 )); then
         fi
         expected+=${data:cursor:line_offset-cursor}$after
         cursor=$end
-        if [[ $all == false ]]; then
-            position=$((line_offset + edit_offset))
+        if [[ $ambiguous == true && $legacy == false ]]; then
+            relative[hunk]=$((line_offset - position))
+            preimage[hunk]=$before
+            eof[hunk]=false
+            if [[ -n $before && $before != *$'\n' || -n $after && $after != *$'\n' ]]; then
+                eof[hunk]=true
+            fi
+            context_bytes=$((context_bytes + ${#before} + 1))
         fi
     done
     expected+=${data:cursor}
     exec 3<&-
+    if [[ $ambiguous == true && $legacy == false ]]; then
+        proof_passes=4
+        work=$((limit * proof_passes))
+        search=0
+        # Check other placements without using the recorded line numbers to break a tie.
+        while (( search < size )); do
+            work=$((work - (size - search) - context_bytes - ${#old}))
+            (( work >= 0 )) || fail 'patch matching exceeds the bound'
+            rest=${data:search}
+            [[ $rest == *"$old"* ]] || break
+            prefix=${rest%%"$old"*}
+            candidate=$((search + ${#prefix}))
+            search=$((candidate + 1))
+            (( candidate != position )) || continue
+            matches=true
+            for (( hunk=0; hunk<hunk_count; hunk++ )); do
+                at=$((candidate + relative[hunk]))
+                before=${preimage[hunk]}
+                end=$((at + ${#before}))
+                if (( at < 0 || end > size )) ||
+                    { (( at > 0 )) && [[ ${data:at-1:1} != $'\n' ]]; } ||
+                    [[ ${data:at:${#before}} != "$before" ]] ||
+                    { [[ ${eof[hunk]} == true ]] && (( end != size )); }; then
+                    matches=false
+                    break
+                fi
+            done
+            [[ $matches == false ]] || fail 'patch context is ambiguous'
+        done
+    fi
 fi
 
 if [[ $all == true ]]; then

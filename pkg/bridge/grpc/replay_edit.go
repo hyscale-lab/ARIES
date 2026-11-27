@@ -21,6 +21,7 @@ const (
 	// Reserve room for NUL separators, flags, and decimal fields.
 	editFieldOverhead = 64
 	editHunkFields    = 4
+	editProofPasses   = 4
 )
 
 //go:embed replay_edit.sh
@@ -90,9 +91,8 @@ func editLineCount(text string) int {
 
 func validateHarborEdit(name string, edit *replay.TextEdit, skipResponseCheck bool) (int, error) {
 	const (
-		limit          = bridgekit.MaxRecordedInputBytes
-		firstLine      = 1
-		maxSingleHunks = 1
+		limit     = bridgekit.MaxRecordedInputBytes
+		firstLine = 1
 	)
 	if !validEditText(name) || !path.IsAbs(name) || name == "/" || name != path.Clean(name) {
 		return 0, errors.New("Harbor Edit path is invalid")
@@ -103,11 +103,8 @@ func validateHarborEdit(name string, edit *replay.TextEdit, skipResponseCheck bo
 	if !skipResponseCheck && len(edit.Hunks) == 0 {
 		return 0, errors.New("Harbor Edit comparison evidence is missing")
 	}
-	if !edit.ReplaceAll && len(edit.Hunks) > maxSingleHunks {
-		return 0, errors.New("Harbor Edit single replacement has more than one hunk")
-	}
 	size := editFieldOverhead + len(name) + len(edit.OldString) + len(edit.NewString)
-	oldEnd, newEnd, offset := firstLine, firstLine, 0
+	oldEnd, newEnd := firstLine, firstLine
 	for index, hunk := range edit.Hunks {
 		size += editFieldOverhead + len(hunk.Before) + len(hunk.After)
 		if size > limit {
@@ -128,18 +125,27 @@ func validateHarborEdit(name string, edit *replay.TextEdit, skipResponseCheck bo
 		if edit.ReplaceAll {
 			count := strings.Count(hunk.Before, edit.OldString)
 			resultSize := int64(len(hunk.Before)) + int64(count)*int64(len(edit.NewString)-len(edit.OldString))
-			if count > 0 && int64(len(hunk.After)) == resultSize && strings.ReplaceAll(hunk.Before, edit.OldString, edit.NewString) == hunk.After {
-				continue
+			if count == 0 || int64(len(hunk.After)) != resultSize || strings.ReplaceAll(hunk.Before, edit.OldString, edit.NewString) != hunk.After {
+				return 0, errors.New("Harbor Edit patch contradicts replacement")
 			}
-		} else if offset = singleEditOffset(hunk.Before, hunk.After, edit.OldString, edit.NewString); offset >= 0 {
-			continue
 		}
-		return 0, errors.New("Harbor Edit patch contradicts replacement")
 	}
 	if size > limit {
 		return 0, errors.New("Harbor Edit input exceeds the bound")
 	}
-	return offset, nil
+	if !edit.ReplaceAll && len(edit.Hunks) != 0 {
+		return editPatchOffset(edit, size)
+	}
+	return 0, nil
+}
+
+func editCommonPrefix(before, after string) int {
+	length := min(len(before), len(after))
+	index := 0
+	for index < length && before[index] == after[index] {
+		index++
+	}
+	return index
 }
 
 // singleEditOffset requires exactly one offset that produces the full postimage.
@@ -149,10 +155,7 @@ func singleEditOffset(before, after, old, replacement string) int {
 	}
 	// Only consider offsets that leave the shared prefix and suffix unchanged.
 	common := min(len(before), len(after))
-	prefix, suffix := 0, 0
-	for prefix < common && before[prefix] == after[prefix] {
-		prefix++
-	}
+	prefix, suffix := editCommonPrefix(before, after), 0
 	for suffix < common && before[len(before)-1-suffix] == after[len(after)-1-suffix] {
 		suffix++
 	}
@@ -174,6 +177,103 @@ func singleEditOffset(before, after, old, replacement string) int {
 		first++
 	}
 	return offset
+}
+
+func editPatchOffset(edit *replay.TextEdit, size int) (int, error) {
+	first := edit.Hunks[0]
+	old, replacement := edit.OldString, edit.NewString
+	if len(edit.Hunks) == 1 {
+		if offset := singleEditOffset(first.Before, first.After, old, replacement); offset >= 0 {
+			return offset, nil
+		}
+	}
+	invalid := errors.New("Harbor Edit patch contradicts replacement or has ambiguous placement")
+	delta := 0
+	for _, hunk := range edit.Hunks {
+		delta += len(hunk.After) - len(hunk.Before)
+	}
+	if delta != len(replacement)-len(old) {
+		return 0, invalid
+	}
+	work := bridgekit.MaxRecordedInputBytes * editProofPasses
+	found, result := false, 0
+	start := 0
+	if first.OldStart > 1 {
+		start = -editCommonPrefix(old, replacement)
+	}
+	// ponytail: Charge each candidate for one input pass. Index alignments if this bound rejects useful patches.
+	last := editCommonPrefix(first.Before, first.After)
+	for offset := start; offset <= last; offset++ {
+		if offset < 0 && old[-offset-1] != '\n' {
+			continue
+		}
+		work -= size
+		if work < 0 {
+			return 0, errors.New("Harbor Edit patch matching exceeds the bound")
+		}
+		if editWitness(edit.Hunks, old, replacement, offset) {
+			if found {
+				return 0, invalid
+			}
+			found, result = true, offset
+		}
+	}
+	if !found {
+		return 0, invalid
+	}
+	return result, nil
+}
+
+func editWitness(hunks []replay.EditHunk, old, replacement string, offset int) bool {
+	prefix := old[:max(0, -offset)]
+	first := hunks[0]
+	if prefix != "" && (!strings.HasSuffix(prefix, "\n") || strings.Count(prefix, "\n") >= first.OldStart) {
+		return false
+	}
+	// Only request bytes can supply lines omitted between hunks.
+	var preimage, postimage strings.Builder
+	preimage.WriteString(prefix)
+	postimage.WriteString(prefix)
+	oldAt := len(prefix)
+	start := max(0, offset)
+	for index, hunk := range hunks {
+		preimage.WriteString(hunk.Before)
+		postimage.WriteString(hunk.After)
+		oldAt += len(hunk.Before)
+		if index+1 == len(hunks) {
+			break
+		}
+		gap := hunks[index+1].OldStart - hunk.OldStart - editLineCount(hunk.Before)
+		gapStart := oldAt - start
+		gapEnd := gapStart
+		for ; gap > 0; gap-- {
+			if gapEnd >= len(old) {
+				return false
+			}
+			newline := strings.IndexByte(old[gapEnd:], '\n')
+			if newline < 0 {
+				return false
+			}
+			gapEnd += newline + 1
+		}
+		if gapEnd > gapStart {
+			preimage.WriteString(old[gapStart:gapEnd])
+			postimage.WriteString(old[gapStart:gapEnd])
+			oldAt += gapEnd - gapStart
+		}
+	}
+	if end := oldAt - start; end < len(old) {
+		last := hunks[len(hunks)-1]
+		if last.Before != "" && !strings.HasSuffix(last.Before, "\n") ||
+			last.After != "" && !strings.HasSuffix(last.After, "\n") {
+			return false
+		}
+		preimage.WriteString(old[end:])
+		postimage.WriteString(old[end:])
+	}
+	before := preimage.String()
+	return strings.HasPrefix(before[start:], old) &&
+		before[:start]+replacement+before[start+len(old):] == postimage.String()
 }
 
 func replayHarborEdit(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, skipResponseCheck bool) error {
