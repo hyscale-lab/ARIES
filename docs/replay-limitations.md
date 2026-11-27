@@ -50,6 +50,10 @@ The limits below describe current behavior, not the
   `step.extra.cwd`. Replay uses `/bin/bash -c` and preserves the script.
   The converter validates and omits `timeout` and `dangerouslyDisableSandbox`.
   These fields do not change ARIES deadlines or task isolation.
+- Confirmed background Bash launches are unsupported. The converter does not
+  skip them or convert them to foreground calls. If any trial contains an
+  unsupported launch, full-job conversion fails and publishes no partial
+  output. The converter still omits verified pre-dispatch refusals.
 - Text `Read` needs an absolute `file_path` and a linked successful text
   result that confirms the path. A path-only request needs a complete,
   untruncated result starting at line 1, with equal returned and total line
