@@ -1,19 +1,22 @@
 #!/usr/bin/env node
 'use strict';
 
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { chmodSync, lstatSync } = require('node:fs');
 const { createServer } = require('node:net');
 const { dirname, isAbsolute } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
+const { promisify } = require('node:util');
 const {
   run, requireValue, parseJSON, readJSON, MAX_REQUEST_BYTES, MAX_REQUEST_FRAME_BYTES,
   REQUEST_DELIMITER, CONTROL_TIMEOUT_MS,
 } = require('./runner.cjs');
 
 const VERSION = '0.157.1';
+const EXECUTOR_VERSION = '0.0.0';
+const MAX_VERSION_BYTES = 1_024;
 const BASH = '/bin/bash';
 const SOCKET_PATH_BYTES = 107;
 const MAX_NATIVE_CHUNK_BYTES = 8_192;
@@ -23,6 +26,7 @@ const NON_OWNER_PERMISSIONS = 0o077;
 const PRIVATE_SOCKET_MODE = 0o700;
 const LF = 0x0a;
 const COMMAND_ENV_KEYS = ['HOME', 'LANG', 'LC_ALL', 'LOGNAME', 'PATH', 'SHELL', 'TERM', 'TMPDIR', 'USER'];
+const execFileAsync = promisify(execFile);
 
 function deferred() {
   let resolve;
@@ -30,12 +34,18 @@ function deferred() {
   return { promise, resolve };
 }
 
-function nativeLauncher(launcher, directory, controller) {
+async function verifyLauncherVersion(launcher, options, signal) {
+  const { stdout } = await execFileAsync(launcher, ['--version'], {
+    ...options, signal, timeout: CONTROL_TIMEOUT_MS, maxBuffer: MAX_VERSION_BYTES, killSignal: 'SIGKILL',
+  }).catch(() => { throw new Error('native launcher version check failed'); });
+  requireValue(stdout === `codex-cli ${VERSION}\n`, 'unexpected native launcher release');
+}
+
+function nativeLauncher(launcher, options, controller) {
   const { signal } = controller;
   const fail = (message) => controller.abort(new Error(message));
   const child = spawn(launcher, ['exec-server', '--listen', 'stdio://'], {
-    cwd: directory,
-    env: { HOME: directory, CODEX_HOME: directory, PATH: '/usr/bin:/bin' },
+    ...options,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   const stopped = new Promise((resolve) => child.once('close', (code) => {
@@ -155,10 +165,10 @@ function nativeLauncher(launcher, directory, controller) {
       const deadline = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
       const { result } = await call('initialize', { clientName: 'aries-harbor-replay' }, deadline);
       requireValue(typeof result?.sessionId === 'string' && result.sessionId
-        && result.environmentInfo?.executorVersion === VERSION, 'unexpected native launcher version');
+        && result.environmentInfo?.executorVersion === EXECUTOR_VERSION, 'invalid native initialize reply');
       send({ method: 'initialized', params: {} });
       const ready = await call('environment/info', undefined, deadline);
-      requireValue(ready.result?.executorVersion === VERSION, 'native launcher not initialized');
+      requireValue(ready.result?.executorVersion === EXECUTOR_VERSION, 'native launcher not initialized');
     },
     async start(cmd, workdir, login, capture) {
       requireValue(processes.size < MAX_MANAGED_PROCESSES, 'native process limit exceeded');
@@ -222,7 +232,11 @@ async function main() {
   const controller = new AbortController();
   const { signal } = controller;
   process.stdout.on('error', () => controller.abort(new Error('could not report supervisor readiness')));
-  const native = nativeLauncher(launcher, directory, controller);
+  const launcherOptions = {
+    cwd: directory,
+    env: { HOME: directory, CODEX_HOME: directory, PATH: '/usr/bin:/bin' },
+  };
+  let native;
   let client;
   const server = createServer({ allowHalfOpen: true }, async (socket) => {
     if (signal.aborted || client) {
@@ -269,6 +283,9 @@ async function main() {
   process.on('SIGINT', stop);
   server.on('error', () => controller.abort(new Error('could not bind supervisor socket')));
   try {
+    await verifyLauncherVersion(launcher, launcherOptions, signal);
+    signal.throwIfAborted();
+    native = nativeLauncher(launcher, launcherOptions, controller);
     await native.initialize();
     signal.throwIfAborted();
     const listening = once(server, 'listening', { signal });
@@ -283,7 +300,7 @@ async function main() {
   } finally {
     server.close();
     client?.destroy();
-    if (!await native.shutdown()) process.exitCode = 1;
+    if (native && !await native.shutdown()) process.exitCode = 1;
   }
 }
 

@@ -3,22 +3,37 @@
 
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const { constants: { signals } } = require('node:os');
 const { createInterface } = require('node:readline');
 const { fileURLToPath } = require('node:url');
 
 const SIGNAL_EXIT_BASE = 128;
-const VERSION = '0.157.1';
+const CLI_VERSION = 'codex-cli 0.157.1';
+const EXECUTOR_VERSION = '0.0.0';
 const ORDER_FIXTURE = 'printf ordered';
 const START_REPLY_DELAY_MS = 500;
+const VERSION_STALL_MS = 6_000;
+const mode = existsSync('mock-mode') ? readFileSync('mock-mode', 'utf8') : '';
 const info = {
-  shell: { name: 'bash', path: '/bin/bash' }, executorVersion: VERSION, cwd: 'file:///',
+  shell: { name: 'bash', path: '/bin/bash' }, executorVersion: EXECUTOR_VERSION, cwd: 'file:///',
 };
 const children = new Map();
 let initialized = false;
 
-assert.deepEqual(process.argv.slice(2), ['exec-server', '--listen', 'stdio://']);
 assert.equal(process.env.OPENAI_API_KEY, undefined);
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '--version') {
+  if (mode === 'silent-version') {
+    writeFileSync('mock-version-pid', String(process.pid));
+    setTimeout(() => {}, VERSION_STALL_MS);
+  } else {
+    process.stdout.write(`${mode === 'wrong-executable' ? `codex-cli ${EXECUTOR_VERSION}` : CLI_VERSION}\n`);
+  }
+  return;
+}
+assert.deepEqual(args, ['exec-server', '--listen', 'stdio://']);
+if (mode) writeFileSync('mock-server-pid', String(process.pid));
 const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 
 function launch(id, params) {
@@ -76,7 +91,10 @@ lines.on('line', (line) => {
   const { id, method, params } = JSON.parse(line);
   if (method === 'initialize') {
     assert.equal(initialized, false);
-    send({ id, result: { sessionId: '00000000-0000-4000-8000-000000000001', environmentInfo: info } });
+    if (mode === 'silent-initialize') return;
+    const sessionId = mode === 'missing-session' ? undefined : '00000000-0000-4000-8000-000000000001';
+    const environmentInfo = mode === 'wrong-initialize' ? { ...info, executorVersion: '0.157.1' } : info;
+    send({ id, result: { sessionId, environmentInfo } });
   } else if (method === 'initialized') {
     assert.equal(id, undefined);
     assert.equal(initialized, false);
@@ -85,7 +103,7 @@ lines.on('line', (line) => {
     assert.equal(initialized, true);
     switch (method) {
       case 'environment/info':
-        send({ id, result: info });
+        send({ id, result: mode === 'wrong-environment' ? { ...info, executorVersion: '0.157.1' } : info });
         break;
       case 'process/start':
         launch(id, params);

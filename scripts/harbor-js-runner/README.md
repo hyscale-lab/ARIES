@@ -13,21 +13,27 @@ Start one supervisor per trial:
 /path/to/node supervisor.cjs /absolute/private/trial.sock /path/to/codex
 ```
 
-Provision a verified Codex `0.157.1` binary and a supported Node.js 24
-release for production. Use an empty, owner-only directory for the socket.
-The Linux socket path must fit in 107 UTF-8 bytes.
+Provision the trusted Codex `0.157.1` release artifact. Verify its pinned
+SHA-256 checksum before you extract the binary. Use a supported Node.js
+24 release for production. Use an empty, owner-only directory for the
+socket. The Linux socket path must fit in 107 UTF-8 bytes.
 
-The supervisor starts `codex exec-server --listen stdio://`. Its native
-child uses the private directory as `HOME`, `CODEX_HOME`, and workdir.
-The child does not inherit the supervisor's environment. Bash receives
+The supervisor first runs `codex --version`. The probe must exit
+successfully within two seconds and print exactly `codex-cli 0.157.1`
+followed by LF on stdout. This check does not replace checksum verification.
+Only then does the supervisor start `codex exec-server --listen stdio://`.
+Both invocations use the private directory as `HOME`, `CODEX_HOME`, and
+workdir. They do not inherit the supervisor's environment. Bash receives
 only the supervisor's `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`,
 `TERM`, `TMPDIR`, and `USER`, if set. Do not stage credentials in the
 directory or start the supervisor with model credentials.
 
 Wait for `{"ready":true}` on supervisor stdout. The supervisor sends this
-line after it confirms native initialization and binds the socket. Native
-initialization has a two-second limit. The trial owner must also bound the
-full startup, including process launch and receipt of the ready line.
+line after it confirms native initialization and binds the socket. The
+two-second initialization limit covers both `initialize` and
+`environment/info`. Both replies must report `executorVersion: "0.0.0"`.
+This protocol value does not identify the executable release. The trial
+owner must also bound the full startup, including receipt of the ready line.
 The supervisor sets the socket mode to `0700` without changing the umask
 of the launcher or Bash.
 
@@ -91,7 +97,7 @@ collected chunk. Truncated bytes do not return in the next chunk. The
 output does not include the outer Codex envelope or establish historical
 output equality.
 
-Run `node --test scripts/harbor-js-runner/runner.test.cjs` to test with a
+Run `node --test scripts/harbor-js-runner/*.test.cjs` to test with a
 mock of the [pinned protocol]. These tests do not verify native pipe
 behavior or the provisioned binaries.
 
