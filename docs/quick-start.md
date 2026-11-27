@@ -194,8 +194,12 @@ The supported Bash results lack an exit code or captured process output.
 Supported text `Read` results lack byte-exact response evidence.
 A verified path-only `Read` reads the entire live file, not the recorded
 number of lines. An explicit `limit` keeps the recorded line window.
-Edit results without a comparison patch and Codex `Add File` results also
-need the opt-out.
+Edit results without a comparison patch, Codex `Add File` results, and
+supported Codex shell wrappers also need the opt-out. A shell wrapper
+needs an explicit boolean `login` and absolute `workdir`. For wrapper
+replay, use Docker task images with the
+[pinned wrapper runtime](design/replayer.md#94-harbor-conversion-and-replay).
+ARIES does not install it.
 For these results, use `--drop-response-check` and set
 `"response_check": false` in the replay profile, as shown below.
 For a complete zero-call source or a source with only checked Edit calls,

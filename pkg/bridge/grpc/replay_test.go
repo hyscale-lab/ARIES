@@ -21,6 +21,7 @@ import (
 
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
+	"github.com/hyscale-lab/aries/pkg/bridge/internal/codexreplay"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/replay"
 	"github.com/sirupsen/logrus"
@@ -1150,7 +1151,7 @@ from pathlib import Path
 import sys
 from test_convert_harbor import (
     START, atif_add_step, atif_bash, atif_bash_result, atif_edit, atif_edit_success, atif_refusal,
-    atif_read, atif_read_result, atif_step, write_atif_run_result, write_atif_trial,
+    atif_read, atif_read_result, atif_step, atif_wrapper_step, write_atif_run_result, write_atif_trial,
 )
 
 job = Path(sys.argv[1])
@@ -1167,6 +1168,16 @@ elif sys.argv[2] == "edit":
 elif sys.argv[2] == "add":
     patch = "*** Begin Patch\n*** Add File: /app/add.txt\n+café\n+\n*** End Patch"
     trial = write_atif_trial(job, [atif_add_step("add", patch)])
+elif sys.argv[2] == "wrapper":
+    trial = write_atif_trial(job, [
+        atif_wrapper_step("no-wait", sys.argv[3], "output"),
+        atif_wrapper_step("wait", sys.argv[4], "first"),
+    ])
+    import json
+    path = trial / "result.json"
+    result = json.loads(path.read_bytes())
+    del result["verifier_result"]
+    path.write_text(json.dumps(result), encoding="utf-8")
 else:
     trial = write_atif_trial(job, [
         atif_step([atif_bash("first"), atif_bash("second"), atif_read("read")],
@@ -1182,13 +1193,18 @@ write_atif_run_result(job, trial)
 	const captured = "  héllo\r\n\n"
 	const reportedExit = 7
 	const readPath, readFirst, readLimit = "/app/example.txt", 75, 25
+	const noWait = " \tconst r = await tools.exec_command({cmd:\"printf 'café<&'\",workdir:\"/app\",login:false});\r\ntext(r.output);\n"
+	const wait = `const r = await tools.exec_command({cmd:"printf 'hello'",workdir:"/app/",login:true});
+text(r.output);
+if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:""})).output);
+`
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "add", "unchecked"} {
+		for _, scenario := range []string{"checked", "edit", "add", "wrapper", "unchecked"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
-				check := scenario != "unchecked" && scenario != "add"
+				check := scenario != "unchecked" && scenario != "add" && scenario != "wrapper"
 				run := func(args ...string) {
 					t.Helper()
 					command := exec.CommandContext(t.Context(), python, args...)
@@ -1197,7 +1213,7 @@ write_atif_run_result(job, trial)
 						t.Fatalf("python %q: %v\n%s", args, err, output)
 					}
 				}
-				run("-B", "-c", fixture, job, scenario)
+				run("-B", "-c", fixture, job, scenario, noWait, wait)
 				input := job
 				if mode == "--harbor-trial" {
 					input = filepath.Join(job, occurrence)
@@ -1223,10 +1239,14 @@ write_atif_run_result(job, trial)
 					if err != nil {
 						t.Fatal(err)
 					}
+					wantEvaluation := core.StatusSucceeded
+					if scenario == "wrapper" {
+						wantEvaluation = core.StatusUnavailable
+					}
 					if plan.SourceRunID != replayRunID || plan.SourceTaskID != occurrence ||
 						plan.OriginType != replay.OriginHarbor || plan.ATIF == nil ||
 						plan.ATIF.PhaseEnd.Format(time.RFC3339Nano) != phaseEnd ||
-						plan.SkipResponseCheck == check || plan.Evaluation.Status != core.StatusSucceeded {
+						plan.SkipResponseCheck == check || plan.Evaluation.Status != wantEvaluation {
 						t.Fatalf("wrong source binding, phase end, policy, or grade: %+v", plan)
 					}
 					if scenario == "edit" {
@@ -1251,6 +1271,47 @@ write_atif_run_result(job, trial)
 						if call.Operation != "AddFile" || call.Path != "/app/add.txt" || string(call.Body) != "café\n\n" ||
 							call.ExitCode != nil || call.HarborOutput != nil {
 							t.Fatalf("converted Add File changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "wrapper" {
+						want := []replay.Wrapper{
+							{Script: noWait, Workdir: "/app"},
+							{Script: wait, Login: true, Workdir: "/app/"},
+						}
+						if !plan.HasWrapper() || len(plan.Calls) != len(want) {
+							t.Fatalf("wrong wrapper plan: %+v", plan)
+						}
+						for i, call := range plan.Calls {
+							if call.Operation != replay.WrapperOperation || call.Wrapper == nil || *call.Wrapper != want[i] ||
+								call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
+								call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil {
+								t.Fatalf("converted wrapper %d changed: %+v", i, call)
+							}
+							if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS); err != nil {
+								t.Fatal(err)
+							}
+						}
+						if path == source {
+							encoded, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
+							if err != nil {
+								t.Fatal(err)
+							}
+							const boundedCLI = `import sys, convert_harbor as c; c.MAX_PLAN_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())`
+							for _, limit := range []int{len(encoded), len(encoded) - 1} {
+								outputDir := filepath.Join(dir, fmt.Sprintf("bounded-%d", limit))
+								command := exec.CommandContext(t.Context(), python, "-B", "-c", boundedCLI, fmt.Sprint(limit),
+									mode, input, "--output-dir", outputDir, "--drop-response-check")
+								command.Dir = "../../../scripts"
+								output, err := command.CombinedOutput()
+								if limit == len(encoded) {
+									if err != nil {
+										t.Fatalf("converter rejected the exact Go plan size: %v\n%s", err, output)
+									}
+								} else if err == nil || !strings.Contains(string(output), "plan exceeds ARIES size limit") {
+									t.Fatalf("converter accepted or misdiagnosed an oversized plan: %v\n%s", err, output)
+								}
+							}
 						}
 						continue
 					}

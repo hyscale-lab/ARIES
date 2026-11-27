@@ -128,10 +128,23 @@ The limits below describe current behavior, not the
   A missing trace is not.
   The converter does not publish partial output or skip a bad trial.
 - Harbor v1 sources are invalid. Reconvert them from the original ATIF.
-- The converter does not export Codex command wrappers. Replay accepts
-  the [private staged wrapper rows](design/replayer.md#94-harbor-conversion-and-replay)
-  only with response checks disabled and a Docker task image that supplies
-  the pinned runner and supervisor.
+- A Codex shell wrapper must contain one literal `exec_command` followed
+  by `text(r.output)`. It can include one conditional empty `write_stdin`
+  wait on `r.session_id` that prints the wait result. The converter accepts
+  a literal `cmd`, an explicit boolean `login`, a normalized absolute
+  `workdir` within the Linux path length limit, and optional unsigned
+  `yield_time_ms` and `max_output_tokens`
+  within JavaScript's safe integer range. The wait can also set the two
+  numeric options. Missing `login`, computed values, and mixed calls are
+  unsupported.
+- The same-step linked observation must contain a rendered `Script completed`
+  header and one text item for output. A wait wrapper can have a second output
+  item. Repeated input and status must agree. This evidence does not establish
+  shell exit or byte-exact output. Use `--drop-response-check`
+  and `replay.response_check: false`. The converter preserves the script
+  unchanged. The encoded wrapper client request is limited to 1 MiB.
+  [Wrapper replay](design/replayer.md#94-harbor-conversion-and-replay)
+  requires Docker with the pinned executables and scripts in the task image.
 
 ## Size and capture bounds
 

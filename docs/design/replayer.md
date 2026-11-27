@@ -372,12 +372,14 @@ a dispatched outcome. It validates and omits historical timeout and sandbox
 options. ARIES uses its own deadlines and isolation rules.
 See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
 
-**Replay a staged Codex wrapper.** Unchecked Harbor v2 replay accepts a
-private `wrapper` row with the original script, a resolved boolean `login`,
-and an absolute `workdir`. The converter does not emit these rows yet. Go
-checks the request fields and encoded size. The pinned sandbox runner checks
-the JavaScript and its agreement with the resolved settings before execution.
-The caller sends one fixed `Exec` per wrapper. The JavaScript goes in stdin.
+**Replay a Codex wrapper.** The converter emits an unchecked Harbor v2
+`wrapper` row only for a supported literal command with explicit `login`
+and `workdir` and a linked completion. It can preserve a supported
+conditional empty wait. It stores the original script without running it.
+Go checks the request fields and encoded size. The pinned sandbox runner
+checks the JavaScript and its agreement with the resolved settings before
+execution. The caller sends one fixed `Exec` per wrapper. The JavaScript
+goes in stdin.
 
 Only a trial with wrapper calls starts a supervisor. The Docker task image
 must supply the verified Node `v24.22.3` and Codex `0.157.1` executables,

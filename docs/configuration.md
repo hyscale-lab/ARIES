@@ -400,6 +400,9 @@ export unless the profile sets `replay.response_check: false`. Preflight
 rejects an export that claims to be checked but lacks required comparison
 evidence, even when replay comparisons are disabled. See
 [Harbor response comparison](design/replayer.md#harbor-response-comparison).
+An imported Codex shell wrapper requires unchecked Docker replay.
+The task image must supply the
+[pinned wrapper runtime](design/replayer.md#94-harbor-conversion-and-replay).
 
 Checked Harbor replay, for example a complete zero-call source:
 

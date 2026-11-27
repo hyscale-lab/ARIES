@@ -11,6 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
+import posixpath
 import re
 import sys
 import tempfile
@@ -63,11 +64,41 @@ ADD_INPUT_PREFIX = "const patch = "
 ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
 # The fixed text fits in half this limit, leaving room for the decimal wall time.
 MAX_COMPLETION_RECEIPT_CHARS = 256
+COMPLETION_HEADER = r"Script completed\\nWall time [0-9]+(?:\.[0-9]+)? seconds\\nOutput:\\n"
 COMPLETION_RESULT = re.compile(
-    r"\[\{'type': 'input_text', 'text': 'Script completed\\n"
-    r"Wall time [0-9]+(?:\.[0-9]+)? seconds\\nOutput:\\n'\}, "
+    rf"\[\{{'type': 'input_text', 'text': '{COMPLETION_HEADER}'\}}, "
     r"\{'type': 'input_text', 'text': '\{\}'\}\]"
 )
+# Match the Go wrapper client request and the pinned runner's literal grammar.
+MAX_WRAPPER_REQUEST_BYTES = 1 << 20
+WRAPPER_NODE_VERSION = "v24.22.3"
+MAX_WRAPPER_TIMEOUT_MS = (1 << 31) - 1
+MAX_JS_SAFE_INTEGER = (1 << 53) - 1
+JS_SPACE = r"[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
+JSON_STRING = r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
+UNSIGNED = r"(?:0|[1-9][0-9]*)"
+WRAPPER_START = re.compile(rf"{JS_SPACE}*const r = await tools\.exec_command\(\{{")
+WRAPPER_END = re.compile(rf"{JS_SPACE}*\}}\);{JS_SPACE}*text\(r\.output\);{JS_SPACE}*")
+WRAPPER_OPTION = re.compile(rf"{JS_SPACE}*({JSON_STRING}|[a-z_]+){JS_SPACE}*:"
+                            rf"{JS_SPACE}*({JSON_STRING}|{UNSIGNED}|true|false){JS_SPACE}*")
+WRAPPER_WAIT = re.compile(
+    rf'if \(r\.session_id\){JS_SPACE}*text\(\(await tools\.write_stdin\(\{{session_id:r\.session_id,'
+    rf'{JS_SPACE}*chars:""(?:,{JS_SPACE}*(?:yield_time_ms|"yield_time_ms"):({UNSIGNED}))?'
+    rf'(?:,{JS_SPACE}*(?:max_output_tokens|"max_output_tokens"):({UNSIGNED}))?\}}\)\)\.output\);{JS_SPACE}*'
+)
+WRAPPER_LIMITS = {"yield_time_ms", "max_output_tokens"}
+WRAPPER_OPTIONS = WRAPPER_LIMITS | {"cmd", "workdir", "login"}
+
+# ATIF renders text items as Python literals. Validate them without decoding output.
+REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})"""
+REPR_TEXT = rf"""(?:'(?:[^'\\\x00-\x1f\x7f]|{REPR_ESCAPE})*'|"(?:[^"\\\x00-\x1f\x7f]|{REPR_ESCAPE})*")"""
+TEXT_ITEM = r"\{'type': 'input_text', 'text': "
+WRAPPER_HEADER = re.compile(rf"\[{TEXT_ITEM}'{COMPLETION_HEADER}'\}}, ")
+WRAPPER_RESULT = re.compile(
+    rf"{TEXT_ITEM}{REPR_TEXT}\}}(, {TEXT_ITEM}{REPR_TEXT}\}})?\]"
+)
+# Allow up to four rendered characters per captured byte plus the envelope.
+MAX_WRAPPER_RECEIPT_CHARS = MAX_WRAPPER_REQUEST_BYTES * len(r"\x00") + MAX_COMPLETION_RECEIPT_CHARS
 
 
 class Unsupported(ValueError):
@@ -205,6 +236,8 @@ def staged_call_size(record, sequence, call_id, target):
         call.update(operation="AddFile", path=record["path"])
         if record["stdin"]:
             call["body"] = b64encode(record["stdin"].encode()).decode("ascii")
+    elif record["operation_class"] == "wrapper":
+        call.update(operation="Wrapper", wrapper=record["wrapper"])
     else:
         call.update(operation="Exec", workdir=record["workdir"], script=record["command"])
     if target is not None:
@@ -319,6 +352,9 @@ def atif_record(call, result, context, response_check):
             return None
         if isinstance(script, str) and script.startswith(ADD_INPUT_PREFIX):
             return add_record(call["tool_call_id"], script, result, context, response_check)
+        start = WRAPPER_START.match(script) if isinstance(script, str) else None
+        if start:
+            return wrapper_record(call["tool_call_id"], script, start.end(), result, context, response_check)
     if name == "Bash":
         return bash_record(call, extra, metadata, context, response_check)
     if name == "Read":
@@ -337,13 +373,78 @@ def completed_code_mode(result):
 
 def check_plan_result(call_id, script, result, context):
     require(completed_code_mode(result), "invalid plan completion envelope")
-    require(isinstance(context, dict), "invalid plan step extra")
+    check_code_mode_details(call_id, script, context, "plan")
+
+
+def check_code_mode_details(call_id, script, context, operation):
+    require(isinstance(context, dict), f"invalid {operation} step extra")
     details = context.get("tool_call_details", {})
     require(isinstance(details, dict) and isinstance(details.get(call_id, {}), dict),
-            "invalid plan tool_call_details")
+             f"invalid {operation} tool_call_details")
     evidence = details.get(call_id, {})
-    require(evidence.get("raw_arguments", script) == script, "plan raw_arguments contradict input")
-    require(evidence.get("status", "completed") == "completed", "plan status contradicts completion")
+    require(evidence.get("raw_arguments", script) == script, f"{operation} raw_arguments contradict input")
+    require(evidence.get("status", "completed") == "completed", f"{operation} status contradicts completion")
+
+
+def wrapper_number(token):
+    require(len(token) <= len(str(MAX_JS_SAFE_INTEGER)) and int(token) <= MAX_JS_SAFE_INTEGER,
+            "invalid wrapper numeric option")
+
+
+def wrapper_record(call_id, script, offset, result, context, response_check):
+    exceeds_input = "wrapper request exceeds the encoded bound"
+    require(len(script) <= MAX_WRAPPER_REQUEST_BYTES, exceeds_input)
+    require(edit_text(script), "invalid wrapper source text")
+    require(len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES, exceeds_input)
+    options = {}
+    while not (end := WRAPPER_END.match(script, offset)):
+        option = WRAPPER_OPTION.match(script, offset)
+        require(option, "unsupported wrapper options")
+        key, token = option.groups()
+        key = json.loads(key) if key.startswith('"') else key
+        require(key in WRAPPER_OPTIONS and key not in options, "unknown or duplicate wrapper option")
+        if key in WRAPPER_LIMITS:
+            require(token.isascii() and token.isdigit(), "invalid wrapper numeric option")
+            wrapper_number(token)
+        elif key == "login":
+            require(token in {"true", "false"}, "invalid explicit wrapper login")
+        else:
+            require(token.startswith('"'), f"invalid wrapper {'command' if key == 'cmd' else key}")
+        options[key] = json.loads(token)
+        offset = option.end()
+        if script[offset:offset + 1] != ",":
+            end = WRAPPER_END.match(script, offset)
+            break
+        offset += 1
+    require(end, "unsupported wrapper")
+    wait = None
+    if end.end() < len(script):
+        wait = WRAPPER_WAIT.fullmatch(script, end.end())
+        require(wait, "unsupported wrapper wait")
+        for token in filter(None, wait.groups()):
+            wrapper_number(token)
+    require(edit_text(options.get("cmd")), "missing or invalid wrapper command")
+    login, workdir = options.get("login"), options.get("workdir")
+    require(type(login) is bool, "missing or invalid explicit wrapper login")
+    require(edit_text(workdir) and workdir.startswith("/") and len(workdir.encode()) < LINUX_PATH_MAX,
+            "missing or invalid wrapper workdir")
+    clean = posixpath.normpath("/" + workdir.lstrip("/"))
+    require(workdir == clean or clean != "/" and workdir == clean + "/", "invalid wrapper workdir")
+    wrapper = dict(script=script, login=login, workdir=workdir)
+    request = dict(wrapper, node_version=WRAPPER_NODE_VERSION, timeout_ms=MAX_WRAPPER_TIMEOUT_MS,
+                   max_output_bytes=MAX_WRAPPER_REQUEST_BYTES)
+    require(go_json_size(request) <= MAX_WRAPPER_REQUEST_BYTES, exceeds_input)
+    content = result.get("content")
+    invalid_receipt = "invalid wrapper completion envelope"
+    require(result.keys() == {"source_call_id", "content"} and isinstance(content, str)
+            and len(content) <= MAX_WRAPPER_RECEIPT_CHARS, invalid_receipt)
+    header = WRAPPER_HEADER.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS)
+    require(header, invalid_receipt)
+    receipt = WRAPPER_RESULT.fullmatch(content, header.end())
+    require(receipt and (receipt[1] is None or wait), invalid_receipt)
+    check_code_mode_details(call_id, script, context, "wrapper")
+    require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
+    return dict(operation_class="wrapper", status="completed", wrapper=wrapper)
 
 
 def add_record(call_id, script, result, context, response_check):
@@ -674,7 +775,9 @@ def convert(trial, response_check):
                 require(MIN_DURATION_NS <= target[1] - anchor[1] <= MAX_DURATION_NS,
                         "start offset exceeds Go duration limit")
             bound = dict(record, sequence=sequence, run_id=run, task_id=occurrence,
-                         sandbox_id=thread, tool_call_id=call_id, stdin_encoding="utf-8")
+                         sandbox_id=thread, tool_call_id=call_id)
+            if record["operation_class"] != "wrapper":
+                bound["stdin_encoding"] = "utf-8"
             if target is not None:
                 bound["step_target_at"] = target[0]
             line = encoded(bound)

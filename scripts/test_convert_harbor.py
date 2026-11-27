@@ -48,6 +48,13 @@ PLAN_RESULT = (
     r"[{'type': 'input_text', 'text': 'Script completed\nWall time 0.0 seconds\nOutput:\n'}, "
     r"{'type': 'input_text', 'text': '{}'}]"
 )
+WRAPPER_NO_WAIT = ' \tconst r = await tools.exec_command({cmd:"printf \'café<&\'",workdir:"/app",login:false});\r\ntext(r.output);\n'
+WRAPPER_WAIT = (
+    'const r = await tools.exec_command({"login":true,workdir:"/app/",cmd:"printf \\"hello\\\\n\\"",'
+    'yield_time_ms:250,max_output_tokens:1000,});\ntext(r.output);\n'
+    'if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:"",'
+    ' "yield_time_ms":5000,max_output_tokens:1000})).output);\n'
+)
 
 
 def write_json(path, value):
@@ -133,6 +140,17 @@ def atif_plan_step(call_id):
     result = dict(source_call_id=call_id, content=PLAN_RESULT)
     step = atif_step([call], [result], timestamp=START)
     step["extra"]["tool_call_details"] = {call_id: dict(raw_arguments=PLAN_INPUT, status="completed")}
+    return step
+
+
+def atif_wrapper_step(call_id, script, *chunks):
+    header = "Script completed\nWall time 0.1 seconds\nOutput:\n"
+    call = dict(tool_call_id=call_id, function_name="exec", arguments={"input": script})
+    result = dict(source_call_id=call_id, content=repr([
+        dict(type="input_text", text=text) for text in (header, *chunks)
+    ]))
+    step = atif_step([call], [result], timestamp=START)
+    step["extra"]["tool_call_details"] = {call_id: dict(raw_arguments=script, status="completed")}
     return step
 
 
@@ -713,6 +731,115 @@ class ConvertATIFTest(unittest.TestCase):
                 trial = write_atif_trial(self.parent, [step], name=name)
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                            trial.name, result["source_call_id"], reason)
+
+    def test_shell_wrappers_require_opt_out_and_preserve_the_script(self):
+        no_wait_id, wait_id = "no-wait", "empty-wait"
+        steps = [
+            atif_wrapper_step(no_wait_id, WRAPPER_NO_WAIT, "output 'with' quotes"),
+            atif_wrapper_step(wait_id, WRAPPER_WAIT, "", "line\n'\"\\\0"),
+        ]
+        del steps[0]["extra"]["tool_call_details"]
+        trial = write_atif_trial(self.parent, steps)
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), no_wait_id,
+                                   "wrapper response comparison evidence", "--drop-response-check")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        bridge = self.output / trial.name / "bridge"
+        self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+        records = [json.loads(line) for line in (bridge / "tool-calls.jsonl").read_bytes().splitlines()]
+        self.assertEqual(records, [
+            dict(operation_class="wrapper", status="completed", tool_call_id=call_id,
+                 sequence=sequence, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                 step_target_at=START, wrapper=dict(script=script, login=login, workdir=workdir))
+            for sequence, (call_id, script, login, workdir) in enumerate((
+                (no_wait_id, WRAPPER_NO_WAIT, False, WORKDIR),
+                (wait_id, WRAPPER_WAIT, True, WORKDIR + "/"),
+            ), 1)
+        ])
+
+    def test_shell_wrappers_reject_unsupported_literals(self):
+        cases = (
+            ("missing-login", WRAPPER_NO_WAIT.replace(",login:false", ""), "explicit wrapper login"),
+            ("string-login", WRAPPER_NO_WAIT.replace("login:false", 'login:"false"'), "explicit wrapper login"),
+            ("duplicate-login", WRAPPER_NO_WAIT.replace("login:false", 'login:false,"l\\u006fgin":true'),
+             "duplicate wrapper option"),
+            ("missing-workdir", WRAPPER_NO_WAIT.replace('workdir:"/app",', ""), "wrapper workdir"),
+            ("relative", WRAPPER_NO_WAIT.replace('"/app"', '"app"'), "wrapper workdir"),
+            ("parent", WRAPPER_NO_WAIT.replace('"/app"', '"/app/../tmp"'), "wrapper workdir"),
+            ("repeated-slash", WRAPPER_NO_WAIT.replace('"/app"', '"//app"'), "wrapper workdir"),
+            ("bad-escape", WRAPPER_NO_WAIT.replace("café", r"\x61"), "wrapper options"),
+            ("nul-command", WRAPPER_NO_WAIT.replace("café", r"\u0000"), "wrapper command"),
+            ("lone-surrogate", WRAPPER_NO_WAIT.replace("café", r"\ud800"), "wrapper command"),
+            ("computed-command", WRAPPER_NO_WAIT.replace('cmd:"', 'cmd:"" + "'), "unsupported wrapper"),
+            ("unknown-option", WRAPPER_WAIT.replace("yield_time_ms:250", "timeout_ms:250"), "wrapper option"),
+            ("unsafe-integer", WRAPPER_WAIT.replace("250", str(2**53)), "wrapper numeric option"),
+            ("boolean-limit", WRAPPER_WAIT.replace("yield_time_ms:250", "yield_time_ms:true"), "wrapper numeric option"),
+            ("numeric-exponent", WRAPPER_WAIT.replace("yield_time_ms:250", "yield_time_ms:2e2"), "unsupported wrapper"),
+            ("positive-wait-input", WRAPPER_WAIT.replace('chars:""', 'chars:"hello"'), "unsupported wrapper wait"),
+            ("other-session", WRAPPER_WAIT.replace("session_id:r.session_id", "session_id:other"), "unsupported wrapper wait"),
+            ("unsafe-wait-limit", WRAPPER_WAIT.replace('"yield_time_ms":5000', f'"yield_time_ms":{2**53}'),
+             "wrapper numeric option"),
+            ("mixed-tools", WRAPPER_NO_WAIT + "\nawait tools.update_plan({plan:[]});", "unsupported wrapper wait"),
+        )
+        for label, script, reason in cases:
+            with self.subTest(label=label):
+                trial = write_atif_trial(self.parent, [atif_wrapper_step(label, script, "")], name=label)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), label, reason)
+
+    def test_shell_wrapper_rejects_conflicting_evidence_atomically(self):
+        root = self.parent / "harbor-job"
+        valid = write_atif_trial(root, [atif_wrapper_step("valid", WRAPPER_NO_WAIT, "")], name="a-valid")
+        call_id = "wrapper"
+        for label, change, reason in (
+            ("raw-input", lambda s, d, r: d.update(raw_arguments=WRAPPER_WAIT), "raw_arguments contradict"),
+            ("status", lambda s, d, r: d.update(status="failed"), "status contradicts"),
+            ("failed-envelope", lambda s, d, r: r.update(content=r["content"].replace("completed", "failed")),
+             "wrapper completion envelope"),
+            ("wrong-link", lambda s, d, r: r.update(source_call_id="elsewhere"), "observation has no request"),
+            ("missing", lambda s, d, r: s["observation"]["results"].clear(), "missing observation"),
+            ("extra-chunk", lambda s, d, r: r.update(content=r["content"][:-1] + ", {'type': 'input_text', 'text': ''}]"),
+             "wrapper completion envelope"),
+            ("unstructured", lambda s, d, r: r.update(content="Script completed\nWall time 0.1 seconds\nOutput:\n"),
+             "wrapper completion envelope"),
+            ("result-conflict", lambda s, d, r: r.update(extra={"tool_result_is_error": True}),
+             "wrapper completion envelope"),
+        ):
+            with self.subTest(label=label):
+                step = atif_wrapper_step(call_id, WRAPPER_NO_WAIT, "")
+                change(step, step["extra"]["tool_call_details"][call_id], step["observation"]["results"][0])
+                trial = write_atif_trial(root, [step], name="z-" + label)
+                write_atif_run_result(root, valid, trial)
+                self.assert_no_publication(self.invoke("--harbor-run", root, "--drop-response-check"), trial.name, reason)
+                shutil.rmtree(trial)
+
+    def test_shell_wrapper_bounds_source_and_encoded_input(self):
+        request_limit = 1 << 20
+        for label, padding, receipt in (
+            ("raw", " " * request_limit, ""),
+            ("go-json", "<" * (request_limit // len(r"\u003c")), ""),
+            ("receipt", "", "\0" * (request_limit + len(WRAPPER_NO_WAIT))),
+        ):
+            with self.subTest(label=label):
+                script = WRAPPER_NO_WAIT.replace("café", "café" + padding)
+                trial = write_atif_trial(self.parent, [atif_wrapper_step(label, script, receipt)], name=label)
+                reason = "completion envelope" if label == "receipt" else "request exceeds the encoded bound"
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), label, reason)
+
+    def test_shell_wrapper_bounds_header_separately_from_output(self):
+        oversized_wall_time_digits = 1_024
+        output_limit = 1 << 20
+        call_id = "wrapper"
+        step = atif_wrapper_step(call_id, WRAPPER_NO_WAIT, "")
+        result = step["observation"]["results"][0]
+        result["content"] = result["content"].replace("Wall time 0.1", "Wall time " + "9" * oversized_wall_time_digits)
+        trial = write_atif_trial(self.parent, [step], name="oversized-header")
+        self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                   call_id, "wrapper completion envelope")
+
+        step = atif_wrapper_step(call_id, WRAPPER_NO_WAIT, "x" * output_limit)
+        trial = write_atif_trial(self.parent, [step], name="full-output")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
 
     def test_verified_plan_only_trial_has_a_checked_empty_log(self):
         step = atif_plan_step("call-plan")
