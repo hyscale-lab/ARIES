@@ -131,12 +131,13 @@ The limits below describe current behavior, not the
 - A Codex shell wrapper must contain one literal `exec_command` followed
   by `text(r.output)`. It can include one conditional empty `write_stdin`
   wait on `r.session_id` that prints the wait result. The converter accepts
-  a literal `cmd`, an explicit boolean `login`, a normalized absolute
+  a literal `cmd`, an optional boolean `login`, a normalized absolute
   `workdir` within the Linux path length limit, and optional unsigned
   `yield_time_ms` and `max_output_tokens`
   within JavaScript's safe integer range. The wait can also set the two
-  numeric options. Missing `login`, computed values, and mixed calls are
-  unsupported.
+  numeric options. If the wrapper omits `login`, the converter sets the replay
+  request to `login: false`. This is the ARIES default, not historical evidence.
+  Invalid `login` values, computed values, and mixed calls are unsupported.
 - The same-step linked observation must contain a rendered `Script completed`
   header and one text item for output. A wait wrapper can have a second output
   item. Repeated input and status must agree. This evidence does not establish

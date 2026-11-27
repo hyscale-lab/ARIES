@@ -373,9 +373,11 @@ options. ARIES uses its own deadlines and isolation rules.
 See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
 
 **Replay a Codex wrapper.** The converter emits an unchecked Harbor v2
-`wrapper` row only for a supported literal command with explicit `login`
-and `workdir` and a linked completion. It can preserve a supported
-conditional empty wait. It stores the original script without running it.
+`wrapper` row only for a supported literal command with an explicit `workdir`
+and a linked completion. It can preserve a supported conditional empty wait.
+It stores the original script without running it. The row stores the explicit
+boolean `login`, or `false` when the script omits `login`. This follows the
+ARIES non-login default and does not establish the historical shell setting.
 Go checks the request fields and encoded size. The pinned sandbox runner
 checks the JavaScript and its agreement with the resolved settings before
 execution. The caller sends one fixed `Exec` per wrapper. The JavaScript

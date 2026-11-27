@@ -424,8 +424,7 @@ def wrapper_record(call_id, script, offset, result, context, response_check):
         for token in filter(None, wait.groups()):
             wrapper_number(token)
     require(edit_text(options.get("cmd")), "missing or invalid wrapper command")
-    login, workdir = options.get("login"), options.get("workdir")
-    require(type(login) is bool, "missing or invalid explicit wrapper login")
+    login, workdir = options.get("login", False), options.get("workdir")
     require(edit_text(workdir) and workdir.startswith("/") and len(workdir.encode()) < LINUX_PATH_MAX,
             "missing or invalid wrapper workdir")
     clean = posixpath.normpath("/" + workdir.lstrip("/"))

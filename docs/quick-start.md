@@ -196,8 +196,10 @@ A verified path-only `Read` reads the entire live file, not the recorded
 number of lines. An explicit `limit` keeps the recorded line window.
 Edit results without a comparison patch, Codex `Add File` results, and
 supported Codex shell wrappers also need the opt-out. A shell wrapper
-needs an explicit boolean `login` and absolute `workdir`. For wrapper
-replay, use Docker task images with the
+needs an absolute `workdir`. If it omits `login`, replay uses ARIES's
+non-login default. An explicit boolean `login` takes precedence. The
+default does not establish the historical shell setting. For wrapper replay,
+use Docker task images with the
 [pinned wrapper runtime](design/replayer.md#94-harbor-conversion-and-replay).
 ARIES does not install it.
 For these results, use `--drop-response-check` and set

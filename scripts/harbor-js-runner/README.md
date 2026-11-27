@@ -57,8 +57,9 @@ JSON object on stdin and close stdin. Submit one wrapper at a time.
 
 - `script`: The unchanged JavaScript source.
 - `node_version`: The exact Node.js version of both processes, including `v`.
-- `login`: The resolved shell login setting. Do not infer it from omission
-  in the wrapper. If the wrapper has `login`, it must agree.
+- `login`: The required resolved shell login setting. If the wrapper has
+  `login`, it must agree. The Harbor converter supplies `false` when the
+  wrapper omits `login`. The client does not apply this default.
 - `workdir`: The resolved absolute command directory. It must agree with
   the literal wrapper `workdir`.
 - `timeout_ms`: A positive wrapper deadline in milliseconds. It does not

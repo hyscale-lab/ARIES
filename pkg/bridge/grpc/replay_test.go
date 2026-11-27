@@ -494,7 +494,7 @@ func harborExecSource(t *testing.T) string {
 	return source
 }
 
-const harborWrapperFixture = "const r = await tools.exec_command({cmd:\"printf ok\",workdir:\"/app\",login:false});\ntext(r.output);\n"
+const harborWrapperFixture = "const r = await tools.exec_command({cmd:\"printf ok\",workdir:\"/app\"});\ntext(r.output);\n"
 
 func harborWrapperSource(t *testing.T, checked bool) string {
 	t.Helper()
@@ -559,6 +559,7 @@ func TestHarborWrapperPreflightRejectsInvalidEnvelope(t *testing.T) {
 		{name: "missing wrapper", want: "fields are invalid", edit: func(row, _ map[string]any) { delete(row, "wrapper") }},
 		{name: "missing login", want: "fields are invalid", edit: func(_, request map[string]any) { delete(request, "login") }},
 		{name: "null login", want: "fields are invalid", edit: func(_, request map[string]any) { request["login"] = nil }},
+		{name: "string login", want: "fields are invalid", edit: func(_, request map[string]any) { request["login"] = "false" }},
 		{name: "relative path", want: "request is invalid", edit: func(_, request map[string]any) { request["workdir"] = "app" }},
 		{name: "path is not normalized", want: "workdir is not normalized", edit: func(_, request map[string]any) { request["workdir"] = "/app/../tmp" }},
 		{name: "blank script", want: "request is invalid", edit: func(_, request map[string]any) { request["script"] = " " }},

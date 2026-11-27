@@ -55,6 +55,8 @@ WRAPPER_WAIT = (
     'if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:"",'
     ' "yield_time_ms":5000,max_output_tokens:1000})).output);\n'
 )
+WRAPPER_NO_WAIT_DEFAULT = WRAPPER_NO_WAIT.replace(",login:false", "")
+WRAPPER_WAIT_DEFAULT = WRAPPER_WAIT.replace('"login":true,', "")
 
 
 def write_json(path, value):
@@ -733,15 +735,18 @@ class ConvertATIFTest(unittest.TestCase):
                                            trial.name, result["source_call_id"], reason)
 
     def test_shell_wrappers_require_opt_out_and_preserve_the_script(self):
-        no_wait_id, wait_id = "no-wait", "empty-wait"
+        cases = (
+            ("no-wait-default", WRAPPER_NO_WAIT_DEFAULT, False, WORKDIR, ("output 'with' quotes",)),
+            ("empty-wait-default", WRAPPER_WAIT_DEFAULT, False, WORKDIR + "/", ("", "line\n'\"\\\0")),
+            ("no-wait", WRAPPER_NO_WAIT, False, WORKDIR, ("output 'with' quotes",)),
+            ("empty-wait", WRAPPER_WAIT, True, WORKDIR + "/", ("", "line\n'\"\\\0")),
+        )
         steps = [
-            atif_wrapper_step(no_wait_id, WRAPPER_NO_WAIT, "output 'with' quotes"),
-            atif_wrapper_step(wait_id, WRAPPER_WAIT, "", "line\n'\"\\\0"),
+            atif_wrapper_step(call_id, script, *chunks)
+            for call_id, script, _, _, chunks in cases
         ]
         del steps[0]["extra"]["tool_call_details"]
         trial = write_atif_trial(self.parent, steps)
-        self.assert_no_publication(self.invoke("--harbor-trial", trial), no_wait_id,
-                                   "wrapper response comparison evidence", "--drop-response-check")
         converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
         self.assertEqual(converted.returncode, 0, converted.stderr)
         bridge = self.output / trial.name / "bridge"
@@ -751,19 +756,23 @@ class ConvertATIFTest(unittest.TestCase):
             dict(operation_class="wrapper", status="completed", tool_call_id=call_id,
                  sequence=sequence, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
                  step_target_at=START, wrapper=dict(script=script, login=login, workdir=workdir))
-            for sequence, (call_id, script, login, workdir) in enumerate((
-                (no_wait_id, WRAPPER_NO_WAIT, False, WORKDIR),
-                (wait_id, WRAPPER_WAIT, True, WORKDIR + "/"),
-            ), 1)
+            for sequence, (call_id, script, login, workdir, _) in enumerate(cases, 1)
         ])
+        for record, (_, _, login, _, _) in zip(records, cases, strict=True):
+            self.assertIs(record["wrapper"]["login"], login)
+        self.output = self.parent / "checked"
+        self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                   "no-wait-default", "wrapper response comparison evidence",
+                                   "--drop-response-check")
 
     def test_shell_wrappers_reject_unsupported_literals(self):
         cases = (
-            ("missing-login", WRAPPER_NO_WAIT.replace(",login:false", ""), "explicit wrapper login"),
             ("string-login", WRAPPER_NO_WAIT.replace("login:false", 'login:"false"'), "explicit wrapper login"),
+            ("numeric-login", WRAPPER_WAIT.replace('"login":true', '"login":0'), "explicit wrapper login"),
+            ("null-login", WRAPPER_NO_WAIT.replace("login:false", "login:null"), "wrapper options"),
             ("duplicate-login", WRAPPER_NO_WAIT.replace("login:false", 'login:false,"l\\u006fgin":true'),
              "duplicate wrapper option"),
-            ("missing-workdir", WRAPPER_NO_WAIT.replace('workdir:"/app",', ""), "wrapper workdir"),
+            ("missing-workdir", WRAPPER_NO_WAIT_DEFAULT.replace(',workdir:"/app"', ""), "wrapper workdir"),
             ("relative", WRAPPER_NO_WAIT.replace('"/app"', '"app"'), "wrapper workdir"),
             ("parent", WRAPPER_NO_WAIT.replace('"/app"', '"/app/../tmp"'), "wrapper workdir"),
             ("repeated-slash", WRAPPER_NO_WAIT.replace('"/app"', '"//app"'), "wrapper workdir"),
@@ -779,7 +788,7 @@ class ConvertATIFTest(unittest.TestCase):
             ("other-session", WRAPPER_WAIT.replace("session_id:r.session_id", "session_id:other"), "unsupported wrapper wait"),
             ("unsafe-wait-limit", WRAPPER_WAIT.replace('"yield_time_ms":5000', f'"yield_time_ms":{2**53}'),
              "wrapper numeric option"),
-            ("mixed-tools", WRAPPER_NO_WAIT + "\nawait tools.update_plan({plan:[]});", "unsupported wrapper wait"),
+            ("mixed-tools", WRAPPER_NO_WAIT_DEFAULT + "\nawait tools.update_plan({plan:[]});", "unsupported wrapper wait"),
         )
         for label, script, reason in cases:
             with self.subTest(label=label):
@@ -791,7 +800,7 @@ class ConvertATIFTest(unittest.TestCase):
         valid = write_atif_trial(root, [atif_wrapper_step("valid", WRAPPER_NO_WAIT, "")], name="a-valid")
         call_id = "wrapper"
         for label, change, reason in (
-            ("raw-input", lambda s, d, r: d.update(raw_arguments=WRAPPER_WAIT), "raw_arguments contradict"),
+            ("raw-login", lambda s, d, r: d.update(raw_arguments=WRAPPER_NO_WAIT), "raw_arguments contradict"),
             ("status", lambda s, d, r: d.update(status="failed"), "status contradicts"),
             ("failed-envelope", lambda s, d, r: r.update(content=r["content"].replace("completed", "failed")),
              "wrapper completion envelope"),
@@ -805,12 +814,13 @@ class ConvertATIFTest(unittest.TestCase):
              "wrapper completion envelope"),
         ):
             with self.subTest(label=label):
-                step = atif_wrapper_step(call_id, WRAPPER_NO_WAIT, "")
+                step = atif_wrapper_step(call_id, WRAPPER_NO_WAIT_DEFAULT, "")
                 change(step, step["extra"]["tool_call_details"][call_id], step["observation"]["results"][0])
                 trial = write_atif_trial(root, [step], name="z-" + label)
                 write_atif_run_result(root, valid, trial)
-                self.assert_no_publication(self.invoke("--harbor-run", root, "--drop-response-check"), trial.name, reason)
+                converted = self.invoke("--harbor-run", root, "--drop-response-check")
                 shutil.rmtree(trial)
+                self.assert_no_publication(converted, trial.name, reason)
 
     def test_shell_wrapper_bounds_source_and_encoded_input(self):
         request_limit = 1 << 20
