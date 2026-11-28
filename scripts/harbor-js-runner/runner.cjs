@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
+const { randomBytes } = require('node:crypto');
 const { createConnection } = require('node:net');
 const { isAbsolute, normalize } = require('node:path');
+const { performance } = require('node:perf_hooks');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const MAX_REQUEST_BYTES = 1024 ** 2;
@@ -19,6 +21,8 @@ const MIN_EMPTY_WAIT_MS = 5_000;
 const MAX_EMPTY_WAIT_MS = 300_000;
 const POST_EXIT_DRAIN_MS = 50;
 const SESSION_ID = 1;
+const CHUNK_ID_BYTES = 3;
+const MS_PER_SECOND = 1_000;
 const BYTES_PER_ESTIMATED_TOKEN = 4;
 const UTF8_PREFIX_MASK = 0xc0;
 const UTF8_CONTINUATION_PREFIX = 0x80;
@@ -27,10 +31,14 @@ const AsyncFunction = (async () => {}).constructor;
 const JSON_STRING = String.raw`"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"`;
 const UNSIGNED = String.raw`(?:0|[1-9]\d*)`;
 const EXEC_START = /^\s*const r = await tools\.exec_command\(\{/y;
-const EXEC_END = /\s*\}\);\s*text\(r\.output\);\s*/y;
+const EXEC_END = /\s*\}\);(?:\s*text\(r\.output\);\s*|(?:\n|[ \t]+)(text\(JSON\.stringify\(r\)\);)\n?)/y;
 const WAIT = new RegExp(String.raw`if \(r\.session_id\)\s*text\(\(await tools\.write_stdin\(\{session_id:r\.session_id,\s*chars:""(?:,\s*(?:yield_time_ms|"yield_time_ms"):(${UNSIGNED}))?(?:,\s*(?:max_output_tokens|"max_output_tokens"):(${UNSIGNED}))?\}\)\)\.output\);\s*$`, 'y');
 const PROPERTY = new RegExp(String.raw`\s*(${JSON_STRING}|[a-z_]+)\s*:\s*(${JSON_STRING}|${UNSIGNED}|true|false)\s*`, 'y');
 const EXEC_KEYS = new Set(['cmd', 'workdir', 'login', 'yield_time_ms', 'max_output_tokens']);
+const TERMINAL_KEYS = new Set([
+  'cmd,workdir,yield_time_ms,max_output_tokens',
+  'cmd,"workdir","yield_time_ms","max_output_tokens"',
+]);
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
@@ -53,6 +61,7 @@ function validate({ script, login, workdir }) {
   const start = matchAt(EXEC_START, script, 0);
   requireValue(start, 'unsupported wrapper');
   const args = Object.create(null);
+  const keys = [];
   let offset = start[0].length;
   let end;
   while (!(end = matchAt(EXEC_END, script, offset))) {
@@ -60,6 +69,7 @@ function validate({ script, login, workdir }) {
     requireValue(pair, 'unsupported command arguments');
     const key = pair[1].startsWith('"') ? JSON.parse(pair[1]) : pair[1];
     requireValue(EXEC_KEYS.has(key) && !Object.hasOwn(args, key), 'unsupported command arguments');
+    keys.push(pair[1]);
     args[key] = JSON.parse(pair[2]);
     offset = PROPERTY.lastIndex;
     if (script[offset] !== ',') {
@@ -69,7 +79,9 @@ function validate({ script, login, workdir }) {
     offset++;
   }
   requireValue(end, 'unsupported wrapper');
+  const structured = Boolean(end[1]);
   if (EXEC_END.lastIndex < script.length) {
+    requireValue(!structured, 'unsupported wrapper');
     const wait = matchAt(WAIT, script, EXEC_END.lastIndex);
     requireValue(wait && wait.slice(1).every((value) => value === undefined || unsigned(Number(value))),
       'unsupported wait');
@@ -81,6 +93,15 @@ function validate({ script, login, workdir }) {
   requireValue(args.workdir === workdir, 'resolved workdir differs from wrapper');
   requireValue(args.yield_time_ms === undefined || unsigned(args.yield_time_ms), 'invalid yield time');
   requireValue(args.max_output_tokens === undefined || unsigned(args.max_output_tokens), 'invalid token limit');
+  if (structured) {
+    requireValue(TERMINAL_KEYS.has(keys.join(',')), 'unsupported structured command arguments');
+    requireValue(!login && !workdir.endsWith('/'), 'invalid structured login or workdir');
+  }
+  return structured;
+}
+
+function estimateTokens(bytes) {
+  return Math.ceil(bytes / BYTES_PER_ESTIMATED_TOKEN);
 }
 
 function formatOutput(text, maxTokens) {
@@ -97,8 +118,8 @@ function formatOutput(text, maxTokens) {
   while (head > 0 && isContinuation(bytes[head])) head--;
   while (tail < size && isContinuation(bytes[tail])) tail++;
 
-  const count = Math.ceil(size / BYTES_PER_ESTIMATED_TOKEN);
-  const removed = Math.ceil((size - budget) / BYTES_PER_ESTIMATED_TOKEN);
+  const count = estimateTokens(size);
+  const removed = estimateTokens(size - budget);
   let lines = text.endsWith('\n') ? 0 : 1;
   for (const _ of text.matchAll(/\n/g)) lines++;
   return `Warning: truncated output (original token count: ${count})\nTotal output lines: ${lines}\n\n`
@@ -176,7 +197,7 @@ function checkRequest(request) {
 
 async function run(request, native, clientSignal) {
   checkRequest(request);
-  validate(request);
+  const structured = validate(request);
   const evaluate = new AsyncFunction('tools', 'text', request.script);
   const controller = new AbortController();
   const signal = AbortSignal.any([native.signal, controller.signal, clientSignal]);
@@ -189,6 +210,7 @@ async function run(request, native, clientSignal) {
   let chunks = [];
 
   async function collect(yieldTime, maxTokens) {
+    const started = structured ? performance.now() : undefined;
     const timer = new AbortController();
     const options = { signal: AbortSignal.any([timer.signal, signal]) };
     const yielded = delay(yieldTime, undefined, options);
@@ -202,8 +224,20 @@ async function run(request, native, clientSignal) {
       timer.abort();
     }
     signal.throwIfAborted();
-    const part = formatOutput(Buffer.concat(chunks).toString('utf8'), maxTokens);
+    const elapsed = structured ? performance.now() - started : undefined;
+    const decoded = Buffer.concat(chunks).toString('utf8');
     chunks = [];
+    const part = formatOutput(decoded, maxTokens);
+    if (structured) {
+      requireValue(exitCode !== undefined, 'structured result requires a native exit');
+      return {
+        chunk_id: randomBytes(CHUNK_ID_BYTES).toString('hex'),
+        wall_time_seconds: elapsed / MS_PER_SECOND,
+        exit_code: exitCode,
+        original_token_count: estimateTokens(Buffer.byteLength(decoded)),
+        output: part,
+      };
+    }
     return exitCode === undefined ? { output: part, session_id: SESSION_ID } : { output: part };
   }
 

@@ -33,6 +33,9 @@ const LONG_SLEEP_SECONDS = TIMEOUT_MS / SECONDS_TO_MS;
 const FIRST_PART = 'first';
 const SECOND_PART = 'last';
 const WAIT = 'if (r.session_id) text((await tools.write_stdin({session_id:r.session_id,chars:""})).output);\n';
+const STRUCTURED_PRINT = 'text(JSON.stringify(r));';
+const TERMINAL_LOSSY_TOKEN_COUNT = 4;
+const TERMINAL_PLAIN_TOKEN_COUNT = 2;
 
 let socketPath;
 let stopTrial;
@@ -111,6 +114,95 @@ function wrapper(cmd, options = {}) {
   return `const r = await tools.exec_command(${JSON.stringify({ cmd, workdir: __dirname, ...options })});\n`
     + 'text(r.output);\n';
 }
+
+function terminalWrapper(cmd, { workdir = __dirname, quoted = false } = {}) {
+  const key = (name) => quoted ? JSON.stringify(name) : name;
+  return `const r = await tools.exec_command({cmd:${JSON.stringify(cmd)},`
+    + `${key('workdir')}:${JSON.stringify(workdir)},${key('yield_time_ms')}:${INITIAL_YIELD_MS},`
+    + `${key('max_output_tokens')}:${INITIAL_TOKEN_LIMIT}});`
+    + (quoted ? ` ${STRUCTURED_PRINT}` : `\n${STRUCTURED_PRINT}\n`);
+}
+
+test('prints only fresh terminal fields and preserves decoded NUL and nonzero exit', () => {
+  const fixtures = [
+    [terminalWrapper('printf working'), 0, TERMINAL_PLAIN_TOKEN_COUNT, 'working'],
+    [
+      terminalWrapper(`printf 'a\\000\\377middlebc'; exit ${COMMAND_EXIT}`, { quoted: true }),
+      COMMAND_EXIT,
+      TERMINAL_LOSSY_TOKEN_COUNT,
+      'Warning: truncated output (original token count: 4)\nTotal output lines: 1\n\n'
+        + 'a\0…2 tokens truncated…lebc',
+    ],
+    [terminalWrapper('printf working', { quoted: true }), 0, TERMINAL_PLAIN_TOKEN_COUNT, 'working'],
+  ];
+  const ids = new Set();
+  for (const [script, exit, tokens, expected] of fixtures) {
+    const { status, result } = run(script);
+    assert.equal(status, 0, JSON.stringify(result));
+    assert.equal(result.exit_code, exit);
+    assert.equal(result.output.length, 1);
+    const [serialized] = result.output;
+    assert.equal(serialized.includes('\0'), false);
+    const { chunk_id, wall_time_seconds, ...rest } = JSON.parse(serialized);
+    assert.match(chunk_id, /^[0-9a-f]{6}$/);
+    ids.add(chunk_id);
+    assert.ok(Number.isFinite(wall_time_seconds) && wall_time_seconds > 0);
+    assert.deepEqual(rest, { exit_code: exit, original_token_count: tokens, output: expected });
+  }
+  assert.ok(ids.size > 1);
+});
+
+test('rejects a live structured result and reaps only its owned process', async (t) => {
+  const survivor = run(wrapper(`printf '%s' "$$"; exec sleep ${LONG_SLEEP_SECONDS}`, {
+    yield_time_ms: INITIAL_YIELD_MS,
+  }));
+  assert.equal(survivor.status, 0, JSON.stringify(survivor.result));
+  const survivorPid = Number(survivor.result.output[0]);
+  assert.ok(survivorPid > 0);
+
+  const workdir = mkdtempSync(join(tmpdir(), 'aries-terminal-'));
+  t.after(() => rmSync(workdir, { recursive: true, force: true }));
+  const cmd = `printf '%s' "$$" > active-pid; exec sleep ${LONG_SLEEP_SECONDS}`;
+  assert.deepEqual(run(terminalWrapper(cmd, { workdir }), { workdir }),
+    failure('structured result requires a native exit'));
+  const pid = Number(readFileSync(join(workdir, 'active-pid'), 'utf8'));
+  assert.ok(pid > 0);
+  await awaitProcessExit(pid);
+  assert.doesNotThrow(() => process.kill(survivorPid, 0));
+  assert.deepEqual(run(wrapper('printf next')).result, { output: ['next'], exit_code: 0 });
+});
+
+test('rejects unsupported structured forms before launch', (t) => {
+  const workdir = mkdtempSync(join(tmpdir(), 'aries-terminal-'));
+  t.after(() => rmSync(workdir, { recursive: true, force: true }));
+  const script = terminalWrapper('touch started', { workdir });
+  const unsupported = [
+    script + WAIT,
+    script + script.replace('const r', 'const s'),
+    script.replace('JSON.stringify(r)', 'JSON.stringify(r.output)'),
+    script.replace('cmd:', '"cmd":'),
+    script.replace('workdir:', '"workdir":'),
+    script.replace('cmd:', 'login:false,cmd:'),
+    script.replace('cmd:', 'tty:false,cmd:'),
+    script.replace('cmd:', 'cmd:"true",cmd:'),
+    script.replace('"touch started"', '"touch" + " started"'),
+  ];
+  for (const invalid of unsupported) {
+    assert.equal(run(invalid, { workdir }).status, 1, invalid);
+    assert.equal(existsSync(join(workdir, 'started')), false);
+  }
+});
+
+test('does not treat a NUL in a structured command as output data', () => {
+  assert.deepEqual(run(terminalWrapper('printf a\0b')), failure('invalid command or workdir'));
+});
+
+test('does not publish a structured result on deadline or capture overflow', () => {
+  const slow = terminalWrapper(`exec sleep ${LONG_SLEEP_SECONDS}`);
+  assert.deepEqual(run(slow, { timeout_ms: POLL_MS }), failure('command deadline exceeded'));
+  assert.deepEqual(run(terminalWrapper('printf overflow'), { max_output_bytes: EMPTY_TOKEN_BUDGET }),
+    failure('command capture limit exceeded'));
+});
 
 for (const method of ['SIGTERM', 'EOF']) {
   test(`keeps a no-wait command alive until trial shutdown on ${method}`, async (t) => {

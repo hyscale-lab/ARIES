@@ -65,10 +65,11 @@ JSON object on stdin and close stdin. Submit one wrapper at a time.
 - `timeout_ms`: A positive wrapper deadline in milliseconds. It does not
   limit the lifetime of a command after successful wrapper return.
 - `max_output_bytes`: A raw capture limit from zero to 1 MiB, inclusive.
-  The limit applies across both calls before nested truncation.
+  The limit applies across all collection calls before nested truncation.
 
 The supervisor checks the wrapper shape and evaluates the original source.
-It allows one literal command and, optionally, a conditional empty wait.
+The text-output form allows one literal command and, optionally, a
+conditional empty wait.
 Bash starts without a PTY or writable stdin. The empty wait consumes only
 new output from the same command. The initial yield defaults to 10 seconds
 and is limited to 250 ms through 30 seconds. The empty wait is limited to
@@ -102,6 +103,40 @@ An explicit `max_output_tokens` uses the [Codex nested formatter] on each
 collected chunk. Truncated bytes do not return in the next chunk. The
 output does not include the outer Codex envelope or establish historical
 output equality.
+
+### Terminal JSON form
+
+The runner also accepts one literal `exec_command` bound to `r`, followed
+by `text(JSON.stringify(r));`. The four keys, in order, are `cmd`,
+`workdir`, `yield_time_ms`, and `max_output_tokens`. Use either all bare
+keys or bare `cmd` with the other three quoted. Separate the command and
+print with one LF or one or more spaces or tabs. One final LF is optional. Use a
+matching normalized absolute workdir without a trailing slash and
+resolved `login: false`. No wait, second operation, or extra option is
+allowed.
+
+The runner uses the existing launcher, yield, deadline, and post-exit drain.
+It preserves the command bytes. If collection ends before native exit
+is observed, the wrapper fails and requests termination of its owned
+command. It does not extend the yield or confirm descendant absence.
+The original text-output form keeps its existing lifetime behavior.
+
+On success, `output` contains one JSON string with fresh fields:
+
+- `chunk_id`: Three random bytes in lowercase hexadecimal.
+- `wall_time_seconds`: Elapsed collection time from a monotonic clock.
+- `exit_code`: The observed native integer, including nonzero status.
+- `original_token_count`: The UTF-8 byte count of decoded output before
+  truncation, divided by four and rounded up.
+- `output`: Decoded output text with the existing token limit. JSON escapes NUL
+  in this field. Source and command validation still reject NUL.
+
+The object has no `session_id`. The outer `exit_code` repeats the observed
+native status. A nonzero shell status is not a wrapper failure.
+
+The [Harbor converter](../../docs/replay-limitations.md#harbor-conversion-limits)
+does not yet admit this form. Runner support does not establish saved-job
+eligibility or checked comparison support.
 
 Run `node --test scripts/harbor-js-runner/*.test.cjs` to test with a
 mock of the [pinned protocol]. These tests do not verify native pipe
