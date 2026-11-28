@@ -609,8 +609,7 @@ See the [result fields](../run-results.md#sandbox-call-replay-results).
 
 #### Codex foreground replay contract
 
-**Approved design, not new converter support.** The
-[conversion limits](../replay-limitations.md#harbor-conversion-limits)
+The [conversion limits](../replay-limitations.md#harbor-conversion-limits)
 describe the forms the converter supports today. This contract does not
 admit new wrapper, wait, receipt, or patch forms by itself.
 
@@ -639,6 +638,15 @@ admit new wrapper, wait, receipt, or patch forms by itself.
   terminal receipt to the producer step or force the shell to exit early.
   Reject proved live interleaving that foreground replay cannot preserve.
   Keep unproved chains unresolved. This is not cross-request process control.
+  The supported adjacent pair uses one `Exec`, one native start, and no
+  poll. The runner must observe native exit within the existing deadline.
+  The source record and staged plan keep both source IDs and bind the
+  observer target as a source-order bound, not a runtime timing anchor.
+  The audit uses the producer ID and sequence. There is no observer audit
+  row. Replay does not wait for the observer timestamp. The next operation
+  keeps its original target and waits for foreground completion if that
+  is later.
+  The phase end and cleanup rules do not change.
 - **Patches.** Resolve a relative path only against evidence of the patch
   tool's working directory. Do not use a shell workdir as a substitute.
   Before admitting Update, Delete, or a batch, prove the exact effects,

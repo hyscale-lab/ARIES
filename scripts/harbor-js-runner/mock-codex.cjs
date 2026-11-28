@@ -21,6 +21,7 @@ const info = {
   shell: { name: 'bash', path: '/bin/bash' }, executorVersion: EXECUTOR_VERSION, cwd: 'file:///',
 };
 const children = new Map();
+const failTerminate = new Set();
 let initialized = false;
 
 assert.equal(process.env.OPENAI_API_KEY, undefined);
@@ -67,6 +68,7 @@ function launch(id, params) {
   const notify = (method, data) => send({ method, params: { processId, seq: ++seq, ...data } });
   child.once('spawn', () => {
     children.set(processId, child);
+    if (argv.at(-1).endsWith('\n# invalid terminate reply')) failTerminate.add(processId);
     const reply = () => send({ id, result: { processId } });
     if (argv.at(-1).endsWith('\n# delay start reply')) setTimeout(reply, START_REPLY_DELAY_MS).unref();
     else reply();
@@ -75,10 +77,13 @@ function launch(id, params) {
   for (const stream of ['stdout', 'stderr']) {
     child[stream].on('data', (bytes) => notify('process/output', { stream, chunk: bytes.toString('base64') }));
   }
-  child.once('exit', (code, name) => notify('process/exited', {
-    exitCode: code ?? SIGNAL_EXIT_BASE + signals[name], sandboxDenied: false,
-  }));
+  child.once('exit', (code, name) => {
+    if (!argv.at(-1).endsWith('\n# omit native exit')) {
+      notify('process/exited', { exitCode: code ?? SIGNAL_EXIT_BASE + signals[name], sandboxDenied: false });
+    }
+  });
   child.once('close', () => {
+    failTerminate.delete(processId);
     if (children.delete(processId)) notify('process/closed', {});
   });
 }
@@ -114,6 +119,10 @@ lines.on('line', (line) => {
         launch(id, params);
         break;
       case 'process/terminate': {
+        if (failTerminate.has(params.processId)) {
+          send({ id, result: {} });
+          break;
+        }
         const child = children.get(params.processId);
         if (child) kill(child);
         send({ id, result: { running: Boolean(child) } });

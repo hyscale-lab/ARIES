@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -1194,6 +1195,137 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 
 func (client scheduledReplayClient) Exec(ctx context.Context, _ *sandboxv1.ExecRequest, _ ...grpc.CallOption) (*sandboxv1.ExecResponse, error) {
 	return client.exec(ctx)
+}
+
+type foregroundReplayClient struct {
+	sandboxv1.SandboxClient
+	exec func(context.Context, *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error)
+}
+
+func (client foregroundReplayClient) Exec(ctx context.Context, request *sandboxv1.ExecRequest, _ ...grpc.CallOption) (*sandboxv1.ExecResponse, error) {
+	return client.exec(ctx, request)
+}
+
+const foregroundTerminalReply = `{"output":["{\"chunk_id\":\"abc123\",\"wall_time_seconds\":0.125,\"exit_code\":7,\"original_token_count\":0,\"output\":\"\"}"],"exit_code":7}`
+
+func TestReplayForegroundWrapperGatesNextCallAndKeepsAuditIdentity(t *testing.T) {
+	const step = time.Second
+	const nextTarget = step + step
+	const lateExit = nextTarget + step
+	const phaseEnd = lateExit + step
+	const callTimeout = phaseEnd
+	const producerID, observerID, nextID = "producer", "observer", "next"
+	const producerSequence, nextSequence = 1, 2
+	const fixed = "exec /opt/aries/codex-replay/node /opt/aries/codex-replay/runner.cjs /tmp/aries-codex-replay/trial.sock"
+	const terminal = foregroundTerminalReply
+	for _, tc := range []struct {
+		name, reply string
+		elapsed     time.Duration
+		wantErr     string
+	}{
+		{"early exit", terminal, 0, ""},
+		{"late exit", terminal, lateExit, ""},
+		{"no native exit", `{"output":["sample"],"exit_code":null}`, lateExit, "invalid wrapper reply"},
+		{"client exit only", `{"output":["sample"],"exit_code":0}`, lateExit, "invalid wrapper reply"},
+		{"contradictory exit", strings.Replace(terminal, `"exit_code":7}`, `"exit_code":0}`, 1), lateExit, "invalid wrapper reply"},
+		{"deadline", terminal, callTimeout + step, "context deadline exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				origin := time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), phaseEnd+callTimeout)
+				defer cancel()
+				plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true,
+					ATIF: &replay.ATIFSchedule{SourceAt: &origin, PhaseEnd: origin.Add(phaseEnd)},
+					Calls: []replay.Call{
+						{Operation: replay.WrapperOperation, Sequence: producerSequence, ToolCallID: producerID, StepTargetAt: &origin,
+							Wrapper:         &replay.Wrapper{Script: harborForegroundFixture, Workdir: "/app"},
+							CoveredObserver: &replay.CoveredObserver{ToolCallID: observerID, StepTargetAt: origin.Add(step)}},
+						{Operation: "Exec", Sequence: nextSequence, ToolCallID: nextID, StepTargetAt: new(origin.Add(nextTarget))},
+					}}
+				var sent atomic.Int32
+				client := foregroundReplayClient{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+					md, _ := metadata.FromOutgoingContext(ctx)
+					id := strings.Join(md.Get(toolCallIDKey), ",")
+					seq := strings.Join(md.Get(replaySourceSequenceKey), ",")
+					switch sent.Add(1) {
+					case producerSequence:
+						var input struct {
+							Script     string `json:"script"`
+							Foreground bool   `json:"foreground"`
+						}
+						if err := json.Unmarshal(request.Stdin, &input); err != nil || !input.Foreground ||
+							input.Script != harborForegroundFixture || request.Script != fixed ||
+							id != producerID || seq != strconv.Itoa(producerSequence) || time.Since(origin) != 0 {
+							t.Errorf("producer dispatch changed: %s/%s %+v %v", id, seq, input, err)
+						}
+						select {
+						case <-time.After(tc.elapsed):
+							return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: []byte(tc.reply)}, nil
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					case nextSequence:
+						if tc.wantErr != "" || id != nextID || seq != strconv.Itoa(nextSequence) ||
+							time.Since(origin) != max(nextTarget, tc.elapsed) {
+							t.Errorf("unexpected next dispatch: %s/%s at %v", id, seq, time.Since(origin))
+						}
+					default:
+						t.Error("unexpected observer or additional dispatch")
+					}
+					return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+				}}
+				err := ReplayCalls(ctx, callTimeout, client, plan)
+				if tc.wantErr != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.wantErr) || sent.Load() != producerSequence {
+						t.Fatalf("dispatch count/error = %d/%v; want one call and %s", sent.Load(), err, tc.wantErr)
+					}
+				} else if err != nil || sent.Load() != nextSequence || time.Since(origin) != phaseEnd {
+					t.Fatalf("dispatch count/error/time = %d/%v/%v", sent.Load(), err, time.Since(origin))
+				}
+			})
+		})
+	}
+}
+
+func TestReplayForegroundWrapperWritesOnlyProducerAuditRow(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tool-calls.jsonl")
+	structured, err := bridgekit.OpenAuditFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit := bridgekit.NewAuditWriter(structured, nil)
+	target := newFakeExecutor(nil)
+	target.stdout = []byte(foregroundTerminalReply)
+	server := service{session: &bridgeSession{
+		sandbox: target, sandboxID: "synthetic-sandbox", serveCtx: t.Context(), audit: audit, captureReplay: true,
+	}}
+	client := foregroundReplayClient{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+		out, _ := metadata.FromOutgoingContext(ctx)
+		return server.Exec(metadata.NewIncomingContext(ctx, out), request)
+	}}
+	at := time.Now()
+	const producerID, observerID, sequence = "producer", "observer", 1
+	plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true,
+		ATIF: &replay.ATIFSchedule{SourceAt: &at, PhaseEnd: at},
+		Calls: []replay.Call{{
+			Operation: replay.WrapperOperation, Sequence: sequence, ToolCallID: producerID, StepTargetAt: &at,
+			Wrapper:         &replay.Wrapper{Script: harborForegroundFixture, Workdir: "/app"},
+			CoveredObserver: &replay.CoveredObserver{ToolCallID: observerID, StepTargetAt: at},
+		}}}
+	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+	err = ReplayCalls(ctx, replayTestDeadline, client, plan)
+	cancel()
+	cleanup, done := context.WithTimeout(context.Background(), replayTestDeadline)
+	defer done()
+	if err := errors.Join(err, audit.SealAndWait(cleanup)); err != nil {
+		t.Fatal(err)
+	}
+	rows := readToolCalls(t, file)
+	if len(rows) != len(plan.Calls) || rows[0]["tool_call_id"] != producerID ||
+		rows[0]["replay_source_sequence"] != float64(sequence) || rows[0]["operation_class"] != kindExec {
+		t.Fatalf("audit does not map one physical Exec to the bound producer: %+v", rows)
+	}
 }
 
 func TestReplayCallsShareOriginAcrossDelayedCallers(t *testing.T) {

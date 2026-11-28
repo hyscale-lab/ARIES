@@ -992,6 +992,170 @@ func TestHarborWrapperPreflightPreservesRequest(t *testing.T) {
 	}
 }
 
+const harborForegroundFixture = `const r = await tools.exec_command({cmd:"printf ok",workdir:"/app",yield_time_ms:250,max_output_tokens:200}); text(JSON.stringify(r));`
+
+func TestHarborForegroundWrapperPreflightBindsObserver(t *testing.T) {
+	source := harborWrapperSource(t, false)
+	const observer = "covered-call"
+	target, err := time.Parse(time.RFC3339Nano, replaySourceTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewriteReplayRecord(t, source, func(row map[string]any) {
+		row["operation_class"] = "foreground_wrapper"
+		row["wrapper"].(map[string]any)["script"] = harborForegroundFixture
+		row["covered_observer"] = map[string]any{"tool_call_id": observer, "step_target_at": target}
+	})
+	selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+		replayBenchmark, replayRevisions, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const occurrenceIndex, onlyCall = 0, 1
+	plan, err := selection.Load(t.Context(), occurrenceIndex)
+	if err != nil || len(plan.Calls) != onlyCall || !plan.HasWrapper() {
+		t.Fatalf("load = %+v, %v; want one foreground wrapper", plan, err)
+	}
+	data, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staged struct {
+		Calls []struct {
+			Observer struct {
+				ID string    `json:"tool_call_id"`
+				At time.Time `json:"step_target_at"`
+			} `json:"covered_observer"`
+		}
+	}
+	if err := json.Unmarshal(data, &staged); err != nil {
+		t.Fatal(err)
+	}
+	if bound := staged.Calls[0].Observer; bound.ID != observer || !bound.At.Equal(target) {
+		t.Fatalf("staged observer = %+v; want %s at %s", bound, observer, target)
+	}
+	if _, err := preflightReplaySource(t.Context(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions,
+		nil, len(data)-len(`,"covered_observer":{}`), false); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("staged bound omitted observer bytes: %v", err)
+	}
+	rewriteReplayRecord(t, source, func(row map[string]any) {
+		row["covered_observer"].(map[string]any)["tool_call_id"] = "other-observer"
+	})
+	if _, err := selection.Load(t.Context(), occurrenceIndex); err == nil || !strings.Contains(err.Error(), "changed after preflight") {
+		t.Fatalf("reload changed observer: %v", err)
+	}
+}
+
+func TestHarborForegroundWrapperPreflightRejectsCorruptBindings(t *testing.T) {
+	const observer = "covered-call"
+	at, err := time.Parse(time.RFC3339Nano, replaySourceTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, want string
+		change     func(map[string]any, map[string]any)
+	}{
+		{"missing", "observer binding is invalid", func(row, _ map[string]any) { delete(row, "covered_observer") }},
+		{"wrong class", "unexpected Harbor covered observer", func(row, _ map[string]any) { row["operation_class"] = "wrapper" }},
+		{"extra fields", "observer binding is invalid", func(_, covered map[string]any) { covered["extra"] = true }},
+		{"invalid ID", "observer binding is invalid", func(_, covered map[string]any) { covered["tool_call_id"] = observer + "!" }},
+		{"duplicate ID", "observer binding is invalid", func(row, covered map[string]any) { covered["tool_call_id"] = row["tool_call_id"] }},
+		{"reversed", "observer binding is invalid", func(_, covered map[string]any) { covered["step_target_at"] = at.Add(-time.Second) }},
+		{"after phase", "outside the agent phase", func(_, covered map[string]any) { covered["step_target_at"] = at.Add(time.Second) }},
+		{"later collision", "duplicate Harbor tool call ID", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborWrapperSource(t, false)
+			var log bytes.Buffer
+			rewriteReplayRecord(t, source, func(row map[string]any) {
+				covered := map[string]any{"tool_call_id": observer, "step_target_at": at}
+				row["operation_class"] = "foreground_wrapper"
+				row["covered_observer"] = covered
+				row["wrapper"].(map[string]any)["script"] = harborForegroundFixture
+				if tc.change != nil {
+					tc.change(row, covered)
+				} else {
+					next := maps.Clone(row)
+					const nextSequence = 2
+					next["tool_call_id"], next["sequence"], next["operation_class"] = observer, nextSequence, "wrapper"
+					delete(next, "covered_observer")
+					encoder := json.NewEncoder(&log)
+					if err := errors.Join(encoder.Encode(row), encoder.Encode(next)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			if log.Len() != 0 {
+				writeReplayRecordLine(t, source, bytes.TrimSuffix(log.Bytes(), []byte("\n")))
+			}
+			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, false)
+			if selected != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("preflight = %v, %v; want %s", selected, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestHarborForegroundWrapperPreflightChecksFollowingTarget(t *testing.T) {
+	observerAt, err := time.Parse(time.RFC3339Nano, replaySourceTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const step = time.Second
+	const firstOccurrence, nextSequence = 0, 2
+	const producerID, observerID, nextID = "producer", "observer", "next"
+	for _, tc := range []struct {
+		name string
+		gap  time.Duration
+		want bool
+	}{
+		{"reversed", -step, false},
+		{"equal", 0, true},
+		{"later", step, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborWrapperSource(t, false)
+			updateReplayMetadata(t, source, "harness_completed_at", observerAt.Add(step))
+			var records bytes.Buffer
+			target := observerAt.Add(tc.gap)
+			rewriteReplayRecord(t, source, func(row map[string]any) {
+				next := maps.Clone(row)
+				next["tool_call_id"], next["sequence"], next["step_target_at"] = nextID, nextSequence, target
+				row["tool_call_id"], row["operation_class"] = producerID, "foreground_wrapper"
+				row["step_target_at"] = observerAt.Add(-step)
+				row["wrapper"] = map[string]any{"script": harborForegroundFixture, "login": false, "workdir": "/app"}
+				row["covered_observer"] = map[string]any{"tool_call_id": observerID, "step_target_at": observerAt}
+				encoder := json.NewEncoder(&records)
+				if err := errors.Join(encoder.Encode(row), encoder.Encode(next)); err != nil {
+					t.Fatal(err)
+				}
+			})
+			// Bind the changed JSONL independently of preflight.
+			writeReplayRecordLine(t, source, bytes.TrimSuffix(records.Bytes(), []byte("\n")))
+			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, false)
+			if !tc.want {
+				if selected != nil || err == nil || !strings.Contains(err.Error(), "precedes the covered observer") {
+					t.Fatalf("preflight = %v, %v; want chronology rejection", selected, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selected.Load(t.Context(), firstOccurrence)
+			if err != nil || len(plan.Calls) != nextSequence {
+				t.Fatalf("load = %+v, %v; want two dispatches", plan, err)
+			}
+			if at := plan.Calls[nextSequence-1].StepTargetAt; at == nil || !at.Equal(target) {
+				t.Fatalf("next target = %v; want unchanged %v", at, target)
+			}
+		})
+	}
+}
+
 func TestHarborWrapperPreflightRejectsInvalidEnvelope(t *testing.T) {
 	const runnerRequestBound = 1 << 20
 	for _, tc := range []struct {
@@ -1990,11 +2154,13 @@ from pathlib import Path
 import json
 import sys
 from test_convert_harbor import (
-    CODEX_AGENT, FIRST_STEP_ID, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, TERMINAL_DISPLAY,
+    CODEX_AGENT, FIRST_STEP_ID, FOREGROUND_PAIR_AGENT_VERSION, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH,
+    START, TERMINAL_DISPLAY,
     UPDATE_AGENT_VERSION, UPDATE_WRAPPERS,
     atif_add_step, atif_alternate_update_step, atif_bash, atif_bash_result,
     atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
-    atif_final_shell_plan_step, atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step, codex_prelude,
+    atif_final_shell_plan_step, atif_foreground_pair, atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step,
+    codex_prelude,
     write_atif_run_result, write_atif_trial,
 )
 
@@ -2048,6 +2214,12 @@ elif sys.argv[2] == "final-shell-plan":
     prior = atif_step([atif_bash("prior")], [atif_bash_result("prior")], timestamp=START)
     tail = dict(source="agent", timestamp=LATER, message="Sample finished.")
     trial = write_atif_trial(job, [prior, atif_final_shell_plan_step(), tail], agent_name=CODEX_AGENT)
+elif sys.argv[2] == "foreground-pair":
+    producer, observer = atif_foreground_pair(producer_source=sys.argv[5])
+    following = atif_terminal_step("next", sys.argv[5], json.dumps(TERMINAL_DISPLAY))
+    following.update(timestamp=LATER, step_id=observer["step_id"] + 1)
+    trial = write_atif_trial(job, [producer, observer, following], agent_name=CODEX_AGENT,
+                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
 elif sys.argv[2] == "reads":
     calls, results = [], []
     for name in ("whole", "image", "pdf", "file_unchanged", "partial"):
@@ -2093,7 +2265,7 @@ text(JSON.stringify(r));
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "foreground-pair", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -2284,8 +2456,27 @@ text(JSON.stringify(r));
 							shell.ExitCode != nil || shell.HarborOutput != nil || shell.HarborToolError != nil || shell.ResponseSHA256 != "" {
 							t.Fatalf("projected shell changed: %+v", shell)
 						}
-						if _, err := codexreplay.Input(shell.Wrapper, codexreplay.MaxTimeoutMS); err != nil {
+						if _, err := codexreplay.Input(shell.Wrapper, codexreplay.MaxTimeoutMS, false); err != nil {
 							t.Fatal(err)
+						}
+						continue
+					}
+					if scenario == "foreground-pair" {
+						const producerSequence, nextSequence = 1, 2
+						const observerTarget, nextTarget = "2026-11-05T12:00:02Z", "2026-11-05T12:00:03Z"
+						if !plan.HasWrapper() || len(plan.Calls) != nextSequence {
+							t.Fatalf("wrong foreground wrapper plan: %+v", plan)
+						}
+						pair, next := plan.Calls[0], plan.Calls[1]
+						observer := pair.CoveredObserver
+						if pair.Operation != replay.WrapperOperation || pair.Wrapper == nil || pair.Wrapper.Script != terminal ||
+							pair.Sequence != producerSequence || pair.ToolCallID != "pair-producer" ||
+							pair.StepTargetAt == nil || pair.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
+							pair.ExitCode != nil || observer == nil || observer.ToolCallID != "pair-observer" ||
+							observer.StepTargetAt.Format(time.RFC3339Nano) != observerTarget ||
+							next.Sequence != nextSequence || next.ToolCallID != "next" || next.CoveredObserver != nil ||
+							next.StepTargetAt == nil || next.StepTargetAt.Format(time.RFC3339Nano) != nextTarget {
+							t.Fatalf("converted foreground wrapper or following target changed: %+v", plan.Calls)
 						}
 						continue
 					}
@@ -2302,7 +2493,7 @@ text(JSON.stringify(r));
 							call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil || call.ResponseSHA256 != "" {
 							t.Fatalf("converted terminal wrapper changed: %+v", call)
 						}
-						if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS); err != nil {
+						if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, false); err != nil {
 							t.Fatal(err)
 						}
 						continue
@@ -2326,7 +2517,7 @@ text(JSON.stringify(r));
 								call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil {
 								t.Fatalf("converted wrapper %d changed: %+v", i, call)
 							}
-							if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS); err != nil {
+							if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, false); err != nil {
 								t.Fatal(err)
 							}
 						}

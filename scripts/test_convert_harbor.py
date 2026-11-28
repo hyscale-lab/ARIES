@@ -137,6 +137,10 @@ FINAL_PLAN_STATEMENT = (
     '{step:"Check sample",status:"in_progress"},{step:"Finish sample",status:"pending"}]});\n'
 )
 FINAL_SHELL_PLAN_SOURCE = FINAL_SHELL_STATEMENT + FINAL_PLAN_STATEMENT + "text(JSON.stringify({r,plan},null,2));\n"
+PAIR_SESSION = 4242
+FOREGROUND_PAIR_AGENT_VERSION = "0.144.1"
+PAIR_POLL_AT = "2026-11-05T12:00:02Z"
+PAIR_PRODUCER, PAIR_OBSERVER = "pair-producer", "pair-observer"
 
 
 def write_json(path, value):
@@ -374,6 +378,20 @@ def atif_final_shell_plan_step(script=FINAL_SHELL_PLAN_SOURCE, *, display=None):
     if display is None:
         display = json.dumps(dict(r=TERMINAL_DISPLAY, plan={}), indent=2)
     return dict(atif_terminal_step(FINAL_SHELL_CALL, script, display), timestamp=FINAL_SHELL_AT)
+
+
+def atif_foreground_pair(session=PAIR_SESSION, *, chars="", observer_session=None, observer_suffix="",
+                         producer_id=PAIR_PRODUCER, observer_id=PAIR_OBSERVER, producer_source=TERMINAL_SOURCE):
+    live = dict(TERMINAL_DISPLAY, session_id=session)
+    del live["exit_code"]
+    producer = atif_terminal_step(producer_id, producer_source, json.dumps(live))
+    reference = session if observer_session is None else observer_session
+    poll = (f'const r = await tools.write_stdin({{session_id:{reference},chars:{json.dumps(chars)},'
+            f'yield_time_ms:{TERMINAL_YIELD_MS},max_output_tokens:{TERMINAL_MAX_TOKENS}}});\n'
+            f'{TERMINAL_PRINT}\n{observer_suffix}')
+    observer = atif_terminal_step(observer_id, poll, json.dumps(TERMINAL_DISPLAY))
+    observer.update(step_id=FIRST_STEP_ID + 1, timestamp=PAIR_POLL_AT)
+    return producer, observer
 
 
 IMAGE_PATH = "/fixture assets/éxample.png"
@@ -2963,6 +2981,259 @@ class ConvertATIFTest(unittest.TestCase):
                                          name=f"invalid-display-{index}", agent_name=CODEX_AGENT)
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                            "call terminal", "invalid terminal wrapper result")
+
+    def test_foreground_pair_binds_both_calls_without_a_poll_row(self):
+        producer, observer = atif_foreground_pair()
+        later = atif_terminal_step("next", TERMINAL_SOURCE.replace(SCRIPT, f"printf '{PAIR_SESSION}'"),
+                                   json.dumps(TERMINAL_DISPLAY))
+        later.update(timestamp=LATER, step_id=observer["step_id"] + 1)
+        trial = write_atif_trial(self.parent, [producer, observer, later], agent_name=CODEX_AGENT,
+                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), PAIR_PRODUCER, "--drop-response-check")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        bridge = self.output / trial.name / "bridge"
+        pair, following = map(json.loads, (bridge / "tool-calls.jsonl").read_bytes().splitlines())
+        self.assertEqual(pair["operation_class"], "foreground_wrapper")
+        self.assertEqual(pair["tool_call_id"], PAIR_PRODUCER)
+        self.assertEqual(pair["step_target_at"], START)
+        self.assertEqual(pair["wrapper"], dict(script=TERMINAL_SOURCE, login=False, workdir=WORKDIR))
+        self.assertEqual(pair["covered_observer"], dict(tool_call_id=PAIR_OBSERVER, step_target_at=PAIR_POLL_AT))
+        self.assertNotIn("exit_code", pair)
+        self.assertEqual(following["tool_call_id"], "next")
+        self.assertEqual(following["step_target_at"], LATER)
+        self.assertEqual(json.loads((bridge / "runtime.json").read_bytes())["harness_completed_at"], END)
+
+    def test_foreground_pair_does_not_admit_standalone_tty_form(self):
+        producer, observer = atif_foreground_pair(producer_source=TERMINAL_TTY_FALSE_SOURCE)
+        trial = write_atif_trial(self.parent, [producer, observer], agent_name=CODEX_AGENT,
+                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                   f"call {PAIR_PRODUCER}:", "invalid terminal wrapper result")
+
+    def test_foreground_pair_preserves_later_integrated_routes(self):
+        producer, observer = atif_foreground_pair()
+        plan = atif_plan_step("plan", EXPLAINED_PLAN_INPUT)
+        image = atif_image_step("image", image_source(IMAGE_PATH))
+        shell = atif_terminal_step("tty-shell", TERMINAL_TTY_FALSE_SOURCE, json.dumps(TERMINAL_DISPLAY))
+        patch = "*** Begin Patch\n*** Update File: /app/sample\n@@\n-old\n+new\n*** End Patch"
+        updates = [atif_alternate_update_step(name, wrapper.format(json.dumps(patch)))
+                   for name, wrapper in UPDATE_WRAPPERS.items()]
+        final = atif_final_shell_plan_step()
+        tail = [plan, image, shell, *updates, final]
+        for step_id, step in enumerate(tail, start=observer["step_id"] + 1):
+            step.update(timestamp=LATER, step_id=step_id)
+        trial = write_atif_trial(self.parent, [producer, observer, *tail], agent_name=CODEX_AGENT,
+                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        rows = [json.loads(line) for line in log.read_bytes().splitlines()]
+        self.assertEqual([(row["tool_call_id"], row["operation_class"], row["step_target_at"]) for row in rows], [
+            (PAIR_PRODUCER, "foreground_wrapper", START),
+            ("image", "read", LATER),
+            ("tty-shell", "wrapper", LATER),
+            *((name, "update", LATER) for name in UPDATE_WRAPPERS),
+            (FINAL_SHELL_CALL, "wrapper", LATER),
+        ])
+        self.assertEqual(rows[0]["covered_observer"], dict(tool_call_id=PAIR_OBSERVER, step_target_at=PAIR_POLL_AT))
+
+    def test_foreground_pair_rejects_unproved_observer_atomically(self):
+        cases = (
+            ("wrong-id", dict(observer_session=PAIR_SESSION + 1), None, PAIR_OBSERVER, "different shell session"),
+            ("consumer", dict(observer_suffix='await tools.exec_command({cmd:r.output});'), None,
+             PAIR_OBSERVER, "unsupported foreground observer"),
+            ("extra-detail", {}, lambda p, o: o["extra"]["tool_call_details"][PAIR_OBSERVER].update(pty=True),
+             PAIR_OBSERVER, "contradictory foreground observer details"),
+            ("absent-exit", {}, lambda p, o: o.update(observation={"results": []}),
+             PAIR_PRODUCER, f"missing result at call {PAIR_OBSERVER}"),
+            ("reversed-targets", {}, lambda p, o: p.update(timestamp=LATER),
+             PAIR_OBSERVER, "out of source order"),
+            ("background-input", dict(chars="input"), None, PAIR_PRODUCER,
+             f"background input dependency at call {PAIR_OBSERVER}"),
+        )
+        for name, options, mutate, blocker, reason in cases:
+            with self.subTest(name=name):
+                producer, observer = atif_foreground_pair(**options)
+                if mutate:
+                    mutate(producer, observer)
+                trial = write_atif_trial(self.parent, [producer, observer], name=name, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           f"call {blocker}:", reason)
+
+    def test_foreground_pair_reserves_session_lineage(self):
+        producer, observer = atif_foreground_pair()
+        reused_producer, reused_observer = atif_foreground_pair(producer_id="reused-start", observer_id="reused-poll")
+        reused_producer.update(timestamp=LATER, step_id=observer["step_id"] + 1)
+        reused_observer.update(timestamp=LATER, step_id=reused_producer["step_id"] + 1)
+        for name, tail, reason in (
+            ("reused", [reused_producer, reused_observer], "ambiguous shell session producers"),
+            ("later-poll", [reused_observer], "unresolved shell session use at call reused-poll"),
+        ):
+            with self.subTest(name=name):
+                trial = write_atif_trial(self.parent, [producer, observer, *tail], name=name, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           f"call {PAIR_PRODUCER}:", reason)
+
+    def test_foreground_pair_reports_first_blocker_and_later_witness(self):
+        producer, observer = atif_foreground_pair(chars="input")
+        interposed = atif_wrapper_step("interposed", PLAN_INPUT, "{}")
+        earlier = atif_wrapper_step("first-blocker", 'text("unproved");', "")
+        outer_wait = atif_wrapper_step("outer-wait", WRAPPER_NO_WAIT, "")
+        outer_wait["tool_calls"][0].update(function_name="wait", arguments=dict(cell_id=PAIR_SESSION))
+        for name, steps, blocker, reason in (
+            ("interposed", [producer, interposed, observer], PAIR_PRODUCER,
+             f"background input dependency at call {PAIR_OBSERVER}"),
+            ("earlier", [earlier, producer, interposed, observer], "first-blocker", "unsupported tool request"),
+            ("outer-wait", [producer, outer_wait], PAIR_PRODUCER, "no adjacent empty terminal observer"),
+        ):
+            with self.subTest(name=name):
+                trial = write_atif_trial(self.parent, steps, name=name, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, f"call {blocker}:", reason)
+                if blocker == "first-blocker":
+                    self.assertNotIn(f"call {PAIR_PRODUCER}", converted.stderr)
+
+    def test_foreground_pair_rejects_unproved_later_hooks_in_source_order(self):
+        producer, observer = atif_foreground_pair()
+        message = dict(source="agent", step_id=observer["step_id"] + 1, message="Done.", timestamp=LATER)
+        plan = atif_plan_step("later-plan")
+        plan["timestamp"] = LATER
+        retained = atif_wrapper_step("later-shell", WRAPPER_NO_WAIT_DEFAULT, "")
+        retained["timestamp"] = LATER
+        earlier = atif_wrapper_step("first-blocker", 'text("unproved");', "")
+        earlier["timestamp"] = LATER
+        _, later_poll = atif_foreground_pair(observer_id="later-poll")
+        hook = {"hooks": [{"command": ":"}]}
+        for label, steps, blocker, reason in (
+            ("call-free", [dict(message, extra=hook)], f"step {message['step_id']}", "unproved metadata"),
+            ("omitted", [dict(plan, extra=dict(plan["extra"], **hook))], "call later-plan", "unproved metadata"),
+            ("omitted-request", [dict(plan, tool_calls=[dict(plan["tool_calls"][0], extra=hook)])],
+             "call later-plan", "unproved metadata"),
+            ("retained", [dict(retained, extra=dict(retained["extra"], **hook))], "call later-shell", "unproved metadata"),
+            ("earlier", [earlier, dict(message, extra=hook)], "call first-blocker", "unsupported tool request"),
+            ("earlier-than-poll-lookahead", [earlier, dict(later_poll, extra=dict(later_poll["extra"], **hook))],
+             "call first-blocker", "unsupported tool request"),
+        ):
+            with self.subTest(label=label):
+                self.output = self.parent / f"export-{label}"
+                trial = write_atif_trial(self.parent, [producer, observer, *steps], name=label,
+                                         agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, blocker, reason)
+                if blocker == "call first-blocker":
+                    self.assertNotIn("unproved metadata", converted.stderr)
+        for label, steps in (
+            ("proved-tail", [producer, observer, message, plan, retained]),
+            ("legacy", [dict(plan, extra=dict(plan["extra"], **hook)), dict(message, extra=hook)]),
+        ):
+            with self.subTest(label=label):
+                self.output = self.parent / f"export-{label}"
+                trial = write_atif_trial(self.parent, steps, name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+
+    def test_foreground_pair_checks_later_details_in_request_order(self):
+        producer, observer = atif_foreground_pair()
+        first_id, second_id = "first-request", "second-request"
+        for label, script, detail_layout, reason in (
+            ("blocked-first", 'text("unproved");', "linked",
+             f"call {first_id}: unsupported tool request or outcome"),
+            ("hooked-second", WRAPPER_NO_WAIT_DEFAULT, "linked",
+             f"call {second_id}: unproved metadata after foreground observer"),
+            ("shared", WRAPPER_NO_WAIT_DEFAULT, "shared",
+             f"call {first_id}: unproved metadata after foreground observer"),
+            ("unlinked", WRAPPER_NO_WAIT_DEFAULT, "unlinked",
+             f"call {first_id}: unproved metadata after foreground observer"),
+        ):
+            with self.subTest(label=label):
+                first = atif_wrapper_step(first_id, script, "")
+                second = atif_wrapper_step(second_id, WRAPPER_NO_WAIT, "")
+                first["timestamp"] = LATER
+                first["tool_calls"].extend(second["tool_calls"])
+                first["observation"]["results"] = second["observation"]["results"] + first["observation"]["results"]
+                details = first["extra"]["tool_call_details"]
+                details.update(second["extra"]["tool_call_details"])
+                if detail_layout == "shared":
+                    first["extra"]["tool_call_details"] = details[first_id]
+                elif detail_layout == "unlinked":
+                    details["unlinked-request"] = details.pop(second_id)
+                else:
+                    details[second_id]["hooks"] = [{"command": ":"}]
+                self.output = self.parent / f"export-{label}"
+                trial = write_atif_trial(self.parent, [producer, observer, first], name=label,
+                                         agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
+
+    def test_foreground_pair_checks_chronology_of_retained_targets(self):
+        producer, observer = atif_foreground_pair()
+        untimed = atif_wrapper_step("untimed", WRAPPER_NO_WAIT_DEFAULT, "")
+        del untimed["timestamp"]
+        earlier = atif_wrapper_step("first-blocker", 'text("unproved");', "")
+        earlier["timestamp"] = LATER
+        for name, target, preceding, blocker, reason in (
+            ("reversed", START, [], "call next", "precedes the covered observer"),
+            ("reversed-after-untimed", START, [untimed], "call next", "precedes the covered observer"),
+            ("earlier", START, [earlier], "call first-blocker", "unsupported tool request"),
+            ("equal", PAIR_POLL_AT, [], None, None),
+            ("later", LATER, [], None, None),
+        ):
+            with self.subTest(name=name):
+                following = atif_terminal_step("next", TERMINAL_SOURCE, json.dumps(TERMINAL_DISPLAY))
+                following.update(timestamp=target, step_id=observer["step_id"] + 1)
+                self.output = self.parent / f"export-{name}"
+                trial = write_atif_trial(self.parent, [producer, observer, *preceding, following], name=name,
+                                         agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if blocker is not None:
+                    self.assert_no_publication(converted, blocker, reason)
+                    if preceding == [earlier]:
+                        self.assertNotIn("precedes the covered observer", converted.stderr)
+                else:
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+                    bridge = self.output / trial.name / "bridge"
+                    pair, next_record = map(json.loads, (bridge / "tool-calls.jsonl").read_bytes().splitlines())
+                    self.assertEqual(pair["covered_observer"]["step_target_at"], PAIR_POLL_AT)
+                    self.assertEqual(next_record["step_target_at"], target)
+
+    def test_foreground_pair_requires_matching_pinned_source_versions(self):
+        producer, observer = atif_foreground_pair()
+        unsupported_version = "0.144.2"
+        terminal = atif_terminal_step("ordinary", TERMINAL_SOURCE, json.dumps(TERMINAL_DISPLAY))
+        earlier = atif_wrapper_step("first-blocker", 'text("unproved");', "")
+        for name, atif_version, harbor_version, steps, blocker, reason in (
+            ("missing-atif", None, FOREGROUND_PAIR_AGENT_VERSION, [producer, observer], PAIR_PRODUCER, "agent version"),
+            ("missing-harbor", FOREGROUND_PAIR_AGENT_VERSION, None, [producer, observer], PAIR_PRODUCER, "agent version"),
+            ("mismatch", unsupported_version, FOREGROUND_PAIR_AGENT_VERSION, [producer, observer], PAIR_PRODUCER,
+             "agent version"),
+            ("unapproved", unsupported_version, unsupported_version, [producer, observer], PAIR_PRODUCER, "agent version"),
+            ("earlier", unsupported_version, unsupported_version, [earlier, producer, observer], "first-blocker",
+             "unsupported tool request"),
+            ("matched", FOREGROUND_PAIR_AGENT_VERSION, FOREGROUND_PAIR_AGENT_VERSION, [producer, observer], None, None),
+            ("legacy", None, None, [terminal], None, None),
+        ):
+            with self.subTest(name=name):
+                self.output = self.parent / f"export-{name}"
+                trial = write_atif_trial(self.parent, steps, name=name,
+                                         agent_name=CODEX_AGENT, agent_version=harbor_version)
+                path = trial / "agent" / "trajectory.json"
+                trajectory = json.loads(path.read_bytes())
+                if atif_version is None:
+                    trajectory.pop("agent", None)
+                else:
+                    trajectory["agent"] = dict(name=CODEX_AGENT, version=atif_version)
+                write_json(path, trajectory)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if blocker is None:
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+                else:
+                    self.assert_no_publication(converted, f"call {blocker}:", reason)
+                    if blocker == "first-blocker":
+                        self.assertNotIn("agent version", converted.stderr)
 
     def test_terminal_wrapper_rejects_evidence_before_comparison(self):
         terminal = json.dumps(TERMINAL_DISPLAY)

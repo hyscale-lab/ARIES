@@ -40,6 +40,8 @@ type Call struct {
 	ResponseDebug   bool          `json:"-"`
 	ResponseStdout  []byte        `json:"-"`
 	ResponseStderr  []byte        `json:"-"`
+
+	CoveredObserver *CoveredObserver `json:"covered_observer,omitempty"`
 }
 
 const WrapperOperation = "Wrapper"
@@ -56,6 +58,13 @@ type Wrapper struct {
 	Script  string `json:"script"`
 	Login   bool   `json:"login"`
 	Workdir string `json:"workdir"`
+}
+
+// CoveredObserver identifies the source poll that first reported shell exit.
+// Its target is evidence, not a dispatch time.
+type CoveredObserver struct {
+	ToolCallID   string    `json:"tool_call_id"`
+	StepTargetAt time.Time `json:"step_target_at"`
 }
 
 // HasWrapper reports whether the selected Harbor trial needs a launcher.

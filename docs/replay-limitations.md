@@ -297,10 +297,11 @@ The limits below describe current behavior, not the
   shell exit or byte-exact output.
 - The [terminal JSON form](../scripts/harbor-js-runner/README.md#terminal-json-form)
   allows one literal `exec_command` followed by `text(JSON.stringify(r));`.
-  Only the specified terminal layout accepts a trailing `"tty":false`.
+  Only the specified standalone terminal layout accepts a trailing `"tty":false`.
   `tty: true` and `tty` in text-output wrappers remain unsupported.
-  It does not allow a wait or a live inner session. The request must be the
-  only one in an agent step. The step needs API call and Codex turn IDs.
+  The standalone form does not allow a wait or a live inner session.
+  The request must be the only one in an agent step. The step needs API
+  call and Codex turn IDs.
   One `Script completed` observation and its per-call details must link to
   the request, with exact repeated source and `completed` status.
   Of the expected metrics counters, only `cached_tokens` can be absent.
@@ -319,9 +320,29 @@ The limits below describe current behavior, not the
   The converter projects one terminal JSON wrapper with unchanged shell
   arguments. It omits the plan and combined display. Plan-first and
   other mixed forms remain unsupported.
+- An adjacent pair can use the terminal JSON form without `tty` and with a
+  typed live producer result. For this pair, ATIF `agent.version` and Harbor result
+  `agent_info.version` must both be `0.144.1`.
+  The immediately following agent step must contain one literal
+  `write_stdin` with the matching inner session ID, empty input, and a
+  linked typed terminal result.
+  The poll can only display that result. The producer and observer must
+  have ordered phase targets, consistent repeated source, and no extra
+  operational metadata. Reject interposed requests, actual input or
+  termination, and outer cell waits. An unmatched producer, ambiguous
+  session, or unproved effect or result dependency blocks conversion.
+  Unknown hook or other unproved operational metadata in later steps
+  also blocks conversion, even on steps with no calls or otherwise
+  omitted calls. The converter checks this evidence in source order.
+  Conversion and preflight reject a later retained target before the
+  last covered observer target. An untimed row does not clear this bound.
+  The source and staged plan bind the original poll ID and target as
+  `covered_observer`. Only the poll establishes historical exit. The poll
+  is evidence, not a separate call or timing anchor. This rule does not
+  establish trial or job eligibility.
 - For all wrapper forms, use `--drop-response-check` and
-  `replay.response_check: false`. Standalone scripts stay unchanged.
-  The encoded wrapper client request is limited to 1 MiB.
+  `replay.response_check: false`. Standalone wrapper and pair producer
+  scripts stay unchanged. The encoded wrapper client request is limited to 1 MiB.
   [Wrapper replay](design/replayer.md#94-harbor-conversion-and-replay)
   requires Docker with the pinned executables and scripts in the task image.
 - The [Codex foreground replay contract](design/replayer.md#codex-foreground-replay-contract)

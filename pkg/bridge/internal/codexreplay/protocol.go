@@ -23,10 +23,11 @@ const (
 
 	MaxRequestBytes = 1 << 20
 	MaxTimeoutMS    = int64(math.MaxInt32)
+	MaxSafeInteger  = 1<<53 - 1
 )
 
 // Input validates resolved settings and bounds the encoded runner request.
-func Input(wrapper *replay.Wrapper, timeoutMS int64) ([]byte, error) {
+func Input(wrapper *replay.Wrapper, timeoutMS int64, foreground bool) ([]byte, error) {
 	if wrapper == nil || strings.TrimSpace(wrapper.Script) == "" ||
 		!utf8.ValidString(wrapper.Script) || strings.ContainsRune(wrapper.Script, 0) ||
 		!path.IsAbs(wrapper.Workdir) || !utf8.ValidString(wrapper.Workdir) || strings.ContainsRune(wrapper.Workdir, 0) ||
@@ -37,12 +38,16 @@ func Input(wrapper *replay.Wrapper, timeoutMS int64) ([]byte, error) {
 	if wrapper.Workdir != clean && (clean == "/" || wrapper.Workdir != clean+"/") {
 		return nil, errors.New("Harbor wrapper workdir is not normalized")
 	}
+	if foreground && (wrapper.Login || strings.HasSuffix(wrapper.Workdir, "/")) {
+		return nil, errors.New("Harbor foreground wrapper login or workdir is invalid")
+	}
 	data, err := json.Marshal(struct {
 		*replay.Wrapper
 		NodeVersion string `json:"node_version"`
 		TimeoutMS   int64  `json:"timeout_ms"`
 		MaxOutput   int    `json:"max_output_bytes"`
-	}{wrapper, NodeVersion, timeoutMS, MaxRequestBytes})
+		Foreground  bool   `json:"foreground,omitempty"`
+	}{wrapper, NodeVersion, timeoutMS, MaxRequestBytes, foreground})
 	if err != nil || len(data) > MaxRequestBytes {
 		return nil, errors.New("Harbor wrapper request exceeds the encoded bound")
 	}

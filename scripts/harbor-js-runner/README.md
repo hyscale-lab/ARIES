@@ -66,6 +66,10 @@ JSON object on stdin and close stdin. Submit one wrapper at a time.
   limit the lifetime of a command after successful wrapper return.
 - `max_output_bytes`: A raw capture limit from zero to 1 MiB, inclusive.
   The limit applies across all collection calls before nested truncation.
+- `foreground`: If present, must be `true`. ARIES sends it for a verified
+  adjacent producer and empty observer pair. It requires the terminal
+  JSON form. The request contains no historical handle or observer source
+  or timing. Requests without this field keep their existing behavior.
 
 The supervisor checks the wrapper shape and evaluates the original source.
 The text-output form allows one literal command and, optionally, a
@@ -109,17 +113,22 @@ output equality.
 The runner also accepts one literal `exec_command` bound to `r`, followed
 by `text(JSON.stringify(r));`. The four keys, in order, are `cmd`,
 `workdir`, `yield_time_ms`, and `max_output_tokens`. Use either all bare
-keys or bare `cmd` with the other three quoted. Only the latter layout
-may add a fifth key, `"tty":false`, with the quoted key and literal
+keys or bare `cmd` with the other three quoted. Only the latter standalone
+layout may add a fifth key, `"tty":false`, with the quoted key and literal
 boolean `false`. Separate the command and print with one LF or one or
 more spaces or tabs. One final LF is optional. Use a matching normalized
 absolute workdir without a trailing slash and resolved `login: false`.
 No wait, second operation, or other option is allowed.
 
-The runner uses the existing launcher, yield, deadline, and post-exit drain.
-It preserves the command bytes. If collection ends before native exit
-is observed, the wrapper fails and requests termination of its owned
-command. It does not extend the yield or confirm descendant absence.
+The runner uses the existing launcher, deadline, and post-exit drain.
+It preserves the command bytes. The standalone form fails if the yield
+ends before native exit. With `foreground: true`, the runner starts one
+native command and waits for exit rather than the historical yield.
+The existing deadline, cancellation, and raw capture limits still apply.
+The runner does not perform a poll or send input. Timeout, lost exit,
+capture overflow, or unconfirmed termination cannot establish success.
+On failure the wrapper requests termination of its owned command.
+It does not confirm descendant absence.
 The original text-output form keeps its existing lifetime behavior.
 
 On success, `output` contains one JSON string with fresh fields:
@@ -136,8 +145,9 @@ The object has no `session_id`. The outer `exit_code` repeats the observed
 native status. A nonzero shell status is not a wrapper failure.
 
 The [Harbor converter](../../docs/replay-limitations.md#harbor-conversion-limits)
-admits this exact form only with a verified terminal receipt and
-`--drop-response-check`. Replay also requires `replay.response_check: false`.
+admits this form only with a verified terminal receipt in the same call or
+in the covered observer, and with `--drop-response-check`.
+Replay also requires `replay.response_check: false`.
 The receipt fields are not passed to the runner. Import of this form does
 not establish saved-job eligibility or historical output equality.
 

@@ -2,6 +2,7 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
+const { once } = require('node:events');
 const { createConnection } = require('node:net');
 const { isAbsolute, normalize } = require('node:path');
 const { performance } = require('node:perf_hooks');
@@ -58,7 +59,7 @@ function matchAt(pattern, script, offset) {
   return pattern.exec(script);
 }
 
-function validate({ script, login, workdir }) {
+function validate({ script, login, workdir, foreground }) {
   const start = matchAt(EXEC_START, script, 0);
   requireValue(start, 'unsupported wrapper');
   const args = Object.create(null);
@@ -81,7 +82,8 @@ function validate({ script, login, workdir }) {
   }
   requireValue(end, 'unsupported wrapper');
   const structured = Boolean(end[1]);
-  requireValue(args.tty === undefined || (structured && args.tty === false), 'unsupported command arguments');
+  requireValue(args.tty === undefined || (structured && !foreground && args.tty === false),
+    'unsupported command arguments');
   if (EXEC_END.lastIndex < script.length) {
     requireValue(!structured, 'unsupported wrapper');
     const wait = matchAt(WAIT, script, EXEC_END.lastIndex);
@@ -195,11 +197,14 @@ function checkRequest(request) {
     && request.timeout_ms <= MAX_TIMER_MS, 'invalid timeout');
   requireValue(unsigned(request.max_output_bytes) && request.max_output_bytes <= MAX_CAPTURE_BYTES,
     'invalid capture limit');
+  requireValue(request.foreground === undefined || request.foreground === true, 'invalid foreground marker');
 }
 
 async function run(request, native, clientSignal) {
   checkRequest(request);
   const structured = validate(request);
+  const foreground = request.foreground === true;
+  requireValue(!foreground || structured, 'foreground requires the terminal JSON form');
   const evaluate = new AsyncFunction('tools', 'text', request.script);
   const controller = new AbortController();
   const signal = AbortSignal.any([native.signal, controller.signal, clientSignal]);
@@ -215,11 +220,13 @@ async function run(request, native, clientSignal) {
     const started = structured ? performance.now() : undefined;
     const timer = new AbortController();
     const options = { signal: AbortSignal.any([timer.signal, signal]) };
-    const yielded = delay(yieldTime, undefined, options);
+    const interrupt = foreground
+      ? once(signal, 'abort', { signal: timer.signal }).then(() => signal.throwIfAborted())
+      : delay(yieldTime, undefined, options);
     try {
-      await Promise.race([command.exited, yielded]);
+      await Promise.race([command.exited, interrupt]);
       if (command.exitCode !== undefined) {
-        await Promise.race([command.closed, yielded, delay(POST_EXIT_DRAIN_MS, undefined, options)]);
+        await Promise.race([command.closed, interrupt, delay(POST_EXIT_DRAIN_MS, undefined, options)]);
         exitCode = command.exitCode;
       }
     } finally {

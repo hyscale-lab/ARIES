@@ -171,6 +171,10 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 		call.MaxLineBytes != 0 || call.MaxBytes != 0) {
 		return fmt.Errorf("replay call %d has invalid Update File evidence", call.Sequence)
 	}
+	if observer := call.CoveredObserver; observer != nil &&
+		(!wrapper || !validCoveredObserver(call, observer.ToolCallID, observer.StepTargetAt)) {
+		return fmt.Errorf("replay call %d has invalid covered observer evidence", call.Sequence)
+	}
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||
 		!wrapper && !update && call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "ReadFile" && call.Operation != "Edit" && call.Operation != "AddFile" ||
 		call.Operation == "Edit" && (call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated || call.ExitCode != nil) ||

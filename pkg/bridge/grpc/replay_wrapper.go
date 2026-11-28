@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"regexp"
+	"strings"
 	"time"
 
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
@@ -13,15 +16,16 @@ import (
 )
 
 const kindHarborWrapper = "wrapper"
+const kindHarborForegroundWrapper = "foreground_wrapper"
 
-func parseHarborWrapper(fields map[string]json.RawMessage, unchecked bool) (*replay.Wrapper, error) {
+func parseHarborWrapper(fields map[string]json.RawMessage, unchecked, foreground bool) (*replay.Wrapper, error) {
 	if !unchecked {
 		return nil, errors.New("Harbor wrapper comparison evidence is unavailable")
 	}
 	for key := range fields {
 		switch key {
 		case "sequence", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at",
-			"operation_class", "status", "wrapper":
+			"operation_class", "status", "wrapper", "covered_observer":
 		default:
 			return nil, errors.New("Harbor wrapper has unsupported fields")
 		}
@@ -35,10 +39,31 @@ func parseHarborWrapper(fields map[string]json.RawMessage, unchecked bool) (*rep
 		return nil, errors.New("Harbor wrapper fields are invalid")
 	}
 	wrapper.Login = login == "true"
-	if _, err := codexreplay.Input(&wrapper, codexreplay.MaxTimeoutMS); err != nil {
+	if foreground && len(wrapper.Workdir) >= linuxPathMax {
+		return nil, errors.New("Harbor foreground wrapper workdir exceeds the bound")
+	}
+	if _, err := codexreplay.Input(&wrapper, codexreplay.MaxTimeoutMS, foreground); err != nil {
 		return nil, err
 	}
 	return &wrapper, nil
+}
+
+func parseCoveredObserver(data json.RawMessage, call replay.Call) (*replay.CoveredObserver, error) {
+	fields, err := harborFields(data)
+	at, atErr := optionalATIFTime(fields["step_target_at"])
+	var id string
+	const observerFields = 2
+	if err != nil || len(fields) != observerFields || atErr != nil || at == nil ||
+		!decodeEditString(fields["tool_call_id"], &id) || !validCoveredObserver(call, id, *at) {
+		return nil, errors.New("Harbor covered observer binding is invalid")
+	}
+	return &replay.CoveredObserver{ToolCallID: id, StepTargetAt: *at}, nil
+}
+
+func validCoveredObserver(call replay.Call, id string, at time.Time) bool {
+	return call.ToolCallID != "" && id != "" && id != call.ToolCallID &&
+		len(id) <= maxToolCallIDBytes && strings.Trim(id, toolCallIDChars) == "" &&
+		call.StepTargetAt != nil && !at.Before(*call.StepTargetAt)
 }
 
 func replayHarborWrapper(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call) error {
@@ -55,7 +80,8 @@ func replayHarborWrapper(ctx context.Context, client sandboxv1.SandboxClient, ca
 	if remaining <= 0 {
 		return context.DeadlineExceeded
 	}
-	input, err := codexreplay.Input(call.Wrapper, min(max(remaining.Milliseconds(), 1), codexreplay.MaxTimeoutMS))
+	foreground := call.CoveredObserver != nil
+	input, err := codexreplay.Input(call.Wrapper, min(max(remaining.Milliseconds(), 1), codexreplay.MaxTimeoutMS), foreground)
 	if err != nil {
 		return fmt.Errorf("replay call %d: %w", call.Sequence, err)
 	}
@@ -86,10 +112,39 @@ func replayHarborWrapper(ctx context.Context, client sandboxv1.SandboxClient, ca
 		json.Unmarshal(fields["output"], &output) != nil || len(output) == 0 || len(output) > maxOutputStrings {
 		return invalid
 	}
+	if foreground {
+		var serialized string
+		if string(fields["exit_code"]) == "null" || len(output) != 1 ||
+			!decodeEditString(output[0], &serialized) || !validForegroundReply(serialized, exit) {
+			return invalid
+		}
+		return ctx.Err()
+	}
 	for _, entry := range output {
 		if !decodeEditString(entry, new(string)) {
 			return invalid
 		}
 	}
 	return nil
+}
+
+var wrapperChunkID = regexp.MustCompile(`^[0-9a-f]{6}$`)
+
+func validForegroundReply(serialized string, exit int64) bool {
+	data := []byte(serialized)
+	if !json.Valid(data) || exit < -codexreplay.MaxSafeInteger || exit > codexreplay.MaxSafeInteger {
+		return false
+	}
+	fields, err := harborFields(data)
+	var chunk, output string
+	var shellExit, tokens *int64
+	var wall *float64
+	const terminalFields = 5
+	return err == nil && len(fields) == terminalFields &&
+		decodeEditString(fields["chunk_id"], &chunk) && wrapperChunkID.MatchString(chunk) &&
+		decodeEditString(fields["output"], &output) &&
+		json.Unmarshal(fields["exit_code"], &shellExit) == nil && shellExit != nil && *shellExit == exit &&
+		json.Unmarshal(fields["original_token_count"], &tokens) == nil && tokens != nil &&
+		*tokens >= 0 && *tokens <= codexreplay.MaxSafeInteger &&
+		json.Unmarshal(fields["wall_time_seconds"], &wall) == nil && wall != nil && !math.Signbit(*wall)
 }
