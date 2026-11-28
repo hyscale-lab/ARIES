@@ -43,6 +43,10 @@ READ_FIRST_LINE = 1
 READ_DEFAULT_OFFSET_LIMIT = 45
 READ_TOTAL = 120
 READ_EOF_LIMIT = (1 << 63) - 1
+READ_TOKEN_CAP = 100
+READ_TOKEN_COUNT = 250
+READ_TOKEN_BODY = "first synthetic line\nsecond synthetic line"
+READ_TOKEN_DELIVERED = len(READ_TOKEN_BODY.split("\n"))
 EDIT_REFUSAL = (
     "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
     "\n\n[error] tool reported failure"
@@ -308,6 +312,27 @@ def atif_read_gap(call_id, scenario):
             if scenario == "image" else "Synthetic PDF display"
         )
     return result
+
+
+def atif_token_cap_read(call_id):
+    arguments = dict(file_path=READ_PATH)
+    call = dict(tool_call_id=call_id, function_name="Read", arguments=arguments,
+                extra=dict(raw_arguments=dict(arguments), tool_use_name="Read"))
+    outcome = dict(type="text", file=dict(filePath=READ_PATH, content=READ_TOKEN_BODY,
+                                         numLines=READ_TOKEN_DELIVERED, startLine=READ_FIRST_LINE,
+                                         totalLines=READ_TOTAL, truncatedByTokenCap=True))
+    next_line = READ_TOKEN_DELIVERED + READ_FIRST_LINE
+    notice = (f"<system-reminder>[Truncated: PARTIAL view — showing lines {READ_FIRST_LINE}-{READ_TOKEN_DELIVERED} "
+              f"of {READ_TOTAL} total ({READ_TOKEN_COUNT} tokens, cap {READ_TOKEN_CAP}). "
+              f"Call Read with offset={next_line} limit={READ_TOKEN_DELIVERED} for the next page, "
+              "or Grep to find a specific section. Do NOT answer from this page alone "
+              "if the answer may be further in the file.]</system-reminder>")
+    rows = "\n".join(f"{line}\t{body}" for line, body in enumerate(READ_TOKEN_BODY.split("\n"), READ_FIRST_LINE))
+    display = f"{notice}\n\n{rows}"
+    raw = dict(type="tool_result", tool_use_id=call_id, content=display)
+    metadata = dict(raw_tool_result=raw, tool_use_result=outcome)
+    return call, dict(source_call_id=call_id, content=f"{display}\n\n[metadata] {json.dumps(outcome)}",
+                      extra=dict(tool_result_metadata=metadata))
 
 
 def write_atif_run_result(root, *trials):
@@ -1114,6 +1139,106 @@ class ConvertATIFTest(unittest.TestCase):
                           "response_bytes", "harbor_output"} & record.keys())
         self.assertNotIn("synthetic text", log.read_text())
         self.assertNotIn("Rendered display", log.read_text())
+
+    def test_read_token_cap_exports_only_unchecked_path_request(self):
+        call_id = "read-token-cap"
+        call, result = atif_token_cap_read(call_id)
+        trial = write_atif_trial(self.parent, [atif_step([call], [result])])
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        first_sequence = 1
+        unlimited_bytes = 0
+        self.assertEqual(json.loads(log.read_bytes()),
+                         dict(sequence=first_sequence, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                              tool_call_id=call_id, stdin_encoding="utf-8", status="request_only",
+                              operation_class="read", path=READ_PATH, max_bytes=unlimited_bytes))
+        self.output = self.parent / "checked"
+        self.assert_no_publication(self.invoke("--harbor-trial", trial), call_id,
+                                   "missing response_sha256", "--drop-response-check")
+
+    def test_read_token_cap_rejects_mutated_evidence(self):
+        call_id = "read-token-cap"
+        marker = "truncatedByTokenCap"
+        for label in ("missing marker", "displaced notice without marker", "displaced notice",
+                      "unknown field", "false marker", "integer marker", "moved marker",
+                      "missing raw", "raw ID", "raw type", "source ID", "error flag", "failure trailer",
+                      "wrong path", "wrong start", "complete extent", "short body", "long body", "nul body",
+                      "wrong notice range", "wrong next page", "token count below cap", "wrong numbered row",
+                      "wrong raw body", "wrong rendered prefix", "wrong rendered metadata", "duplicate metadata key",
+                      "offset only", "bounded", "repeated arguments"):
+            with self.subTest(label=label):
+                call, result = atif_token_cap_read(call_id)
+                extra = result["extra"]
+                metadata = extra["tool_result_metadata"]
+                raw, outcome = metadata["raw_tool_result"], metadata["tool_use_result"]
+                file = outcome["file"]
+                if label in ("missing marker", "displaced notice without marker"):
+                    del file[marker]
+                elif label == "unknown field":
+                    file["other"] = True
+                elif label == "false marker":
+                    file[marker] = False
+                elif label == "integer marker":
+                    file[marker] = int(True)
+                elif label == "moved marker":
+                    outcome[marker] = file.pop(marker)
+                elif label == "missing raw":
+                    del metadata["raw_tool_result"]
+                elif label == "raw ID":
+                    raw["tool_use_id"] = "other"
+                elif label == "raw type":
+                    raw["type"] = "text"
+                elif label == "source ID":
+                    result["source_call_id"] = "other"
+                elif label == "error flag":
+                    extra["tool_result_is_error"] = True
+                elif label == "wrong path":
+                    file["filePath"] = "/other"
+                elif label == "wrong start":
+                    file["startLine"] = READ_OFFSET
+                elif label == "complete extent":
+                    file["totalLines"] = READ_TOKEN_DELIVERED
+                elif label == "short body":
+                    file["content"] = "short"
+                elif label == "long body":
+                    file["content"] += "\nextra"
+                elif label == "nul body":
+                    file["content"] += "\0"
+                elif label == "wrong notice range":
+                    raw["content"] = raw["content"].replace(f"of {READ_TOTAL} total", f"of {READ_OFFSET} total")
+                elif label == "wrong next page":
+                    next_line = READ_TOKEN_DELIVERED + READ_FIRST_LINE
+                    raw["content"] = raw["content"].replace(f"offset={next_line}", f"offset={READ_FIRST_LINE}")
+                elif label == "token count below cap":
+                    raw["content"] = raw["content"].replace(f"{READ_TOKEN_COUNT} tokens", f"{READ_TOKEN_CAP} tokens")
+                elif label == "wrong numbered row":
+                    raw["content"] = raw["content"].replace(f"\n{READ_FIRST_LINE}\t", f"\n{READ_OFFSET}\t")
+                elif label == "wrong raw body":
+                    raw["content"] = raw["content"].replace("first synthetic line", "changed")
+                elif label == "offset only":
+                    call["arguments"]["offset"] = call["extra"]["raw_arguments"]["offset"] = READ_FIRST_LINE
+                elif label == "bounded":
+                    call["arguments"]["limit"] = call["extra"]["raw_arguments"]["limit"] = READ_TOKEN_DELIVERED
+                elif label == "repeated arguments":
+                    call["extra"]["raw_arguments"]["file_path"] = "/other"
+                serialized = json.dumps(outcome)
+                if label == "wrong rendered metadata":
+                    serialized = serialized.replace("true", "false")
+                elif label == "duplicate metadata key":
+                    serialized = serialized.replace(f'"{marker}": true', f'"{marker}": false, "{marker}": true')
+                if label in ("displaced notice without marker", "displaced notice"):
+                    raw["content"] = "\n" + raw["content"]
+                rendered = f"{raw['content']}\n\n[metadata] {serialized}"
+                if label == "wrong rendered prefix":
+                    rendered = "changed\n" + rendered
+                elif label == "failure trailer":
+                    rendered += "\n\n[error] tool reported failure"
+                result["content"] = rendered
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=label.replace(" ", "-"))
+                self.output = self.parent / f"source-{trial.name}"
+                reason = "observation has no request" if label == "source ID" else f"call {call_id}:"
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
 
     def test_unchecked_read_whole_file_keeps_request_for_incomplete_evidence(self):
         for scenario in ("partial", "short content", "truncated", "no structured result",

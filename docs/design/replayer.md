@@ -435,6 +435,11 @@ completion. Only path-only requests accept matching image and PDF receipts.
 The converter does not decode historical media or retain historical output.
 It rejects linked errors and contradictions.
 
+For an unchecked path-only `Read` with a token-cap receipt, the converter
+checks the linked display against the structured text and incomplete extent.
+It exports a request-only `ReadFile`. The receipt does not prove EOF.
+The export contains no historical content, limit, or outcome.
+
 A request with an offset but no limit needs linked text evidence that
 confirms the requested start and the end of the file. Replay uses the
 largest positive line limit of `ReadLines` to read to the live end of

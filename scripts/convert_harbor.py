@@ -24,6 +24,16 @@ PRIVATE_DIR = 0o700
 PRIVATE_FILE = 0o600
 MAX_EXIT_CODE = 255
 DEFAULT_READ_OFFSET = 1
+READ_TOKEN_CAP_FIELD = "truncatedByTokenCap"
+READ_TOKEN_NOTICE_PREFIX = "<system-reminder>[Truncated: PARTIAL view"
+READ_TOKEN_NOTICE = re.compile(
+    re.escape(READ_TOKEN_NOTICE_PREFIX) +
+    r" — showing lines ([1-9][0-9]*)-([1-9][0-9]*) of ([1-9][0-9]*) total "
+    r"\(([1-9][0-9]*) tokens, cap ([1-9][0-9]*)\)\. "
+    r"Call Read with offset=([1-9][0-9]*) limit=([1-9][0-9]*) for the next page, "
+    r"or Grep to find a specific section\. Do NOT answer from this page alone "
+    r"if the answer may be further in the file\.\]</system-reminder>"
+)
 # Match the ARIES source loader's file and call record bounds.
 MAX_METADATA_BYTES = 64 << 20
 MAX_RECORD_BYTES = MAX_METADATA_BYTES * 2
@@ -779,6 +789,31 @@ def check_read_display(content):
     ), "expected a successful Read receipt, got a tool error")
 
 
+def check_token_capped_read(raw, rendered, outcome, first, count, total):
+    invalid = "invalid or contradictory token-cap Read display"
+    display = raw.get("content")
+    require(raw.get("type") == "tool_result" and isinstance(display, str)
+            and isinstance(rendered, str), invalid)
+    notice, _, rows = display.partition("\n\n")
+    match = READ_TOKEN_NOTICE.fullmatch(notice)
+    require(match, invalid)
+    shown_first, last, shown_total, tokens, cap, next_line, limit = match.groups()
+    require((shown_first, last, shown_total, next_line, limit) ==
+            tuple(map(str, (first, first + count - 1, total, first + count, count)))
+            and (len(tokens), tokens) > (len(cap), cap), invalid)
+    body = outcome["file"]["content"]
+    require(rows == "\n".join(f"{line}\t{text}" for line, text in enumerate(body.split("\n"), first)), invalid)
+    prefix = display + "\n\n[metadata] "
+    require(rendered.startswith(prefix), invalid)
+    repeated = rendered[len(prefix):]
+    require("\n" not in repeated and "\r" not in repeated, invalid)
+    try:
+        repeated = json_object(repeated)
+    except ValueError:
+        raise Unsupported(invalid) from None
+    require(same_json(outcome, repeated), invalid)
+
+
 def complete_read_result(call, result, extra, metadata, path, offset, limit, whole):
     require(extra.get("tool_result_is_error", False) is False and metadata.get("is_error", False) is False,
             "invalid or contradictory successful Read result flags")
@@ -793,7 +828,8 @@ def complete_read_result(call, result, extra, metadata, path, offset, limit, who
                 and (isinstance(raw.get("content"), str)
                      or (media and isinstance(raw.get("content"), list))),
                 "invalid or unlinked Read raw_tool_result")
-    check_read_display(result.get("content"))
+    rendered = result.get("content")
+    check_read_display(rendered)
     content = raw.get("content")
     check_read_display(content)
     if isinstance(content, list):
@@ -809,18 +845,29 @@ def complete_read_result(call, result, extra, metadata, path, offset, limit, who
     flags = [evidence[key] for evidence in (result, extra, metadata, raw)
              for key in ("truncated", "is_truncated", "isTruncated") if key in evidence]
     require(all(type(flag) is bool for flag in flags), "invalid truncated Read flag")
+    file = outcome.get("file", {})
+    # Detect displaced notices, but validate the original displays.
+    token_cap = (isinstance(file, dict) and READ_TOKEN_CAP_FIELD in file) or any(
+        isinstance(display, str) and display.lstrip("\n").startswith(READ_TOKEN_NOTICE_PREFIX)
+        for display in (content, rendered)
+    )
+    if token_cap:
+        require(kind == "text" and isinstance(file, dict) and file.get(READ_TOKEN_CAP_FIELD) is True
+                and all(flags), "invalid token-cap Read marker")
+        require(whole, "token-cap Read requires a path-only request")
     if "tool_use_result" not in metadata:
         return False
     if media or kind == "file_unchanged":
-        file = outcome.get("file", {})
         require(isinstance(file, dict) and not (file.keys() & {"startLine", "numLines", "totalLines"}),
                 "invalid Read text result fields on a non-text receipt")
         require(all(evidence.get("filePath", path) == path for evidence in (outcome, file)),
                 "Read result path differs from request")
         return False
     require(kind == "text" and outcome.keys() == {"type", "file"}, "unsupported Read text result")
-    file = outcome["file"]
-    require(isinstance(file, dict) and file.keys() == {"filePath", "content", "startLine", "numLines", "totalLines"}
+    fields = {"filePath", "content", "startLine", "numLines", "totalLines"}
+    if token_cap:
+        fields.add(READ_TOKEN_CAP_FIELD)
+    require(isinstance(file, dict) and file.keys() == fields
             and edit_text(file["content"]), "invalid Read text file evidence")
     require(file["filePath"] == path, "Read result path differs from request")
     first, count, total = (file[key] for key in ("startLine", "numLines", "totalLines"))
@@ -831,6 +878,10 @@ def complete_read_result(call, result, extra, metadata, path, offset, limit, who
     lines = content.count("\n") + DEFAULT_READ_OFFSET
     minimum = lines - content.endswith("\n")
     require(minimum <= count, "Read result line count differs from content")
+    if token_cap:
+        require(count == minimum == lines and count < total, "invalid token-cap Read extent")
+        check_token_capped_read(raw, rendered, outcome, first, count, total)
+        return False
     return count == min(limit, total - offset + 1) and count <= lines and not any(flags)
 
 

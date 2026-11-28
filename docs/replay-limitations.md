@@ -72,6 +72,10 @@ The limits below describe current behavior, not the
   also accept matching image and PDF receipts without decoding the payload.
   Linked Read errors remain unsupported. The converter does not retain
   historical Read content.
+- A text receipt with `truncatedByTokenCap: true` is supported only for an
+  unchecked path-only `Read`. The linked notice, numbered text, rendered
+  metadata, and structured result must agree on an incomplete range from
+  line 1. The receipt does not prove EOF or impose a limit on the live read.
 - Other requests need an observation with the same call ID in the same step.
   All observations must link to their request. Repeated request or result
   evidence must agree. The converter accepts
