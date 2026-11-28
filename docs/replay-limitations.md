@@ -235,6 +235,8 @@ The limits below describe current behavior, not the
   unchanged. The encoded wrapper client request is limited to 1 MiB.
   [Wrapper replay](design/replayer.md#94-harbor-conversion-and-replay)
   requires Docker with the pinned executables and scripts in the task image.
+- The [Codex foreground replay contract](design/replayer.md#codex-foreground-replay-contract)
+  describes the approved design. It does not expand current converter support.
 
 ## Size and capture bounds
 

@@ -554,6 +554,59 @@ Response policy does not change source integrity, request checks, cleanup, or th
 [historical grade](#8-reused-evaluation-in-the-first-version).
 See the [result fields](../run-results.md#sandbox-call-replay-results).
 
+#### Codex foreground replay contract
+
+**Approved design, not new converter support.** The
+[conversion limits](../replay-limitations.md#harbor-conversion-limits)
+describe the forms the converter supports today. This contract does not
+admit new wrapper, wait, receipt, or patch forms by itself.
+
+- **Sandbox effects.** Preserve exact command bytes, arguments, effects,
+  order, timing dependencies, and trial isolation. Base replay on linked
+  ATIF evidence. Do not run a Codex agent or reconstruct its planning state.
+  A failure label does not prove that no work ran or that no files changed.
+- **Output.** Unchecked replay can omit output used only for display,
+  including a JSON-escaped NUL in an output string. Checked replay can omit
+  display output only if comparison does not use it. Preserve data used
+  by later arguments or control flow. A print can evaluate an expression
+  that has a sandbox effect. Output omission does not change command
+  validation or establish a new checked wrapper form.
+- **Plans.** Omit a verified standalone plan update without a sandbox
+  effect. In a mixed wrapper, omit a plan update only if the shell arguments,
+  order, and failure behavior stay unchanged. Preserve any hook that ATIF
+  establishes as a sandbox operation. Do not omit the entire mixed wrapper.
+- **Foreground waits.** Keep the ATIF request ID, outer cell ID, and inner
+  shell session ID distinct. Omit an empty poll only if prior evidence
+  proves it has no effect or operational consumer. A terminal result
+  first seen on that poll does not establish prior completion. Fuse a
+  proved chain into one foreground execution only when one producer and
+  its first terminal receipt are known, all polls are empty and
+  observer-only, and order, timing dependencies, and overlap stay unchanged.
+  Termination or an operational consumer prevents fusion. Do not move the
+  terminal receipt to the producer step or force the shell to exit early.
+  Reject proved live interleaving that foreground replay cannot preserve.
+  Keep unproved chains unresolved. This is not cross-request process control.
+- **Patches.** Resolve a relative path only against evidence of the patch
+  tool's working directory. Do not use a shell workdir as a substitute.
+  Before admitting Update, Delete, or a batch, prove the exact effects,
+  their order, and what remains after partial failure. Do not drop later
+  operations or map them to the existing single Add without that proof.
+- **Message prelude.** Drop the initial system and user message-only
+  prefix from the replay projection before checking phase membership.
+  It must have no calls, observations, or sandbox operations. It contributes
+  no records, schedule entries, or timing anchor. Its timestamps cannot
+  cause phase rejection. Keep the original ATIF and the other phase checks.
+- **Independent gate.** Classify all 445 Codex trials from source evidence, not
+  converter results. Freeze the expected outcomes and ledger digest before
+  the acceptance run. Run the unchecked offline CLI separately for each
+  trial with a fresh private destination. Validate every eligible export,
+  including offline preflight. Rejecting an eligible trial is an implementation
+  gap, not a source blocker. Match each expected rejection to its first source
+  blocker. Report implementation gaps, confirmed exclusions, and unresolved
+  cases separately. Run the full-job check separately. An excluded or
+  unresolved trial requires atomic rejection without partial output. The
+  Claude gate does not change.
+
 ## 10. Open questions and deferred features
 
 **Open policy question.** This question remains unresolved:
