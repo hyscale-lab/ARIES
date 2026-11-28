@@ -92,7 +92,7 @@ The limits below describe current behavior, not the
   Replay still requires a successful RPC and a finalized bridge audit.
   `ReadFile` needs one untruncated header followed by the declared byte
   count. `ReadLines` needs exactly one final summary that matches the stream.
-- A successful Claude `Edit` needs an absolute path with no empty, `.` or
+- An ordinary Claude `Edit` needs an absolute path with no empty, `.` or
   `..` components, NUL-free UTF-8 replacement strings, and a nonempty old
   string. The linked structured result must match the request in both modes.
   Replay replaces literal bytes in a regular file. It rejects
@@ -126,6 +126,15 @@ The limits below describe current behavior, not the
   comparison opt-out.
   The opt-out does not waive RPC, execution, or write success. Replay does
   not retry an edit when its write status is unknown.
+- An empty-old `Edit` needs a linked success receipt, matching repeated
+  request fields, and consistent success flags. Contradictory linked failure
+  evidence prevents admission. The original snapshot must be empty.
+  The request needs `replace_all: false`. The result needs one addition-only
+  hunk from line 1 that matches the nonempty new string, including its final LF.
+  Replay sends those exact bytes through ordinary `WriteFile` and checks
+  the accepted byte count. The write can create or overwrite the target.
+  This case requires unchecked conversion and replay because there is no
+  historical write reply.
 - The converter omits a linked `Edit` result only when the ATIF evidence
   confirms the specific unread-file or stale-read refusal before sandbox
   dispatch.

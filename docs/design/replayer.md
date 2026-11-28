@@ -411,9 +411,9 @@ the file. It does not use the historical line count as the limit.
 The caller validates the live stream and RPC status. Bridge audit
 finalization still applies.
 
-**Replay literal text edits.** A supported Claude `Edit` becomes one typed
-operation. The converter checks the linked success and repeated request fields.
-It checks any original file snapshot against the literal change and patch.
+**Replay edits with a nonempty old string.** The converter checks the linked
+success and repeated request fields. It checks any original file snapshot
+against the literal change and patch.
 It exports the request and hunks, not the snapshot. The converter and
 preflight each check that one literal replacement explains the complete
 ordered patch in single replacement mode. Compact hunks can omit unchanged
@@ -425,6 +425,13 @@ one candidate agrees with the recorded line numbers.
 It keeps the mode and publishes by atomic rename. The target and its path
 must not change concurrently. See the
 [file limits](../replay-limitations.md#harbor-conversion-limits).
+
+**Replay a verified empty-old Edit.** The converter requires an empty
+original snapshot and one addition-only hunk from line 1. The hunk must
+match the nonempty replacement byte for byte, including its final LF.
+Preflight checks the exported hunk again and maps the Edit to `WriteFile`.
+The ordinary write can create or overwrite a file. It does not require an
+empty live target. It keeps the normal target checks and atomic publication.
 
 **Replay literal single-add patches.** The converter reads the literal as data.
 It checks the repeated input, completion status, and linked success receipt.
@@ -462,10 +469,15 @@ Bash observations lack one of these comparison fields. The Read observations
 lack a byte-exact response fingerprint. Their line text and rendered display
 do not prove the native response bytes.
 
-Checked `Edit` requires a recorded patch, not the rendered success text.
-Both modes require a matching structured result. Both check any supplied
+Checked `Edit` with a nonempty old string requires a recorded patch, not
+the rendered success text. For these edits, both modes require a matching
+structured result. Both check any supplied
 patch against the live file and require the edit to complete and publish
 the replacement.
+
+The verified empty-old Edit requires unchecked replay. Its patch proves the
+body, not a historical `WriteFile` reply. The caller still checks the live
+RPC status and the number of bytes the bridge accepted.
 
 The Add File receipt proves only reported patch success. It does not supply
 write response bytes for comparison. Add File requires the converter opt-out

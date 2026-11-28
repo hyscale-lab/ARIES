@@ -22,6 +22,7 @@ const (
 	editFieldOverhead = 64
 	editHunkFields    = 4
 	editProofPasses   = 4
+	firstLine         = 1
 )
 
 //go:embed replay_edit.sh
@@ -69,6 +70,25 @@ func parseHarborEdit(fields map[string]json.RawMessage, name string, skipRespons
 			edit.Hunks = append(edit.Hunks, hunk)
 		}
 	}
+	if edit.OldString == "" {
+		const singleHunk = 1
+		if !validHarborEditPath(name) || string(fields["stdin_encoding"]) != `"utf-8"` ||
+			edit.ReplaceAll || len(edit.Hunks) != singleHunk || !validEditText(edit.NewString) || !strings.HasSuffix(edit.NewString, "\n") {
+			return nil, invalid
+		}
+		hunk := edit.Hunks[0]
+		if hunk.OldStart != firstLine || hunk.NewStart != firstLine || hunk.Before != "" || hunk.After != edit.NewString {
+			return nil, invalid
+		}
+		size := editFieldOverhead + len(name) + len(edit.NewString) + editFieldOverhead + len(hunk.After)
+		if size > bridgekit.MaxRecordedInputBytes {
+			return nil, errors.New("Harbor Edit input exceeds the bound")
+		}
+		if !skipResponseCheck {
+			return nil, errors.New("Harbor WriteFile comparison evidence is missing")
+		}
+		return edit, nil
+	}
 	_, err = validateHarborEdit(name, edit, skipResponseCheck)
 	return edit, err
 }
@@ -81,6 +101,10 @@ func validEditText(text string) bool {
 	return utf8.ValidString(text) && !strings.ContainsRune(text, 0)
 }
 
+func validHarborEditPath(name string) bool {
+	return validEditText(name) && path.IsAbs(name) && name != "/" && name == path.Clean(name)
+}
+
 func editLineCount(text string) int {
 	lines := strings.Count(text, "\n")
 	if text != "" && !strings.HasSuffix(text, "\n") {
@@ -90,11 +114,8 @@ func editLineCount(text string) int {
 }
 
 func validateHarborEdit(name string, edit *replay.TextEdit, skipResponseCheck bool) (int, error) {
-	const (
-		limit     = bridgekit.MaxRecordedInputBytes
-		firstLine = 1
-	)
-	if !validEditText(name) || !path.IsAbs(name) || name == "/" || name != path.Clean(name) {
+	const limit = bridgekit.MaxRecordedInputBytes
+	if !validHarborEditPath(name) {
 		return 0, errors.New("Harbor Edit path is invalid")
 	}
 	if edit == nil || edit.OldString == "" || !validEditText(edit.OldString) || !validEditText(edit.NewString) {

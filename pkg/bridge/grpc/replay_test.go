@@ -642,6 +642,120 @@ func TestHarborEditPreflightRejectsInvalidEvidence(t *testing.T) {
 	}
 }
 
+func TestHarborEmptyOldEditReplay(t *testing.T) {
+	const (
+		target    = "/app/example.txt"
+		body      = "first  \n\ncafé\n"
+		old       = "existing content that must be replaced\n"
+		firstLine = 1
+		oneCall   = 1
+		oneByte   = 1
+	)
+	for _, scenario := range []string{
+		"create", "overwrite", "directory target", "short count", "checked source", "checked profile",
+		"inconsistent body", "missing patch", "multiple hunks", "replace all", "later lines",
+		"old lines", "missing final LF", "unclean path", "wrong encoding", "bare write",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			hunk := map[string]any{"old_start": firstLine, "new_start": firstLine, "before": "", "after": body}
+			name, replacement := target, body
+			hunks := []map[string]any{hunk}
+			switch scenario {
+			case "inconsistent body":
+				hunk["after"] = "different\n"
+			case "missing patch":
+				hunks = nil
+			case "multiple hunks":
+				hunks = append(hunks, hunk)
+			case "later lines":
+				hunk["old_start"], hunk["new_start"] = firstLine+1, firstLine+1
+			case "old lines":
+				hunk["before"] = old
+			case "missing final LF":
+				replacement = strings.TrimSuffix(body, "\n")
+				hunk["after"] = replacement
+			case "unclean path":
+				name = "/app/../example.txt"
+			}
+			source := harborEditSource(t, name, "", replacement, scenario == "replace all", scenario == "checked source", hunks)
+			if scenario == "bare write" {
+				rewriteReplayRecord(t, source, func(fields map[string]any) {
+					delete(fields, "edit")
+					fields["operation_class"] = kindFileWrite
+				})
+			} else if scenario == "wrong encoding" {
+				rewriteReplayRecord(t, source, func(fields map[string]any) {
+					fields["stdin_encoding"] = "base64"
+				})
+			}
+			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, scenario == "checked profile")
+			switch scenario {
+			case "create", "overwrite", "directory target", "short count":
+				if err != nil {
+					t.Fatal(err)
+				}
+			default:
+				want := "Edit"
+				switch scenario {
+				case "checked source":
+					want = "WriteFile comparison evidence"
+				case "checked profile":
+					want = "export response_check is false"
+				case "bare write":
+					want = "unsupported operation"
+				}
+				if selected != nil || err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("preflight = %v, %v; want rejection for %s", selected, err, want)
+				}
+				return
+			}
+			plan, err := selected.Load(t.Context(), 0)
+			if err != nil || len(plan.Calls) != oneCall || !plan.SkipResponseCheck {
+				t.Fatalf("load = %+v, %v", plan, err)
+			}
+			call := plan.Calls[0]
+			if call.Operation != "WriteFile" || call.Path != target || string(call.Body) != body || call.Edit != nil ||
+				call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" {
+				t.Fatalf("loaded write = %+v", call)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			if scenario == "short count" {
+				server := &replayServer{writeFile: harborTestWrite(t, target, body, int64(len(body)-oneByte), false, "")}
+				err := ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), plan)
+				if err == nil || !strings.Contains(err.Error(), "write length mismatch") {
+					t.Fatalf("short write error = %v", err)
+				}
+				return
+			}
+			files := fstest.MapFS{}
+			switch scenario {
+			case "overwrite":
+				files[fsName(target)] = &fstest.MapFile{Data: []byte(old)}
+			case "directory target":
+				files[fsName(target)] = &fstest.MapFile{Mode: os.ModeDir}
+			}
+			executor := newFakeExecutor(files)
+			manager, client, _ := startBridge(t, executor, Options{})
+			err = ReplayCalls(ctx, replayTestDeadline, client, plan)
+			stop(t, manager)
+			commands, _, fileOps := executor.snapshot()
+			if len(commands) != 0 || fileOps != oneCall {
+				t.Fatalf("replay ran %d commands and %d file operations", len(commands), fileOps)
+			}
+			got := files[fsName(target)]
+			if scenario == "directory target" {
+				if err == nil || got == nil || !got.Mode.IsDir() {
+					t.Fatalf("directory write = %v, %v", got, err)
+				}
+			} else if err != nil || got == nil || string(got.Data) != body {
+				t.Fatalf("write result = %v, %v", got, err)
+			}
+		})
+	}
+}
+
 func harborAddSource(t *testing.T, path, body string, checked bool) string {
 	t.Helper()
 	source := harborExecSource(t)
@@ -1255,6 +1369,14 @@ elif sys.argv[2] == "edit":
                   lines=["-before", marker, "+after", marker])]
     call, result = atif_edit_success("edit", request, patch)
     trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
+elif sys.argv[2] == "empty-old":
+    request = dict(file_path="/app/edit.txt", old_string="", new_string="first  \n\ncafé\n", replace_all=False)
+    first_line = 1
+    patch = [dict(oldStart=first_line, newStart=first_line, oldLines=0,
+                  newLines=request["new_string"].count("\n"), lines=["+first  ", "+", "+café"])]
+    call, result = atif_edit_success("edit", request, patch)
+    result["extra"]["tool_result_metadata"]["tool_use_result"]["originalFile"] = ""
+    trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
 elif sys.argv[2] == "add":
     patch = "*** Begin Patch\n*** Add File: /app/add.txt\n+café\n+\n*** End Patch"
     trial = write_atif_trial(job, [atif_add_step("add", patch)])
@@ -1302,11 +1424,11 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "add", "wrapper", "unchecked", "reads"} {
+		for _, scenario := range []string{"checked", "edit", "empty-old", "add", "wrapper", "unchecked", "reads"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
-				check := scenario != "unchecked" && scenario != "add" && scenario != "wrapper" && scenario != "reads"
+				check := scenario == "checked" || scenario == "edit"
 				run := func(args ...string) {
 					t.Helper()
 					command := exec.CommandContext(t.Context(), python, args...)
@@ -1400,6 +1522,18 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 						if call.Operation != "AddFile" || call.Path != "/app/add.txt" || string(call.Body) != "café\n\n" ||
 							call.ExitCode != nil || call.HarborOutput != nil {
 							t.Fatalf("converted Add File changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "empty-old" {
+						const onlyCall = 1
+						if len(plan.Calls) != onlyCall {
+							t.Fatalf("converted WriteFile count = %d, want %d", len(plan.Calls), onlyCall)
+						}
+						call := plan.Calls[0]
+						if call.Operation != "WriteFile" || call.Path != "/app/edit.txt" || string(call.Body) != "first  \n\ncafé\n" ||
+							call.Edit != nil || call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" {
+							t.Fatalf("converted WriteFile changed: %+v", call)
 						}
 						continue
 					}

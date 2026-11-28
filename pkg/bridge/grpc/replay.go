@@ -595,6 +595,9 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 		if err != nil {
 			return call, started, stamped, err
 		}
+		if call.Edit.OldString == "" {
+			call.Operation, call.Body, call.Edit = "WriteFile", []byte(call.Edit.NewString), nil
+		}
 	case kindExec:
 		if fields["exit_code"] != nil || !harbor && !skipResponseCheck {
 			if !validReplayNumber(fields["exit_code"]) || record.ExitCode < 0 || record.ExitCode > int(^uint8(0)) {

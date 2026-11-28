@@ -196,8 +196,10 @@ reads the entire live file, even when the historical result is absent or
 partial. An explicit `limit` keeps the requested line window. An offset
 without a limit needs linked evidence that the historical read reached
 the end of the file. Replay then reads to the live end of the file.
-Edit results without a comparison patch, Codex `Add File` results, and
-supported Codex shell wrappers also need the opt-out. A shell wrapper
+An empty-old `Edit` needs the opt-out even with a valid patch. The patch
+proves the write body, not a comparable write response.
+Other Edit results without a comparison patch, Codex `Add File` results,
+and supported Codex shell wrappers also need the opt-out. A shell wrapper
 needs an absolute `workdir`. If it omits `login`, replay uses ARIES's
 non-login default. An explicit boolean `login` takes precedence. The
 default does not establish the historical shell setting. For wrapper replay,

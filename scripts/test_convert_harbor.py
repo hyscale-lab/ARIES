@@ -690,6 +690,66 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertEqual(record["path"], READ_PATH)
                 self.assertNotIn("harbor_output", record)
 
+    def test_empty_old_edit_requires_exact_linked_addition(self):
+        call_id = "call-empty-edit"
+        first_line = 1
+        body = "first  \n\ncafé\n"
+        args = dict(file_path=READ_PATH, old_string="", new_string=body, replace_all=False)
+        hunk = dict(oldStart=first_line, newStart=first_line, oldLines=0,
+                    newLines=body.count("\n"), lines=["+first  ", "+", "+café"])
+        for name, arguments, patch, original in (
+            ("verified", args, [hunk], ""),
+            ("unlinked receipt", args, [hunk], ""),
+            ("contradictory result", args, [hunk], ""),
+            ("failure trailer", args, [hunk], ""),
+            ("error flag", args, [hunk], ""),
+            ("absent original", args, [hunk], ""),
+            ("unknown original", args, [hunk], None),
+            ("nonempty original", args, [hunk], "existing\n"),
+            ("missing patch", args, [], ""),
+            ("multiple hunks", args, [hunk, hunk], ""),
+            ("body conflict", args, [dict(hunk, lines=["+first", "+", "+café"])], ""),
+            ("later lines", args, [dict(hunk, oldStart=first_line + 1, newStart=first_line + 1)], ""),
+            ("replace all", dict(args, replace_all=True), [hunk], ""),
+            ("no final LF", dict(args, new_string=body.removesuffix("\n")),
+             [dict(hunk, lines=[*hunk["lines"], r"\ No newline at end of file"])], ""),
+        ):
+            with self.subTest(name=name):
+                call, observation = atif_edit_success(call_id, arguments, patch)
+                extra = observation["extra"]
+                metadata = extra["tool_result_metadata"]
+                outcome = metadata["tool_use_result"]
+                outcome["originalFile"] = original
+                if name == "absent original":
+                    del outcome["originalFile"]
+                elif name == "unlinked receipt":
+                    metadata["raw_tool_result"]["tool_use_id"] = "other"
+                elif name == "contradictory result":
+                    outcome["newString"] = "different\n"
+                elif name == "failure trailer":
+                    observation["content"] = metadata["raw_tool_result"]["content"] + "\n\n[error] tool reported failure"
+                elif name == "error flag":
+                    extra["tool_result_is_error"] = True
+                case_id = name.replace(" ", "-")
+                self.output = self.parent / f"source-{case_id}"
+                trial = write_atif_trial(self.parent, [atif_step([call], [observation])], name=f"{TRIAL}-{case_id}")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if name == "verified":
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+                    record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+                    self.assertEqual(record["operation_class"], "edit")
+                    self.assertEqual(record["path"], READ_PATH)
+                    self.assertEqual(record["edit"], dict(old_string="", new_string=body, replace_all=False,
+                                                          hunks=[dict(old_start=first_line, new_start=first_line,
+                                                                      before="", after=body)]))
+                    self.output = self.parent / "source-checked-edit"
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial), trial.name, call_id,
+                                               "WriteFile comparison evidence")
+                elif name == "failure trailer":
+                    self.assert_no_publication(converted, trial.name, call_id, "contradictory empty-old Edit success")
+                else:
+                    self.assert_no_publication(converted, trial.name, call_id, "Edit")
+
     def test_edit_links_exact_replace_all_receipt(self):
         call_id = "call-edit"
         first_line = one_line = 1

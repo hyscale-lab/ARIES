@@ -258,7 +258,12 @@ def staged_call_size(record, sequence, call_id, target):
         if "first_line" in record:
             call.update(operation="ReadLines", first_line=record["first_line"], max_lines=record["max_lines"])
     elif record["operation_class"] == "edit":
-        call.update(operation="Edit", path=record["path"], edit=record["edit"])
+        edit = record["edit"]
+        if edit["old_string"]:
+            call.update(operation="Edit", path=record["path"], edit=edit)
+        else:
+            call.update(operation="WriteFile", path=record["path"],
+                        body=b64encode(edit["new_string"].encode()).decode("ascii"))
     elif record["operation_class"] == "add":
         call.update(operation="AddFile", path=record["path"])
         if record["stdin"]:
@@ -354,7 +359,7 @@ def verified_refusal(call, result, request_extra, extra, metadata, raw):
             and isinstance(raw, dict) and raw.keys() == {"type", "tool_use_id", "is_error", "content"}
             and raw["type"] == "tool_result" and raw["tool_use_id"] == call["tool_call_id"]
             and raw["is_error"] is True and isinstance(raw["content"], str)
-            and result.get("content") == raw["content"] + "\n\n[error] tool reported failure"
+            and result.get("content") == raw["content"] + ATIF_TOOL_FAILURE_TRAILER
             and {"raw_arguments", "tool_use_name"} <= request_extra.keys()):
         return False
     name, arguments, content = call.get("function_name"), call["arguments"], raw["content"]
@@ -437,7 +442,7 @@ def atif_record(call, result, context, response_check):
     if name == "Read":
         return read_record(call, result, extra, metadata, response_check)
     if name == "Edit" and "raw_tool_result" in metadata:
-        return edit_record(call, extra, metadata, response_check)
+        return edit_record(call, extra, metadata, response_check, result.get("content"))
     raise Unsupported("unsupported tool request or outcome")
 
 
@@ -944,14 +949,14 @@ def check_edit_snapshot(snapshot, hunks, old, new, replace_all, offset, size):
     require(placement is not None and snapshot.count(b"\n", 0, placement) + 1 == hunks[0][0], invalid)
 
 
-def edit_record(call, extra, metadata, response_check):
+def edit_record(call, extra, metadata, response_check, outer_content):
     arguments = call["arguments"]
     require(arguments.keys() == {"file_path", "old_string", "new_string", "replace_all"},
             "invalid Edit arguments")
     path, old, new, replace_all = (arguments[key] for key in ("file_path", "old_string", "new_string", "replace_all"))
     require(edit_text(path) and path.startswith("/") and all(
         part not in ("", ".", "..") for part in path[1:].split("/")), "invalid Edit file_path")
-    require(edit_text(old) and old and edit_text(new) and type(replace_all) is bool,
+    require(edit_text(old) and edit_text(new) and type(replace_all) is bool,
             "invalid Edit text or replacement mode")
     raw = metadata["raw_tool_result"]
     suffix = " (file state is current in your context — no need to Read it back)"
@@ -976,7 +981,12 @@ def edit_record(call, extra, metadata, response_check):
             "Edit result is missing, contradicts request, or has unsupported fields")
     patch = outcome.get("structuredPatch", [])
     require(isinstance(patch, list), "invalid Edit patch")
-    old_end = new_end = 1
+    single_hunk = 1
+    first_line = 1
+    if not old:
+        require(not replace_all and outcome["originalFile"] == "" and len(patch) == single_hunk,
+                "invalid empty-old Edit evidence")
+    old_end = new_end = first_line
     for index, value in enumerate(patch):
         hunk = edit_hunk(value, last=index == len(patch) - 1)
         before, after = hunk["before"], hunk["after"]
@@ -993,6 +1003,17 @@ def edit_record(call, extra, metadata, response_check):
                     and before.replace(old, new) == after, "Edit patch contradicts replacement")
         hunks.append(hunk)
     require(size <= MAX_EDIT_BYTES, "Edit input exceeds the bound")
+    if not old:
+        hunk = hunks[0]
+        require(hunk["old_start"] == hunk["new_start"] == first_line and hunk["before"] == ""
+                and new.endswith("\n") and hunk["after"] == new
+                and all(row.startswith("+") for row in patch[0]["lines"]),
+                "invalid empty-old Edit addition hunk")
+        require(not (isinstance(outer_content, str) and outer_content.endswith(ATIF_TOOL_FAILURE_TRAILER)),
+                "contradictory empty-old Edit success")
+        require(not response_check, "missing WriteFile comparison evidence; use --drop-response-check")
+        edit["hunks"] = hunks
+        return dict(operation_class="edit", status="completed", path=path, edit=edit)
     require(hunks or not response_check, "missing Edit patch comparison evidence; use --drop-response-check")
     byte_hunks = [(h["old_start"], h["before"].encode(), h["after"].encode()) for h in hunks]
     old_bytes, new_bytes = old.encode(), new.encode()
