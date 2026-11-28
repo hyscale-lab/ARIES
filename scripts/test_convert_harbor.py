@@ -89,6 +89,11 @@ PLAN_RESULT = (
     r"[{'type': 'input_text', 'text': 'Script completed\nWall time 0.0 seconds\nOutput:\n'}, "
     r"{'type': 'input_text', 'text': '{}'}]"
 )
+ADD_CAPTURE_TAILS = {
+    "same-line": ";\nconst r = await tools.apply_patch(patch); text(r);\n",
+    "next-line": ";\nconst result = await tools.apply_patch(patch);\ntext(result);\n",
+    "no-final-lf": ";\nconst r = await tools.apply_patch(patch);\ntext(r);",
+}
 WRAPPER_NO_WAIT = ' \tconst r = await tools.exec_command({cmd:"printf \'café<&\'",workdir:"/app",login:false});\r\ntext(r.output);\n'
 WRAPPER_WAIT = (
     'const r = await tools.exec_command({"login":true,workdir:"/app/",cmd:"printf \\"hello\\\\n\\"",'
@@ -249,12 +254,27 @@ def atif_step(calls, results, **fields):
     return {"extra": {"cwd": WORKDIR}, "tool_calls": calls, "observation": {"results": results}, **fields}
 
 
-def atif_add_step(call_id, patch):
-    wrapper = f"const patch = {json.dumps(patch)};\ntext(await tools.apply_patch(patch));\n"
+def atif_add_step(call_id, patch, tail=";\ntext(await tools.apply_patch(patch));\n"):
+    wrapper = f"const patch = {json.dumps(patch)}{tail}"
     call = dict(tool_call_id=call_id, function_name="exec", arguments={"input": wrapper})
     result = dict(source_call_id=call_id, content=PLAN_RESULT)
     step = atif_step([call], [result], timestamp=START)
     step["extra"]["tool_call_details"] = {call_id: dict(raw_arguments=wrapper, status="completed")}
+    return step
+
+
+def atif_add_capture_step(call_id, patch, tail):
+    step = atif_add_step(call_id, patch, tail)
+    first_step_id = one_llm_call = prompt_tokens = completion_tokens = 1
+    unused_tokens = 0
+    step.update(source="agent", step_id=first_step_id, llm_call_count=one_llm_call,
+                model_name="synthetic-model", message="Add a sample note.",
+                metrics=dict(cached_tokens=unused_tokens, prompt_tokens=prompt_tokens,
+                             completion_tokens=completion_tokens,
+                             extra=dict(reasoning_output_tokens=unused_tokens,
+                                        total_tokens=prompt_tokens + completion_tokens)))
+    del step["extra"]["cwd"]
+    step["extra"].update(api_call_id="api-sample", codex_turn_id="turn-sample")
     return step
 
 
@@ -1985,7 +2005,10 @@ class ConvertATIFTest(unittest.TestCase):
     def test_successful_literal_add_requires_opt_out_and_keeps_exact_bytes(self):
         call_id = "call-add"
         patch = '*** Begin Patch\n*** Add File: /app/example.txt\n+  café "$HOME" \\  \n+\n++end\n*** End Patch'
-        trial = write_atif_trial(self.parent, [atif_add_step(call_id, patch)])
+        step = atif_add_step(call_id, patch)
+        request, = step["tool_calls"]
+        request["extra"] = {"raw_arguments": dict(request["arguments"])}
+        trial = write_atif_trial(self.parent, [step])
         self.assert_no_publication(self.invoke("--harbor-trial", trial), trial.name, call_id,
                                    "missing Add File response comparison evidence")
         converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
@@ -2000,6 +2023,170 @@ class ConvertATIFTest(unittest.TestCase):
             "stdin_encoding": "utf-8", "step_target_at": START,
         })
         self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+
+    def test_capture_display_add_keeps_exact_path_and_bytes(self):
+        path = "/app/sample note.txt"
+        patch = f"*** Begin Patch\n*** Add File: {path}\n+  café  \n+\n++sample\n*** End Patch"
+        body = "  café  \n\n+sample\n"
+        for layout, tail in ADD_CAPTURE_TAILS.items():
+            with self.subTest(layout=layout):
+                call_id = f"call-add-{layout}"
+                self.output = self.parent / f"source-{layout}"
+                step = atif_add_capture_step(call_id, patch, tail)
+                step["message"] = "" if layout == "next-line" else '{"hooks":["sample note"]}'
+                trial = write_atif_trial(self.parent, [step], name=layout)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial), trial.name, call_id,
+                                           "missing Add File response comparison evidence")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                record = json.loads((bridge / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record, {
+                    "operation_class": "add", "status": "completed", "path": path,
+                    "stdin": body, "stdin_bytes": len(body.encode()), "sequence": 1, "run_id": RUN,
+                    "task_id": trial.name, "sandbox_id": THREAD, "tool_call_id": call_id,
+                    "stdin_encoding": "utf-8", "step_target_at": START,
+                })
+                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+
+    def test_capture_display_add_rejects_other_effects_or_malformed_input(self):
+        call_id = "call-add"
+        path = "/app/sample.txt"
+        prefix = f"*** Begin Patch\n*** Add File: {path}\n"
+        patch = prefix + "+sample\n*** End Patch"
+        tail = ADD_CAPTURE_TAILS["same-line"]
+        for name, source, ending, reason in (
+            ("other-binding", patch, tail.replace("text(r)", "text(result)"), "Add File wrapper"),
+            ("other-effect", patch, tail + "text('sample');\n", "Add File wrapper"),
+            ("prefix-effect", patch, ";\ntext('sample')" + tail, "Add File wrapper"),
+            ("unverified-lf", patch, ADD_CAPTURE_TAILS["no-final-lf"] + "\n", "Add File wrapper"),
+            ("second-add", patch.replace("*** End Patch", "*** Add File: /app/other.txt\n+other\n*** End Patch"),
+             tail, "Add File patch line"),
+            ("missing-end", prefix + "+sample\n", tail, "Add File patch"),
+            ("embedded-nul", prefix + "+sample\0\n*** End Patch", tail, "Add File patch text"),
+            ("parent-component", patch.replace(path, "/app/../sample.txt"), tail, "Add File path"),
+        ):
+            with self.subTest(name=name):
+                step = atif_add_capture_step(call_id, source, ending)
+                trial = write_atif_trial(self.parent, [step], name=name)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           trial.name, call_id, reason)
+
+        step = atif_add_capture_step(call_id, patch, tail)
+        source = step["tool_calls"][0]["arguments"]["input"]
+        source = source.replace(tail, ' + ""' + tail)
+        step["tool_calls"][0]["arguments"]["input"] = source
+        step["extra"]["tool_call_details"][call_id]["raw_arguments"] = source
+        trial = write_atif_trial(self.parent, [step], name="computed-patch")
+        self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                   trial.name, call_id, "Add File wrapper")
+
+    def test_capture_display_add_rejects_inexact_linked_evidence(self):
+        call_id = "call-add"
+        patch = "*** Begin Patch\n*** Add File: /app/sample.txt\n+sample\n*** End Patch"
+        tail = ADD_CAPTURE_TAILS["same-line"]
+        for name, change, reason in (
+            ("missing-link", lambda o, r, d: o["results"].clear(), "missing observation"),
+            ("wrong-link", lambda o, r, d: r.update(source_call_id="call-unknown"), "observation has no request"),
+            ("duplicate-link", lambda o, r, d: o["results"].append(dict(r)), "duplicate observation"),
+            ("extra-observation-field", lambda o, r, d: o.update(extra={}), "Add File capture step"),
+            ("extra-result-field", lambda o, r, d: r.update(extra={}), "Add File completion"),
+            ("wrong-output", lambda o, r, d: r.update(content=PLAN_RESULT.replace("'{}'", "'sample'")),
+             "Add File completion"),
+            ("extra-output", lambda o, r, d: r.update(content=PLAN_RESULT[:-1] + ", "
+                                                      "{'type': 'input_text', 'text': '{}'}]"),
+             "Add File completion"),
+            ("missing-repeat", lambda o, r, d: d.pop("raw_arguments"), "Add File raw_arguments"),
+            ("repeat-missing-lf", lambda o, r, d: d.update(raw_arguments=d["raw_arguments"].removesuffix("\n")),
+             "Add File raw_arguments"),
+            ("wrong-status", lambda o, r, d: d.update(status="failed"), "Add File status"),
+            ("missing-status", lambda o, r, d: d.pop("status"), "Add File status"),
+            ("extra-detail", lambda o, r, d: d.update(cwd=WORKDIR), "Add File capture tool_call_details"),
+        ):
+            with self.subTest(name=name):
+                step = atif_add_capture_step(call_id, patch, tail)
+                observation = step["observation"]
+                change(observation, observation["results"][0], step["extra"]["tool_call_details"][call_id])
+                trial = write_atif_trial(self.parent, [step], name=name)
+                for options in ((), ("--drop-response-check",)):
+                    with self.subTest(options=options):
+                        self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                                   trial.name, reason)
+
+        step = atif_add_capture_step(call_id, patch, tail)
+        other = atif_add_step("call-other", patch.replace("sample.txt", "other.txt"))
+        step["tool_calls"].extend(other["tool_calls"])
+        step["observation"]["results"].extend(other["observation"]["results"])
+        step["extra"]["tool_call_details"].update(other["extra"]["tool_call_details"])
+        trial = write_atif_trial(self.parent, [step], name="second-step-effect")
+        for options in ((), ("--drop-response-check",)):
+            self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                       trial.name, call_id, "Add File capture step")
+
+    def test_capture_display_add_requires_exact_standalone_agent_metadata(self):
+        call_id = "call-add"
+        patch = "*** Begin Patch\n*** Add File: /app/sample.txt\n+sample\n*** End Patch"
+        negative_tokens = -1
+        for name, change, reason in (
+            ("request-extra", lambda s, q, e: q.update(extra={"hooks": ["sample"]}), "capture request"),
+            ("request-field", lambda s, q, e: q.update(hooks=["sample"]), "capture request"),
+            ("outer-step-hooks", lambda s, q, e: s.update(hooks=["sample"]), "capture step"),
+            ("unknown-outer-field", lambda s, q, e: s.update(dispatch={}), "capture step"),
+            ("missing-outer-field", lambda s, q, e: s.pop("metrics"), "capture step"),
+            ("step-hooks", lambda s, q, e: e.update(hooks=["sample"]), "capture step metadata"),
+            ("step-field", lambda s, q, e: e.update(cwd=WORKDIR), "capture step metadata"),
+            ("wrong-source", lambda s, q, e: s.update(source="user"), "capture step"),
+            ("missing-source", lambda s, q, e: s.pop("source"), "capture step"),
+            ("null-timestamp", lambda s, q, e: s.update(timestamp=None), "capture step"),
+            ("structured-message", lambda s, q, e: s.update(message={"hooks": ["sample"]}), "capture step fields"),
+            ("noninteger-step-id", lambda s, q, e: s.update(step_id="sample"), "capture step fields"),
+            ("boolean-llm-count", lambda s, q, e: s.update(llm_call_count=True), "capture step fields"),
+            ("nontext-model", lambda s, q, e: s.update(model_name={}), "capture step fields"),
+            ("outer-metrics-hooks", lambda s, q, e: s["metrics"].update(hooks=["sample"]), "capture metrics"),
+            ("nested-metrics-hooks", lambda s, q, e: s["metrics"]["extra"].update(hooks=["sample"]),
+             "capture metrics"),
+            ("missing-counter", lambda s, q, e: s["metrics"].pop("prompt_tokens"), "capture metrics"),
+            ("missing-extra-counter", lambda s, q, e: s["metrics"]["extra"].pop("total_tokens"), "capture metrics"),
+            ("boolean-counter", lambda s, q, e: s["metrics"].update(cached_tokens=False), "capture metrics"),
+            ("boolean-extra-counter", lambda s, q, e: s["metrics"]["extra"].update(total_tokens=True),
+             "capture metrics"),
+            ("negative-counter", lambda s, q, e: s["metrics"].update(prompt_tokens=negative_tokens),
+             "capture metrics"),
+            ("missing-api-id", lambda s, q, e: e.pop("api_call_id"), "capture step metadata"),
+            ("missing-turn-id", lambda s, q, e: e.pop("codex_turn_id"), "capture step metadata"),
+            ("empty-api-id", lambda s, q, e: e.update(api_call_id=""), "capture step metadata"),
+            ("nontext-turn-id", lambda s, q, e: e.update(codex_turn_id={}), "capture step metadata"),
+            ("missing-detail", lambda s, q, e: e.pop("tool_call_details"), "Add File raw_arguments"),
+            ("other-detail-link", lambda s, q, e: e["tool_call_details"].update({"call-other": {}}),
+             "capture tool_call_details"),
+        ):
+            step = atif_add_capture_step(call_id, patch, ADD_CAPTURE_TAILS["same-line"])
+            change(step, step["tool_calls"][0], step["extra"])
+            trial = write_atif_trial(self.parent, [step], name=name)
+            self.output = self.parent / f"source-{name}"
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(name=name, options=options):
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                               trial.name, call_id, reason)
+
+    def test_add_relative_path_cannot_use_session_or_shell_workdir(self):
+        call_id = "call-relative-add"
+        patch = "*** Begin Patch\n*** Add File: sample.txt\n+sample\n*** End Patch"
+        earlier = atif_wrapper_step("call-shell", WRAPPER_NO_WAIT_DEFAULT, "sample")
+        for name, step in (
+            ("relative-direct", atif_add_step(call_id, patch)),
+            ("relative-capture", atif_add_capture_step(call_id, patch, ADD_CAPTURE_TAILS["same-line"])),
+        ):
+            with self.subTest(name=name):
+                step["extra"].pop("cwd", None)
+                step["timestamp"] = LATER
+                trial = write_atif_trial(self.parent, [earlier, step], name=name)
+                trajectory = trial / "agent" / "trajectory.json"
+                document = json.loads(trajectory.read_bytes())
+                document["agent"] = {"extra": {"cwd": WORKDIR}}
+                write_json(trajectory, document)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           trial.name, call_id, "Add File path")
 
     def test_literal_add_rejects_unsupported_or_conflicting_evidence(self):
         call_id = "call-add"

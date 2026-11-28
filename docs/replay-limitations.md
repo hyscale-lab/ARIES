@@ -199,12 +199,20 @@ The limits below describe current behavior, not the
   tool. Separately recorded sandbox calls, including supported hook commands,
   keep their order and use the same admission rules. This does not establish
   whether an unrecorded hook ran.
-- A Codex `Add File` import needs one literal patch in the supported
-  `apply_patch` wrapper. The linked result must report `Script completed`
+- A Codex `Add File` import needs one literal patch with a single Add in
+  the supported `apply_patch` wrapper. The linked result must report `Script completed`
   with the nested `{}` success receipt. The receipt has no comparable write
   response bytes. Use `--drop-response-check` and `replay.response_check: false`.
+- In addition to direct display, the converter accepts three exact layouts
+  that capture the Add result and display the same binding: `r` on one
+  line with a final LF, `result` on two lines with a final LF, or `r` on
+  two lines without a final LF. The Add must be the sole request in the
+  step. It needs the same-step linked success receipt, the exact repeated
+  source, and repeated `completed` status. Replay does not reproduce the
+  display.
 - The Add File path must be absolute and fit the Linux path length limit.
-  It cannot have empty, `.` or `..` components.
+  It cannot have empty, `.` or `..` components. The converter does not use
+  the session directory or another shell call's workdir to resolve it.
   Replay accepts an absent target or a regular file. It rejects symbolic
   links in the target and parent path. Keep the target and all path
   components stable during the call. The checks do not prevent concurrent

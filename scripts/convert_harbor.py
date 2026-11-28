@@ -104,6 +104,11 @@ PLAN_INPUT = re.compile(
 )
 ADD_INPUT_PREFIX = "const patch = "
 ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
+ADD_CAPTURE_SUFFIXES = (
+    ";\nconst r = await tools.apply_patch(patch); text(r);\n",
+    ";\nconst result = await tools.apply_patch(patch);\ntext(result);\n",
+    ";\nconst r = await tools.apply_patch(patch);\ntext(r);",
+)
 # The fixed text fits in half this limit, leaving room for the decimal wall time.
 MAX_COMPLETION_RECEIPT_CHARS = 256
 COMPLETION_HEADER = r"Script completed\\nWall time [0-9]+(?:\.[0-9]+)? seconds\\nOutput:\\n"
@@ -347,7 +352,7 @@ def atif_calls(path, started, completed, response_check, agent_name):
             require(isinstance(call_id, str) and CALL_ID.fullmatch(call_id), "trajectory.json: invalid call ID")
             require(call_id not in requests, f"call {call_id}: duplicate tool request")
             requests[call_id] = index
-        groups.append((target, calls, step.get("extra", {})))
+        groups.append((target, calls, step))
         observation = step.get("observation")
         if observation is None:
             continue
@@ -365,7 +370,7 @@ def atif_calls(path, started, completed, response_check, agent_name):
     # Use request order before any call is omitted.
     final_request = next(reversed(requests), None)
     records = []
-    for target, calls, context in groups:
+    for target, calls, step in groups:
         for call in calls:
             call_id = call["tool_call_id"]
             name = call.get("function_name")
@@ -374,7 +379,7 @@ def atif_calls(path, started, completed, response_check, agent_name):
                     f"call {call_id}: missing observation")
             _, result = results.get(call_id, (None, None))
             try:
-                record = atif_record(call, result, context, response_check)
+                record = atif_record(call, result, step, response_check)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -430,7 +435,8 @@ def verified_bash_refusal(arguments, content):
     return True
 
 
-def atif_record(call, result, context, response_check):
+def atif_record(call, result, step, response_check):
+    context = step.get("extra", {})
     name, arguments = call.get("function_name"), call.get("arguments")
     require(isinstance(arguments, dict), "invalid tool arguments")
     request_extra = call.get("extra", {})
@@ -465,7 +471,7 @@ def atif_record(call, result, context, response_check):
             check_plan_result(call["tool_call_id"], script, result, context)
             return None
         if isinstance(script, str) and script.startswith(ADD_INPUT_PREFIX):
-            return add_record(call["tool_call_id"], script, result, context, response_check)
+            return add_record(call["tool_call_id"], script, result, step, response_check)
         start = WRAPPER_START.match(script) if isinstance(script, str) else None
         if start:
             return wrapper_record(call["tool_call_id"], script, start.end(), result, context, response_check)
@@ -560,22 +566,51 @@ def wrapper_record(call_id, script, offset, result, context, response_check):
     return dict(operation_class="wrapper", status="completed", wrapper=wrapper)
 
 
-def add_record(call_id, script, result, context, response_check):
-    wrapper = script.removesuffix("\n")
+def add_record(call_id, script, result, step, response_check):
+    capture = next((suffix for suffix in ADD_CAPTURE_SUFFIXES if script.endswith(suffix)), None)
+    wrapper = script if capture else script.removesuffix("\n")
+    suffix = capture or ADD_INPUT_SUFFIX
     invalid = "unsupported tool request: invalid Add File wrapper"
-    require(wrapper.endswith(ADD_INPUT_SUFFIX), invalid)
-    literal = wrapper[len(ADD_INPUT_PREFIX):-len(ADD_INPUT_SUFFIX)]
+    require(wrapper.endswith(suffix), invalid)
+    literal = wrapper[len(ADD_INPUT_PREFIX):-len(suffix)]
     require(literal.startswith('"') and literal.endswith('"') and not re.search(r"[\u2028\u2029]", literal), invalid)
     try:
         patch = json.loads(literal)
     except json.JSONDecodeError:
         raise Unsupported(invalid) from None
     require(completed_code_mode(result), "invalid Add File completion envelope")
+    context = step.get("extra", {})
     details = context.get("tool_call_details") if isinstance(context, dict) else None
     evidence = details.get(call_id) if isinstance(details, dict) else None
     require(isinstance(evidence, dict) and evidence.get("raw_arguments") == script,
             "missing or contradictory Add File raw_arguments")
     require(evidence.get("status") == "completed", "missing or contradictory Add File status")
+    if capture:
+        require(step.keys() == {"extra", "llm_call_count", "message", "metrics", "model_name", "observation",
+                                "source", "step_id", "timestamp", "tool_calls"}
+                and step["source"] == "agent" and len(step["tool_calls"]) == 1
+                and step["timestamp"] is not None and step["observation"].keys() == {"results"},
+                "invalid Add File capture step")
+        require(type(step["step_id"]) is int and type(step["llm_call_count"]) is int
+                and isinstance(step["model_name"], str) and isinstance(step["message"], str),
+                "invalid Add File capture step fields")
+        counters = {"cached_tokens", "completion_tokens", "prompt_tokens"}
+        extra_counters = {"reasoning_output_tokens", "total_tokens"}
+        metrics = step["metrics"]
+        extra_metrics = metrics.get("extra") if isinstance(metrics, dict) else None
+        require(isinstance(extra_metrics, dict) and metrics.keys() == counters | {"extra"}
+                and extra_metrics.keys() == extra_counters
+                and all(type(group[key]) is int and group[key] >= 0
+                        for group, keys in ((metrics, counters), (extra_metrics, extra_counters)) for key in keys),
+                "invalid Add File capture metrics")
+        require(step["tool_calls"][0].keys() == {"tool_call_id", "function_name", "arguments"},
+                "invalid Add File capture request")
+        ids = ("api_call_id", "codex_turn_id")
+        require(context.keys() == {*ids, "tool_call_details"}
+                and all(isinstance(context[key], str) and context[key].strip() for key in ids),
+                "invalid Add File capture step metadata")
+        require(details.keys() == {call_id} and evidence.keys() == {"raw_arguments", "status"},
+                "invalid Add File capture tool_call_details")
     require(edit_text(patch) and "\r" not in patch, "invalid Add File patch text")
     invalid = "invalid Add File patch"
     try:
