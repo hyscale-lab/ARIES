@@ -406,7 +406,7 @@ invalid phases can instead report an evidence gap.
 **Replay a Codex wrapper.** The converter emits an unchecked Harbor v2
 `wrapper` row only for a supported literal command with an explicit `workdir`
 and a linked completion. It can preserve a supported conditional empty wait.
-It stores the original script without running it. The row stores the explicit
+It stores a standalone script without running it. The row stores the explicit
 boolean `login`, or `false` when the script omits `login`. This follows the
 ARIES non-login default and does not establish the historical shell setting.
 Go checks the request fields and encoded size. The pinned sandbox runner
@@ -424,6 +424,15 @@ native exit, including a nonzero exit. A live inner result fails and uses
 the existing termination path. Fresh output and elapsed time do not
 establish historical equality. The text-output and same-wrapper wait
 paths do not change.
+
+The final shell-before-plan form produces one unchecked wrapper, not two
+replay calls. The converter copies the shell statement byte for byte and
+adds the standard terminal JSON display. It omits the independent trailing
+plan and the original combined display. Shell arguments, source call ID,
+step target, prior call order, and phase end stay unchanged. Replay still
+requires a fresh native exit. A live yield or launch failure is not a
+completed shell result. A fresh nonzero exit remains a shell outcome.
+Replay does not reproduce a plan failure or infer that no unrecorded hook ran.
 
 Only a trial with wrapper calls starts a supervisor. The Docker task image
 must supply the verified Node `v24.22.3` and Codex `0.157.1` executables,

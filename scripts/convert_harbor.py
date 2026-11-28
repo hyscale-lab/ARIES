@@ -163,6 +163,17 @@ TERMINAL_WRAPPER_KEYS = {
 }
 WRAPPER_CHUNK_ID = re.compile(r"[0-9a-f]{6}")
 TERMINAL_LLM_CALL_COUNT = 1
+FINAL_PLAN_ENTRY_COUNT = 4
+FINAL_PLAN_STRING = r'"[\x20-\x21\x23-\x5b\x5d-\x7e]*"'
+FINAL_PLAN_ENTRY = rf"\{{step:{FINAL_PLAN_STRING},status:{PLAN_STATUS}\}}"
+FINAL_SHELL_PLAN_INPUT = re.compile(
+    rf"(const r = await tools\.exec_command\(\{{cmd:({JSON_STRING}),workdir:({FINAL_PLAN_STRING}),"
+    rf"yield_time_ms:({UNSIGNED}),max_output_tokens:({UNSIGNED})\}}\);\n)"
+    rf"const plan = await tools\.update_plan\(\{{explanation:{FINAL_PLAN_STRING},plan:"
+    rf"\[{FINAL_PLAN_ENTRY}(?:,{FINAL_PLAN_ENTRY}){{{FINAL_PLAN_ENTRY_COUNT - 1}}}\]\}}\);\n"
+    r"text\(JSON\.stringify\(\{r,plan\},null,2\)\);\n"
+)
+TERMINAL_PRINT = "text(JSON.stringify(r));\n"
 
 # ATIF renders text items as Python literals. Decode only the structured display.
 REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})"""
@@ -171,6 +182,18 @@ TEXT_ITEM = r"\{'type': 'input_text', 'text': "
 WRAPPER_HEADER = re.compile(rf"\[{TEXT_ITEM}'{COMPLETION_HEADER}'\}}, ")
 WRAPPER_RESULT = re.compile(
     rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}{REPR_TEXT}\}})?\]"
+)
+FINAL_SHELL_PLAN_HEADER = re.compile(
+    rf"\[{TEXT_ITEM}'Script completed\\nWall time [0-9]+\.[0-9] seconds\\nOutput:\\n'\}}, "
+)
+FINAL_SHELL_PLAN_DISPLAY = re.compile(
+    r'\{\n  "r": \{\n'
+    rf'    "chunk_id": {JSON_STRING},\n'
+    rf'    "wall_time_seconds": {UNSIGNED}\.[0-9]+,\n'
+    r'    "exit_code": 0,\n'
+    rf'    "original_token_count": {UNSIGNED},\n'
+    rf'    "output": {JSON_STRING}\n'
+    r'  \},\n  "plan": \{\}\n\}'
 )
 # Allow up to four rendered characters per captured byte plus the envelope.
 MAX_WRAPPER_RECEIPT_CHARS = MAX_WRAPPER_REQUEST_BYTES * len(r"\x00") + MAX_COMPLETION_RECEIPT_CHARS
@@ -424,6 +447,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
 
     # Use request order before any call is omitted.
     final_request = next(reversed(requests), None)
+    final_shell_request = final_request if final_request is not None and agent_name == "codex" and all(
+        operation_free_step(step) for step in steps[requests[final_request] + 1:]
+    ) else None
     records = []
     for target, calls, step in groups:
         for call in calls:
@@ -434,13 +460,30 @@ def atif_calls(path, started, completed, response_check, agent_info):
                     f"call {call_id}: missing observation")
             _, result = results.get(call_id, (None, None))
             try:
-                record = atif_record(call, result, step, response_check, agent_name, image_version_matches)
+                record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
+                                     call_id == final_shell_request)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
                 records.append((record, call_id, target))
                 target = None
     return thread, records
+
+
+def operation_free_step(step):
+    if not (step.keys() <= STANDALONE_STEP_FIELDS | STANDALONE_DESCRIPTIVE_FIELDS
+            and step.get("tool_calls", []) == [] and step.get("observation") is None):
+        return False
+    extra = step.get("extra", {})
+    turn_ids = {"api_call_id", "codex_turn_id"}
+    return (isinstance(extra, dict) and extra.keys() <= turn_ids | {"tool_call_details"}
+            and extra.get("tool_call_details", {}) == {}
+            and all(isinstance(extra[key], str) and extra[key].strip() for key in turn_ids & extra.keys())
+            and step.get("source") in ("agent", "system", "user")
+            and all(isinstance(step.get(key, ""), str) for key in ("message", "model_name"))
+            and all(type(step.get(key, 0)) is int and step.get(key, 0) >= 0
+                    for key in ("step_id", "llm_call_count"))
+            and ("metrics" not in step or valid_standalone_metrics(step["metrics"], allow_missing_cached_tokens=True)))
 
 
 def verified_refusal(call, result, request_extra, extra, metadata, raw):
@@ -490,7 +533,7 @@ def verified_bash_refusal(arguments, content):
     return True
 
 
-def atif_record(call, result, step, response_check, agent_name, image_version_matches):
+def atif_record(call, result, step, response_check, agent_name, image_version_matches, final_shell_request):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -534,6 +577,10 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
             return add_record(call["tool_call_id"], script, result, step, response_check)
         start = WRAPPER_START.match(script)
         if start:
+            if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (
+                    mixed := FINAL_SHELL_PLAN_INPUT.fullmatch(script)):
+                require(final_shell_request, "shell and plan request must be final with no later operations")
+                return final_shell_plan_record(call, script, mixed, result, step, response_check)
             return wrapper_record(call, script, start.end(), result, step, response_check)
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
@@ -614,19 +661,20 @@ def wrapper_number(token):
             "invalid wrapper numeric option")
 
 
-def check_terminal_wrapper_step(step, invalid):
+def check_terminal_wrapper_step(step, invalid, *, final_shell_plan=False):
     require(step.keys() == STANDALONE_STEP_FIELDS | STANDALONE_DESCRIPTIVE_FIELDS, invalid)
     require(step["source"] == "agent" and isinstance(step["timestamp"], str)
             and type(step["step_id"]) is int and step["step_id"] > 0
-            and type(step["llm_call_count"]) is int and step["llm_call_count"] == TERMINAL_LLM_CALL_COUNT
+            and type(step["llm_call_count"]) is int
+            and (step["llm_call_count"] >= 0 if final_shell_plan else step["llm_call_count"] == TERMINAL_LLM_CALL_COUNT)
             and isinstance(step["model_name"], str) and step["model_name"].strip()
             and isinstance(step["message"], str), invalid)
 
-    require(valid_standalone_metrics(step["metrics"], allow_missing_cached_tokens=True), invalid)
+    require(valid_standalone_metrics(step["metrics"], allow_missing_cached_tokens=not final_shell_plan), invalid)
 
 
-def check_terminal_wrapper_evidence(call, script, step, operation):
-    check_terminal_wrapper_step(step, f"invalid {operation} step metadata")
+def check_terminal_wrapper_evidence(call, script, step, operation, *, final_shell_plan=False):
+    check_terminal_wrapper_step(step, f"invalid {operation} step metadata", final_shell_plan=final_shell_plan)
     call_id = call["tool_call_id"]
     context = step.get("extra")
     require(call.keys() == STANDALONE_REQUEST_FIELDS
@@ -642,10 +690,19 @@ def check_terminal_wrapper_evidence(call, script, step, operation):
 def check_terminal_wrapper(call, script, step, display):
     check_terminal_wrapper_evidence(call, script, step, "terminal wrapper")
     invalid = "invalid terminal wrapper result"
+    check_terminal_result(decode_wrapper_display(display, invalid), invalid)
+
+
+def decode_wrapper_display(display, invalid, *, layout=None):
     try:
-        result = json_object(literal_eval(display), TERMINAL_RESULT_DECODER)
+        text = literal_eval(display)
+        require(layout is None or layout.fullmatch(text), invalid)
+        return json_object(text, TERMINAL_RESULT_DECODER)
     except (ValueError, SyntaxError, RecursionError, InvalidOperation):
         raise Unsupported(invalid) from None
+
+
+def check_terminal_result(result, invalid):
     require(result.keys() == {"chunk_id", "wall_time_seconds", "exit_code", "original_token_count", "output"},
             invalid)
     chunk, wall, exit_code, count, output = (
@@ -657,6 +714,27 @@ def check_terminal_wrapper(call, script, step, display):
             and type(exit_code) is int and abs(exit_code) <= MAX_JS_SAFE_INTEGER
             and type(count) is int and 0 <= count <= MAX_JS_SAFE_INTEGER
             and isinstance(output, str) and not re.search(r"[\ud800-\udfff]", output), invalid)
+
+
+def final_shell_plan_record(call, script, source, result, step, response_check):
+    statement, command, directory, yield_time, max_tokens = source.groups()
+    require(edit_text(script), "invalid wrapper source text")
+    require(len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES, "wrapper request exceeds the encoded bound")
+    wrapper_number(yield_time)
+    wrapper_number(max_tokens)
+    workdir = json.loads(directory)
+    cmd = json.loads(command)
+    require(cmd, "missing or invalid wrapper command")
+    check_wrapper_paths(cmd, workdir)
+    require(not workdir.endswith("/"), "invalid terminal wrapper workdir")
+    check_terminal_wrapper_evidence(call, script, step, "shell and plan", final_shell_plan=True)
+    receipt = wrapper_receipt(result, FINAL_SHELL_PLAN_HEADER)
+    invalid = "invalid shell and plan result"
+    require(receipt[2] is None and receipt[1].startswith("'"), invalid)
+    combined = decode_wrapper_display(receipt[1], invalid, layout=FINAL_SHELL_PLAN_DISPLAY)
+    check_terminal_result(combined["r"], invalid)
+    require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
+    return wrapper_request(statement + TERMINAL_PRINT, False, workdir)
 
 
 def image_record(call, script, source, result, step, response_check):
@@ -723,33 +801,48 @@ def wrapper_record(call, script, offset, result, step, response_check):
         require(wait, "unsupported wrapper wait")
         for token in filter(None, wait.groups()):
             wrapper_number(token)
-    require(edit_text(options.get("cmd")), "missing or invalid wrapper command")
     login, workdir = options.get("login", False), options.get("workdir")
-    require(edit_text(workdir) and workdir.startswith("/") and len(workdir.encode()) < LINUX_PATH_MAX,
-            "missing or invalid wrapper workdir")
-    clean = posixpath.normpath("/" + workdir.lstrip("/"))
-    require(workdir == clean or clean != "/" and workdir == clean + "/", "invalid wrapper workdir")
+    check_wrapper_paths(options.get("cmd"), workdir)
     if terminal:
         require(tuple(keys) in TERMINAL_WRAPPER_KEYS, "unsupported terminal wrapper options")
         require(not workdir.endswith("/"), "invalid terminal wrapper workdir")
-    wrapper = dict(script=script, login=login, workdir=workdir)
-    request = dict(wrapper, node_version=WRAPPER_NODE_VERSION, timeout_ms=MAX_WRAPPER_TIMEOUT_MS,
-                   max_output_bytes=MAX_WRAPPER_REQUEST_BYTES)
-    require(go_json_size(request) <= MAX_WRAPPER_REQUEST_BYTES, exceeds_input)
-    content = result.get("content")
-    invalid_receipt = "invalid wrapper completion envelope"
-    require(result.keys() == {"source_call_id", "content"} and isinstance(content, str)
-            and len(content) <= MAX_WRAPPER_RECEIPT_CHARS, invalid_receipt)
-    header = WRAPPER_HEADER.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS)
-    require(header, invalid_receipt)
-    receipt = WRAPPER_RESULT.fullmatch(content, header.end())
-    require(receipt and (receipt[2] is None or wait), invalid_receipt)
+    record = wrapper_request(script, login, workdir)
+    receipt = wrapper_receipt(result)
+    require(receipt[2] is None or wait, "invalid wrapper completion envelope")
     if terminal:
         check_terminal_wrapper(call, script, step, receipt[1])
     else:
         check_code_mode_details(call["tool_call_id"], script, step.get("extra", {}), "wrapper")
     require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
+    return record
+
+
+def check_wrapper_paths(command, workdir):
+    require(edit_text(command), "missing or invalid wrapper command")
+    require(edit_text(workdir) and workdir.startswith("/") and len(workdir.encode()) < LINUX_PATH_MAX,
+            "missing or invalid wrapper workdir")
+    clean = posixpath.normpath("/" + workdir.lstrip("/"))
+    require(workdir == clean or clean != "/" and workdir == clean + "/", "invalid wrapper workdir")
+
+
+def wrapper_request(script, login, workdir):
+    wrapper = dict(script=script, login=login, workdir=workdir)
+    request = dict(wrapper, node_version=WRAPPER_NODE_VERSION, timeout_ms=MAX_WRAPPER_TIMEOUT_MS,
+                   max_output_bytes=MAX_WRAPPER_REQUEST_BYTES)
+    require(go_json_size(request) <= MAX_WRAPPER_REQUEST_BYTES, "wrapper request exceeds the encoded bound")
     return dict(operation_class="wrapper", status="completed", wrapper=wrapper)
+
+
+def wrapper_receipt(result, header_pattern=WRAPPER_HEADER):
+    content = result.get("content")
+    invalid_receipt = "invalid wrapper completion envelope"
+    require(result.keys() == {"source_call_id", "content"} and isinstance(content, str)
+            and len(content) <= MAX_WRAPPER_RECEIPT_CHARS, invalid_receipt)
+    header = header_pattern.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS)
+    require(header, invalid_receipt)
+    receipt = WRAPPER_RESULT.fullmatch(content, header.end())
+    require(receipt, invalid_receipt)
+    return receipt
 
 
 def add_record(call_id, script, result, step, response_check):

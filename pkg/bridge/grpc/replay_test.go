@@ -1800,7 +1800,8 @@ from test_convert_harbor import (
     CODEX_AGENT, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, TERMINAL_DISPLAY,
     atif_add_step, atif_bash, atif_bash_result,
     atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
-    atif_step, atif_terminal_step, atif_wrapper_step, codex_prelude, write_atif_run_result, write_atif_trial,
+    atif_final_shell_plan_step, atif_step, atif_terminal_step, atif_wrapper_step, codex_prelude,
+    write_atif_run_result, write_atif_trial,
 )
 
 job = Path(sys.argv[1])
@@ -1841,6 +1842,10 @@ elif sys.argv[2] in ("wrapper", "wrapper-prelude"):
 elif sys.argv[2] in ("terminal-wrapper", "terminal-wrapper-tty-false"):
     display = json.dumps(dict(TERMINAL_DISPLAY, exit_code=NONZERO, output="historical\0display"))
     trial = write_atif_trial(job, [atif_terminal_step("terminal", sys.argv[5], display)], agent_name=CODEX_AGENT)
+elif sys.argv[2] == "final-shell-plan":
+    prior = atif_step([atif_bash("prior")], [atif_bash_result("prior")], timestamp=START)
+    tail = dict(source="agent", timestamp=LATER, message="Sample finished.")
+    trial = write_atif_trial(job, [prior, atif_final_shell_plan_step(), tail], agent_name=CODEX_AGENT)
 elif sys.argv[2] == "reads":
     calls, results = [], []
     for name in ("whole", "image", "pdf", "file_unchanged", "partial"):
@@ -1881,9 +1886,12 @@ text(JSON.stringify(r));
 `
 	const terminal = terminalOptions + terminalEnd
 	const terminalTTYFalse = terminalOptions + `,"tty":false` + terminalEnd
+	const projectedTerminal = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n",workdir:"/app",yield_time_ms:1000,max_output_tokens:200});
+text(JSON.stringify(r));
+`
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -2030,6 +2038,30 @@ text(JSON.stringify(r));
 						if call.Operation != "WriteFile" || call.Path != "/app/edit.txt" || string(call.Body) != "first  \n\ncafé\n" ||
 							call.Edit != nil || call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" {
 							t.Fatalf("converted WriteFile changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "final-shell-plan" {
+						const priorSequence, shellSequence = 1, 2
+						const shellTarget = "2026-11-05T12:00:02.234567891Z"
+						if !plan.HasWrapper() || len(plan.Calls) != shellSequence || plan.ATIF.SourceAt == nil ||
+							plan.ATIF.SourceAt.Format(time.RFC3339Nano) != stepTarget {
+							t.Fatalf("wrong final shell plan: %+v", plan)
+						}
+						prior, shell := plan.Calls[0], plan.Calls[1]
+						if prior.Sequence != priorSequence || prior.ToolCallID != "prior" || prior.Operation != "Exec" ||
+							prior.Script != script || prior.StepTargetAt == nil || prior.StepTargetAt.Format(time.RFC3339Nano) != stepTarget {
+							t.Fatalf("preceding call changed: %+v", prior)
+						}
+						want := replay.Wrapper{Script: projectedTerminal, Workdir: "/app"}
+						if shell.Sequence != shellSequence || shell.ToolCallID != "final-shell" ||
+							shell.Operation != replay.WrapperOperation || shell.Wrapper == nil || *shell.Wrapper != want ||
+							shell.StepTargetAt == nil || shell.StepTargetAt.Format(time.RFC3339Nano) != shellTarget ||
+							shell.ExitCode != nil || shell.HarborOutput != nil || shell.HarborToolError != nil || shell.ResponseSHA256 != "" {
+							t.Fatalf("projected shell changed: %+v", shell)
+						}
+						if _, err := codexreplay.Input(shell.Wrapper, codexreplay.MaxTimeoutMS); err != nil {
+							t.Fatal(err)
 						}
 						continue
 					}

@@ -181,6 +181,48 @@ test('prints only fresh terminal fields and preserves decoded NUL and nonzero ex
   assert.ok(ids.size > 1);
 });
 
+test('runs the converted final shell once and returns its fresh exit', (t) => {
+  const workdir = mkdtempSync(join(tmpdir(), 'aries-final-shell-'));
+  t.after(() => rmSync(workdir, { recursive: true, force: true }));
+  const cmd = `printf x >> effect\nprintf working; exit ${COMMAND_EXIT}`;
+  const projected = terminalWrapper(cmd, { workdir });
+  const statement = projected.slice(0, -`${STRUCTURED_PRINT}\n`.length);
+  const fixture = `
+from pathlib import Path
+import json
+import subprocess
+import sys
+from test_convert_harbor import (
+    CODEX_AGENT, FINAL_SHELL_PLAN_SOURCE, FINAL_SHELL_STATEMENT,
+    atif_final_shell_plan_step, write_atif_trial,
+)
+
+root = Path(sys.argv[1])
+source = root / "source"
+script = sys.argv[2] + FINAL_SHELL_PLAN_SOURCE.removeprefix(FINAL_SHELL_STATEMENT)
+trial = write_atif_trial(root, [atif_final_shell_plan_step(script)], agent_name=CODEX_AGENT)
+subprocess.run([sys.executable, "-B", "convert_harbor.py", "--harbor-trial", str(trial),
+                "--output-dir", str(source), "--drop-response-check"], check=True)
+print(json.dumps(json.loads((source / trial.name / "bridge" / "tool-calls.jsonl").read_text())["wrapper"]))
+`;
+  const converted = spawnSync('python3', ['-B', '-c', fixture, workdir, statement], {
+    cwd: join(__dirname, '..'), encoding: 'utf8', timeout: TEST_TIMEOUT_MS,
+  });
+  assert.ifError(converted.error);
+  assert.equal(converted.status, 0, converted.stderr);
+  const wrapper = JSON.parse(converted.stdout);
+  assert.deepEqual(wrapper, { script: projected, workdir, login: false });
+  assert.equal(existsSync(join(workdir, 'effect')), false);
+  const { status, result } = run(wrapper.script, wrapper);
+  assert.equal(status, 0, JSON.stringify(result));
+  assert.equal(result.exit_code, COMMAND_EXIT);
+  assert.deepEqual(result.output.map((display) => {
+    const { exit_code, output } = JSON.parse(display);
+    return { exit_code, output };
+  }), [{ exit_code: COMMAND_EXIT, output: 'working' }]);
+  assert.equal(readFileSync(join(workdir, 'effect'), 'utf8'), 'x');
+});
+
 test('rejects a live structured result and reaps only its owned process', async (t) => {
   const survivor = run(wrapper(`printf '%s' "$$"; exec sleep ${LONG_SLEEP_SECONDS}`, {
     yield_time_ms: INITIAL_YIELD_MS,
@@ -389,6 +431,8 @@ test('reports a launch failure separately from a command exit of 127', (t) => {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const missing = join(directory, 'missing');
   assert.deepEqual(run(wrapper('true', { workdir: missing }), { workdir: missing }),
+    failure('could not start command'));
+  assert.deepEqual(run(terminalWrapper('true', { workdir: missing }), { workdir: missing }),
     failure('could not start command'));
   assert.deepEqual(run(wrapper(`exit ${COMMAND_NOT_FOUND}`)), {
     status: 0,

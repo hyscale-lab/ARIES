@@ -262,7 +262,7 @@ The limits below describe current behavior, not the
   within JavaScript's safe integer range. The wait can also set the two
   numeric options. If the wrapper omits `login`, the converter sets the replay
   request to `login: false`. This is the ARIES default, not historical evidence.
-  Invalid `login` values, computed values, and mixed calls are unsupported.
+  Invalid `login` values and computed values are unsupported.
 - The same-step linked observation must contain a rendered `Script completed`
   header and one text item for output. A wait wrapper can have a second output
   item. Repeated input and status must agree. This evidence does not establish
@@ -281,9 +281,19 @@ The limits below describe current behavior, not the
   runner contract. The converter validates the field types and values.
   Only the nested output field can contain a decoded NUL. Command and
   source validation do not change.
-- For either wrapper form, use `--drop-response-check` and
-  `replay.response_check: false`. The converter preserves the script
-  unchanged. The encoded wrapper client request is limited to 1 MiB.
+- Only one exact shell-before-plan form is eligible, and only unchecked.
+  It awaits one literal shell, then an independent literal plan update,
+  then displays both results. The linked completion must prove a
+  terminal shell with exit zero and an empty plan result. The converter
+  checks the whole source and matching repeated evidence.
+  This must be the last tool request before omissions, not the last step.
+  Later non-operational steps remain subject to normal phase checks.
+  The converter projects one terminal JSON wrapper with unchanged shell
+  arguments. It omits the plan and combined display. Plan-first and
+  other mixed forms remain unsupported.
+- For all wrapper forms, use `--drop-response-check` and
+  `replay.response_check: false`. Standalone scripts stay unchanged.
+  The encoded wrapper client request is limited to 1 MiB.
   [Wrapper replay](design/replayer.md#94-harbor-conversion-and-replay)
   requires Docker with the pinned executables and scripts in the task image.
 - The [Codex foreground replay contract](design/replayer.md#codex-foreground-replay-contract)

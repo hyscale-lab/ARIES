@@ -122,6 +122,16 @@ for option in ("workdir", "yield_time_ms", "max_output_tokens"):
 TERMINAL_TTY_FALSE_SOURCE = TERMINAL_QUOTED_SOURCE.replace("});\n", ',"tty":false});\n')
 TERMINAL_DISPLAY = dict(chunk_id="abc123", wall_time_seconds=0.125, exit_code=0,
                         original_token_count=READ_TOKEN_COUNT, output="historical display")
+FINAL_SHELL_AT = "2026-11-05T12:00:02.234567891+00:00"
+FINAL_SHELL_TARGET = FINAL_SHELL_AT.replace("+00:00", "Z")
+FINAL_SHELL_CALL = "final-shell"
+FINAL_SHELL_STATEMENT = TERMINAL_SOURCE.removesuffix(f"{TERMINAL_PRINT}\n")
+FINAL_PLAN_STATEMENT = (
+    'const plan = await tools.update_plan({explanation:"Sample progress",plan:['
+    '{step:"Write sample",status:"completed"},{step:"Read sample",status:"completed"},'
+    '{step:"Check sample",status:"in_progress"},{step:"Finish sample",status:"pending"}]});\n'
+)
+FINAL_SHELL_PLAN_SOURCE = FINAL_SHELL_STATEMENT + FINAL_PLAN_STATEMENT + "text(JSON.stringify({r,plan},null,2));\n"
 
 
 def write_json(path, value):
@@ -342,6 +352,12 @@ def atif_terminal_step(call_id, script, *chunks):
     del step["extra"]["cwd"]
     step["extra"].update(api_call_id="synthetic-api", codex_turn_id="synthetic-turn")
     return step
+
+
+def atif_final_shell_plan_step(script=FINAL_SHELL_PLAN_SOURCE, *, display=None):
+    if display is None:
+        display = json.dumps(dict(r=TERMINAL_DISPLAY, plan={}), indent=2)
+    return dict(atif_terminal_step(FINAL_SHELL_CALL, script, display), timestamp=FINAL_SHELL_AT)
 
 
 IMAGE_PATH = "/fixture assets/éxample.png"
@@ -2596,6 +2612,115 @@ class ConvertATIFTest(unittest.TestCase):
                 trial = write_atif_trial(self.parent, [step], name=name, agent_name=CODEX_AGENT)
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                            f"call {name}", reason)
+
+    def test_final_shell_plan_projects_only_the_shell_in_trial_and_run(self):
+        preceding = "recorded-hook"
+        prior = atif_step([atif_bash(preceding)], [atif_bash_result(preceding)], timestamp=START)
+        tail = dict(source="agent", timestamp=LATER, message="Sample finished.")
+        job = self.parent / "job"
+        trial = write_atif_trial(job, [prior, atif_final_shell_plan_step(), tail], agent_name=CODEX_AGENT)
+        write_atif_run_result(job, trial)
+        trajectory = trial / "agent" / "trajectory.json"
+        original = trajectory.read_bytes()
+        for mode, source in (("--harbor-trial", trial), ("--harbor-run", job)):
+            with self.subTest(mode=mode):
+                self.output = self.parent / f"source{mode}"
+                converted = self.invoke(mode, source, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                runtime = json.loads((bridge / "runtime.json").read_bytes())
+                self.assertIs(runtime["response_check"], False)
+                self.assertEqual(runtime["harness_completed_at"], END)
+                prior_call, final_call = map(json.loads, (bridge / "tool-calls.jsonl").read_bytes().splitlines())
+                self.assertEqual((prior_call["tool_call_id"], prior_call["sequence"], prior_call["step_target_at"],
+                                  prior_call["argv"]), (preceding, FIRST_STEP_ID, START, ["/bin/bash", "-c", SCRIPT]))
+                self.assertEqual(final_call, dict(
+                    operation_class="wrapper", status="completed", tool_call_id=FINAL_SHELL_CALL,
+                    sequence=FIRST_STEP_ID + 1, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                    step_target_at=FINAL_SHELL_TARGET, wrapper=dict(script=TERMINAL_SOURCE, login=False, workdir=WORKDIR),
+                ))
+                self.assertEqual(trajectory.read_bytes(), original)
+
+    def test_final_shell_plan_requires_unchecked_final_request(self):
+        follow_id = "later-verified-plan"
+        later = atif_plan_step(follow_id)
+        later["timestamp"] = LATER
+        hook_tail = dict(source="agent", timestamp=LATER, message="Sample text.", extra=dict(hooks=["sample"]))
+        for label, tail, options, reason in (
+            ("checked", [], (), "wrapper response comparison evidence"),
+            ("later-request", [later], ("--drop-response-check",), "must be final"),
+            ("later-hook", [hook_tail], ("--drop-response-check",), "no later operations"),
+        ):
+            job = self.parent / label
+            trial = write_atif_trial(job, [atif_final_shell_plan_step(), *tail], agent_name=CODEX_AGENT)
+            write_atif_run_result(job, trial)
+            for mode, path in (("--harbor-trial", trial), ("--harbor-run", job)):
+                with self.subTest(label=label, mode=mode):
+                    self.assert_no_publication(self.invoke(mode, path, *options), FINAL_SHELL_CALL, reason)
+
+    def test_final_shell_plan_rejects_unproved_original_input_and_evidence(self):
+        script = FINAL_SHELL_PLAN_SOURCE
+        display = json.dumps(dict(r=TERMINAL_DISPLAY, plan={}), indent=2)
+        sources = {
+            "plan-first": FINAL_PLAN_STATEMENT + FINAL_SHELL_STATEMENT + script.splitlines(keepends=True)[-1],
+            "wrong-binding": script.replace("const plan", "const p"),
+            "wrong-mapping": script.replace("{r,plan}", "{r,plan:r}"),
+            "extra-dispatch": script + FINAL_SHELL_STATEMENT,
+            "computed-display": script.replace("{r,plan}", "{r,plan:await tools.update_plan({plan:[]})}"),
+            "computed-plan": script.replace('"Sample progress"', '"Sample" + " progress"'),
+        }
+        displays = {
+            "live": json.dumps(dict(r=dict(TERMINAL_DISPLAY, session_id=FIRST_STEP_ID), plan={}), indent=2),
+            "invalid-chunk": json.dumps(dict(r=dict(TERMINAL_DISPLAY, chunk_id="not-hex"), plan={}), indent=2),
+            "output-only": json.dumps(dict(r=OUTPUT, plan={}), indent=2),
+            "nonzero-history": json.dumps(dict(r=dict(TERMINAL_DISPLAY, exit_code=NONZERO), plan={}), indent=2),
+            "failed-plan": json.dumps(dict(r=TERMINAL_DISPLAY, plan={"error": "sample"}), indent=2),
+            "duplicate-key": display.replace('  "plan": {}', '  "plan": {},\n  "plan": {}'),
+            "swapped-members": json.dumps(dict(plan={}, r=TERMINAL_DISPLAY), indent=2),
+            "boolean-exit": json.dumps(dict(r=dict(TERMINAL_DISPLAY, exit_code=False), plan={}), indent=2),
+        }
+        changes = (
+            ("repeat", lambda s, c, r, d: d.update(raw_arguments=TERMINAL_SOURCE), "contradictory shell and plan details"),
+            ("status", lambda s, c, r, d: d.update(status="running"), "contradictory shell and plan details"),
+            ("running", lambda s, c, r, d: r.update(content=r["content"].replace("Script completed", "Script running")),
+             "invalid wrapper completion envelope"),
+            ("request-hook", lambda s, c, r, d: c.update(extra=dict(hooks=["sample"])),
+             "unsupported shell and plan request or observation metadata"),
+            ("result-hook", lambda s, c, r, d: r.update(extra=dict(hooks=["sample"])),
+             "invalid wrapper completion envelope"),
+            ("step-hook", lambda s, c, r, d: s.update(hooks=["sample"]), "invalid shell and plan step metadata"),
+            ("missing-cached-tokens", lambda s, c, r, d: s["metrics"].pop("cached_tokens"),
+             "invalid shell and plan step metadata"),
+            ("phase", lambda s, c, r, d: s.update(timestamp=AFTER_PHASE), "outside agent phase"),
+            ("wrong-link", lambda s, c, r, d: r.update(source_call_id="unknown"), "observation has no request"),
+            ("duplicate-link", lambda s, c, r, d: s["observation"]["results"].append(dict(r)), "duplicate observation"),
+        )
+        cases = [
+            *((label, atif_final_shell_plan_step(source), "unsupported") for label, source in sources.items()),
+            ("extra-option", atif_final_shell_plan_step(script.replace("workdir:", "sample:false,workdir:")),
+             "unknown or duplicate wrapper option"),
+            ("tty-false", atif_final_shell_plan_step(script.replace("workdir:", "tty:false,workdir:")),
+             "unsupported wrapper"),
+            ("unsafe-integer", atif_final_shell_plan_step(
+                script.replace(f"yield_time_ms:{TERMINAL_YIELD_MS}", f"yield_time_ms:{1 << 53}")
+            ), "invalid wrapper numeric option"),
+            *((label, atif_final_shell_plan_step(display=text), "invalid shell and plan result")
+              for label, text in displays.items()),
+        ]
+        for label, change, reason in changes:
+            step = atif_final_shell_plan_step()
+            change(step, step["tool_calls"][0], step["observation"]["results"][0],
+                   step["extra"]["tool_call_details"][FINAL_SHELL_CALL])
+            cases.append((label, step, reason))
+        sibling = atif_plan_step("sample-sibling")
+        step = atif_final_shell_plan_step()
+        step["tool_calls"].insert(0, sibling["tool_calls"][0])
+        step["observation"]["results"].insert(0, sibling["observation"]["results"][0])
+        cases.append(("same-step-sibling", step, "unsupported shell and plan request or observation metadata"))
+        for label, step, reason in cases:
+            with self.subTest(label=label):
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
 
     def test_terminal_wrapper_rejects_invalid_display(self):
         outside_safe_integer = 1 << 53
