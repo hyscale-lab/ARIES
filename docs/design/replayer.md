@@ -667,6 +667,14 @@ admit new wrapper, wait, receipt, or patch forms by itself.
   keeps its original target and waits for foreground completion if that
   is later.
   The phase end and cleanup rules do not change.
+- **Local observers.** In the verified one-item form, one wrapper owns
+  both the shell and its conditional empty observer. Only the observer's
+  display may follow it. The receipt proves neither historical exit nor
+  observer execution. Replay omits the observer and its display. It keeps
+  the original call, schedule, and owner, and runs only the shell to a
+  fresh exit under the existing foreground bounds. An unresolved earlier
+  live owner still blocks projection. A control proved to belong to a
+  different owner does not itself block it. Hook checks do not change.
 - **Patches.** Resolve a relative path only against evidence of the patch
   tool's working directory. Do not use a shell workdir as a substitute.
   Before admitting Update, Delete, or a batch, prove the exact effects,

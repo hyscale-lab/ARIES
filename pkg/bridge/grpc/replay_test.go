@@ -2247,7 +2247,8 @@ from pathlib import Path
 import json
 import sys
 from test_convert_harbor import (
-    CODEX_AGENT, FIRST_STEP_ID, FOREGROUND_PAIR_AGENT_VERSION, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH,
+    CODEX_AGENT, FIRST_STEP_ID, FOREGROUND_PAIR_AGENT_VERSION, LATER, LOCAL_POLL, LOCAL_SHELL,
+    NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH,
     START, TERMINAL_DISPLAY,
     UPDATE_AGENT_VERSION, UPDATE_WRAPPERS,
     atif_add_step, atif_alternate_update_step, atif_bash, atif_bash_result,
@@ -2331,6 +2332,12 @@ elif sys.argv[2] == "foreground-pair":
     following.update(timestamp=LATER, step_id=observer["step_id"] + 1)
     trial = write_atif_trial(job, [producer, observer, following], agent_name=CODEX_AGENT,
                              agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+elif sys.argv[2] == "local-observer":
+    local = atif_terminal_step("local", LOCAL_SHELL + LOCAL_POLL, "")
+    following = atif_terminal_step("next", sys.argv[5], json.dumps(TERMINAL_DISPLAY))
+    following.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+    trial = write_atif_trial(job, [local, following], agent_name=CODEX_AGENT,
+                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
 elif sys.argv[2] == "reads":
     calls, results = [], []
     for name in ("whole", "image", "pdf", "file_unchanged", "partial"):
@@ -2376,7 +2383,7 @@ text(JSON.stringify(r));
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "plan-before-shell", "foreground-plain", "foreground-pair", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "plan-before-shell", "foreground-plain", "foreground-pair", "local-observer", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -2603,6 +2610,29 @@ text(JSON.stringify(r));
 							next.Sequence != nextSequence || next.ToolCallID != "next" || next.CoveredObserver != nil ||
 							next.StepTargetAt == nil || next.StepTargetAt.Format(time.RFC3339Nano) != nextTarget {
 							t.Fatalf("converted foreground wrapper or following target changed: %+v", plan.Calls)
+						}
+						continue
+					}
+					if scenario == "local-observer" {
+						const projected = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n","workdir":"/app","yield_time_ms":1000,"max_output_tokens":200});
+text(r.output);
+`
+						const localIndex, nextIndex = 0, 1
+						const nextTarget = "2026-11-05T12:00:03Z"
+						if len(plan.Calls) != nextIndex+1 {
+							t.Fatalf("wrong local observer replay plan: %+v", plan)
+						}
+						local, next := plan.Calls[localIndex], plan.Calls[nextIndex]
+						if local.Operation != replay.WrapperOperation || !local.Foreground ||
+							local.Wrapper == nil || local.Wrapper.Script != projected || local.ToolCallID != "local" ||
+							local.CoveredObserver != nil || local.ExitCode != nil || local.HarborOutput != nil ||
+							local.StepTargetAt == nil || local.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
+							next.ToolCallID != "next" || next.StepTargetAt == nil ||
+							next.StepTargetAt.Format(time.RFC3339Nano) != nextTarget {
+							t.Fatalf("converted local shell or next target changed: %+v", plan.Calls)
+						}
+						if _, err := codexreplay.Input(local.Wrapper, codexreplay.MaxTimeoutMS, local.Foreground); err != nil {
+							t.Fatal(err)
 						}
 						continue
 					}

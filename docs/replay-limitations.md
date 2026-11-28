@@ -350,8 +350,23 @@ The limits below describe current behavior, not the
   exit. It omits the plan and its display, not sandbox effects. Unproved
   hooks, live control or overlap dependencies, and other mixed forms
   remain unsupported.
+- The unchecked local observer projection accepts one exact Codex `0.144.1`
+  layout. It starts one literal shell and displays its output. The only
+  remaining statement conditionally observes that same local session with
+  empty input and displays only the observer's output. ATIF `agent.version`
+  and Harbor result `agent_info.version` must both be `0.144.1`. The converter
+  checks the standalone agent step and the repeated original input and status.
+  The linked `Script completed` receipt must contain exactly one text output
+  item, which can be empty. It proves neither historical exit nor observer
+  execution. Replay omits the local observer and its display. It runs the
+  exact shell statement once to a fresh native exit under the existing owner.
+  The call ID, target, next operation target, and phase end stay unchanged.
+  No new ID is added. Unproved control or overlap blocks publication.
+  Two-item receipts and other local observer layouts remain unsupported.
+  This form does not establish trial or job eligibility.
 - A recognized PID-file writer and later signal or probe involving a
-  plan-before-shell projection can block conversion as `UNPROVEN_WAIT`.
+  plan-before-shell or local observer projection can block conversion as
+  `UNPROVEN_WAIT`.
   The check includes other retained shell routes in source order, whether
   the projection writes the PID or uses it. A shared path does not prove
   a live dependency. An earlier independent blocker retains precedence.

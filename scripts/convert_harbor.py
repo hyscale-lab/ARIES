@@ -145,6 +145,7 @@ MAX_WRAPPER_REQUEST_BYTES = 1 << 20
 WRAPPER_NODE_VERSION = "v24.22.3"
 FOREGROUND_PAIR_AGENT_VERSION = "0.144.1"
 PLAN_BEFORE_SHELL_AGENT_VERSION = "0.144.1"
+LOCAL_OBSERVER_AGENT_VERSION = "0.144.1"
 MAX_WRAPPER_TIMEOUT_MS = (1 << 31) - 1
 MAX_JS_SAFE_INTEGER = (1 << 53) - 1
 JS_SPACE = r"[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
@@ -201,6 +202,12 @@ FINAL_SHELL_PLAN_INPUT = re.compile(
 )
 TERMINAL_PRINT = "text(JSON.stringify(r));\n"
 PLAIN_PRINT = "text(r.output);\n"
+LOCAL_OBSERVER_INPUT = re.compile(
+    rf'(?P<shell>const r = await tools\.exec_command\(\{{cmd:{JSON_STRING},"workdir":{JSON_STRING},'
+    rf'"yield_time_ms":{UNSIGNED},"max_output_tokens":{UNSIGNED}\}}\);\n{re.escape(PLAIN_PRINT)})'
+    r'if \(r\.session_id\) text\(\(await tools\.write_stdin\(\{session_id:r\.session_id,chars:"",'
+    rf'yield_time_ms:(?P<yield_time>{UNSIGNED}),max_output_tokens:(?P<tokens>{UNSIGNED})\}}\)\)\.output\);\n'
+)
 PLAN_BEFORE_SHELL_STEP = (
     rf"\{{{JS_SPACE}*step{JS_SPACE}*:{JS_SPACE}*{PLAN_STRING}{JS_SPACE}*,"
     rf"{JS_SPACE}*status{JS_SPACE}*:{JS_SPACE}*{PLAN_STATUS}{JS_SPACE}*\}}"
@@ -490,6 +497,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     plan_before_shell_source_matches = (
         agent_name == "codex" and atif_version == PLAN_BEFORE_SHELL_AGENT_VERSION == harbor_version
         and atif_agent.get("name") == agent_name)
+    local_observer_source_matches = (
+        agent_name == "codex" and atif_version == LOCAL_OBSERVER_AGENT_VERSION == harbor_version
+        and atif_agent.get("name") == agent_name)
     prelude = agent_name == "codex"
     for index, step in enumerate(steps):
         require(isinstance(step, dict), "trajectory.json: invalid step")
@@ -533,8 +543,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     final_shell_request = final_request if final_request is not None and agent_name == "codex" and all(
         operation_free_step(step) for step in steps[requests[final_request] + 1:]
     ) else None
-    live, producers, polls, plain_requests, mixed_requests = (
-        codex_shell_refs(groups, results) if agent_name == "codex" else ({}, {}, {}, set(), set()))
+    live, producers, polls, plain_requests, mixed_requests, local_requests = (
+        codex_shell_refs(groups, results, local_observer_source_matches, response_check)
+        if agent_name == "codex" else ({}, {}, {}, set(), set(), {}))
     covered = None
     observer_at = None
     plain = None
@@ -592,9 +603,14 @@ def atif_calls(path, started, completed, response_check, agent_info):
                     f"call {call_id}: missing observation")
             _, result = results.get(call_id, (None, None))
             try:
-                record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
-                                     call_id == final_shell_request, update_source_matches, checked_step,
-                                     plan_before_shell_source_matches)
+                if call_id in local_requests:
+                    record = local_requests[call_id]
+                    if isinstance(record, str):
+                        raise Unsupported(record)
+                else:
+                    record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
+                                         call_id == final_shell_request, update_source_matches, checked_step,
+                                         plan_before_shell_source_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -987,6 +1003,24 @@ def plan_before_shell_record(call, script, source, result, step, response_check)
     return dict(operation_class="wrapper" if typed else "foreground_wrapper", status="completed", wrapper=wrapper)
 
 
+def local_observer_record(call, source, result, step, response_check):
+    script = source[0]
+    require(edit_text(script), "invalid wrapper source text")
+    require(len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES, "wrapper request exceeds the encoded bound")
+    check_terminal_wrapper_evidence(call, script, step, "local observer", allow_missing_cached_tokens=False)
+    receipt = wrapper_receipt(result)
+    require(receipt[2] is None, "invalid local observer result: expected one display item")
+    for token in source.group("yield_time", "tokens"):
+        wrapper_number(token)
+    projected = source["shell"]
+    wrapper, _, _, command = parse_wrapper_request(projected, WRAPPER_START.match(projected).end(), foreground=True)
+    require(command and wrapper["workdir"] == posixpath.normpath(wrapper["workdir"]),
+            "invalid local observer command or workdir")
+    check_wrapper_size(wrapper, foreground=True)
+    require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
+    return dict(operation_class="foreground_wrapper", status="completed", wrapper=wrapper)
+
+
 def image_record(call, script, source, result, step, response_check):
     layout = source.group("binding", "comma", "join", "end")
     require(layout in IMAGE_LAYOUTS and (source["detail"] == "original" or source["binding"] == "r" and not source["comma"]),
@@ -1112,10 +1146,11 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER):
     return receipt
 
 
-def codex_shell_refs(groups, results):
+def codex_shell_refs(groups, results, local_observer_source_matches, response_check):
     # A number in shell text or a cell ID is not a native shell reference.
     live, producers, polls = {}, {}, {}
     plain, mixed = set(), set()
+    local = {}
     for index, (_, calls, step) in enumerate(groups):
         for call in calls:
             args = call.get("arguments")
@@ -1130,6 +1165,18 @@ def codex_shell_refs(groups, results):
                         wrapper_number(reference[1])
                         polls.setdefault(int(reference[1]), []).append((index, call_id))
             if args.keys() != {"input"}:
+                continue
+            if len(script) <= MAX_WRAPPER_REQUEST_BYTES and (source := LOCAL_OBSERVER_INPUT.fullmatch(script)):
+                # Only a proved projection activates the guards. Report rejection in request order.
+                try:
+                    require(call_id in results, "missing observation")
+                    require(local_observer_source_matches, "unsupported local observer agent version")
+                    local[call_id] = local_observer_record(call, source, results[call_id][1], step, response_check)
+                except Unsupported as error:
+                    local[call_id] = str(error)
+                else:
+                    plain.add(call_id)
+                    mixed.add(call_id)
                 continue
             if source := plan_before_shell_source(script):
                 with suppress(Unsupported):
@@ -1151,7 +1198,7 @@ def codex_shell_refs(groups, results):
                     check_terminal_wrapper_evidence(call, script, step, "foreground producer")
                     live[call_id] = session, wrapper
                     producers.setdefault(session, []).append(call_id)
-    return live, producers, polls, plain, mixed
+    return live, producers, polls, plain, mixed, local
 
 
 def check_pid_reference(pid_writers, call_id, record, mixed):

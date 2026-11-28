@@ -125,6 +125,11 @@ TERMINAL_QUOTED_SOURCE = TERMINAL_SOURCE
 for option in ("workdir", "yield_time_ms", "max_output_tokens"):
     TERMINAL_QUOTED_SOURCE = TERMINAL_QUOTED_SOURCE.replace(f",{option}:", f',"{option}":')
 TERMINAL_TTY_FALSE_SOURCE = TERMINAL_QUOTED_SOURCE.replace("});\n", ',"tty":false});\n')
+LOCAL_SHELL = TERMINAL_QUOTED_SOURCE.replace(TERMINAL_PRINT, "text(r.output);")
+LOCAL_POLL = (
+    'if (r.session_id) text((await tools.write_stdin({session_id:r.session_id,chars:"",'
+    f'yield_time_ms:{TERMINAL_YIELD_MS},max_output_tokens:{TERMINAL_MAX_TOKENS}}})).output);\n'
+)
 TERMINAL_DISPLAY = dict(chunk_id="abc123", wall_time_seconds=0.125, exit_code=0,
                         original_token_count=READ_TOKEN_COUNT, output="historical display")
 FINAL_SHELL_AT = "2026-11-05T12:00:02.234567891+00:00"
@@ -3440,6 +3445,186 @@ class ConvertATIFTest(unittest.TestCase):
                                          name=f"invalid-display-{index}", agent_name=CODEX_AGENT)
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                            "call terminal", "invalid terminal wrapper result")
+
+    def test_local_observer_preserves_one_shell_and_schedule(self):
+        call_id = "local-shell"
+        for mode in ("--harbor-trial", "--harbor-run"):
+            with self.subTest(mode=mode):
+                root = self.parent / mode
+                self.output = root.with_name(root.name + "-export")
+                local = atif_terminal_step(call_id, LOCAL_SHELL + LOCAL_POLL, "")
+                following = atif_terminal_step("next", TERMINAL_SOURCE, json.dumps(TERMINAL_DISPLAY))
+                following.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+                trial = write_atif_trial(root, [local, following], agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                write_atif_run_result(root, trial)
+                source = trial if mode == "--harbor-trial" else root
+                self.assert_no_publication(self.invoke(mode, source), call_id, "--drop-response-check")
+                converted = self.invoke(mode, source, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                first, second = map(json.loads, (bridge / "tool-calls.jsonl").read_bytes().splitlines())
+                self.assertEqual(first, dict(operation_class="foreground_wrapper", status="completed",
+                                             tool_call_id=call_id, sequence=FIRST_STEP_ID, run_id=RUN,
+                                             task_id=trial.name, sandbox_id=THREAD, step_target_at=START,
+                                             wrapper=dict(script=LOCAL_SHELL, login=False, workdir=WORKDIR)))
+                self.assertEqual((second["tool_call_id"], second["step_target_at"]), ("next", LATER))
+                self.assertEqual(json.loads((bridge / "runtime.json").read_bytes())["harness_completed_at"], END)
+
+    def test_local_observer_rejects_inexact_source_and_evidence(self):
+        call_id = "local-shell"
+        script = LOCAL_SHELL + LOCAL_POLL
+        for label, changed in (
+            ("binding", script.replace("session_id:r.session_id", "session_id:other.session_id")),
+            ("input", script.replace('chars:""', 'chars:"sample"')),
+            ("termination", script.replace('chars:""', 'chars:"",terminate:true')),
+            ("consumer", script.replace(")).output);", ")).session_id);")),
+            ("later-operation", script + LOCAL_SHELL),
+            ("layout", script.removesuffix("\n")),
+            ("empty-command", script.replace(json.dumps(SCRIPT), '""')),
+            ("workdir", script.replace(json.dumps(WORKDIR), json.dumps(WORKDIR + "/"))),
+            ("unsafe-limit", LOCAL_SHELL + LOCAL_POLL.replace(str(TERMINAL_YIELD_MS), str(1 << 53))),
+        ):
+            with self.subTest(label=label):
+                trial = write_atif_trial(self.parent, [atif_terminal_step(call_id, changed, OUTPUT)], name=label,
+                                         agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), call_id)
+
+        for label, change, reason in (
+            ("two-items", lambda s, r, d: r.update(content=atif_terminal_step(call_id, script, OUTPUT, "")[
+                "observation"]["results"][0]["content"]), "expected one display item"),
+            ("running", lambda s, r, d: r.update(content=r["content"].replace("completed", "running")),
+             "completion envelope"),
+            ("failed", lambda s, r, d: r.update(content=r["content"].replace("completed", "failed")),
+             "completion envelope"),
+            ("hook", lambda s, r, d: s["extra"].update(hooks=[]), "local observer details"),
+            ("repeat", lambda s, r, d: d.update(raw_arguments=LOCAL_SHELL), "local observer details"),
+            ("cached", lambda s, r, d: s["metrics"].pop("cached_tokens"), "local observer step metadata"),
+            ("link", lambda s, r, d: r.update(source_call_id="unknown"), "observation has no request"),
+        ):
+            with self.subTest(label=label):
+                step = atif_terminal_step(call_id, script, OUTPUT)
+                change(step, step["observation"]["results"][0], step["extra"]["tool_call_details"][call_id])
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
+
+        for label, field in (("atif", "agent"), ("harbor", "agent_info")):
+            with self.subTest(label=label):
+                trial = write_atif_trial(self.parent, [atif_terminal_step(call_id, script, OUTPUT)], name=label,
+                                         agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                path = trial / ("agent/trajectory.json" if label == "atif" else "result.json")
+                document = json.loads(path.read_bytes())
+                document[field]["version"] = "synthetic-other"
+                write_json(path, document)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           call_id, "local observer agent version")
+
+    def test_local_observer_keeps_ownership_and_atomic_run_checks(self):
+        local = atif_terminal_step("local", LOCAL_SHELL + LOCAL_POLL, OUTPUT)
+        producer, poll = atif_foreground_pair()
+        opaque = atif_terminal_step("opaque", 'text(await tools.write_stdin({session_id:selected,chars:""}));', "")
+        outer = atif_terminal_step("outer", "unused", "")
+        outer["tool_calls"][0].update(function_name="wait", arguments=dict(cell_id=PAIR_SESSION))
+        other_running = atif_terminal_step("other-running", LOCAL_SHELL + LOCAL_POLL, "")
+        result = other_running["observation"]["results"][0]
+        result["content"] = result["content"].replace("Script completed", f"Script running with cell ID {PAIR_SESSION}")
+        hooked = atif_terminal_step("hooked", LOCAL_SHELL, OUTPUT)
+        hooked["extra"].update(hooks=[])
+        pidfile = f"{WORKDIR}/sample.pid"
+        writer = LOCAL_SHELL.replace(json.dumps(SCRIPT), json.dumps(f'echo "$$" > {pidfile}; sleep {SLEEP_DURATION}'))
+        probe = TERMINAL_SOURCE.replace(json.dumps(SCRIPT), json.dumps(f'kill -0 "$(cat {pidfile})"'))
+        local_writer = atif_terminal_step("writer", writer + LOCAL_POLL, "")
+        later_probe = atif_terminal_step("probe", probe, json.dumps(TERMINAL_DISPLAY))
+        for label, steps, reasons in (
+            ("other-pair", [local, producer, poll], ()),
+            ("other-local", [local, dict(atif_terminal_step("next", LOCAL_SHELL + LOCAL_POLL, ""),
+                                         timestamp=LATER)], ()),
+            ("earlier-closed", [producer, poll, dict(local, timestamp=LATER)], ()),
+            ("earlier-open", [producer, local, poll], ("call pair-producer", "unresolved shell lifetime")),
+            ("unbound-literal", [local, poll], ("call local: UNPROVEN_WAIT", "call pair-observer")),
+            ("unbound-opaque", [local, opaque], ("call local: UNPROVEN_WAIT", "call opaque")),
+            ("unbound-outer", [local, outer], ("call local: UNPROVEN_WAIT", "call outer")),
+            ("other-outer", [local, other_running, outer], ("call other-running: invalid wrapper completion envelope",)),
+            ("later-hook", [local, hooked], ("call hooked", "plain foreground details")),
+            ("pid-file", [local_writer, later_probe], ("call writer: UNPROVEN_WAIT", "call probe")),
+        ):
+            with self.subTest(label=label):
+                root = self.parent / label
+                self.output = root.with_name(root.name + "-export")
+                valid = write_atif_trial(root, [atif_terminal_step("valid", LOCAL_SHELL, "")], name="a-valid",
+                                         agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                trial = write_atif_trial(root, steps, name="z-local", agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                write_atif_run_result(root, valid, trial)
+                converted = self.invoke("--harbor-run", root, "--drop-response-check")
+                if reasons:
+                    self.assert_no_publication(converted, *reasons)
+                else:
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+
+    def test_local_observer_invalid_evidence_preserves_first_blocker(self):
+        bash_id, local_id = "earlier-bash", "local"
+        bash = atif_bash(bash_id)
+        bash["extra"] = {"synthetic_note": "sample"}
+        earlier = atif_step([bash], [atif_bash_result(bash_id)], timestamp=START)
+        blocker = atif_terminal_step("first-blocker", 'text("unproved");', "")
+        for mode in ("--harbor-trial", "--harbor-run"):
+            for invalid in ("version", "receipt", "repeat"):
+                for with_blocker in (False, True):
+                    with self.subTest(mode=mode, invalid=invalid, with_blocker=with_blocker):
+                        root = self.parent / f"{mode}-{invalid}-{with_blocker}"
+                        self.output = root.with_name(root.name + "-export")
+                        local = atif_terminal_step(local_id, LOCAL_SHELL + LOCAL_POLL, OUTPUT)
+                        version = FOREGROUND_PAIR_AGENT_VERSION
+                        if invalid == "version":
+                            version = "synthetic-other"
+                            reason = "unsupported local observer agent version"
+                        elif invalid == "receipt":
+                            result = local["observation"]["results"][0]
+                            result["content"] = result["content"].replace("Script completed", "Script failed")
+                            reason = "invalid wrapper completion envelope"
+                        else:
+                            local["extra"]["tool_call_details"][local_id]["raw_arguments"] = LOCAL_SHELL
+                            reason = "missing or contradictory local observer details"
+                        local.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+                        steps = [earlier, blocker, local] if with_blocker else [local]
+                        trial = write_atif_trial(root, steps, agent_name=CODEX_AGENT, agent_version=version)
+                        write_atif_run_result(root, trial)
+                        converted = self.invoke(mode, trial if mode == "--harbor-trial" else root,
+                                                "--drop-response-check")
+                        if with_blocker:
+                            self.assert_no_publication(converted, "call first-blocker: unsupported tool request")
+                            self.assertNotIn(f"call {bash_id}:", converted.stderr)
+                        else:
+                            self.assert_no_publication(converted, f"call {local_id}: {reason}")
+
+    def test_local_observer_checks_reverse_pid_relation_in_source_order(self):
+        path = f"{WORKDIR}/sample.pid"
+        writer = TERMINAL_SOURCE.replace(
+            json.dumps(SCRIPT), json.dumps(f'echo "$$" > {path}; exec sleep {SLEEP_DURATION}'))
+        probe = LOCAL_SHELL.replace(json.dumps(SCRIPT), json.dumps(f'kill -0 "$(cat {path})"'))
+        terminal = atif_terminal_step("terminal-writer", writer, json.dumps(TERMINAL_DISPLAY))
+        local = dict(atif_terminal_step("local-probe", probe + LOCAL_POLL, ""),
+                     timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        blocker = atif_terminal_step("first-blocker", 'text("unproved");', "")
+        for mode in ("--harbor-trial", "--harbor-run"):
+            for with_blocker in (False, True):
+                with self.subTest(mode=mode, with_blocker=with_blocker):
+                    root = self.parent / f"{mode}-{with_blocker}"
+                    self.output = root.with_name(root.name + "-export")
+                    steps = [terminal, blocker, local] if with_blocker else [terminal, local]
+                    trial = write_atif_trial(root, steps, agent_name=CODEX_AGENT,
+                                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                    write_atif_run_result(root, trial)
+                    converted = self.invoke(mode, trial if mode == "--harbor-trial" else root,
+                                            "--drop-response-check")
+                    if with_blocker:
+                        self.assert_no_publication(converted, "call first-blocker: unsupported tool request")
+                        self.assertNotIn("UNPROVEN_WAIT", converted.stderr)
+                    else:
+                        self.assert_no_publication(converted, "call terminal-writer: UNPROVEN_WAIT",
+                                                   "unresolved PID file use at call local-probe")
 
     def test_foreground_pair_binds_both_calls_without_a_poll_row(self):
         producer, observer = atif_foreground_pair()
