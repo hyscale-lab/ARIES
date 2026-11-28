@@ -124,6 +124,10 @@ ADD_INPUT_PREFIX = "const patch = "
 ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
 UPDATE_HEADER = "*** Update File: "
 UPDATE_AGENT_VERSION = "0.144.1"
+UPDATE_ONLY_WRAPPERS = {
+    "const p = ": ";\ntext(await tools.apply_patch(p));\n",
+    "text(await tools.apply_patch(": "));\n",
+}
 ADD_CAPTURE_SUFFIXES = (
     ";\nconst r = await tools.apply_patch(patch); text(r);\n",
     ";\nconst result = await tools.apply_patch(patch);\ntext(result);\n",
@@ -581,8 +585,10 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                 require(call.keys() == STANDALONE_REQUEST_FIELDS, "unsupported plan request fields")
             check_plan_result(call["tool_call_id"], script, result, context, explained)
             return None
-        if script.startswith(ADD_INPUT_PREFIX):
-            return literal_patch_record(call, script, result, step, response_check, update_source_matches)
+        prefix = ADD_INPUT_PREFIX if script.startswith(ADD_INPUT_PREFIX) else next(
+            (p for p in UPDATE_ONLY_WRAPPERS if script.startswith(p + '"')), None)
+        if prefix:
+            return literal_patch_record(call, script, prefix, result, step, response_check, update_source_matches)
         start = WRAPPER_START.match(script)
         if start:
             if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (
@@ -857,22 +863,28 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER):
     return receipt
 
 
-def literal_patch_record(call, script, result, step, response_check, update_source_matches):
-    capture = next((suffix for suffix in ADD_CAPTURE_SUFFIXES if script.endswith(suffix)), None)
-    wrapper = script if capture else script.removesuffix("\n")
-    suffix = capture or ADD_INPUT_SUFFIX
-    invalid = "unsupported tool request: invalid Add File wrapper"
+def literal_patch_record(call, script, prefix, result, step, response_check, update_source_matches):
+    update_only = prefix in UPDATE_ONLY_WRAPPERS
+    capture = None
+    if update_only:
+        wrapper, suffix = script, UPDATE_ONLY_WRAPPERS[prefix]
+        invalid = "unsupported Update File wrapper"
+    else:
+        capture = next((suffix for suffix in ADD_CAPTURE_SUFFIXES if script.endswith(suffix)), None)
+        wrapper = script if capture else script.removesuffix("\n")
+        suffix = capture or ADD_INPUT_SUFFIX
+        invalid = "unsupported tool request: invalid Add File wrapper"
     require(wrapper.endswith(suffix), invalid)
-    literal = wrapper[len(ADD_INPUT_PREFIX):-len(suffix)]
+    literal = wrapper[len(prefix):-len(suffix)]
     require(literal.startswith('"') and literal.endswith('"') and not re.search(r"[\u2028\u2029]", literal), invalid)
     try:
         patch = json.loads(literal)
     except json.JSONDecodeError:
         raise Unsupported(invalid) from None
     if patch.startswith("*** Begin Patch\n" + UPDATE_HEADER):
-        require(not capture, "unsupported Update File wrapper")
         require(update_source_matches, "unsupported Update File agent name or version")
         return update_record(call, script, patch, result, step, response_check)
+    require(not update_only, "unsupported Update File patch")
     return add_record(call["tool_call_id"], script, patch, result, step, response_check, capture)
 
 

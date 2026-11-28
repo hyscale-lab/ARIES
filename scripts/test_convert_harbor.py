@@ -99,6 +99,11 @@ ADD_CAPTURE_TAILS = {
     "next-line": ";\nconst result = await tools.apply_patch(patch);\ntext(result);\n",
     "no-final-lf": ";\nconst r = await tools.apply_patch(patch);\ntext(r);",
 }
+UPDATE_WRAPPERS = {
+    "bound": "const p = {};\ntext(await tools.apply_patch(p));\n",
+    **{name: "const patch = {}" + tail for name, tail in ADD_CAPTURE_TAILS.items()},
+    "inline": "text(await tools.apply_patch({}));\n",
+}
 WRAPPER_NO_WAIT = ' \tconst r = await tools.exec_command({cmd:"printf \'café<&\'",workdir:"/app",login:false});\r\ntext(r.output);\n'
 WRAPPER_WAIT = (
     'const r = await tools.exec_command({"login":true,workdir:"/app/",cmd:"printf \\"hello\\\\n\\"",'
@@ -315,6 +320,13 @@ def atif_add_capture_step(call_id, patch, tail):
 
 def atif_update_step(call_id, patch, final_lf="\n"):
     return atif_add_capture_step(call_id, patch, ";\ntext(await tools.apply_patch(patch));" + final_lf)
+
+
+def atif_alternate_update_step(call_id, source):
+    step = atif_add_capture_step(call_id, "", "")
+    step["tool_calls"][0]["arguments"]["input"] = source
+    step["extra"]["tool_call_details"][call_id]["raw_arguments"] = source
+    return step
 
 
 def atif_plan_step(call_id, script=PLAN_INPUT):
@@ -2348,6 +2360,74 @@ class ConvertATIFTest(unittest.TestCase):
                     "sequence": len(steps), "run_id": RUN, "task_id": trial.name, "sandbox_id": THREAD,
                     "tool_call_id": call_id, "stdin_encoding": "utf-8", "step_target_at": START,
                 })
+
+    def test_alternate_update_wrappers_export_the_same_single_operation(self):
+        path = "/app/sample note.txt"
+        before, after = 'old "label" \\ café\n', 'new "label" \\\\ café\n'
+        patch = f"*** Begin Patch\n*** Update File: {path}\n@@\n-{before}+{after}*** End Patch"
+        literal = json.dumps(patch, ensure_ascii=False)
+        steps = [atif_update_step("canonical", patch)]
+        for name, wrapper in UPDATE_WRAPPERS.items():
+            step = atif_alternate_update_step(name, wrapper.format(literal))
+            step.update(timestamp=LATER, step_id=len(steps) + FIRST_STEP_ID)
+            steps.append(step)
+        trial = write_atif_trial(self.parent, steps, agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        rows = [json.loads(line) for line in log.read_bytes().splitlines()]
+        self.assertEqual(rows, [
+            {
+                "operation_class": "update", "status": "completed", "path": path,
+                "update": {"before": before, "after": after},
+                "sequence": sequence, "run_id": RUN, "task_id": trial.name, "sandbox_id": THREAD,
+                "tool_call_id": call_id, "stdin_encoding": "utf-8",
+                "step_target_at": START if call_id == "canonical" else LATER,
+            }
+            for sequence, call_id in enumerate(("canonical", *UPDATE_WRAPPERS), start=FIRST_STEP_ID)
+        ])
+
+    def test_alternate_update_wrappers_reject_unproved_effects(self):
+        call_id = "call-update"
+        header = "*** Begin Patch\n*** Update File: /app/file\n"
+        chunk = "@@\n-old\n+new\n"
+        end = "*** End Patch"
+        patch = header + chunk + end
+        literal = json.dumps(patch)
+        bound = UPDATE_WRAPPERS["bound"].format(literal)
+        captured = UPDATE_WRAPPERS["next-line"].format(literal)
+        inline = UPDATE_WRAPPERS["inline"]
+        for name, source, change in (
+            ("wrong-bound-input", bound.replace("apply_patch(p)", "apply_patch(patch)"), None),
+            ("wrong-result-binding", captured.replace("text(result)", "text(r)"), None),
+            ("extra-call", bound + inline.format(literal), None),
+            ("extra-display", captured + "text(result);\n", None),
+            ("unverified-eof", inline.format(literal).removesuffix("\n"), None),
+            ("computed-argument", inline.format(literal + ' + ""'), None),
+            ("contradictory-receipt", inline.format(literal), lambda step: step["observation"]["results"][0].update(
+                content=PLAN_RESULT.replace("completed", "failed"))),
+            ("contradictory-source", bound, lambda step: step["extra"]["tool_call_details"][call_id].update(
+                raw_arguments=bound.removesuffix("\n"))),
+            ("missing-cache-count", captured, lambda step: step["metrics"].pop("cached_tokens")),
+            ("checked", inline.format(literal), None),
+            ("relative", inline.format(json.dumps(patch.replace("/app/file", "file"))), None),
+            ("named-chunk", captured.replace("@@", "@@ context"), None),
+            ("mixed-batch", inline.format(json.dumps(header + chunk + "*** Delete File: /app/other\n" + end)), None),
+            ("delete", inline.format(json.dumps("*** Begin Patch\n*** Delete File: /app/file\n" + end)), None),
+            *((f"add-{layout}", UPDATE_WRAPPERS[layout].format(json.dumps(
+                "*** Begin Patch\n*** Add File: /app/file\n+sample\n" + end)), None)
+              for layout in ("bound", "inline")),
+        ):
+            with self.subTest(name=name):
+                step = atif_alternate_update_step(call_id, source)
+                if change:
+                    change(step)
+                trial = write_atif_trial(self.parent, [step], name=name, agent_name=CODEX_AGENT,
+                                         agent_version=UPDATE_AGENT_VERSION)
+                options = () if name == "checked" else ("--drop-response-check",)
+                reasons = ("missing Update File response comparison evidence",) if not options else ()
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                           trial.name, call_id, *reasons)
 
     def test_literal_update_rejects_unproved_source_effects(self):
         call_id = "call-update"

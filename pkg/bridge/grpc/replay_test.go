@@ -1990,8 +1990,9 @@ from pathlib import Path
 import json
 import sys
 from test_convert_harbor import (
-    CODEX_AGENT, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, TERMINAL_DISPLAY, UPDATE_AGENT_VERSION,
-    atif_add_step, atif_bash, atif_bash_result,
+    CODEX_AGENT, FIRST_STEP_ID, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, TERMINAL_DISPLAY,
+    UPDATE_AGENT_VERSION, UPDATE_WRAPPERS,
+    atif_add_step, atif_alternate_update_step, atif_bash, atif_bash_result,
     atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
     atif_final_shell_plan_step, atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step, codex_prelude,
     write_atif_run_result, write_atif_trial,
@@ -2024,8 +2025,12 @@ elif sys.argv[2] == "add":
     trial = write_atif_trial(job, [atif_add_step("add", patch)])
 elif sys.argv[2] == "update":
     patch = "*** Begin Patch\n*** Update File: /app/update.txt\n@@\n café  \n-old\n+new\n*** End Patch"
-    trial = write_atif_trial(job, [atif_update_step("update", patch)],
-                             agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
+    steps = [atif_update_step("update", patch)]
+    for name, wrapper in UPDATE_WRAPPERS.items():
+        step = atif_alternate_update_step(name, wrapper.format(json.dumps(patch)))
+        step.update(timestamp=LATER, step_id=len(steps) + FIRST_STEP_ID)
+        steps.append(step)
+    trial = write_atif_trial(job, steps, agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
 elif sys.argv[2] in ("wrapper", "wrapper-prelude"):
     prefix = codex_prelude() if sys.argv[2] == "wrapper-prelude" else []
     trial = write_atif_trial(job, prefix + [
@@ -2227,15 +2232,24 @@ text(JSON.stringify(r));
 						continue
 					}
 					if scenario == "update" {
-						const onlyCall = 1
-						if len(plan.Calls) != onlyCall {
-							t.Fatalf("converted Update File count = %d, want %d", len(plan.Calls), onlyCall)
+						wantIDs := []string{"update", "bound", "same-line", "next-line", "no-final-lf", "inline"}
+						if len(plan.Calls) != len(wantIDs) {
+							t.Fatalf("converted Update File count = %d, want %d", len(plan.Calls), len(wantIDs))
 						}
-						call := plan.Calls[0]
+						const firstSequence = 1
+						const laterTarget = "2026-11-05T12:00:03Z"
 						want := replay.UpdateChunk{Before: "café  \nold\n", After: "café  \nnew\n"}
-						if call.Operation != "UpdateFile" || call.Path != "/app/update.txt" || call.ToolCallID != "update" ||
-							call.Update == nil || *call.Update != want || call.ExitCode != nil || call.HarborOutput != nil {
-							t.Fatalf("converted Update File changed: %+v", call)
+						for i, call := range plan.Calls {
+							target := laterTarget
+							if call.ToolCallID == "update" {
+								target = stepTarget
+							}
+							if call.Operation != "UpdateFile" || call.Path != "/app/update.txt" ||
+								call.ToolCallID != wantIDs[i] || call.Sequence != uint64(i)+firstSequence ||
+								call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != target ||
+								call.Update == nil || *call.Update != want || call.ExitCode != nil || call.HarborOutput != nil {
+								t.Fatalf("converted Update File changed: %+v", call)
+							}
 						}
 						continue
 					}

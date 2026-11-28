@@ -247,7 +247,7 @@ The limits below describe current behavior, not the
   bytes. Require a completed `Exec` with exit zero. A timeout or write
   failure can leave new directories or a truncated file. Replay does not roll
   back or retry the write.
-- A Codex `Update File` import requires a direct literal `apply_patch`
+- A Codex `Update File` import requires a supported literal `apply_patch`
   wrapper with one Update and one bare `@@` chunk. The old lines cannot
   be empty. Both recorded Codex versions must be `0.144.1`: ATIF
   `agent.version` and Harbor result `agent_info.version`. The wrapper
@@ -256,6 +256,13 @@ The limits below describe current behavior, not the
   repeated source and `completed` status. Use `--drop-response-check`
   and `replay.response_check: false`. Relative paths, Move, named or EOF
   anchors, multiple chunks, and batches are unsupported.
+- In addition to direct display with `const patch`, Update accepts the
+  three exact capture-and-display layouts listed for Add above. It also
+  accepts two Update-only layouts: bind the literal to `const p` and
+  display the awaited result on the next line, or pass the literal directly
+  to `apply_patch` and display the awaited result. Both require a final LF.
+  All five alternate layouts produce the same single Update operation.
+  Replay does not reproduce the display. The live file checks are unchanged.
 - Update requires a stable, existing regular file at an absolute sandbox
   path. Neither the target nor its parents can be symbolic links. The
   sandbox needs Bash, `stat`, `cmp`, and `iconv`. The input and resulting
