@@ -205,9 +205,10 @@ The supported Codex `view_image` form also needs the opt-out. Replay reads
 the whole live file but does not display or compare the image.
 An empty-old `Edit` needs the opt-out even with a valid patch. The patch
 proves the write body, not a comparable write response.
-Other Edit results without a comparison patch, Codex `Add File` results,
-and supported Codex shell wrappers also need the opt-out. A shell wrapper
-needs an absolute `workdir`. If it omits `login`, replay uses ARIES's
+Other Edit results without a comparison patch, supported Codex `Add File`
+and `Update File` results, and supported Codex shell wrappers also need
+the opt-out. A shell wrapper needs an absolute `workdir`.
+If it omits `login`, replay uses ARIES's
 non-login default. An explicit boolean `login` takes precedence. The
 default does not establish the historical shell setting. For wrapper replay,
 use Docker task images with the
@@ -218,7 +219,8 @@ For these results, use `--drop-response-check` and set
 For a complete zero-call source or a source with only checked Edit calls,
 omit the flag and the profile field to keep checks enabled. Edit needs a stable
 target and path during each operation. It publishes the replacement atomically.
-Add File also needs a stable path. It writes in place and preserves hard links.
+Add File and Update File also need stable paths. They write in place and
+preserve hard links. Update File requires an existing regular file.
 Neither mode accepts a missing trace or an unsupported operation.
 See the [Harbor conversion limits](replay-limitations.md#harbor-conversion-limits)
 and [profile options](configuration.md#sandbox-call-replay).

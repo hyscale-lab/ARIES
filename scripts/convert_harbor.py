@@ -122,6 +122,8 @@ STANDALONE_DESCRIPTIVE_FIELDS = {"llm_call_count", "message", "metrics", "model_
 STANDALONE_REQUEST_FIELDS = {"tool_call_id", "function_name", "arguments"}
 ADD_INPUT_PREFIX = "const patch = "
 ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
+UPDATE_HEADER = "*** Update File: "
+UPDATE_AGENT_VERSION = "0.144.1"
 ADD_CAPTURE_SUFFIXES = (
     ";\nconst r = await tools.apply_patch(patch); text(r);\n",
     ";\nconst result = await tools.apply_patch(patch);\ntext(result);\n",
@@ -362,6 +364,8 @@ def staged_call_size(record, sequence, call_id, target):
         call.update(operation="AddFile", path=record["path"])
         if record["stdin"]:
             call["body"] = b64encode(record["stdin"].encode()).decode("ascii")
+    elif record["operation_class"] == "update":
+        call.update(operation="UpdateFile", path=record["path"], update=record["update"])
     elif record["operation_class"] == "wrapper":
         call.update(operation="Wrapper", wrapper=record["wrapper"])
     else:
@@ -405,6 +409,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     groups, requests, results = [], {}, {}
     agent_name = agent_info["name"]
     atif_agent = document.get("agent")
+    update_source_matches = (agent_name == "codex" and isinstance(atif_agent, dict)
+                             and atif_agent.get("name") == "codex"
+                             and atif_agent.get("version") == UPDATE_AGENT_VERSION == agent_info.get("version"))
     image_version_matches = (isinstance(atif_agent, dict)
                              and atif_agent.get("version") == IMAGE_AGENT_VERSION == agent_info.get("version"))
     prelude = agent_name == "codex"
@@ -461,7 +468,7 @@ def atif_calls(path, started, completed, response_check, agent_info):
             _, result = results.get(call_id, (None, None))
             try:
                 record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
-                                     call_id == final_shell_request)
+                                     call_id == final_shell_request, update_source_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -533,7 +540,8 @@ def verified_bash_refusal(arguments, content):
     return True
 
 
-def atif_record(call, result, step, response_check, agent_name, image_version_matches, final_shell_request):
+def atif_record(call, result, step, response_check, agent_name, image_version_matches,
+                final_shell_request, update_source_matches):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -574,7 +582,7 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
             check_plan_result(call["tool_call_id"], script, result, context, explained)
             return None
         if script.startswith(ADD_INPUT_PREFIX):
-            return add_record(call["tool_call_id"], script, result, step, response_check)
+            return literal_patch_record(call, script, result, step, response_check, update_source_matches)
         start = WRAPPER_START.match(script)
         if start:
             if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (
@@ -661,7 +669,7 @@ def wrapper_number(token):
             "invalid wrapper numeric option")
 
 
-def check_terminal_wrapper_step(step, invalid, *, final_shell_plan=False):
+def check_terminal_wrapper_step(step, invalid, *, final_shell_plan, allow_missing_cached_tokens):
     require(step.keys() == STANDALONE_STEP_FIELDS | STANDALONE_DESCRIPTIVE_FIELDS, invalid)
     require(step["source"] == "agent" and isinstance(step["timestamp"], str)
             and type(step["step_id"]) is int and step["step_id"] > 0
@@ -670,11 +678,14 @@ def check_terminal_wrapper_step(step, invalid, *, final_shell_plan=False):
             and isinstance(step["model_name"], str) and step["model_name"].strip()
             and isinstance(step["message"], str), invalid)
 
-    require(valid_standalone_metrics(step["metrics"], allow_missing_cached_tokens=not final_shell_plan), invalid)
+    require(valid_standalone_metrics(step["metrics"], allow_missing_cached_tokens=allow_missing_cached_tokens),
+            invalid)
 
 
-def check_terminal_wrapper_evidence(call, script, step, operation, *, final_shell_plan=False):
-    check_terminal_wrapper_step(step, f"invalid {operation} step metadata", final_shell_plan=final_shell_plan)
+def check_terminal_wrapper_evidence(call, script, step, operation, *, final_shell_plan=False,
+                                    allow_missing_cached_tokens=True):
+    check_terminal_wrapper_step(step, f"invalid {operation} step metadata", final_shell_plan=final_shell_plan,
+                                allow_missing_cached_tokens=allow_missing_cached_tokens)
     call_id = call["tool_call_id"]
     context = step.get("extra")
     require(call.keys() == STANDALONE_REQUEST_FIELDS
@@ -727,7 +738,8 @@ def final_shell_plan_record(call, script, source, result, step, response_check):
     require(cmd, "missing or invalid wrapper command")
     check_wrapper_paths(cmd, workdir)
     require(not workdir.endswith("/"), "invalid terminal wrapper workdir")
-    check_terminal_wrapper_evidence(call, script, step, "shell and plan", final_shell_plan=True)
+    check_terminal_wrapper_evidence(call, script, step, "shell and plan", final_shell_plan=True,
+                                    allow_missing_cached_tokens=False)
     receipt = wrapper_receipt(result, FINAL_SHELL_PLAN_HEADER)
     invalid = "invalid shell and plan result"
     require(receipt[2] is None and receipt[1].startswith("'"), invalid)
@@ -845,7 +857,7 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER):
     return receipt
 
 
-def add_record(call_id, script, result, step, response_check):
+def literal_patch_record(call, script, result, step, response_check, update_source_matches):
     capture = next((suffix for suffix in ADD_CAPTURE_SUFFIXES if script.endswith(suffix)), None)
     wrapper = script if capture else script.removesuffix("\n")
     suffix = capture or ADD_INPUT_SUFFIX
@@ -857,6 +869,21 @@ def add_record(call_id, script, result, step, response_check):
         patch = json.loads(literal)
     except json.JSONDecodeError:
         raise Unsupported(invalid) from None
+    if patch.startswith("*** Begin Patch\n" + UPDATE_HEADER):
+        require(not capture, "unsupported Update File wrapper")
+        require(update_source_matches, "unsupported Update File agent name or version")
+        return update_record(call, script, patch, result, step, response_check)
+    return add_record(call["tool_call_id"], script, patch, result, step, response_check, capture)
+
+
+def patch_path_size(path, operation):
+    path_size = len(path.encode())
+    require(path_size < LINUX_PATH_MAX and path.startswith("/") and path == path.strip() and all(
+        part not in ("", ".", "..") for part in path[1:].split("/")), f"invalid {operation} path")
+    return path_size
+
+
+def add_record(call_id, script, patch, result, step, response_check, capture):
     require(completed_code_mode(result), "invalid Add File completion envelope")
     context = step.get("extra", {})
     details = context.get("tool_call_details") if isinstance(context, dict) else None
@@ -890,15 +917,36 @@ def add_record(call_id, script, result, step, response_check):
     prefix = "*** Add File: "
     require(begin == "*** Begin Patch" and header.startswith(prefix) and end == "*** End Patch", invalid)
     path = header[len(prefix):]
-    path_size = len(path.encode())
-    require(path_size < LINUX_PATH_MAX and path.startswith("/") and path == path.strip() and all(
-        part not in ("", ".", "..") for part in path[1:].split("/")), "invalid Add File path")
+    path_size = patch_path_size(path, "Add File")
     require(all(line.startswith("+") for line in added), "invalid Add File patch line")
     body = "".join(line[1:] + "\n" for line in added)
     size = len(body.encode())
     require(path_size + size + len(b"\0\0") <= MAX_EXEC_INPUT_BYTES, "Add File input exceeds the bound")
     require(not response_check, "missing Add File response comparison evidence; use --drop-response-check")
     return dict(operation_class="add", status="completed", path=path, stdin=body, stdin_bytes=size)
+
+
+def update_record(call, script, patch, result, step, response_check):
+    check_terminal_wrapper_evidence(call, script, step, "Update File", allow_missing_cached_tokens=False)
+    require(completed_code_mode(result), "invalid Update File completion envelope")
+    require(edit_text(patch) and "\r" not in patch, "invalid Update File patch text")
+    invalid = "invalid Update File patch"
+    try:
+        _, header, marker, *lines, end = patch.removesuffix("\n").split("\n")
+    except ValueError:
+        raise Unsupported(invalid) from None
+    require(marker == "@@" and end == "*** End Patch"
+            and all(line and line[0] in " +-" for line in lines)
+            and any(line[0] in "+-" for line in lines), invalid)
+    path = header[len(UPDATE_HEADER):]
+    path_size = patch_path_size(path, "Update File")
+    before = "".join(line[1:] + "\n" for line in lines if line[0] != "+")
+    after = "".join(line[1:] + "\n" for line in lines if line[0] != "-")
+    require(before, invalid)
+    require(path_size + len(before.encode()) + len(after.encode()) + len(b"\0\0\0")
+            <= MAX_EXEC_INPUT_BYTES, "Update File input exceeds the bound")
+    require(not response_check, "missing Update File response comparison evidence; use --drop-response-check")
+    return dict(operation_class="update", status="completed", path=path, update=dict(before=before, after=after))
 
 
 def check_workdir(workdir):

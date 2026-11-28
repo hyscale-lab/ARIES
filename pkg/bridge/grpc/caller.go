@@ -160,11 +160,19 @@ launch:
 
 func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor, skipResponseCheck bool) error {
 	wrapper := call.Operation == replay.WrapperOperation
+	update := call.Operation == "UpdateFile"
 	if (wrapper || call.Wrapper != nil) && (!wrapper || !harbor || !skipResponseCheck || call.Wrapper == nil) {
 		return fmt.Errorf("replay call %d has invalid wrapper evidence", call.Sequence)
 	}
+	if (update || call.Update != nil) && (!update || !harbor || !skipResponseCheck || call.Update == nil ||
+		call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated ||
+		call.ExitCode != nil || call.Edit != nil || call.Script != "" || call.Login ||
+		call.Workdir != "" || len(call.Body) != 0 || call.FirstLine != 0 || call.MaxLines != 0 ||
+		call.MaxLineBytes != 0 || call.MaxBytes != 0) {
+		return fmt.Errorf("replay call %d has invalid Update File evidence", call.Sequence)
+	}
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||
-		!wrapper && call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "ReadFile" && call.Operation != "Edit" && call.Operation != "AddFile" ||
+		!wrapper && !update && call.Operation != "Exec" && call.Operation != "WriteFile" && call.Operation != "ReadLines" && call.Operation != "ReadFile" && call.Operation != "Edit" && call.Operation != "AddFile" ||
 		call.Operation == "Edit" && (call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated || call.ExitCode != nil) ||
 		call.Operation == "Exec" && !skipResponseCheck && call.HarborOutput == nil ||
 		call.Operation == "WriteFile" && (call.HarborOutput != nil || call.HarborTruncated) ||
@@ -196,6 +204,8 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 	switch call.Operation {
 	case replay.WrapperOperation:
 		return replayHarborWrapper(ctx, client, call)
+	case "UpdateFile":
+		return replayHarborUpdate(ctx, client, call)
 	case "AddFile":
 		if !harbor || !skipResponseCheck || call.HarborOutput != nil || call.HarborToolError != nil ||
 			call.HarborTruncated || call.ExitCode != nil || call.Edit != nil || call.Script != "" || call.Login {

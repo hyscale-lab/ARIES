@@ -247,6 +247,27 @@ The limits below describe current behavior, not the
   bytes. Require a completed `Exec` with exit zero. A timeout or write
   failure can leave new directories or a truncated file. Replay does not roll
   back or retry the write.
+- A Codex `Update File` import requires a direct literal `apply_patch`
+  wrapper with one Update and one bare `@@` chunk. The old lines cannot
+  be empty. Both recorded Codex versions must be `0.144.1`: ATIF
+  `agent.version` and Harbor result `agent_info.version`. The wrapper
+  must be the sole request in its agent step and needs
+  linked `Script completed` and `{}` success evidence, plus matching
+  repeated source and `completed` status. Use `--drop-response-check`
+  and `replay.response_check: false`. Relative paths, Move, named or EOF
+  anchors, multiple chunks, and batches are unsupported.
+- Update requires a stable, existing regular file at an absolute sandbox
+  path. Neither the target nor its parents can be symbolic links. The
+  sandbox needs Bash, `stat`, `cmp`, and `iconv`. The input and resulting
+  file must fit the size bounds. The live file must be UTF-8 text with a
+  final LF and no CR or NUL. Missing or ambiguous exact matches fail
+  before writing. Replay does not use fuzzy matching.
+- Replay writes only the exact chunk splice. If native Codex `0.144.1`
+  LF reconstruction would produce different bytes, replay fails before
+  writing. It does not trim trailing blank lines. The in-place write
+  updates hard-link aliases. A write failure can leave partial contents.
+  Replay requires completed `Exec` with exit zero. It does not roll back
+  or retry the write.
 - Missing, ambiguous, or unsupported evidence stops conversion at the first
   failure. Check stderr for the trial, reason, and call when available.
   A complete ATIF trace with no calls or only verified omissions is valid.

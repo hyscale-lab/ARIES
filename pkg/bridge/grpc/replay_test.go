@@ -1267,6 +1267,199 @@ func TestHarborAddPreflight(t *testing.T) {
 	}
 }
 
+func TestHarborUpdatePreflight(t *testing.T) {
+	const target, before, after = "/app/sample note.txt", "old café  \n", "new $HOME  \n"
+	for _, tc := range []struct {
+		name   string
+		change map[string]any
+		want   string
+	}{
+		{name: "valid"},
+		{name: "relative", change: map[string]any{"path": "file"}, want: "path"},
+		{name: "null", change: map[string]any{"update": map[string]any{"before": before, "after": nil}}, want: "chunk"},
+		{name: "coordinates", change: map[string]any{"update": map[string]any{"before": before, "after": after, "old_start": "first"}}, want: "chunk"},
+		{name: "pure insertion", change: map[string]any{"update": map[string]any{"before": "", "after": after}}, want: "chunk"},
+		{name: "CRLF", change: map[string]any{"update": map[string]any{"before": "old\r\n", "after": after}}, want: "chunk"},
+		{name: "response", change: map[string]any{"harbor_output": "{}"}, want: "unsupported fields"},
+		{name: "script", change: map[string]any{"command": "echo forbidden"}, want: "unsupported fields"},
+		{name: "failed source", change: map[string]any{"status": "failed"}, want: "did not complete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborAddSource(t, target, before, false)
+			rewriteReplayRecord(t, source, func(fields map[string]any) {
+				delete(fields, "stdin")
+				delete(fields, "stdin_bytes")
+				fields["operation_class"] = "update"
+				fields["update"] = map[string]any{"before": before, "after": after}
+				maps.Copy(fields, tc.change)
+			})
+			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, false)
+			if tc.want != "" {
+				if selected != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("preflight = %v, %v; want %s", selected, err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selected.Load(t.Context(), 0)
+			const onlyCall = 1
+			if err != nil || len(plan.Calls) != onlyCall || plan.Calls[0].Operation != "UpdateFile" ||
+				plan.Calls[0].Path != target || !plan.SkipResponseCheck || plan.Calls[0].Update == nil ||
+				*plan.Calls[0].Update != (replay.UpdateChunk{Before: before, After: after}) {
+				t.Fatalf("loaded Update File = %+v, %v", plan, err)
+			}
+		})
+	}
+}
+
+func TestHarborUpdateReplay(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Harbor Update File uses Linux file utilities")
+	}
+	if _, err := exec.LookPath("iconv"); err != nil {
+		t.Skip("iconv is not available")
+	}
+	const before = "keep  \nold café\t\n"
+	const after = "keep  \nnew $(printf literal)\\\t\n"
+	const initial = "keep  \nold café\n\nheader\n" + before + "suffix\n"
+	const updated = "keep  \nold café\n\nheader\n" + after + "suffix\n"
+	const mode = 0o640
+	const oneCall = 1
+	for _, tc := range []struct {
+		name, data, postimage string
+		chunk                 *replay.UpdateChunk
+	}{
+		{name: "ordinary", data: initial, postimage: updated},
+		{name: "hard-link", data: initial, postimage: updated},
+		{name: "hard-link trailing blank", data: initial + "\n"},
+		{name: "first line", data: before + "suffix\n", postimage: after + "suffix\n"},
+		{name: "last line", data: "header\n" + before, postimage: "header\n" + after},
+		{name: "end without LF", data: "header\n" + strings.TrimSuffix(before, "\n")},
+		{name: "wrong preimage", data: "keep\nold café\t\n"},
+		{name: "not a line boundary", data: "prefix " + before},
+		{name: "repeated context", data: before + before},
+		{name: "overlapping context", data: "old\nold\nold\n", chunk: &replay.UpdateChunk{Before: "old\nold\n", After: "new\n"}},
+		{name: "delete matched lines", data: before + "suffix\n", postimage: "suffix\n", chunk: &replay.UpdateChunk{Before: before}},
+		{name: "invalid UTF-8", data: "\xf4\x90\x80\x80\n" + before},
+		{name: "NUL", data: "\x00\n" + before},
+		{name: "CRLF", data: "unrelated\r\n" + before},
+		{name: "symlink", data: initial},
+		{name: "symlink parent", data: initial},
+		{name: "directory", data: initial},
+		{name: "missing", data: initial},
+		{name: "checked", data: initial},
+		{name: "native", data: initial},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "sample $file")
+			link := filepath.Join(dir, "alias")
+			untouched := filepath.Join(dir, "unrelated")
+			for path, data := range map[string]string{target: tc.data, untouched: before} {
+				if err := os.WriteFile(path, []byte(data), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			name := target
+			switch tc.name {
+			case "hard-link", "hard-link trailing blank":
+				if err := os.Link(target, link); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink", "symlink parent":
+				referent := target
+				if tc.name == "symlink parent" {
+					referent = dir
+				}
+				if err := os.Symlink(referent, link); err != nil {
+					t.Fatal(err)
+				}
+				name = link
+				if tc.name == "symlink parent" {
+					name = filepath.Join(link, filepath.Base(target))
+				}
+			case "missing":
+				name = filepath.Join(dir, "missing")
+			case "directory":
+				name = dir
+			}
+			info, err := os.Stat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chunk := tc.chunk
+			if chunk == nil {
+				chunk = &replay.UpdateChunk{Before: before, After: after}
+			}
+			call := replay.Call{Operation: "UpdateFile", Path: name, Sequence: oneCall, Update: chunk}
+			calls := new(atomic.Int32)
+			server := &replayServer{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+				calls.Add(1)
+				if request.GetLogin() || strings.Contains(request.GetScript(), name) ||
+					string(request.GetStdin()) != name+"\x00"+chunk.Before+"\x00"+chunk.After+"\x00" {
+					return nil, status.Error(codes.InvalidArgument, "Update File did not keep data in stdin")
+				}
+				command := exec.CommandContext(ctx, bridgekit.RemoteShellPath, "-c", request.GetScript())
+				command.Stdin = bytes.NewReader(request.GetStdin())
+				output, err := command.CombinedOutput()
+				response := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output}
+				if exit, ok := err.(*exec.ExitError); ok {
+					response.ExitCode = int32(exit.ExitCode())
+				} else if err != nil {
+					return nil, err
+				}
+				return response, nil
+			}}
+			origin := replay.OriginHarbor
+			if tc.name == "native" {
+				origin = replay.OriginARIES
+			}
+			plan := replay.Plan{OriginType: origin, SkipResponseCheck: tc.name != "checked", Calls: []replay.Call{call}}
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			err = ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), plan)
+			wantCalls := int32(oneCall)
+			if tc.name == "checked" || tc.name == "native" {
+				wantCalls = 0
+			}
+			success := tc.postimage != ""
+			if (err == nil) != success || calls.Load() != wantCalls {
+				t.Fatalf("replay = %v; want success %t, Exec calls = %d, want %d", err, success, calls.Load(), wantCalls)
+			}
+			want := tc.data
+			if success {
+				want = tc.postimage
+			}
+			got, err := os.ReadFile(target)
+			if err != nil || string(got) != want {
+				t.Fatalf("target = %q, %v; want %q", got, err, want)
+			}
+			if current, err := os.Stat(target); err != nil || current.Mode() != info.Mode() || !os.SameFile(info, current) {
+				t.Fatalf("target mode or inode changed: %v, %v", current, err)
+			}
+			if got, err := os.ReadFile(untouched); err != nil || string(got) != before {
+				t.Fatalf("unrelated file = %q, %v", got, err)
+			}
+			if tc.name == "hard-link" || tc.name == "hard-link trailing blank" {
+				if got, err := os.ReadFile(link); err != nil || string(got) != want {
+					t.Fatalf("hard link = %q, %v; want %q", got, err, want)
+				}
+				if current, err := os.Stat(link); err != nil || !os.SameFile(info, current) {
+					t.Fatalf("hard link inode changed: %v, %v", current, err)
+				}
+			}
+			if tc.name == "missing" {
+				if _, err := os.Lstat(name); !os.IsNotExist(err) {
+					t.Fatalf("validation created a file: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestHarborAddReplay(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Harbor Add File uses Linux file utilities")
@@ -1797,10 +1990,10 @@ from pathlib import Path
 import json
 import sys
 from test_convert_harbor import (
-    CODEX_AGENT, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, TERMINAL_DISPLAY,
+    CODEX_AGENT, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, TERMINAL_DISPLAY, UPDATE_AGENT_VERSION,
     atif_add_step, atif_bash, atif_bash_result,
     atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
-    atif_final_shell_plan_step, atif_step, atif_terminal_step, atif_wrapper_step, codex_prelude,
+    atif_final_shell_plan_step, atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step, codex_prelude,
     write_atif_run_result, write_atif_trial,
 )
 
@@ -1829,6 +2022,10 @@ elif sys.argv[2] == "empty-old":
 elif sys.argv[2] == "add":
     patch = "*** Begin Patch\n*** Add File: /app/add.txt\n+café\n+\n*** End Patch"
     trial = write_atif_trial(job, [atif_add_step("add", patch)])
+elif sys.argv[2] == "update":
+    patch = "*** Begin Patch\n*** Update File: /app/update.txt\n@@\n café  \n-old\n+new\n*** End Patch"
+    trial = write_atif_trial(job, [atif_update_step("update", patch)],
+                             agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
 elif sys.argv[2] in ("wrapper", "wrapper-prelude"):
     prefix = codex_prelude() if sys.argv[2] == "wrapper-prelude" else []
     trial = write_atif_trial(job, prefix + [
@@ -1891,7 +2088,7 @@ text(JSON.stringify(r));
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -2026,6 +2223,19 @@ text(JSON.stringify(r));
 						if call.Operation != "AddFile" || call.Path != "/app/add.txt" || string(call.Body) != "café\n\n" ||
 							call.ExitCode != nil || call.HarborOutput != nil {
 							t.Fatalf("converted Add File changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "update" {
+						const onlyCall = 1
+						if len(plan.Calls) != onlyCall {
+							t.Fatalf("converted Update File count = %d, want %d", len(plan.Calls), onlyCall)
+						}
+						call := plan.Calls[0]
+						want := replay.UpdateChunk{Before: "café  \nold\n", After: "café  \nnew\n"}
+						if call.Operation != "UpdateFile" || call.Path != "/app/update.txt" || call.ToolCallID != "update" ||
+							call.Update == nil || *call.Update != want || call.ExitCode != nil || call.HarborOutput != nil {
+							t.Fatalf("converted Update File changed: %+v", call)
 						}
 						continue
 					}

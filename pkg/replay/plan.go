@@ -22,6 +22,7 @@ type Call struct {
 	Workdir         string        `json:"workdir,omitempty"`
 	Path            string        `json:"path,omitempty"`
 	Edit            *TextEdit     `json:"edit,omitempty"`
+	Update          *UpdateChunk  `json:"update,omitempty"`
 	Wrapper         *Wrapper      `json:"wrapper,omitempty"`
 	StdoutSpill     *StdoutSpill  `json:"stdout_spill,omitempty"`
 	Body            []byte        `json:"body,omitempty"`
@@ -83,6 +84,12 @@ type EditHunk struct {
 	NewStart int    `json:"new_start"`
 	Before   string `json:"before"`
 	After    string `json:"after"`
+}
+
+// UpdateChunk holds one Codex chunk as LF-terminated lines, without recorded coordinates.
+type UpdateChunk struct {
+	Before string `json:"before"`
+	After  string `json:"after"`
 }
 
 // StrictExitCode reads the expected exit in a preflighted plan.

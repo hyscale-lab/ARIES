@@ -313,6 +313,10 @@ def atif_add_capture_step(call_id, patch, tail):
     return step
 
 
+def atif_update_step(call_id, patch, final_lf="\n"):
+    return atif_add_capture_step(call_id, patch, ";\ntext(await tools.apply_patch(patch));" + final_lf)
+
+
 def atif_plan_step(call_id, script=PLAN_INPUT):
     call = dict(tool_call_id=call_id, function_name="exec", arguments={"input": script})
     result = dict(source_call_id=call_id, content=PLAN_RESULT)
@@ -362,6 +366,7 @@ def atif_final_shell_plan_step(script=FINAL_SHELL_PLAN_SOURCE, *, display=None):
 
 IMAGE_PATH = "/fixture assets/éxample.png"
 IMAGE_AGENT_VERSION = "0.144.1"
+UPDATE_AGENT_VERSION = "0.144.1"
 IMAGE_TOKEN_QUARTETS = 128
 IMAGE_TOKEN = "AbCd" * IMAGE_TOKEN_QUARTETS + "NotAnImage=="
 
@@ -2312,6 +2317,125 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertEqual(record["argv"], ["/bin/bash", "-c", SCRIPT])
                 for option in ("description", "timeout", "dangerouslyDisableSandbox"):
                     self.assertNotIn(option, record)
+
+    def test_literal_update_exports_one_chunk_without_a_prior_add(self):
+        path = "/app/sample note.txt"
+        call_id = "call-update"
+        patch = (f"*** Begin Patch\n*** Update File: {path}\n@@\n"
+                 ' keep  \n-old café  \n+new "$HOME"  \n \n*** End Patch')
+        for adjacent_add in (False, True):
+            with self.subTest(adjacent_add=adjacent_add):
+                name = "adjacent-add" if adjacent_add else "standalone"
+                steps = [atif_update_step(call_id, patch, "" if adjacent_add else "\n")]
+                if adjacent_add:
+                    add = f"*** Begin Patch\n*** Add File: {path}\n+ keep\n+different\n*** End Patch"
+                    steps.insert(0, atif_add_step("call-add", add))
+                trial = write_atif_trial(self.parent, steps, name=name, agent_name=CODEX_AGENT,
+                                         agent_version=UPDATE_AGENT_VERSION)
+                self.output = self.parent / f"source-{name}"
+                if not adjacent_add:
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial), trial.name, call_id,
+                                               "missing Update File response comparison evidence")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+                records = [json.loads(line) for line in log.read_bytes().splitlines()]
+                self.assertEqual([row["operation_class"] for row in records],
+                                 ["add", "update"] if adjacent_add else ["update"])
+                self.assertEqual(records[-1], {
+                    "operation_class": "update", "status": "completed", "path": path,
+                    "update": {"before": "keep  \nold café  \n\n", "after": 'keep  \nnew "$HOME"  \n\n'},
+                    "sequence": len(steps), "run_id": RUN, "task_id": trial.name, "sandbox_id": THREAD,
+                    "tool_call_id": call_id, "stdin_encoding": "utf-8", "step_target_at": START,
+                })
+
+    def test_literal_update_rejects_unproved_source_effects(self):
+        call_id = "call-update"
+        header = "*** Begin Patch\n*** Update File: /app/file\n"
+        chunk = "@@\n-old\n+new\n"
+        end = "*** End Patch"
+        for name, patch, change in (
+            ("relative", header.replace("/app/file", "file") + chunk + end, None),
+            ("move", header + "*** Move to: /app/other\n" + chunk + end, None),
+            ("eof", header + chunk + "*** End of File\n" + end, None),
+            ("named", header + chunk.replace("@@", "@@ context") + end, None),
+            ("implicit", header + chunk.removeprefix("@@\n") + end, None),
+            ("second-chunk", header + chunk + chunk + end, None),
+            ("second-file", header + chunk + "*** Delete File: /app/other\n" + end, None),
+            ("pure-insert", header + "@@\n+new\n" + end, None),
+            ("crlf", header + chunk.replace("\n", "\r\n") + end, None),
+            ("failed", header + chunk + end, lambda step: step["observation"]["results"][0].update(
+                content=PLAN_RESULT.replace("completed", "failed"))),
+            ("running", header + chunk + end, lambda step: step["extra"]["tool_call_details"][call_id].update(
+                status="running")),
+            ("contradiction", header + chunk + end, lambda step: step["extra"]["tool_call_details"][call_id].update(
+                raw_arguments="different")),
+            ("extra-effect", header + chunk + end, lambda step: step["tool_calls"][0]["arguments"].update(
+                input=step["tool_calls"][0]["arguments"]["input"] + "text('other');")),
+            ("same-step-call", header + chunk + end, lambda step: (
+                step["tool_calls"].append(atif_bash("call-other")),
+                step["observation"]["results"].append(atif_bash_result("call-other")))),
+        ):
+            with self.subTest(name=name):
+                step = atif_update_step(call_id, patch)
+                if change:
+                    change(step)
+                trial = write_atif_trial(self.parent, [step], name=name, agent_name=CODEX_AGENT,
+                                         agent_version=UPDATE_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           trial.name, call_id)
+
+    def test_literal_update_requires_explicit_agent_and_exact_envelope(self):
+        call_id = "call-update"
+        patch = "*** Begin Patch\n*** Update File: /app/file\n@@\n-old\n+new\n*** End Patch"
+        for name, change in (
+            ("missing-agent", lambda doc, step: doc.pop("agent")),
+            ("wrong-agent", lambda doc, step: doc["agent"].update(name="other")),
+            ("missing-atif-version", lambda doc, step: doc["agent"].pop("version")),
+            ("unsupported-atif-version", lambda doc, step: doc["agent"].update(version="unsupported")),
+            ("missing-source", lambda doc, step: step.pop("source")),
+            ("wrong-source", lambda doc, step: step.update(source="hook")),
+            ("step-hook", lambda doc, step: step.update(hooks={"dispatch": "unexpected"})),
+            ("step-extra-hook", lambda doc, step: step["extra"].update(hook="unexpected")),
+            ("missing-cache-count", lambda doc, step: step["metrics"].pop("cached_tokens")),
+            ("extra-counter", lambda doc, step: step["metrics"]["extra"].update(hook="unexpected")),
+            ("request-hook", lambda doc, step: step["tool_calls"][0].update(extra={"hook": "unexpected"})),
+            ("request-extra", lambda doc, step: step["tool_calls"][0].update(extra={"tool_use_name": "exec"})),
+            ("observation-hook", lambda doc, step: step["observation"].update(hook="unexpected")),
+            ("result-hook", lambda doc, step: step["observation"]["results"][0].update(extra={"hook": "unexpected"})),
+            ("detail-hook", lambda doc, step: step["extra"]["tool_call_details"][call_id].update(hook="unexpected")),
+            ("missing-correlation", lambda doc, step: step["extra"].pop("api_call_id")),
+            ("empty-correlation", lambda doc, step: step["extra"].update(codex_turn_id="")),
+        ):
+            with self.subTest(name=name):
+                step = atif_update_step(call_id, patch)
+                trial = write_atif_trial(self.parent, [step], name=name, agent_name=CODEX_AGENT,
+                                         agent_version=UPDATE_AGENT_VERSION)
+                path = trial / "agent" / "trajectory.json"
+                document = json.loads(path.read_bytes())
+                change(document, document["steps"][0])
+                write_json(path, document)
+                self.output = self.parent / f"source-{name}"
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           trial.name, call_id)
+
+    def test_literal_update_requires_matching_harbor_version(self):
+        call_id = "call-update"
+        patch = "*** Begin Patch\n*** Update File: /app/file\n@@\n-old\n+new\n*** End Patch"
+        for name, change in (
+            ("missing-version", lambda info: info.pop("version")),
+            ("wrong-version", lambda info: info.update(version="unsupported")),
+        ):
+            with self.subTest(name=name):
+                trial = write_atif_trial(self.parent, [atif_update_step(call_id, patch)],
+                                         name=name, agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
+                path = trial / "result.json"
+                result = json.loads(path.read_bytes())
+                change(result["agent_info"])
+                write_json(path, result)
+                self.output = self.parent / f"source-{name}"
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           trial.name, call_id)
 
     def test_successful_literal_add_requires_opt_out_and_keeps_exact_bytes(self):
         call_id = "call-add"

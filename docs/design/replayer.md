@@ -508,6 +508,21 @@ stdin in one fixed `Exec`. The script checks the live path and creates missing
 parents. It overwrites the target in place, so hard links retain the same inode
 and see the new bytes. It does not use the atomic `Edit` or `WriteFile` path.
 
+**Replay one literal Codex Update.** The converter exports one typed
+`update` row with the path and exact LF-terminated `before` and `after`
+chunk text. `before` cannot be empty. `after` can be empty. It does not
+need a prior Add, a historical file snapshot, or recorded line numbers.
+A separately recorded Add remains a separate operation.
+
+Preflight shares path and text checks with Claude Edit. The caller uses
+one bounded foreground `Exec` and retains source identifiers and order.
+The script checks for one exact whole-line match, including overlapping
+candidates. It rechecks live file identity and bytes before writing.
+It writes the exact chunk splice only if native LF reconstruction gives
+the same bytes. Unlike Claude Edit, it truncates and writes the same
+inode instead of publishing by atomic rename. See the
+[Update limits](../replay-limitations.md#harbor-conversion-limits).
+
 **Use the ATIF step schedule.** The converter uses each trial's first
 dispatched step timestamp as its clock anchor. If that step is untimed, it
 uses the agent phase start when available. It sorts trials by anchor, then
