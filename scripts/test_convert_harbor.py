@@ -744,8 +744,8 @@ class ConvertATIFTest(unittest.TestCase):
     def test_codex_prelude_preserves_export_and_call_order(self):
         first, later = "first-exec", "later-exec"
         calls = [
-            dict(atif_wrapper_step(first, WRAPPER_NO_WAIT, ""), source="agent"),
-            dict(atif_wrapper_step(later, WRAPPER_NO_WAIT, ""), source="agent", timestamp=LATER),
+            atif_terminal_step(first, WRAPPER_NO_WAIT, ""),
+            dict(atif_terminal_step(later, WRAPPER_NO_WAIT, ""), timestamp=LATER, step_id=FIRST_STEP_ID + 1),
         ]
         exports = []
         for label, prefix in (("without-prelude", []), ("with-prelude", codex_prelude())):
@@ -766,7 +766,7 @@ class ConvertATIFTest(unittest.TestCase):
 
     def test_codex_prelude_keeps_phase_checks_and_atomic_publication(self):
         root = self.parent / "harbor-job"
-        wrapper = dict(atif_wrapper_step("wrapper", WRAPPER_NO_WAIT, ""), source="agent")
+        wrapper = atif_terminal_step("wrapper", WRAPPER_NO_WAIT, "")
         valid = write_atif_trial(root, [wrapper], name="a-valid", agent_name=CODEX_AGENT)
         system, user, _ = codex_prelude()
         plan = atif_plan_step("plan")
@@ -2748,6 +2748,156 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                            trial.name, result["source_call_id"], reason)
 
+    def test_plain_foreground_requires_dispatch_evidence_and_keeps_source_order(self):
+        first_id, next_id = "plain-first", "plain-next"
+        script = WRAPPER_NO_WAIT.replace('printf café', 'printf sample')
+        first = atif_terminal_step(first_id, script, "")
+        following = dict(atif_terminal_step(next_id, WRAPPER_NO_WAIT_DEFAULT, "sample"),
+                         timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        trial = write_atif_trial(self.parent, [first, following], agent_name=CODEX_AGENT)
+        self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                   first_id, "wrapper response comparison evidence")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        self.assertEqual([json.loads(line) for line in log.read_bytes().splitlines()], [
+            dict(operation_class="foreground_wrapper", status="completed", tool_call_id=call_id,
+                 sequence=sequence, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                 step_target_at=at, wrapper=dict(script=source, login=False, workdir=WORKDIR))
+            for sequence, (call_id, source, at) in enumerate(
+                ((first_id, script, START), (next_id, WRAPPER_NO_WAIT_DEFAULT, LATER)), FIRST_STEP_ID)
+        ])
+
+    def test_plain_foreground_rejects_unproved_dispatch_atomically(self):
+        call_id = "plain"
+        for label, source, change, reason in (
+            ("wrong-binding", WRAPPER_NO_WAIT.replace("text(r.output)", "text(other.output)"), None, "unsupported wrapper"),
+            ("local-wait", WRAPPER_WAIT, None, "local wait"),
+            ("hook", WRAPPER_NO_WAIT, lambda s, r: s["extra"].update(hooks=[]), "plain foreground details"),
+            ("unknown-metrics", WRAPPER_NO_WAIT, lambda s, r: s["metrics"].update(hook=[]), "step metadata"),
+            ("failed", WRAPPER_NO_WAIT, lambda s, r: r.update(content=r["content"].replace("completed", "failed")),
+             "completion envelope"),
+            ("running", WRAPPER_NO_WAIT, lambda s, r: r.update(content=r["content"].replace("completed", "running")),
+             "completion envelope"),
+            ("link", WRAPPER_NO_WAIT, lambda s, r: r.update(source_call_id="other"), "observation has no request"),
+            ("status", WRAPPER_NO_WAIT,
+             lambda s, r: s["extra"]["tool_call_details"][call_id].update(status="running"), "plain foreground details"),
+        ):
+            with self.subTest(label=label):
+                step = atif_terminal_step(call_id, source, "")
+                if change:
+                    change(step, step["observation"]["results"][0])
+                self.output = self.parent / f"export-{label}"
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
+
+    def test_plain_foreground_keeps_raw_control_order_and_uses_distinct_namespaces(self):
+        plain_id, opaque_id, outer_id, earlier_id = "plain", "dynamic-poll", "outer-wait", "earlier"
+        plain = atif_terminal_step(plain_id, WRAPPER_NO_WAIT, str(PAIR_SESSION))
+        opaque = atif_terminal_step(opaque_id, 'text(await tools.write_stdin({session_id:selected,chars:""}));', "")
+        earlier = atif_terminal_step(earlier_id, 'text("unproved");', "")
+        outer = atif_terminal_step(outer_id, "unused", "")
+        outer["tool_calls"][0].update(function_name="wait", arguments=dict(cell_id=PAIR_SESSION))
+        pair = atif_foreground_pair()
+        for label, steps, blocker, witness in (
+            ("opaque", [plain, opaque], plain_id, opaque_id),
+            ("opaque without receipt", [plain, dict(opaque, observation=None)], plain_id, opaque_id),
+            ("outer", [plain, outer], plain_id, outer_id),
+            ("earlier", [earlier, plain, opaque], earlier_id, None),
+            ("unrelated", [plain, *pair], None, None),
+        ):
+            with self.subTest(label=label):
+                self.output = self.parent / f"export-{label}"
+                trial = write_atif_trial(self.parent, steps, name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if witness:
+                    self.assert_no_publication(converted, f"call {blocker}:", "UNPROVEN_WAIT", f"call {witness}")
+                elif blocker:
+                    self.assert_no_publication(converted, f"call {blocker}:", "unsupported tool request")
+                    self.assertNotIn("UNPROVEN_WAIT", converted.stderr)
+                else:
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+                    log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+                    records = [json.loads(line) for line in log.read_bytes().splitlines()]
+                    self.assertEqual([record["tool_call_id"] for record in records], [plain_id, PAIR_PRODUCER])
+                    self.assertNotIn("covered_observer", records[0])
+                    self.assertEqual(records[1]["covered_observer"]["tool_call_id"], PAIR_OBSERVER)
+
+    def check_plain_control_cli(self, mode, label, steps):
+        root = self.parent / f"{mode}-{label}"
+        self.output = root.with_name(root.name + "-export")
+        trial = write_atif_trial(root, steps, name="z-sample", agent_name=CODEX_AGENT)
+        if mode == "--harbor-run":
+            valid = write_atif_trial(root, [atif_terminal_step("independent", WRAPPER_NO_WAIT, "")],
+                                     name="a-valid", agent_name=CODEX_AGENT)
+            write_atif_run_result(root, valid, trial)
+        return self.invoke(mode, root if mode == "--harbor-run" else trial, "--drop-response-check")
+
+    def test_plain_foreground_rejects_unproved_pid_lifetime(self):
+        def shell(call_id, command, **fields):
+            script = ("const r = await tools.exec_command("
+                      + json.dumps(dict(cmd=command, workdir=WORKDIR, yield_time_ms=TERMINAL_YIELD_MS))
+                      + ");\ntext(r.output);\n")
+            return dict(atif_terminal_step(call_id, script, ""), **fields)
+
+        pidfile = "/app/pid"
+        hold_seconds = 10
+        producer = shell("producer", f"""printf '%s\\n' "$$" > {pidfile}; exec sleep {hold_seconds}""")
+        second_writer = shell("second-writer", f"echo $$ > {pidfile}; sleep {hold_seconds}",
+                              step_id=FIRST_STEP_ID + 1)
+        replacement = shell("replacement", f"printf 'sample\\n' > {pidfile}", step_id=FIRST_STEP_ID + 1)
+        ordinary = shell("ordinary", f"sleep {hold_seconds} & wait; printf 'sample'")
+        unmatched = shell("unmatched", 'kill -0 "$(cat /app/other.pid)"', timestamp=LATER,
+                          step_id=FIRST_STEP_ID + 1)
+        earlier = atif_terminal_step("first-blocker", 'text({message:"unproved"});', "")
+        probe = f'kill -0 "$(cat {pidfile})"'
+        late_consumer = shell("consumer", probe, timestamp=LATER, step_id=second_writer["step_id"] + 1)
+
+        for mode in ("--harbor-trial", "--harbor-run"):
+            for label, operation in (("default", 'kill "$(cat /app/pid)"'), ("TERM", f'kill -TERM "$(cat {pidfile})"'),
+                                     ("probe", probe)):
+                with self.subTest(mode=mode, case=label):
+                    consumer = shell("consumer", operation, timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+                    converted = self.check_plain_control_cli(mode, label, [producer, consumer])
+                    self.assert_no_publication(converted, "call producer: UNPROVEN_WAIT", "call consumer")
+                    self.assertNotIn("EXCLUDE_LIVE_INTERLEAVE", converted.stderr)
+            with self.subTest(mode=mode, case="earlier"):
+                converted = self.check_plain_control_cli(mode, "earlier", [producer, earlier, late_consumer])
+                self.assert_no_publication(converted, "call first-blocker: unsupported tool request or outcome")
+                self.assertNotIn("UNPROVEN_WAIT", converted.stderr)
+            for label, intervening in (("recognizable writer", second_writer), ("possible replacement", replacement)):
+                with self.subTest(mode=mode, case=label):
+                    converted = self.check_plain_control_cli(mode, label, [producer, intervening, late_consumer])
+                    self.assert_no_publication(converted, "call producer: UNPROVEN_WAIT", "call consumer")
+                    self.assertNotIn("EXCLUDE_LIVE_INTERLEAVE", converted.stderr)
+            with self.subTest(mode=mode, case="ordinary"):
+                converted = self.check_plain_control_cli(mode, "ordinary", [ordinary, producer, unmatched])
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+
+    def test_plain_foreground_attributes_only_plausible_raw_controls(self):
+        plain = atif_terminal_step("producer", WRAPPER_NO_WAIT_DEFAULT, "")
+        display = atif_terminal_step("unsupported-display", 'text({example:"await tools .write_stdin(...)"});', "")
+        poll = atif_terminal_step("possible-poll", 'text(await tools[selectTool]({session_id:selected,chars:""}));', "")
+        spaced = atif_terminal_step("spaced-poll", 'text(await tools .write_stdin({session_id:selected,chars:""}));', "")
+        for mode in ("--harbor-trial", "--harbor-run"):
+            for label, later, blocker, reason, witness in (
+                ("display", [display], "unsupported-display", "unsupported tool request or outcome", None),
+                ("display before poll", [display, poll], "unsupported-display", "unsupported tool request or outcome", None),
+                ("poll", [poll], "producer", "UNPROVEN_WAIT", "possible-poll"),
+                ("poll without receipt", [dict(poll, observation=None)], "producer", "UNPROVEN_WAIT", "possible-poll"),
+                ("spaced member access", [spaced], "producer", "UNPROVEN_WAIT", "spaced-poll"),
+            ):
+                with self.subTest(mode=mode, case=label):
+                    converted = self.check_plain_control_cli(mode, label, [plain, *later])
+                    self.assert_no_publication(converted, f"call {blocker}: {reason}")
+                    if witness:
+                        self.assertIn(f"call {witness}", converted.stderr)
+                        self.assertNotIn("EXCLUDE_LIVE_INTERLEAVE", converted.stderr)
+                    else:
+                        self.assertNotIn("UNPROVEN_WAIT", converted.stderr)
+                        self.assertNotIn("call possible-poll", converted.stderr)
+
     def test_shell_wrappers_require_opt_out_and_preserve_the_script(self):
         cases = (
             ("no-wait-default", WRAPPER_NO_WAIT_DEFAULT, False, WORKDIR, ("output 'with' quotes",)),
@@ -3102,8 +3252,8 @@ class ConvertATIFTest(unittest.TestCase):
         message = dict(source="agent", step_id=observer["step_id"] + 1, message="Done.", timestamp=LATER)
         plan = atif_plan_step("later-plan")
         plan["timestamp"] = LATER
-        retained = atif_wrapper_step("later-shell", WRAPPER_NO_WAIT_DEFAULT, "")
-        retained["timestamp"] = LATER
+        retained = atif_terminal_step("later-shell", WRAPPER_NO_WAIT_DEFAULT, "")
+        retained.update(timestamp=LATER, step_id=observer["step_id"] + 1)
         earlier = atif_wrapper_step("first-blocker", 'text("unproved");', "")
         earlier["timestamp"] = LATER
         _, later_poll = atif_foreground_pair(observer_id="later-poll")
@@ -3151,8 +3301,11 @@ class ConvertATIFTest(unittest.TestCase):
              f"call {first_id}: unproved metadata after foreground observer"),
         ):
             with self.subTest(label=label):
-                first = atif_wrapper_step(first_id, script, "")
-                second = atif_wrapper_step(second_id, WRAPPER_NO_WAIT, "")
+                if script == WRAPPER_NO_WAIT_DEFAULT:
+                    first = atif_plan_step(first_id)
+                else:
+                    first = atif_wrapper_step(first_id, script, "")
+                second = atif_plan_step(second_id)
                 first["timestamp"] = LATER
                 first["tool_calls"].extend(second["tool_calls"])
                 first["observation"]["results"] = second["observation"]["results"] + first["observation"]["results"]
@@ -3171,8 +3324,7 @@ class ConvertATIFTest(unittest.TestCase):
 
     def test_foreground_pair_checks_chronology_of_retained_targets(self):
         producer, observer = atif_foreground_pair()
-        untimed = atif_wrapper_step("untimed", WRAPPER_NO_WAIT_DEFAULT, "")
-        del untimed["timestamp"]
+        untimed = atif_step([atif_bash("untimed")], [atif_bash_result("untimed")])
         earlier = atif_wrapper_step("first-blocker", 'text("unproved");', "")
         earlier["timestamp"] = LATER
         for name, target, preceding, blocker, reason in (

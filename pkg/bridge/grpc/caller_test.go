@@ -1222,13 +1222,19 @@ func TestReplayForegroundWrapperGatesNextCallAndKeepsAuditIdentity(t *testing.T)
 		name, reply string
 		elapsed     time.Duration
 		wantErr     string
+		plain       bool
 	}{
-		{"early exit", terminal, 0, ""},
-		{"late exit", terminal, lateExit, ""},
-		{"no native exit", `{"output":["sample"],"exit_code":null}`, lateExit, "invalid wrapper reply"},
-		{"client exit only", `{"output":["sample"],"exit_code":0}`, lateExit, "invalid wrapper reply"},
-		{"contradictory exit", strings.Replace(terminal, `"exit_code":7}`, `"exit_code":0}`, 1), lateExit, "invalid wrapper reply"},
-		{"deadline", terminal, callTimeout + step, "context deadline exceeded"},
+		{"early exit", terminal, 0, "", false},
+		{"late exit", terminal, lateExit, "", false},
+		{"pair no native exit", `{"output":["sample"],"exit_code":null}`, lateExit, "invalid wrapper reply", false},
+		{"client exit only", `{"output":["sample"],"exit_code":0}`, lateExit, "invalid wrapper reply", false},
+		{"contradictory exit", strings.Replace(terminal, `"exit_code":7}`, `"exit_code":0}`, 1), lateExit, "invalid wrapper reply", false},
+		{"deadline", terminal, callTimeout + step, "context deadline exceeded", false},
+		{"plain fresh nonzero exit", `{"output":["sample"],"exit_code":7}`, lateExit, "", true},
+		{"plain no native exit", `{"output":["sample"],"exit_code":null}`, lateExit, "invalid wrapper reply", true},
+		{"plain non-string", `{"output":[null],"exit_code":0}`, 0, "invalid wrapper reply", true},
+		{"plain unsafe exit", `{"output":[""],"exit_code":9007199254740992}`, 0, "invalid wrapper reply", true},
+		{"plain deadline", `{"output":[""],"exit_code":0}`, callTimeout + step, "context deadline exceeded", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1238,11 +1244,17 @@ func TestReplayForegroundWrapperGatesNextCallAndKeepsAuditIdentity(t *testing.T)
 				plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true,
 					ATIF: &replay.ATIFSchedule{SourceAt: &origin, PhaseEnd: origin.Add(phaseEnd)},
 					Calls: []replay.Call{
-						{Operation: replay.WrapperOperation, Sequence: producerSequence, ToolCallID: producerID, StepTargetAt: &origin,
+						{Operation: replay.WrapperOperation, Sequence: producerSequence, ToolCallID: producerID, StepTargetAt: &origin, Foreground: true,
 							Wrapper:         &replay.Wrapper{Script: harborForegroundFixture, Workdir: "/app"},
 							CoveredObserver: &replay.CoveredObserver{ToolCallID: observerID, StepTargetAt: origin.Add(step)}},
 						{Operation: "Exec", Sequence: nextSequence, ToolCallID: nextID, StepTargetAt: new(origin.Add(nextTarget))},
 					}}
+				source := harborForegroundFixture
+				if tc.plain {
+					source = harborWrapperFixture
+					plan.Calls[0].Wrapper.Script = source
+					plan.Calls[0].CoveredObserver = nil
+				}
 				var sent atomic.Int32
 				client := foregroundReplayClient{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
 					md, _ := metadata.FromOutgoingContext(ctx)
@@ -1255,7 +1267,7 @@ func TestReplayForegroundWrapperGatesNextCallAndKeepsAuditIdentity(t *testing.T)
 							Foreground bool   `json:"foreground"`
 						}
 						if err := json.Unmarshal(request.Stdin, &input); err != nil || !input.Foreground ||
-							input.Script != harborForegroundFixture || request.Script != fixed ||
+							input.Script != source || request.Script != fixed ||
 							id != producerID || seq != strconv.Itoa(producerSequence) || time.Since(origin) != 0 {
 							t.Errorf("producer dispatch changed: %s/%s %+v %v", id, seq, input, err)
 						}
@@ -1289,6 +1301,15 @@ func TestReplayForegroundWrapperGatesNextCallAndKeepsAuditIdentity(t *testing.T)
 }
 
 func TestReplayForegroundWrapperWritesOnlyProducerAuditRow(t *testing.T) {
+	for _, mode := range []string{"structured", "plain"} {
+		t.Run(mode, func(t *testing.T) {
+			testReplayForegroundAudit(t, mode == "plain")
+		})
+	}
+}
+
+func testReplayForegroundAudit(t *testing.T, plain bool) {
+	t.Helper()
 	file := filepath.Join(t.TempDir(), "tool-calls.jsonl")
 	structured, err := bridgekit.OpenAuditFile(file)
 	if err != nil {
@@ -1309,10 +1330,15 @@ func TestReplayForegroundWrapperWritesOnlyProducerAuditRow(t *testing.T) {
 	plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true,
 		ATIF: &replay.ATIFSchedule{SourceAt: &at, PhaseEnd: at},
 		Calls: []replay.Call{{
-			Operation: replay.WrapperOperation, Sequence: sequence, ToolCallID: producerID, StepTargetAt: &at,
+			Operation: replay.WrapperOperation, Sequence: sequence, ToolCallID: producerID, StepTargetAt: &at, Foreground: true,
 			Wrapper:         &replay.Wrapper{Script: harborForegroundFixture, Workdir: "/app"},
 			CoveredObserver: &replay.CoveredObserver{ToolCallID: observerID, StepTargetAt: at},
 		}}}
+	if plain {
+		target.stdout = []byte(`{"output":["sample"],"exit_code":7}`)
+		plan.Calls[0].Wrapper.Script = harborWrapperFixture
+		plan.Calls[0].CoveredObserver = nil
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
 	err = ReplayCalls(ctx, replayTestDeadline, client, plan)
 	cancel()

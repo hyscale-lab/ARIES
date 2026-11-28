@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +19,94 @@ import (
 
 const kindHarborWrapper = "wrapper"
 const kindHarborForegroundWrapper = "foreground_wrapper"
+
+const wrapperSpace = `[\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]*`
+const wrapperString = `"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`
+const wrapperDigits = `(?:0|[1-9][0-9]*)`
+
+var (
+	wrapperStart  = regexp.MustCompile(`^` + wrapperSpace + `const r = await tools\.exec_command\(\{`)
+	wrapperOption = regexp.MustCompile(`^` + wrapperSpace + `(` + wrapperString + `|[a-z_]+)` + wrapperSpace + `:` +
+		wrapperSpace + `(` + wrapperString + `|` + wrapperDigits + `|true|false)` + wrapperSpace)
+	wrapperEnd = regexp.MustCompile(`^` + wrapperSpace + `\}\);(?:` + wrapperSpace + `text\(r\.output\);` + wrapperSpace +
+		`|(?:\n|[ \t]+)(text\(JSON\.stringify\(r\)\);)\n?)$`)
+)
+
+// Check the same foreground literal forms as the converter and pinned runner.
+func foregroundWrapperSource(wrapper *replay.Wrapper, observer bool) error {
+	invalid := errors.New("Harbor foreground wrapper source is invalid")
+	if wrapper == nil || len(wrapper.Script) > codexreplay.MaxRequestBytes ||
+		len(wrapper.Workdir) >= linuxPathMax || !path.IsAbs(wrapper.Workdir) || path.Clean(wrapper.Workdir) != wrapper.Workdir {
+		return invalid
+	}
+	start := wrapperStart.FindStringIndex(wrapper.Script)
+	if start == nil {
+		return invalid
+	}
+	source := wrapper.Script[start[1]:]
+	options := make(map[string]bool)
+	var order []string
+	var login bool
+	for {
+		option := wrapperOption.FindStringSubmatch(source)
+		if option == nil {
+			return invalid
+		}
+		key, token := option[1], option[2]
+		order = append(order, key)
+		if key[0] == '"' && json.Unmarshal([]byte(key), &key) != nil || options[key] {
+			return invalid
+		}
+		options[key] = true
+		switch key {
+		case "cmd", "workdir":
+			var value string
+			if !pairedJSONSurrogates([]byte(token)) || !decodeEditString([]byte(token), &value) ||
+				!validEditText(value) || key == "workdir" && value != wrapper.Workdir {
+				return invalid
+			}
+		case "login":
+			if token != "true" && token != "false" {
+				return invalid
+			}
+			login = token == "true"
+		case "yield_time_ms", "max_output_tokens":
+			number, err := strconv.ParseUint(token, 10, 64)
+			if err != nil || number > codexreplay.MaxSafeInteger {
+				return invalid
+			}
+		default:
+			return invalid
+		}
+		source = source[len(option[0]):]
+		if !strings.HasPrefix(source, ",") {
+			break
+		}
+		source = source[len(","):]
+		if wrapperEnd.MatchString(source) {
+			break
+		}
+	}
+	end := wrapperEnd.FindStringSubmatch(source)
+	if end == nil || !options["cmd"] || !options["workdir"] || login != wrapper.Login {
+		return invalid
+	}
+	structured := end[1] != ""
+	if structured {
+		switch strings.Join(order, ",") {
+		case `cmd,workdir,yield_time_ms,max_output_tokens`, `cmd,"workdir","yield_time_ms","max_output_tokens"`:
+		default:
+			return invalid
+		}
+		if login || strings.HasSuffix(wrapper.Workdir, "/") {
+			return invalid
+		}
+	}
+	if structured != observer {
+		return errors.New("Harbor covered observer binding is invalid for the foreground wrapper source")
+	}
+	return nil
+}
 
 func parseHarborWrapper(fields map[string]json.RawMessage, unchecked, foreground bool) (*replay.Wrapper, error) {
 	if !unchecked {
@@ -39,9 +129,6 @@ func parseHarborWrapper(fields map[string]json.RawMessage, unchecked, foreground
 		return nil, errors.New("Harbor wrapper fields are invalid")
 	}
 	wrapper.Login = login == "true"
-	if foreground && len(wrapper.Workdir) >= linuxPathMax {
-		return nil, errors.New("Harbor foreground wrapper workdir exceeds the bound")
-	}
 	if _, err := codexreplay.Input(&wrapper, codexreplay.MaxTimeoutMS, foreground); err != nil {
 		return nil, err
 	}
@@ -80,7 +167,12 @@ func replayHarborWrapper(ctx context.Context, client sandboxv1.SandboxClient, ca
 	if remaining <= 0 {
 		return context.DeadlineExceeded
 	}
-	foreground := call.CoveredObserver != nil
+	foreground := call.Foreground
+	if foreground {
+		if err := foregroundWrapperSource(call.Wrapper, call.CoveredObserver != nil); err != nil {
+			return fmt.Errorf("replay call %d: %w", call.Sequence, err)
+		}
+	}
 	input, err := codexreplay.Input(call.Wrapper, min(max(remaining.Milliseconds(), 1), codexreplay.MaxTimeoutMS), foreground)
 	if err != nil {
 		return fmt.Errorf("replay call %d: %w", call.Sequence, err)
@@ -115,7 +207,8 @@ func replayHarborWrapper(ctx context.Context, client sandboxv1.SandboxClient, ca
 	if foreground {
 		var serialized string
 		if string(fields["exit_code"]) == "null" || len(output) != 1 ||
-			!decodeEditString(output[0], &serialized) || !validForegroundReply(serialized, exit) {
+			exit < -codexreplay.MaxSafeInteger || exit > codexreplay.MaxSafeInteger ||
+			!decodeEditString(output[0], &serialized) || call.CoveredObserver != nil && !validForegroundReply(serialized, exit) {
 			return invalid
 		}
 		return ctx.Err()
@@ -132,7 +225,7 @@ var wrapperChunkID = regexp.MustCompile(`^[0-9a-f]{6}$`)
 
 func validForegroundReply(serialized string, exit int64) bool {
 	data := []byte(serialized)
-	if !json.Valid(data) || exit < -codexreplay.MaxSafeInteger || exit > codexreplay.MaxSafeInteger {
+	if !json.Valid(data) {
 		return false
 	}
 	fields, err := harborFields(data)

@@ -247,12 +247,15 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 				return replay.Plan{}, fmt.Errorf("replay call %d: duplicate Harbor tool call ID", number)
 			}
 			harborCalls[call.ToolCallID] = struct{}{}
+			if call.Foreground && (call.StepTargetAt == nil || call.StepTargetAt.After(plan.ATIF.PhaseEnd) ||
+				plan.ATIF.PhaseStart != nil && call.StepTargetAt.Before(*plan.ATIF.PhaseStart)) {
+				return replay.Plan{}, fmt.Errorf("replay call %d: foreground wrapper target is outside the agent phase", number)
+			}
 			if observer := call.CoveredObserver; observer != nil {
 				if _, exists := harborCalls[observer.ToolCallID]; exists {
 					return replay.Plan{}, fmt.Errorf("replay call %d: duplicate Harbor tool call ID", number)
 				}
-				if observer.StepTargetAt.After(plan.ATIF.PhaseEnd) ||
-					plan.ATIF.PhaseStart != nil && call.StepTargetAt.Before(*plan.ATIF.PhaseStart) {
+				if observer.StepTargetAt.After(plan.ATIF.PhaseEnd) {
 					return replay.Plan{}, fmt.Errorf("replay call %d: foreground wrapper targets are outside the agent phase", number)
 				}
 				harborCalls[observer.ToolCallID] = struct{}{}
@@ -515,6 +518,9 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 	}
 	call.Sequence, call.ToolCallID = sequence, record.ToolCallID
 	foreground := record.OperationClass == kindHarborForegroundWrapper
+	if fields["foreground"] != nil {
+		return call, started, stamped, errors.New("unexpected staged foreground field in replay source")
+	}
 	if fields["covered_observer"] != nil && (!harbor || !foreground) {
 		return call, started, stamped, errors.New("unexpected Harbor covered observer evidence")
 	}
@@ -611,9 +617,15 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 			return call, started, stamped, err
 		}
 		if foreground {
-			call.CoveredObserver, err = parseCoveredObserver(fields["covered_observer"], call)
-			if err != nil {
+			call.Foreground = true
+			if err := foregroundWrapperSource(call.Wrapper, fields["covered_observer"] != nil); err != nil {
 				return call, started, stamped, err
+			}
+			if fields["covered_observer"] != nil {
+				call.CoveredObserver, err = parseCoveredObserver(fields["covered_observer"], call)
+				if err != nil {
+					return call, started, stamped, err
+				}
 			}
 		}
 	case kindHarborAdd:

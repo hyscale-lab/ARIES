@@ -38,8 +38,8 @@ func Input(wrapper *replay.Wrapper, timeoutMS int64, foreground bool) ([]byte, e
 	if wrapper.Workdir != clean && (clean == "/" || wrapper.Workdir != clean+"/") {
 		return nil, errors.New("Harbor wrapper workdir is not normalized")
 	}
-	if foreground && (wrapper.Login || strings.HasSuffix(wrapper.Workdir, "/")) {
-		return nil, errors.New("Harbor foreground wrapper login or workdir is invalid")
+	if foreground && wrapper.Workdir != clean {
+		return nil, errors.New("Harbor foreground wrapper workdir is not normalized")
 	}
 	data, err := json.Marshal(struct {
 		*replay.Wrapper

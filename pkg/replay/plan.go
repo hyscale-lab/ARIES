@@ -41,6 +41,7 @@ type Call struct {
 	ResponseStdout  []byte        `json:"-"`
 	ResponseStderr  []byte        `json:"-"`
 
+	Foreground      bool             `json:"foreground,omitempty"`
 	CoveredObserver *CoveredObserver `json:"covered_observer,omitempty"`
 }
 

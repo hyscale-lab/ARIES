@@ -268,6 +268,23 @@ test('foreground wrapper accepts an early native exit without a session', () => 
   assert.equal(JSON.parse(result.output[0]).output, 'early');
 });
 
+test('plain foreground waits past yield and returns only the display and fresh exit', (t) => {
+  const workdir = mkdtempSync(join(tmpdir(), 'aries-foreground-'));
+  t.after(() => rmSync(workdir, { recursive: true, force: true }));
+  const cmd = `printf start >> starts; printf a; sleep ${SLEEP_SECONDS}; printf b >&2; exit ${COMMAND_EXIT}`;
+  const script = wrapper(cmd, { workdir, yield_time_ms: INITIAL_YIELD_MS });
+  assert.deepEqual(run(script, { foreground: true, workdir }),
+    { status: 0, result: { output: ['ab'], exit_code: COMMAND_EXIT } });
+  assert.equal(readFileSync(join(workdir, 'starts'), 'utf8'), 'start');
+  assert.deepEqual(run(wrapper(':'), { foreground: true }),
+    { status: 0, result: { output: [''], exit_code: 0 } });
+  assert.deepEqual(run(script + WAIT, { foreground: true, workdir }),
+    failure('unsupported wrapper'));
+  assert.deepEqual(run(script, { foreground: true, workdir, covered_observer: 'not a private field' }),
+    failure('unsupported foreground request fields'));
+  assert.equal(readFileSync(join(workdir, 'starts'), 'utf8'), 'start');
+});
+
 test('foreground wrapper does not admit the standalone tty form', (t) => {
   const workdir = mkdtempSync(join(tmpdir(), 'aries-foreground-'));
   t.after(() => rmSync(workdir, { recursive: true, force: true }));
@@ -278,30 +295,34 @@ test('foreground wrapper does not admit the standalone tty form', (t) => {
   assert.equal(existsSync(join(workdir, marker)), false);
 });
 
-test('foreground wrapper enforces the deadline and raw bound after the historical yield', () => {
-  const slow = terminalWrapper(`exec sleep ${LONG_SLEEP_SECONDS}`);
-  assert.deepEqual(run(slow, { foreground: true, timeout_ms: WALL_LIMIT_MS }),
-    failure('command deadline exceeded'));
-  const overflow = terminalWrapper(`printf a; sleep ${SLEEP_SECONDS}; printf overflow >&2`);
-  assert.deepEqual(run(overflow, { foreground: true, max_output_bytes: Buffer.byteLength('a') }),
-    failure('command capture limit exceeded'));
-});
+for (const [mode, source] of [['structured', terminalWrapper], ['plain', wrapper]]) {
+  test(`${mode} foreground enforces deadline and raw bound after yield`, () => {
+    const options = { yield_time_ms: INITIAL_YIELD_MS };
+    const slow = source(`exec sleep ${LONG_SLEEP_SECONDS}`, options);
+    assert.deepEqual(run(slow, { foreground: true, timeout_ms: WALL_LIMIT_MS }),
+      failure('command deadline exceeded'));
+    const overflow = source(`printf a; sleep ${SLEEP_SECONDS}; printf overflow >&2`, options);
+    assert.deepEqual(run(overflow, { foreground: true, max_output_bytes: Buffer.byteLength('a') }),
+      failure('command capture limit exceeded'));
+  });
 
-test('foreground wrapper rejects unconfirmed native termination', async (t) => {
-  const workdir = mkdtempSync(join(tmpdir(), 'aries-foreground-'));
-  t.after(() => rmSync(workdir, { recursive: true, force: true }));
-  const cmd = `printf '%s' "$$" > active-pid; exec sleep ${LONG_SLEEP_SECONDS}\n# invalid terminate reply`;
-  const result = run(terminalWrapper(cmd, { workdir }), { foreground: true, workdir, timeout_ms: WALL_LIMIT_MS });
-  assert.equal(result.status, 1, JSON.stringify(result));
-  assert.deepEqual(await stopTrial(), [1, null]);
-  await awaitProcessExit(Number(readFileSync(join(workdir, 'active-pid'), 'utf8')));
-});
+  test(`${mode} foreground rejects unconfirmed native termination`, async (t) => {
+    const workdir = mkdtempSync(join(tmpdir(), 'aries-foreground-'));
+    t.after(() => rmSync(workdir, { recursive: true, force: true }));
+    const cmd = `printf '%s' "$$" > active-pid; exec sleep ${LONG_SLEEP_SECONDS}\n# invalid terminate reply`;
+    const script = source(cmd, { workdir, yield_time_ms: INITIAL_YIELD_MS });
+    const result = run(script, { foreground: true, workdir, timeout_ms: WALL_LIMIT_MS });
+    assert.equal(result.status, 1, JSON.stringify(result));
+    assert.deepEqual(await stopTrial(), [1, null]);
+    await awaitProcessExit(Number(readFileSync(join(workdir, 'active-pid'), 'utf8')));
+  });
 
-test('foreground wrapper rejects native closure without an exit notification', async () => {
-  const result = run(terminalWrapper('printf lost-exit\n# omit native exit'), { foreground: true });
-  assert.equal(result.status, 1, JSON.stringify(result));
-  assert.deepEqual(await stopTrial(), [1, null]);
-});
+  test(`${mode} foreground rejects native closure without an exit notification`, async () => {
+    const result = run(source('printf lost-exit\n# omit native exit'), { foreground: true });
+    assert.equal(result.status, 1, JSON.stringify(result));
+    assert.deepEqual(await stopTrial(), [1, null]);
+  });
+}
 
 test('rejects unsupported structured forms before launch', (t) => {
   const workdir = mkdtempSync(join(tmpdir(), 'aries-terminal-'));
@@ -371,7 +392,7 @@ printf persisted > effect; exec sleep ${LONG_SLEEP_SECONDS}`;
   });
 }
 
-for (const mode of ['running', 'pending start reply', 'foreground']) {
+for (const mode of ['running', 'pending start reply', 'foreground', 'plain foreground']) {
   test(`client loss cancels only its active command (${mode})`, async (t) => {
     const survivor = run(wrapper(`printf '%s' "$$"; exec sleep ${LONG_SLEEP_SECONDS}`, {
       yield_time_ms: INITIAL_YIELD_MS,
@@ -384,8 +405,9 @@ for (const mode of ['running', 'pending start reply', 'foreground']) {
     const marker = join(workdir, 'active-pid');
     const cmd = `printf '%s' "$$" > active-pid; exec sleep ${LONG_SLEEP_SECONDS}`
       + (mode === 'pending start reply' ? '\n# delay start reply' : '');
-    const foreground = mode === 'foreground';
-    const script = foreground ? terminalWrapper(cmd, { workdir }) : wrapper(cmd, { workdir });
+    const foreground = mode.endsWith('foreground');
+    const script = mode === 'foreground' ? terminalWrapper(cmd, { workdir })
+      : wrapper(cmd, { workdir, yield_time_ms: foreground ? INITIAL_YIELD_MS : undefined });
     const client = spawn(process.execPath, [RUNNER, socketPath], { stdio: ['pipe', 'ignore', 'ignore'] });
     const closed = once(client, 'close');
     t.after(() => client.kill('SIGKILL'));

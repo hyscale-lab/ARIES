@@ -281,20 +281,38 @@ The limits below describe current behavior, not the
   A missing trace is not.
   The converter does not publish partial output or skip a bad trial.
 - Harbor v1 sources are invalid. Reconvert them from the original ATIF.
-- A Codex text-output wrapper must contain one literal `exec_command` followed
-  by `text(r.output)`. It can include one conditional empty `write_stdin`
-  wait on `r.session_id` that prints the wait result. The converter accepts
-  a literal `cmd`, an optional boolean `login`, a normalized absolute
-  `workdir` within the Linux path length limit, and optional unsigned
-  `yield_time_ms` and `max_output_tokens`
-  within JavaScript's safe integer range. The wait can also set the two
-  numeric options. If the wrapper omits `login`, the converter sets the replay
-  request to `login: false`. This is the ARIES default, not historical evidence.
-  Invalid `login` values and computed values are unsupported.
-- The same-step linked observation must contain a rendered `Script completed`
-  header and one text item for output. A wait wrapper can have a second output
-  item. Repeated input and status must agree. This evidence does not establish
-  shell exit or byte-exact output.
+- An unchecked Codex text-output wrapper admits one awaited literal
+  `exec_command` followed only by `text(r.output)`. It must be the only
+  request in its agent step. The converter checks step metadata, the repeated
+  input and `completed` status, and the same-step linked observation.
+  The observation must contain a bounded `Script completed` header and
+  exactly one text output item, which can be empty. This proves dispatch,
+  not historical shell exit, exit status, or byte-exact output.
+- The command needs a normalized absolute `workdir` within the Linux path
+  length limit. Optional `yield_time_ms` and `max_output_tokens` must be
+  unsigned JavaScript safe integers. `login` must be a literal boolean.
+  If omitted, ARIES uses `false`; this is not historical evidence.
+  Computed values, local waits, extra displays, and extra operations are
+  not eligible for this form.
+- The occurrence must have no unresolved control that could use this shell.
+  The converter checks requests before omissions. It keeps outer cell
+  IDs distinct from inner session IDs. Unknown hooks or other operational
+  metadata, result consumers, and dependencies on keeping this shell live
+  block admission. A control proved to use a different producer does not
+  block this shell. Unresolved control stops publication. The converter
+  does not fall back to a legacy yielding row.
+- A recognized PID-file writer and a later signal or liveness probe of the
+  same literal path are `UNPROVEN_WAIT`. The path does not prove process
+  identity, file contents at the time of the request, or the control outcome.
+  This is not general shell dependency analysis. An unrelated unsupported
+  request retains its own source ID and reason. A later control does not
+  replace an earlier blocker.
+- New verified plain rows use `foreground_wrapper` without
+  `covered_observer`. The converter keeps the exact source and target.
+  Replay starts the shell once and waits for its fresh exit within the
+  existing bounds. Old schema-2 `wrapper` rows retain their yield behavior,
+  including the supported conditional empty wait. Native rows do not gain
+  this marker.
 - The [terminal JSON form](../scripts/harbor-js-runner/README.md#terminal-json-form)
   allows one literal `exec_command` followed by `text(JSON.stringify(r));`.
   Only the specified standalone terminal layout accepts a trailing `"tty":false`.

@@ -12,6 +12,7 @@ const MAX_REQUEST_BYTES = 1024 ** 2;
 const REQUEST_DELIMITER = '\n';
 const MAX_REQUEST_FRAME_BYTES = MAX_REQUEST_BYTES + Buffer.byteLength(REQUEST_DELIMITER);
 const MAX_CAPTURE_BYTES = MAX_REQUEST_BYTES;
+const LINUX_PATH_MAX = 4096;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const CONTROL_TIMEOUT_MS = 2_000;
 const MAX_REPLY_BYTES = MAX_REQUEST_BYTES * 8;
@@ -40,6 +41,9 @@ const TERMINAL_KEYS = new Set([
   'cmd,workdir,yield_time_ms,max_output_tokens',
   'cmd,"workdir","yield_time_ms","max_output_tokens"',
   'cmd,"workdir","yield_time_ms","max_output_tokens","tty"',
+]);
+const FOREGROUND_FIELDS = new Set([
+  'script', 'login', 'workdir', 'node_version', 'timeout_ms', 'max_output_bytes', 'foreground',
 ]);
 
 function requireValue(condition, message) {
@@ -85,7 +89,7 @@ function validate({ script, login, workdir, foreground }) {
   requireValue(args.tty === undefined || (structured && !foreground && args.tty === false),
     'unsupported command arguments');
   if (EXEC_END.lastIndex < script.length) {
-    requireValue(!structured, 'unsupported wrapper');
+    requireValue(!structured && !foreground, 'unsupported wrapper');
     const wait = matchAt(WAIT, script, EXEC_END.lastIndex);
     requireValue(wait && wait.slice(1).every((value) => value === undefined || unsigned(Number(value))),
       'unsupported wait');
@@ -94,6 +98,10 @@ function validate({ script, login, workdir, foreground }) {
     'invalid command or workdir');
   requireValue(args.login === undefined || typeof args.login === 'boolean', 'invalid login option');
   requireValue(args.login === undefined || args.login === login, 'resolved login differs from wrapper');
+  if (foreground) {
+    requireValue((args.login ?? false) === login && (workdir === '/' || !workdir.endsWith('/'))
+      && Buffer.byteLength(workdir) < LINUX_PATH_MAX, 'invalid foreground login or workdir');
+  }
   requireValue(args.workdir === workdir, 'resolved workdir differs from wrapper');
   requireValue(args.yield_time_ms === undefined || unsigned(args.yield_time_ms), 'invalid yield time');
   requireValue(args.max_output_tokens === undefined || unsigned(args.max_output_tokens), 'invalid token limit');
@@ -198,13 +206,14 @@ function checkRequest(request) {
   requireValue(unsigned(request.max_output_bytes) && request.max_output_bytes <= MAX_CAPTURE_BYTES,
     'invalid capture limit');
   requireValue(request.foreground === undefined || request.foreground === true, 'invalid foreground marker');
+  requireValue(!request.foreground || Object.keys(request).every((key) => FOREGROUND_FIELDS.has(key)),
+    'unsupported foreground request fields');
 }
 
 async function run(request, native, clientSignal) {
   checkRequest(request);
   const structured = validate(request);
   const foreground = request.foreground === true;
-  requireValue(!foreground || structured, 'foreground requires the terminal JSON form');
   const evaluate = new AsyncFunction('tools', 'text', request.script);
   const controller = new AbortController();
   const signal = AbortSignal.any([native.signal, controller.signal, clientSignal]);
@@ -273,6 +282,8 @@ async function run(request, native, clientSignal) {
   try {
     await evaluate(tools, (value) => output.push(value));
     signal.throwIfAborted();
+    requireValue(!foreground || (Number.isSafeInteger(exitCode)
+      && output.length === 1 && typeof output[0] === 'string'), 'invalid foreground result');
     return { output, exit_code: exitCode ?? null };
   } catch (error) {
     if (command) await native.terminate(command);
@@ -302,6 +313,8 @@ async function main() {
     if (typeof result?.error === 'string') throw new Error(result.error);
     requireValue(Array.isArray(result?.output) && result.output.every((value) => typeof value === 'string')
       && (result.exit_code === null || Number.isInteger(result.exit_code)), 'invalid supervisor reply');
+    requireValue(!request.foreground || (result.output.length === 1 && Number.isSafeInteger(result.exit_code)),
+      'invalid foreground supervisor reply');
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
     process.exitCode = 1;

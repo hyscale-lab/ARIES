@@ -169,6 +169,16 @@ PAIR_POLL = re.compile(
     rf'{JS_SPACE}*(?:max_output_tokens|"max_output_tokens"){JS_SPACE}*:{JS_SPACE}*({UNSIGNED})'
 )
 PAIR_REFERENCE = re.compile(PAIR_POLL_REFERENCE)
+JS_IDENTIFIER = r"[a-zA-Z_$][a-zA-Z0-9_$]*"
+POSSIBLE_INNER_CONTROL = re.compile(
+    rf'^{JS_SPACE}*(?:const {JS_IDENTIFIER} = |text\({JS_SPACE}*(?:\({JS_SPACE}*)?)?await{JS_SPACE}+tools{JS_SPACE}*'
+    rf'''(?:\.{JS_SPACE}*write_stdin|\[{JS_SPACE}*(?:{JS_IDENTIFIER}|"write_stdin"|'write_stdin'){JS_SPACE}*\])'''
+    rf'{JS_SPACE}*\('
+)
+PID_FILE = r'(?P<path>/?[a-zA-Z0-9_.][a-zA-Z0-9_.-]*(?:/[a-zA-Z0-9_.-]+)*)'
+PID_WRITER = re.compile(
+    rf"""(?:echo|printf '%s\\n') (?:"\$\$"|\$\$) *> *{PID_FILE}(?:; *|\n)(?:exec )?sleep {UNSIGNED}""")
+PID_CONTROL = re.compile(rf'''kill (?:-(?:0|TERM) )?(?:-- )?"\$\((?:cat|cat --) {PID_FILE}\)"''')
 WRAPPER_LIMITS = {"yield_time_ms", "max_output_tokens"}
 WRAPPER_OPTIONS = WRAPPER_LIMITS | {"cmd", "workdir", "login", "tty"}
 TERMINAL_WRAPPER_KEYS = {
@@ -381,6 +391,8 @@ def staged_call_size(record, sequence, call_id, target):
         call.update(operation="UpdateFile", path=record["path"], update=record["update"])
     elif record["operation_class"] in {"wrapper", "foreground_wrapper"}:
         call.update(operation="Wrapper", wrapper=record["wrapper"])
+        if record["operation_class"] == "foreground_wrapper":
+            call["foreground"] = True
         if "covered_observer" in record:
             observer = record["covered_observer"]
             call["covered_observer"] = dict(observer, step_target_at=canonical_plan_time(observer["step_target_at"]))
@@ -473,14 +485,24 @@ def atif_calls(path, started, completed, response_check, agent_info):
     final_shell_request = final_request if final_request is not None and agent_name == "codex" and all(
         operation_free_step(step) for step in steps[requests[final_request] + 1:]
     ) else None
-    live, producers, polls = codex_shell_refs(groups, results) if agent_name == "codex" else ({}, {}, {})
+    live, producers, polls, plain_requests, pid_files = (
+        codex_shell_refs(groups, results) if agent_name == "codex" else ({}, {}, {}, set(), {}))
     covered = None
     observer_at = None
+    plain = None
+    pid_writers = {}
     unresolved_polls = {}
     records = []
     for index, (target, calls, step) in enumerate(groups):
-        after_foreground = covered is not None and not (calls and calls[0]["tool_call_id"] == covered)
-        details = check_foreground_tail_step(step, calls, index + len(steps) - len(groups) + 1) if after_foreground else {}
+        first_id = calls[0]["tool_call_id"] if calls else None
+        after_foreground = covered is not None and first_id != covered
+        is_covered = covered is not None and first_id == covered
+        checked_step = after_foreground or (
+            not is_covered and first_id not in plain_requests and not response_check and bool(plain_requests))
+        metadata_error = ("unproved metadata after foreground observer" if after_foreground else
+                          "unproved metadata in a plain foreground occurrence")
+        details = check_foreground_tail_step(
+            step, calls, index + len(steps) - len(groups) + 1, metadata_error) if checked_step else {}
         for call in calls:
             call_id = call["tool_call_id"]
             if call_id == covered:
@@ -490,7 +512,7 @@ def atif_calls(path, started, completed, response_check, agent_info):
                 require(isinstance(evidence, dict) and evidence.keys() <= {"raw_arguments", "status"}
                         and isinstance(evidence.get("raw_arguments", ""), str)
                         and evidence.get("status", "completed") == "completed",
-                        f"call {call_id}: unproved metadata after foreground observer")
+                        f"call {call_id}: {metadata_error}")
             if call_id in unresolved_polls:
                 raise Unsupported(f"call {unresolved_polls[call_id]}: unresolved shell session use at call {call_id}")
             if call_id in live:
@@ -508,17 +530,35 @@ def atif_calls(path, started, completed, response_check, agent_info):
                 records.append((record, call_id, target))
                 continue
             name = call.get("function_name")
+            if plain is not None and name == "wait":
+                raise Unsupported(f"call {plain}: UNPROVEN_WAIT; unresolved outer cell use at call {call_id}")
+            if plain is not None and name == "exec":
+                arguments = call.get("arguments")
+                script = arguments.get("input") if isinstance(arguments, dict) else None
+                if isinstance(script, str) and POSSIBLE_INNER_CONTROL.match(script):
+                    raise Unsupported(f"call {plain}: UNPROVEN_WAIT; unresolved inner session use at call {call_id}")
             require(call_id in results or (not response_check and (
                 name == "Read" or (name == "Bash" and call_id == final_request))),
                     f"call {call_id}: missing observation")
             _, result = results.get(call_id, (None, None))
             try:
                 record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
-                                     call_id == final_shell_request, update_source_matches, after_foreground)
+                                     call_id == final_shell_request, update_source_matches, checked_step)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
                 check_following_target(call_id, target, observer_at)
+                if record["operation_class"] == "foreground_wrapper" and plain is None:
+                    require(atif_agent is None or isinstance(atif_agent, dict) and atif_agent.get("name") == agent_name,
+                            f"call {call_id}: ATIF agent identity differs from Harbor")
+                    plain = call_id
+                if call_id in pid_files:
+                    pid_file, writes_pid = pid_files[call_id]
+                    if writes_pid:
+                        pid_writers.setdefault(pid_file, call_id)
+                    elif writer := pid_writers.get(pid_file):
+                        # A matching path does not bind the process or prove the outcome.
+                        raise Unsupported(f"call {writer}: UNPROVEN_WAIT; unresolved PID file use at call {call_id}")
                 records.append((record, call_id, target))
                 target = None
     return thread, records
@@ -652,7 +692,7 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                     mixed := FINAL_SHELL_PLAN_INPUT.fullmatch(script)):
                 require(final_shell_request, "shell and plan request must be final with no later operations")
                 return final_shell_plan_record(call, script, mixed, result, step, response_check)
-            return wrapper_record(call, script, start.end(), result, step, response_check)
+            return wrapper_record(call, script, start.end(), result, step, response_check, agent_name == "codex")
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
             return image_record(call, script, image, result, step, response_check)
@@ -703,11 +743,11 @@ def valid_standalone_metrics(metrics, *, allow_missing_cached_tokens=False):
                     for group, keys in ((metrics, counters), (extra_metrics, extra_counters)) for key in keys))
 
 
-def check_foreground_tail_step(step, calls, position):
+def check_foreground_tail_step(step, calls, position, metadata_error):
     step_id = step.get("step_id")
     location = f"call {calls[0]['tool_call_id']}" if calls else (
         f"step {step_id}" if type(step_id) is int else f"trajectory position {position}")
-    invalid = f"{location}: unproved metadata after foreground observer"
+    invalid = f"{location}: {metadata_error}"
     observation, extra = step.get("observation"), step.get("extra", {})
     require(step.keys() <= STANDALONE_STEP_FIELDS | STANDALONE_DESCRIPTIVE_FIELDS
             and (observation is None or observation.keys() == {"results"})
@@ -754,12 +794,12 @@ def wrapper_number(token):
             "invalid wrapper numeric option")
 
 
-def check_terminal_wrapper_step(step, invalid, *, final_shell_plan, allow_missing_cached_tokens):
+def check_terminal_wrapper_step(step, invalid, *, exact_llm_count, allow_missing_cached_tokens):
     require(step.keys() == STANDALONE_STEP_FIELDS | STANDALONE_DESCRIPTIVE_FIELDS, invalid)
     require(step["source"] == "agent" and isinstance(step["timestamp"], str)
             and type(step["step_id"]) is int and step["step_id"] > 0
             and type(step["llm_call_count"]) is int
-            and (step["llm_call_count"] >= 0 if final_shell_plan else step["llm_call_count"] == TERMINAL_LLM_CALL_COUNT)
+            and (step["llm_call_count"] == TERMINAL_LLM_CALL_COUNT if exact_llm_count else step["llm_call_count"] >= 0)
             and isinstance(step["model_name"], str) and step["model_name"].strip()
             and isinstance(step["message"], str), invalid)
 
@@ -767,9 +807,9 @@ def check_terminal_wrapper_step(step, invalid, *, final_shell_plan, allow_missin
             invalid)
 
 
-def check_terminal_wrapper_evidence(call, script, step, operation, *, final_shell_plan=False,
+def check_terminal_wrapper_evidence(call, script, step, operation, *, exact_llm_count=True,
                                     allow_missing_cached_tokens=True):
-    check_terminal_wrapper_step(step, f"invalid {operation} step metadata", final_shell_plan=final_shell_plan,
+    check_terminal_wrapper_step(step, f"invalid {operation} step metadata", exact_llm_count=exact_llm_count,
                                 allow_missing_cached_tokens=allow_missing_cached_tokens)
     call_id = call["tool_call_id"]
     context = step.get("extra")
@@ -829,7 +869,7 @@ def final_shell_plan_record(call, script, source, result, step, response_check):
     require(cmd, "missing or invalid wrapper command")
     check_wrapper_paths(cmd, workdir)
     require(not workdir.endswith("/"), "invalid terminal wrapper workdir")
-    check_terminal_wrapper_evidence(call, script, step, "shell and plan", final_shell_plan=True,
+    check_terminal_wrapper_evidence(call, script, step, "shell and plan", exact_llm_count=False,
                                     allow_missing_cached_tokens=False)
     receipt = wrapper_receipt(result, FINAL_SHELL_PLAN_HEADER)
     invalid = "invalid shell and plan result"
@@ -909,7 +949,7 @@ def parse_wrapper_request(script, offset, *, foreground=False):
     if terminal:
         require(tuple(keys) in TERMINAL_WRAPPER_KEYS, "unsupported terminal wrapper options")
         require(not workdir.endswith("/"), "invalid terminal wrapper workdir")
-    return dict(script=script, login=login, workdir=workdir), terminal, wait
+    return dict(script=script, login=login, workdir=workdir), terminal, wait, options.get("cmd")
 
 
 def check_wrapper_size(wrapper, foreground=False):
@@ -920,17 +960,23 @@ def check_wrapper_size(wrapper, foreground=False):
     require(go_json_size(request) <= MAX_WRAPPER_REQUEST_BYTES, "wrapper request exceeds the encoded bound")
 
 
-def wrapper_record(call, script, offset, result, step, response_check):
-    wrapper, terminal, wait = parse_wrapper_request(script, offset)
-    check_wrapper_size(wrapper)
+def wrapper_record(call, script, offset, result, step, response_check, codex):
+    wrapper, terminal, wait, _ = parse_wrapper_request(script, offset)
+    foreground = codex and not terminal
+    if foreground:
+        require(not wait, "unsupported local wait in a plain foreground wrapper")
+        require(wrapper["workdir"] == posixpath.normpath(wrapper["workdir"]), "invalid plain foreground workdir")
+    check_wrapper_size(wrapper, foreground)
     receipt = wrapper_receipt(result)
     require(receipt[2] is None or wait, "invalid wrapper completion envelope")
     if terminal:
         check_terminal_wrapper(call, script, step, receipt[1])
+    elif foreground:
+        check_terminal_wrapper_evidence(call, script, step, "plain foreground", exact_llm_count=False)
     else:
         check_code_mode_details(call["tool_call_id"], script, step.get("extra", {}), "wrapper")
     require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
-    return dict(operation_class="wrapper", status="completed", wrapper=wrapper)
+    return dict(operation_class="foreground_wrapper" if foreground else "wrapper", status="completed", wrapper=wrapper)
 
 
 def check_wrapper_paths(command, workdir):
@@ -962,6 +1008,8 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER):
 def codex_shell_refs(groups, results):
     # A number in shell text or a cell ID is not a native shell reference.
     live, producers, polls = {}, {}, {}
+    plain = set()
+    pid_files = {}
     for index, (_, calls, step) in enumerate(groups):
         for call in calls:
             args = call.get("arguments")
@@ -975,18 +1023,26 @@ def codex_shell_refs(groups, results):
                     with suppress(Unsupported):
                         wrapper_number(reference[1])
                         polls.setdefault(int(reference[1]), []).append((index, call_id))
-            if ((start := WRAPPER_START.match(script)) and args.keys() == {"input"}
-                    and script.endswith(("text(JSON.stringify(r));", "text(JSON.stringify(r));\n"))):
+            if (start := WRAPPER_START.match(script)) and args.keys() == {"input"}:
                 with suppress(Unsupported):
+                    wrapper, terminal, wait, command = parse_wrapper_request(script, start.end(), foreground=True)
+                    if not terminal and not wait:
+                        plain.add(call_id)
+                        writer = PID_WRITER.fullmatch(command)
+                        if witness := writer or PID_CONTROL.fullmatch(command):
+                            path = posixpath.join(wrapper["workdir"], witness["path"])
+                            if path == posixpath.normpath(path):
+                                pid_files[call_id] = path, bool(writer)
+                        continue
+                    if not terminal:
+                        continue
                     receipt = wrapper_receipt(results.get(call_id, (None, None))[1])
                     require(receipt[2] is None, "invalid wrapper completion envelope")
                     session = structured_wrapper_result(receipt[1], "session_id")
-                    wrapper, terminal, _ = parse_wrapper_request(script, start.end(), foreground=True)
-                    require(terminal, "expected a structured shell producer")
                     check_terminal_wrapper_evidence(call, script, step, "foreground producer")
                     live[call_id] = session, wrapper
                     producers.setdefault(session, []).append(call_id)
-    return live, producers, polls
+    return live, producers, polls, plain, pid_files
 
 
 def foreground_pair(groups, index, call_id, results, live, producers, polls):

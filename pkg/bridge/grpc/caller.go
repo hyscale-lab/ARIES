@@ -161,7 +161,7 @@ launch:
 func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor, skipResponseCheck bool) error {
 	wrapper := call.Operation == replay.WrapperOperation
 	update := call.Operation == "UpdateFile"
-	if (wrapper || call.Wrapper != nil) && (!wrapper || !harbor || !skipResponseCheck || call.Wrapper == nil) {
+	if (wrapper || call.Wrapper != nil || call.Foreground) && (!wrapper || !harbor || !skipResponseCheck || call.Wrapper == nil) {
 		return fmt.Errorf("replay call %d has invalid wrapper evidence", call.Sequence)
 	}
 	if (update || call.Update != nil) && (!update || !harbor || !skipResponseCheck || call.Update == nil ||
@@ -172,7 +172,7 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 		return fmt.Errorf("replay call %d has invalid Update File evidence", call.Sequence)
 	}
 	if observer := call.CoveredObserver; observer != nil &&
-		(!wrapper || !validCoveredObserver(call, observer.ToolCallID, observer.StepTargetAt)) {
+		(!wrapper || !call.Foreground || !validCoveredObserver(call, observer.ToolCallID, observer.StepTargetAt)) {
 		return fmt.Errorf("replay call %d has invalid covered observer evidence", call.Sequence)
 	}
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||

@@ -994,6 +994,99 @@ func TestHarborWrapperPreflightPreservesRequest(t *testing.T) {
 
 const harborForegroundFixture = `const r = await tools.exec_command({cmd:"printf ok",workdir:"/app",yield_time_ms:250,max_output_tokens:200}); text(JSON.stringify(r));`
 
+func TestHarborPlainForegroundPreflight(t *testing.T) {
+	const plain = "foreground_wrapper"
+	for _, tc := range []struct {
+		name, class, script string
+		observer, checked   bool
+		wantErr             string
+	}{
+		{name: "plain", class: plain, script: harborWrapperFixture},
+		{name: "legacy", class: "wrapper", script: harborWrapperFixture},
+		{name: "pair", class: plain, script: harborForegroundFixture, observer: true},
+		{name: "plain with observer", class: plain, script: harborWrapperFixture, observer: true, wantErr: "observer binding"},
+		{name: "pair without observer", class: plain, script: harborForegroundFixture, wantErr: "observer binding"},
+		{name: "checked", class: plain, script: harborWrapperFixture, checked: true, wantErr: "evidence"},
+		{name: "unknown class", class: "wait_wrapper", script: harborWrapperFixture, wantErr: "unexpected Harbor wrapper evidence"},
+		{name: "wrong display", class: plain, script: strings.ReplaceAll(harborWrapperFixture, "r.output", "r.exit_code"), wantErr: "foreground wrapper source"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborWrapperSource(t, tc.checked)
+			rewriteReplayRecord(t, source, func(row map[string]any) {
+				row["operation_class"] = tc.class
+				row["wrapper"].(map[string]any)["script"] = tc.script
+				if tc.observer {
+					row["covered_observer"] = map[string]any{"tool_call_id": "observer", "step_target_at": row["step_target_at"]}
+				}
+			})
+			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
+				replayBenchmark, replayRevisions, nil, tc.checked)
+			if tc.wantErr != "" {
+				if err == nil || selected != nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("preflight = %v, %v; want %s", selected, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selected.Load(t.Context(), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var staged replay.Plan
+			if err := json.Unmarshal(data, &staged); err != nil {
+				t.Fatal(err)
+			}
+			call := staged.Calls[0]
+			if call.Foreground != (tc.class == plain) || (call.CoveredObserver != nil) != tc.observer ||
+				call.ExitCode != nil || call.Wrapper == nil || call.Wrapper.Script != tc.script {
+				t.Fatalf("wrong staged call: %+v", call)
+			}
+			if call.Foreground && !tc.observer {
+				rewriteReplayRecord(t, source, func(row map[string]any) {
+					row["operation_class"] = "wrapper"
+				})
+				if _, err := selected.Load(t.Context(), 0); err == nil || !strings.Contains(err.Error(), "changed after preflight") {
+					t.Fatalf("reload changed foreground class: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeReplayDoesNotUseForegroundWrapper(t *testing.T) {
+	at, err := time.Parse(time.RFC3339Nano, replaySourceTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sequence = 1
+	source := writeReplaySource(t, []toolCallRecord{replayRecord(at, at, sequence)}, at, core.Evaluation{Status: core.StatusNotRun})
+	plan, err := LoadReplaySource(source, replayTask, replayBenchmark, replayRevisions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staged replay.Plan
+	if err := json.Unmarshal(data, &staged); err != nil || len(staged.Calls) != sequence ||
+		staged.Calls[0].Foreground || staged.Calls[0].CoveredObserver != nil {
+		t.Fatalf("native plan gained foreground intent: %+v, %v", staged, err)
+	}
+	rewriteReplayRecord(t, source, func(row map[string]any) {
+		row["operation_class"] = "foreground_wrapper"
+	})
+	if _, err := LoadReplaySource(source, replayTask, replayBenchmark, replayRevisions); err == nil {
+		t.Fatal("native preflight accepted a Harbor foreground class")
+	}
+}
+
 func TestHarborForegroundWrapperPreflightBindsObserver(t *testing.T) {
 	source := harborWrapperSource(t, false)
 	const observer = "covered-call"
@@ -2197,12 +2290,21 @@ elif sys.argv[2] == "update":
         step.update(timestamp=LATER, step_id=len(steps) + FIRST_STEP_ID)
         steps.append(step)
     trial = write_atif_trial(job, steps, agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
-elif sys.argv[2] in ("wrapper", "wrapper-prelude"):
-    prefix = codex_prelude() if sys.argv[2] == "wrapper-prelude" else []
-    trial = write_atif_trial(job, prefix + [
+elif sys.argv[2] == "wrapper":
+    trial = write_atif_trial(job, [
         atif_wrapper_step("no-wait", sys.argv[3], "output"),
         dict(atif_wrapper_step("wait", sys.argv[4], "first"), timestamp=LATER),
-    ], agent_name=CODEX_AGENT)
+    ])
+    path = trial / "result.json"
+    result = json.loads(path.read_bytes())
+    del result["verifier_result"]
+    path.write_text(json.dumps(result), encoding="utf-8")
+elif sys.argv[2] in ("foreground-plain", "foreground-plain-no-prelude"):
+    first = atif_terminal_step("plain", sys.argv[3], "")
+    next_step = dict(atif_terminal_step("next", sys.argv[3], "historical text"),
+                     timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+    prefix = codex_prelude() if sys.argv[2] == "foreground-plain" else []
+    trial = write_atif_trial(job, prefix + [first, next_step], agent_name=CODEX_AGENT)
     path = trial / "result.json"
     result = json.loads(path.read_bytes())
     del result["verifier_result"]
@@ -2265,7 +2367,7 @@ text(JSON.stringify(r));
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "foreground-pair", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "foreground-plain", "foreground-pair", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -2309,7 +2411,7 @@ text(JSON.stringify(r));
 						t.Fatal(err)
 					}
 					wantEvaluation := core.StatusSucceeded
-					if scenario == "wrapper" {
+					if scenario == "wrapper" || scenario == "foreground-plain" {
 						wantEvaluation = core.StatusUnavailable
 					}
 					if plan.SourceRunID != replayRunID || plan.SourceTaskID != occurrence ||
@@ -2461,6 +2563,21 @@ text(JSON.stringify(r));
 						}
 						continue
 					}
+					if scenario == "foreground-plain" {
+						const laterTarget = "2026-11-05T12:00:03Z"
+						wantTargets := []string{stepTarget, laterTarget}
+						wantIDs := []string{"plain", "next"}
+						if !plan.HasWrapper() || len(plan.Calls) != len(wantIDs) {
+							t.Fatalf("wrong plain foreground plan: %+v", plan)
+						}
+						for index, call := range plan.Calls {
+							if !call.Foreground || call.CoveredObserver != nil || call.ExitCode != nil || call.HarborOutput != nil ||
+								call.ToolCallID != wantIDs[index] || call.Wrapper == nil || call.Wrapper.Script != noWait ||
+								call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != wantTargets[index] {
+								t.Fatalf("wrong plain foreground call: %+v", call)
+							}
+						}
+					}
 					if scenario == "foreground-pair" {
 						const producerSequence, nextSequence = 1, 2
 						const observerTarget, nextTarget = "2026-11-05T12:00:02Z", "2026-11-05T12:00:03Z"
@@ -2472,7 +2589,7 @@ text(JSON.stringify(r));
 						if pair.Operation != replay.WrapperOperation || pair.Wrapper == nil || pair.Wrapper.Script != terminal ||
 							pair.Sequence != producerSequence || pair.ToolCallID != "pair-producer" ||
 							pair.StepTargetAt == nil || pair.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
-							pair.ExitCode != nil || observer == nil || observer.ToolCallID != "pair-observer" ||
+							pair.ExitCode != nil || !pair.Foreground || observer == nil || observer.ToolCallID != "pair-observer" ||
 							observer.StepTargetAt.Format(time.RFC3339Nano) != observerTarget ||
 							next.Sequence != nextSequence || next.ToolCallID != "next" || next.CoveredObserver != nil ||
 							next.StepTargetAt == nil || next.StepTargetAt.Format(time.RFC3339Nano) != nextTarget {
@@ -2514,40 +2631,44 @@ text(JSON.stringify(r));
 							if call.Operation != replay.WrapperOperation || call.Wrapper == nil || *call.Wrapper != want[i] ||
 								call.ToolCallID != wantIDs[i] || call.StepTargetAt == nil ||
 								call.StepTargetAt.Format(time.RFC3339Nano) != wantTargets[i] ||
-								call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil {
+								call.Foreground || call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil {
 								t.Fatalf("converted wrapper %d changed: %+v", i, call)
 							}
 							if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, false); err != nil {
 								t.Fatal(err)
 							}
 						}
+					}
+					if scenario == "wrapper" || scenario == "foreground-plain" {
 						if path == source {
 							encoded, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
 							if err != nil {
 								t.Fatal(err)
 							}
-							preludeJob, preludeSource := filepath.Join(dir, "prelude-job"), filepath.Join(dir, "prelude-source")
-							run("-B", "-c", fixture, preludeJob, "wrapper-prelude", noWait, wait)
-							preludeInput := preludeJob
-							if mode == "--harbor-trial" {
-								preludeInput = filepath.Join(preludeJob, occurrence)
-							}
-							run("convert_harbor.py", mode, preludeInput, "--output-dir", preludeSource, "--drop-response-check")
-							withPrelude, err := PreflightReplaySourceWithResponseCheck(t.Context(), preludeSource,
-								[]core.Task{replayTask}, replayBenchmark, replayRevisions, nil, false)
-							if err != nil {
-								t.Fatal(err)
-							}
-							preludePlan, err := withPrelude.Load(t.Context(), onlyOccurrence)
-							if err != nil {
-								t.Fatal(err)
-							}
-							preludeEncoded, err := replay.EncodePlan(preludePlan, replay.MaxPlanBytes)
-							if err != nil {
-								t.Fatal(err)
-							}
-							if !bytes.Equal(encoded, preludeEncoded) {
-								t.Fatal("Codex message prelude changed the replay plan")
+							if scenario == "foreground-plain" {
+								noPreludeJob, noPreludeSource := filepath.Join(dir, "no-prelude-job"), filepath.Join(dir, "no-prelude-source")
+								run("-B", "-c", fixture, noPreludeJob, "foreground-plain-no-prelude", noWait)
+								noPreludeInput := noPreludeJob
+								if mode == "--harbor-trial" {
+									noPreludeInput = filepath.Join(noPreludeJob, occurrence)
+								}
+								run("convert_harbor.py", mode, noPreludeInput, "--output-dir", noPreludeSource, "--drop-response-check")
+								withoutPrelude, err := PreflightReplaySourceWithResponseCheck(t.Context(), noPreludeSource,
+									[]core.Task{replayTask}, replayBenchmark, replayRevisions, nil, false)
+								if err != nil {
+									t.Fatal(err)
+								}
+								noPreludePlan, err := withoutPrelude.Load(t.Context(), onlyOccurrence)
+								if err != nil {
+									t.Fatal(err)
+								}
+								noPreludeEncoded, err := replay.EncodePlan(noPreludePlan, replay.MaxPlanBytes)
+								if err != nil {
+									t.Fatal(err)
+								}
+								if !bytes.Equal(encoded, noPreludeEncoded) {
+									t.Fatal("Codex message prelude changed the replay plan")
+								}
 							}
 							const boundedCLI = `import sys, convert_harbor as c; c.MAX_PLAN_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())`
 							for _, limit := range []int{len(encoded), len(encoded) - 1} {

@@ -67,13 +67,14 @@ JSON object on stdin and close stdin. Submit one wrapper at a time.
 - `max_output_bytes`: A raw capture limit from zero to 1 MiB, inclusive.
   The limit applies across all collection calls before nested truncation.
 - `foreground`: If present, must be `true`. ARIES sends it for a verified
-  adjacent producer and empty observer pair. It requires the terminal
-  JSON form. The request contains no historical handle or observer source
-  or timing. Requests without this field keep their existing behavior.
+  plain display or adjacent live producer and empty terminal observer pair.
+  A foreground plain display cannot include a local wait. The request
+  contains no historical handle, observer source, or observer timing.
+  Requests without this field keep their existing behavior.
 
 The supervisor checks the wrapper shape and evaluates the original source.
-The text-output form allows one literal command and, optionally, a
-conditional empty wait.
+The text-output form allows one literal command. Without `foreground`,
+it can also include a conditional empty wait.
 Bash starts without a PTY or writable stdin. The empty wait consumes only
 new output from the same command. The initial yield defaults to 10 seconds
 and is limited to 250 ms through 30 seconds. The empty wait is limited to
@@ -97,7 +98,7 @@ starts a reply does not cancel a successful no-wait command.
 
 - Exit `0`: One JSON line with `output`, the ordered strings passed to
   `text`, and `exit_code`, the native command exit status. The status is
-  `null` if the wrapper returns before it observes command exit. The
+  `null` only if a legacy wrapper returns before it observes command exit. The
   launcher keeps that command. The result exposes no native process handle.
 - Exit `1`: One JSON line with `error` and no partial output. Treat missing
   or malformed replies as failure. A nonzero command exit is not a
@@ -107,6 +108,20 @@ An explicit `max_output_tokens` uses the [Codex nested formatter] on each
 collected chunk. Truncated bytes do not return in the next chunk. The
 output does not include the outer Codex envelope or establish historical
 output equality.
+
+### Foreground execution
+
+With `foreground: true`, the runner starts one native command and waits for
+exit instead of returning at the source yield. The existing deadline,
+cancellation, and raw capture limits still apply. The runner does not poll
+or send input. Timeout, lost exit, capture overflow, or unconfirmed
+termination cannot establish success. On failure the wrapper requests
+termination of its owned command. It does not confirm descendant absence.
+
+A foreground plain reply has one output string and a non-null fresh native
+exit status. An empty output string and a nonzero exit are both valid.
+The original text-output form keeps its existing lifetime behavior when
+`foreground` is absent.
 
 ### Terminal JSON form
 
@@ -121,15 +136,8 @@ absolute workdir without a trailing slash and resolved `login: false`.
 No wait, second operation, or other option is allowed.
 
 The runner uses the existing launcher, deadline, and post-exit drain.
-It preserves the command bytes. The standalone form fails if the yield
-ends before native exit. With `foreground: true`, the runner starts one
-native command and waits for exit rather than the historical yield.
-The existing deadline, cancellation, and raw capture limits still apply.
-The runner does not perform a poll or send input. Timeout, lost exit,
-capture overflow, or unconfirmed termination cannot establish success.
-On failure the wrapper requests termination of its owned command.
-It does not confirm descendant absence.
-The original text-output form keeps its existing lifetime behavior.
+It preserves the command bytes. Without `foreground`, the terminal JSON
+form fails if the yield ends before native exit.
 
 On success, `output` contains one JSON string with fresh fields:
 

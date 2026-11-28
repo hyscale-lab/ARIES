@@ -403,10 +403,9 @@ timing checks their identity, order, and completeness. A valid audit
 still reports that ATIF has no recorded per-call start times. Missing or
 invalid phases can instead report an evidence gap.
 
-**Replay a Codex wrapper.** The converter emits an unchecked Harbor v2
-`wrapper` row only for a supported literal command with an explicit `workdir`
-and a linked completion. It can preserve a supported conditional empty wait.
-It stores a standalone script without running it. The row stores the explicit
+**Replay a Codex wrapper.** An unchecked Harbor v2 wrapper has a supported
+literal command with an explicit `workdir` and a linked completion. The
+converter stores a standalone script without running it. The row stores the explicit
 boolean `login`, or `false` when the script omits `login`. This follows the
 ARIES non-login default and does not establish the historical shell setting.
 Go checks the request fields and encoded size. The pinned sandbox runner
@@ -423,7 +422,19 @@ session handles. The runner returns fresh fields only after it observes
 native exit, including a nonzero exit. A live inner result fails and uses
 the existing termination path. Fresh output and elapsed time do not
 establish historical equality. The text-output and same-wrapper wait
-paths do not change.
+paths on existing `wrapper` rows do not change.
+
+A proved Codex plain display uses `foreground_wrapper` without a
+`covered_observer`. A verified adjacent terminal pair uses the same class
+with a required `covered_observer`. Go binds the class to the staged plan
+independently of the observer. Both forms send one foreground request.
+The runner validates the source form, starts one shell, and waits for a
+fresh exit. The plain reply has one output string and the fresh exit
+status, including nonzero status. Its source receipt supplies no historical
+exit. The plain form has one source ID and one audit row. It does not
+dispatch a second call to obtain status. A following operation keeps its
+mapped target and waits for the predecessor to complete. The agent phase
+end remains the final hold.
 
 The final shell-before-plan form produces one unchecked wrapper, not two
 replay calls. The converter copies the shell statement byte for byte and
@@ -438,7 +449,8 @@ Only a trial with wrapper calls starts a supervisor. The Docker task image
 must supply the verified Node `v24.22.3` and Codex `0.157.1` executables,
 `runner.cjs`, and `supervisor.cjs` under `/opt/aries/codex-replay`. ARIES
 does not install them. The supervisor runs as the sandbox command user and
-uses an owner-only local socket. A wrapper can return before its shell exits.
+uses an owner-only local socket. A legacy text-output wrapper can return
+before its shell exits.
 ARIES does not add a wait or send input to that shell.
 
 After caller stop and bridge release, the session closes the supervisor
