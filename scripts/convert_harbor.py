@@ -544,7 +544,8 @@ def atif_calls(path, started, completed, response_check, agent_info):
         operation_free_step(step) for step in steps[requests[final_request] + 1:]
     ) else None
     live, producers, polls, plain_requests, mixed_requests, local_requests = (
-        codex_shell_refs(groups, results, local_observer_source_matches, response_check)
+        codex_shell_refs(groups, results, local_observer_source_matches, plan_before_shell_source_matches,
+                         response_check)
         if agent_name == "codex" else ({}, {}, {}, set(), set(), {}))
     covered = None
     observer_at = None
@@ -969,7 +970,11 @@ def plan_before_shell_request(source):
         else:
             require(bool(end) or quoted_shell and plan_key == "plan", invalid)
     else:
-        require(not direct and plan_key == "plan" and (not (before or after) or end), invalid)
+        require(not direct and plan_key == "plan", invalid)
+        if (before or after) and not end:
+            entries = source["entries"]
+            require(before and quoted_shell and PLAN_BEFORE_SHELL_MULTILINE_PLAN.fullmatch(entries)
+                    and entries.count("\n  ") == PLAN_BEFORE_SHELL_MIN_STEPS, invalid)
     typed = combined or direct
     projected = source["shell"] + (TERMINAL_PRINT if typed else PLAIN_PRINT)
     wrapper, _, _, command = parse_wrapper_request(projected, WRAPPER_START.match(projected).end())
@@ -1146,7 +1151,7 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER):
     return receipt
 
 
-def codex_shell_refs(groups, results, local_observer_source_matches, response_check):
+def codex_shell_refs(groups, results, local_observer_source_matches, plan_before_shell_source_matches, response_check):
     # A number in shell text or a cell ID is not a native shell reference.
     live, producers, polls = {}, {}, {}
     plain, mixed = set(), set()
@@ -1180,7 +1185,13 @@ def codex_shell_refs(groups, results, local_observer_source_matches, response_ch
                 continue
             if source := plan_before_shell_source(script):
                 with suppress(Unsupported):
-                    plan_before_shell_request(source)
+                    if source["before"] and not source["explanation"] and source["end"] == "":
+                        # Verify the EOF projection here but report rejection in request order.
+                        if not plan_before_shell_source_matches or call_id not in results:
+                            continue
+                        plan_before_shell_record(call, script, source, results[call_id][1], step, response_check)
+                    else:
+                        plan_before_shell_request(source)
                     plain.add(call_id)
                     mixed.add(call_id)
                 continue

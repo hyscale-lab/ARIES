@@ -2318,7 +2318,7 @@ from test_convert_harbor import (
     atif_add_step, atif_alternate_update_step, atif_bash, atif_bash_result,
     atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
     atif_extra_plan_before_shell_step, atif_final_shell_plan_step, atif_foreground_pair, atif_plan_before_shell_step,
-    atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step,
+    atif_plan_before_shell_eof_step, atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step,
     codex_prelude,
     write_atif_run_result, write_atif_trial,
 )
@@ -2389,11 +2389,12 @@ elif sys.argv[2] == "final-shell-plan":
     trial = write_atif_trial(job, [prior, atif_final_shell_plan_step(), tail], agent_name=CODEX_AGENT)
 elif sys.argv[2] == "plan-before-shell":
     plain = atif_plan_before_shell_step("plain", "before")
+    eof = dict(atif_plan_before_shell_eof_step("eof"), timestamp=LATER, step_id=plain["step_id"] + 1)
     typed = atif_plan_before_shell_step("terminal", "terminal")
-    typed.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+    typed.update(timestamp=LATER, step_id=eof["step_id"] + 1)
     direct, _ = atif_extra_plan_before_shell_step("direct", "direct")
     direct.update(timestamp=LATER, step_id=typed["step_id"] + 1)
-    trial = write_atif_trial(job, [plain, typed, direct], agent_name=CODEX_AGENT,
+    trial = write_atif_trial(job, [plain, eof, typed, direct], agent_name=CODEX_AGENT,
                              agent_version=FOREGROUND_PAIR_AGENT_VERSION)
 elif sys.argv[2] == "foreground-pair":
     producer, observer = atif_foreground_pair(producer_source=sys.argv[5])
@@ -2697,10 +2698,10 @@ text(JSON.stringify(r));
 						}
 						continue
 					}
-					if scenario == "local-observer" {
-						const projected = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n","workdir":"/app","yield_time_ms":1000,"max_output_tokens":200});
+					const projected = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n","workdir":"/app","yield_time_ms":1000,"max_output_tokens":200});
 text(r.output);
 `
+					if scenario == "local-observer" {
 						const localIndex, nextIndex = 0, 1
 						const nextTarget = "2026-11-05T12:00:03Z"
 						if len(plan.Calls) != nextIndex+1 {
@@ -2725,15 +2726,15 @@ text(r.output);
 						const projectedPlain = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n",workdir:"/app",yield_time_ms:1000,max_output_tokens:200});
 text(r.output);
 `
-						wantIDs := []string{"plain", "terminal", "direct"}
-						wantTargets := []string{stepTarget, laterTarget, laterTarget}
-						wantScripts := []string{projectedPlain, projectedTerminal, projectedTerminal}
+						wantIDs := []string{"plain", "eof", "terminal", "direct"}
+						wantTargets := []string{stepTarget, laterTarget, laterTarget, laterTarget}
+						wantScripts := []string{projectedPlain, projected, projectedTerminal, projectedTerminal}
 						if !plan.HasWrapper() || len(plan.Calls) != len(wantIDs) {
 							t.Fatalf("wrong plan before shell replay plan: %+v", plan)
 						}
 						for index, call := range plan.Calls {
-							const first = 0
-							if call.Foreground != (index == first) || call.CoveredObserver != nil ||
+							foreground := wantIDs[index] == "plain" || wantIDs[index] == "eof"
+							if call.Foreground != foreground || call.CoveredObserver != nil ||
 								call.ExitCode != nil || call.HarborOutput != nil ||
 								call.Operation != replay.WrapperOperation || call.ToolCallID != wantIDs[index] ||
 								call.Wrapper == nil || call.Wrapper.Script != wantScripts[index] ||

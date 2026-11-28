@@ -402,6 +402,23 @@ def atif_plan_before_shell_step(call_id, layout, statement=FINAL_SHELL_STATEMENT
     return step
 
 
+PLAN_BEFORE_SHELL_MULTILINE = (
+    'const p = await tools.update_plan({plan:[\n'
+    '  {step:"Read sample",status:"completed"},\n'
+    '  {step:"Check sample",status:"in_progress"},\n'
+    '  {step:"Finish sample",status:"pending"}\n'
+    ']});\n'
+    'text(p);\n'
+)
+
+
+def atif_plan_before_shell_eof_step(call_id, script=PLAN_BEFORE_SHELL_MULTILINE + LOCAL_SHELL.removesuffix("\n"),
+                                   chunks=("{}", OUTPUT)):
+    step = atif_terminal_step(call_id, script, *chunks)
+    del step["metrics"]["cached_tokens"]
+    return step
+
+
 def atif_extra_plan_before_shell_step(call_id, layout, *, explanation=True, quoted_plan=False,
                                       quoted_shell=False, final_lf=True, cached=True):
     binding = "plan" if layout == "combined" else "p"
@@ -3226,6 +3243,118 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertEqual(json.loads((bridge / "runtime.json").read_bytes())["harness_completed_at"], END)
                 self.assertEqual([json.loads(line) for line in (bridge / "tool-calls.jsonl").read_bytes().splitlines()],
                                  expected)
+
+    def test_plan_before_shell_eof_in_trial_and_run(self):
+        call_id = "plan-shell"
+        next_id = "next-shell"
+        script = PLAN_BEFORE_SHELL_MULTILINE + LOCAL_SHELL.removesuffix("\n")
+        shell, display = LOCAL_SHELL.splitlines(keepends=True)
+        bare_shell = TERMINAL_SOURCE.removesuffix(f"{TERMINAL_PRINT}\n")
+        compact = PLAN_BEFORE_SHELL_MULTILINE.replace("[\n  ", "[").replace(",\n  ", ",").replace("\n]", "]")
+        four_entries = PLAN_BEFORE_SHELL_MULTILINE.replace(
+            '\n]});', ',\n  {step:"Save sample",status:"pending"}\n]});')
+        post_display = PLAN_BEFORE_SHELL_MULTILINE.removesuffix("text(p);\n") + shell + "text(p);\n"
+        patch = f"*** Begin Patch\n*** Add File: {WORKDIR}/sample.txt\n+sample\n*** End Patch"
+        mixed_patch = PLAN_BEFORE_SHELL_MULTILINE + f"const r = await tools.apply_patch({json.dumps(patch)});\ntext(r);"
+        for label, source, chunks, reason in (
+            ("eof", script, ("{}", OUTPUT), None),
+            ("lf", script + "\n", ("{}", OUTPUT), None),
+            ("later-blocker", script, ("{}", OUTPUT), "call later-patch: unsupported tool request or outcome"),
+            ("missing-display", script, ("{}",), f"call {call_id}: invalid plan before shell result"),
+            ("repeat", script, ("{}", OUTPUT), f"call {call_id}: missing or contradictory plan before shell details"),
+            ("bare-shell", PLAN_BEFORE_SHELL_MULTILINE + bare_shell + display.removesuffix("\n"),
+             ("{}", OUTPUT), f"call {call_id}: unsupported plan before shell layout"),
+            ("compact", compact + LOCAL_SHELL.removesuffix("\n"),
+             ("{}", OUTPUT), f"call {call_id}: unsupported plan before shell layout"),
+            ("four-entries", four_entries + LOCAL_SHELL.removesuffix("\n"),
+             ("{}", OUTPUT), f"call {call_id}: unsupported plan before shell layout"),
+            ("after", post_display + display.removesuffix("\n"),
+             ("{}", OUTPUT), f"call {call_id}: unsupported plan before shell layout"),
+            ("trailing-space", script + " ", ("{}", OUTPUT), f"call {call_id}: unsupported tool request or outcome"),
+        ):
+            step = atif_plan_before_shell_eof_step(call_id, source, chunks)
+            if label == "repeat":
+                step["extra"]["tool_call_details"][call_id]["raw_arguments"] = source + "\n"
+            following = dict(atif_terminal_step(next_id, LOCAL_SHELL, OUTPUT),
+                             timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+            steps = [step, following]
+            if label == "later-blocker":
+                additional_shell_ids = ("sample-read", "sample-check", "sample-finish")
+                for shell_id in additional_shell_ids:
+                    steps.append(dict(atif_terminal_step(shell_id, LOCAL_SHELL, OUTPUT),
+                                      timestamp=LATER, step_id=FIRST_STEP_ID + len(steps)))
+                steps.append(dict(atif_terminal_step("later-patch", mixed_patch, "{}", "{}"),
+                                  timestamp=LATER, step_id=FIRST_STEP_ID + len(steps)))
+            job = self.parent / label
+            trial = write_atif_trial(job, steps, agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+            write_atif_run_result(job, trial)
+            trajectory = trial / "agent" / "trajectory.json"
+            original = trajectory.read_bytes()
+            for mode, path in (("--harbor-trial", trial), ("--harbor-run", job)):
+                with self.subTest(label=label, mode=mode):
+                    self.output = self.parent / f"{label}-export{mode}"
+                    if not reason:
+                        self.assert_no_publication(self.invoke(mode, path), f"call {call_id}:", "--drop-response-check")
+                    converted = self.invoke(mode, path, "--drop-response-check")
+                    if reason:
+                        self.assert_no_publication(converted, reason)
+                    else:
+                        self.assertEqual(converted.returncode, 0, converted.stderr)
+                        bridge = self.output / TRIAL / "bridge"
+                        runtime = json.loads((bridge / "runtime.json").read_bytes())
+                        self.assertEqual(runtime["harness_completed_at"], END)
+                        self.assertIs(runtime["response_check"], False)
+                        self.assertEqual(
+                            [json.loads(line) for line in (bridge / "tool-calls.jsonl").read_bytes().splitlines()],
+                            [dict(operation_class="foreground_wrapper", status="completed", tool_call_id=tool_id,
+                                  sequence=sequence, run_id=RUN, task_id=TRIAL, sandbox_id=THREAD,
+                                  step_target_at=target, wrapper=dict(script=LOCAL_SHELL, login=False, workdir=WORKDIR))
+                             for sequence, (tool_id, target) in enumerate(
+                                 ((call_id, START), (next_id, LATER)), start=FIRST_STEP_ID)],
+                        )
+                    self.assertEqual(trajectory.read_bytes(), original)
+
+    def test_plan_before_shell_eof_checks_evidence_before_activating_guards(self):
+        bash_id, blocker_id, eof_id = "earlier-bash", "first-blocker", "plan-shell"
+        bash = atif_bash(bash_id)
+        bash["extra"] = {"synthetic_note": "sample"}
+        earlier = atif_step([bash], [atif_bash_result(bash_id)], timestamp=START)
+        blocker = atif_terminal_step(blocker_id, 'text("unproved");', "")
+        invalid = (
+            ("receipt", "invalid plan before shell result"),
+            ("repeat", "missing or contradictory plan before shell details"),
+            ("version", "unsupported plan before shell agent version"),
+        )
+        for mode in ("--harbor-trial", "--harbor-run"):
+            for defect, reason in (*invalid, ("valid", None)):
+                for with_blocker in ((False, True) if reason else (True,)):
+                    with self.subTest(mode=mode, defect=defect, with_blocker=with_blocker):
+                        root = self.parent / f"{mode}-{defect}-{with_blocker}"
+                        self.output = root.with_name(root.name + "-export")
+                        chunks = ("{}",) if defect == "receipt" else ("{}", OUTPUT)
+                        eof = atif_plan_before_shell_eof_step(eof_id, chunks=chunks)
+                        if defect == "repeat":
+                            eof["extra"]["tool_call_details"][eof_id]["raw_arguments"] += "\n"
+                        eof.update(timestamp=LATER, step_id=blocker["step_id"] + 1)
+                        steps = [earlier, blocker, eof] if with_blocker else [eof]
+                        trial = write_atif_trial(root, steps, agent_name=CODEX_AGENT,
+                                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                        if defect == "version":
+                            trajectory = trial / "agent" / "trajectory.json"
+                            document = json.loads(trajectory.read_bytes())
+                            document["agent"]["version"] = "synthetic-other"
+                            write_json(trajectory, document)
+                        write_atif_run_result(root, trial)
+                        converted = self.invoke(mode, trial if mode == "--harbor-trial" else root,
+                                                "--drop-response-check")
+                        if reason is None:
+                            self.assert_no_publication(converted, f"call {bash_id}:", "unproved metadata")
+                        elif with_blocker:
+                            self.assert_no_publication(converted, f"call {blocker_id}: unsupported tool request")
+                            self.assertNotIn(f"call {bash_id}:", converted.stderr)
+                            self.assertNotIn(f"call {eof_id}:", converted.stderr)
+                        else:
+                            self.assert_no_publication(converted, f"call {eof_id}: {reason}")
 
     def test_plan_before_shell_rejects_unwitnessed_extra_layouts(self):
         for label, layout, options, change in (
