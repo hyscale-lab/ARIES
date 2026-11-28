@@ -147,6 +147,7 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 	if int64(len(log)) != *metadata.ToolCallsBytes || hex.EncodeToString(digest[:]) != metadata.ToolCallsSHA256 {
 		return plan, errors.New("replay call log differs from finalized evidence")
 	}
+	plan.RecordingSHA256 = metadata.ToolCallsSHA256
 	if len(log) != 0 && log[len(log)-1] != '\n' {
 		return plan, errors.New("replay call log ends with an incomplete line")
 	}
