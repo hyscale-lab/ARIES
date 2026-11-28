@@ -336,8 +336,26 @@ The limits below describe current behavior, not the
   This must be the last tool request before omissions, not the last step.
   Later non-operational steps remain subject to normal phase checks.
   The converter projects one terminal JSON wrapper with unchanged shell
-  arguments. It omits the plan and combined display. Plan-first and
-  other mixed forms remain unsupported.
+  arguments. It omits the plan and combined display.
+- The unchecked plan-before-shell projection accepts only the supported
+  literal layouts, including specific forms with a literal `explanation`.
+  The plan key spelling must match the layout. The wrapper must await
+  a successful plan before it dispatches one literal shell. ATIF
+  `agent.version` and Harbor result `agent_info.version` must both be
+  `0.144.1` for Codex. The sole request needs matching repeated input and
+  `completed` status in its agent step. The linked `Script completed`
+  receipt must match the exact display form, including direct terminal
+  displays where supported. Typed live or mismatched results are unsupported.
+  Replay keeps the exact shell statement and requires a fresh native
+  exit. It omits the plan and its display, not sandbox effects. Unproved
+  hooks, live control or overlap dependencies, and other mixed forms
+  remain unsupported.
+- A recognized PID-file writer and later signal or probe involving a
+  plan-before-shell projection can block conversion as `UNPROVEN_WAIT`.
+  The check includes other retained shell routes in source order, whether
+  the projection writes the PID or uses it. A shared path does not prove
+  a live dependency. An earlier independent blocker retains precedence.
+  This does not analyze arbitrary shell dependencies or plan behavior.
 - An adjacent pair can use the terminal JSON form without `tty` and with a
   typed live producer result. For this pair, ATIF `agent.version` and Harbor result
   `agent_info.version` must both be `0.144.1`.

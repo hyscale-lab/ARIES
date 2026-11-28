@@ -2252,7 +2252,8 @@ from test_convert_harbor import (
     UPDATE_AGENT_VERSION, UPDATE_WRAPPERS,
     atif_add_step, atif_alternate_update_step, atif_bash, atif_bash_result,
     atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
-    atif_final_shell_plan_step, atif_foreground_pair, atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step,
+    atif_extra_plan_before_shell_step, atif_final_shell_plan_step, atif_foreground_pair, atif_plan_before_shell_step,
+    atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step,
     codex_prelude,
     write_atif_run_result, write_atif_trial,
 )
@@ -2316,6 +2317,14 @@ elif sys.argv[2] == "final-shell-plan":
     prior = atif_step([atif_bash("prior")], [atif_bash_result("prior")], timestamp=START)
     tail = dict(source="agent", timestamp=LATER, message="Sample finished.")
     trial = write_atif_trial(job, [prior, atif_final_shell_plan_step(), tail], agent_name=CODEX_AGENT)
+elif sys.argv[2] == "plan-before-shell":
+    plain = atif_plan_before_shell_step("plain", "before")
+    typed = atif_plan_before_shell_step("terminal", "terminal")
+    typed.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+    direct, _ = atif_extra_plan_before_shell_step("direct", "direct")
+    direct.update(timestamp=LATER, step_id=typed["step_id"] + 1)
+    trial = write_atif_trial(job, [plain, typed, direct], agent_name=CODEX_AGENT,
+                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
 elif sys.argv[2] == "foreground-pair":
     producer, observer = atif_foreground_pair(producer_source=sys.argv[5])
     following = atif_terminal_step("next", sys.argv[5], json.dumps(TERMINAL_DISPLAY))
@@ -2367,7 +2376,7 @@ text(JSON.stringify(r));
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "foreground-plain", "foreground-pair", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "plan-before-shell", "foreground-plain", "foreground-pair", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -2594,6 +2603,32 @@ text(JSON.stringify(r));
 							next.Sequence != nextSequence || next.ToolCallID != "next" || next.CoveredObserver != nil ||
 							next.StepTargetAt == nil || next.StepTargetAt.Format(time.RFC3339Nano) != nextTarget {
 							t.Fatalf("converted foreground wrapper or following target changed: %+v", plan.Calls)
+						}
+						continue
+					}
+					if scenario == "plan-before-shell" {
+						const laterTarget = "2026-11-05T12:00:03Z"
+						const projectedPlain = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n",workdir:"/app",yield_time_ms:1000,max_output_tokens:200});
+text(r.output);
+`
+						wantIDs := []string{"plain", "terminal", "direct"}
+						wantTargets := []string{stepTarget, laterTarget, laterTarget}
+						wantScripts := []string{projectedPlain, projectedTerminal, projectedTerminal}
+						if !plan.HasWrapper() || len(plan.Calls) != len(wantIDs) {
+							t.Fatalf("wrong plan before shell replay plan: %+v", plan)
+						}
+						for index, call := range plan.Calls {
+							const first = 0
+							if call.Foreground != (index == first) || call.CoveredObserver != nil ||
+								call.ExitCode != nil || call.HarborOutput != nil ||
+								call.Operation != replay.WrapperOperation || call.ToolCallID != wantIDs[index] ||
+								call.Wrapper == nil || call.Wrapper.Script != wantScripts[index] ||
+								call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != wantTargets[index] {
+								t.Fatalf("wrong projected shell call: %+v", call)
+							}
+							if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, call.Foreground); err != nil {
+								t.Fatal(err)
+							}
 						}
 						continue
 					}

@@ -144,6 +144,7 @@ COMPLETION_RESULT = re.compile(
 MAX_WRAPPER_REQUEST_BYTES = 1 << 20
 WRAPPER_NODE_VERSION = "v24.22.3"
 FOREGROUND_PAIR_AGENT_VERSION = "0.144.1"
+PLAN_BEFORE_SHELL_AGENT_VERSION = "0.144.1"
 MAX_WRAPPER_TIMEOUT_MS = (1 << 31) - 1
 MAX_JS_SAFE_INTEGER = (1 << 53) - 1
 JS_SPACE = r"[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
@@ -199,6 +200,36 @@ FINAL_SHELL_PLAN_INPUT = re.compile(
     r"text\(JSON\.stringify\(\{r,plan\},null,2\)\);\n"
 )
 TERMINAL_PRINT = "text(JSON.stringify(r));\n"
+PLAIN_PRINT = "text(r.output);\n"
+PLAN_BEFORE_SHELL_STEP = (
+    rf"\{{{JS_SPACE}*step{JS_SPACE}*:{JS_SPACE}*{PLAN_STRING}{JS_SPACE}*,"
+    rf"{JS_SPACE}*status{JS_SPACE}*:{JS_SPACE}*{PLAN_STATUS}{JS_SPACE}*\}}"
+)
+PLAN_BEFORE_SHELL_MIN_STEPS = 3
+PLAN_BEFORE_SHELL_MAX_STEPS = 5
+PLAN_BEFORE_SHELL_TYPED_STEPS = 4
+PLAN_BEFORE_SHELL_TAIL = rf"(?:{JS_SPACE}*,{JS_SPACE}*{PLAN_BEFORE_SHELL_STEP})"
+PLAN_BEFORE_SHELL_INPUT = re.compile(
+    rf"const (?P<binding>p|plan) = await tools\.update_plan\(\{{"
+    rf"(?P<explanation>explanation:{PLAN_STRING},)?(?P<plan_key>plan|\"plan\"):\[(?P<entries>"
+    rf"{JS_SPACE}*{PLAN_BEFORE_SHELL_STEP}"
+    rf"{PLAN_BEFORE_SHELL_TAIL}{{{PLAN_BEFORE_SHELL_MIN_STEPS - 1},{PLAN_BEFORE_SHELL_MAX_STEPS - 1}}}"
+    rf"{JS_SPACE}*)\]\}}\);\n"
+    r"(?P<before>text\((?P=binding)\);\n)?"
+    rf"(?P<shell>const r = await tools\.exec_command\(\{{cmd:{JSON_STRING},(?P<quote>\"?)"
+    rf"workdir(?P=quote):{JSON_STRING},(?P=quote)yield_time_ms(?P=quote):{UNSIGNED},"
+    rf"(?P=quote)max_output_tokens(?P=quote):{UNSIGNED}\}}\);\n)"
+    r"(?:(?P<after>text\((?P=binding)\);\n)?text\(r\.output\);(?P<end>\n?)"
+    r"|(?P<combined>text\(JSON\.stringify\(\{plan,r\},null,2\)\);\n)"
+    r"|(?P<direct>text\(JSON\.stringify\(r\)\);\n))"
+)
+PLAN_BEFORE_SHELL_COMPACT_STEP = rf"\{{step:{PLAN_STRING},status:{PLAN_STATUS}\}}"
+PLAN_BEFORE_SHELL_TERMINAL_PLAN = re.compile(
+    rf"{PLAN_BEFORE_SHELL_COMPACT_STEP}(?:,{PLAN_BEFORE_SHELL_COMPACT_STEP}){{{PLAN_BEFORE_SHELL_TYPED_STEPS - 1}}}"
+)
+PLAN_BEFORE_SHELL_MULTILINE_PLAN = re.compile(
+    rf"\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP})*\n"
+)
 
 # ATIF renders text items as Python literals. Decode only the structured display.
 REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})"""
@@ -219,6 +250,20 @@ FINAL_SHELL_PLAN_DISPLAY = re.compile(
     rf'    "original_token_count": {UNSIGNED},\n'
     rf'    "output": {JSON_STRING}\n'
     r'  \},\n  "plan": \{\}\n\}'
+)
+TERMINAL_WALL_NUMBER = rf"{UNSIGNED}(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+PLAN_BEFORE_SHELL_DISPLAY = re.compile(
+    r'\{\n  "plan": \{\},\n  "r": \{\n'
+    rf'    "chunk_id": {JSON_STRING},\n'
+    rf'    "wall_time_seconds": {TERMINAL_WALL_NUMBER},\n'
+    rf'    "exit_code": -?{UNSIGNED},\n'
+    rf'    "original_token_count": {UNSIGNED},\n'
+    rf'    "output": {JSON_STRING}\n'
+    r'  \}\n\}'
+)
+PLAN_BEFORE_SHELL_DIRECT_DISPLAY = re.compile(
+    rf'\{{"chunk_id":{JSON_STRING},"wall_time_seconds":{TERMINAL_WALL_NUMBER},'
+    rf'"exit_code":-?{UNSIGNED},"original_token_count":{UNSIGNED},"output":{JSON_STRING}\}}'
 )
 # Allow up to four rendered characters per captured byte plus the envelope.
 MAX_WRAPPER_RECEIPT_CHARS = MAX_WRAPPER_REQUEST_BYTES * len(r"\x00") + MAX_COMPLETION_RECEIPT_CHARS
@@ -442,6 +487,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     image_version_matches = atif_version == IMAGE_AGENT_VERSION == harbor_version
     update_source_matches = (agent_name == "codex" and atif_version == UPDATE_AGENT_VERSION == harbor_version
                              and atif_agent.get("name") == "codex")
+    plan_before_shell_source_matches = (
+        agent_name == "codex" and atif_version == PLAN_BEFORE_SHELL_AGENT_VERSION == harbor_version
+        and atif_agent.get("name") == agent_name)
     prelude = agent_name == "codex"
     for index, step in enumerate(steps):
         require(isinstance(step, dict), "trajectory.json: invalid step")
@@ -485,8 +533,8 @@ def atif_calls(path, started, completed, response_check, agent_info):
     final_shell_request = final_request if final_request is not None and agent_name == "codex" and all(
         operation_free_step(step) for step in steps[requests[final_request] + 1:]
     ) else None
-    live, producers, polls, plain_requests, pid_files = (
-        codex_shell_refs(groups, results) if agent_name == "codex" else ({}, {}, {}, set(), {}))
+    live, producers, polls, plain_requests, mixed_requests = (
+        codex_shell_refs(groups, results) if agent_name == "codex" else ({}, {}, {}, set(), set()))
     covered = None
     observer_at = None
     plain = None
@@ -527,6 +575,8 @@ def atif_calls(path, started, completed, response_check, agent_info):
                     unresolved_polls[later_poll] = call_id
                 covered = record["covered_observer"]["tool_call_id"]
                 observer_at = groups[index + 1][0][1]
+                if mixed_requests:
+                    check_pid_reference(pid_writers, call_id, record, False)
                 records.append((record, call_id, target))
                 continue
             name = call.get("function_name")
@@ -543,7 +593,8 @@ def atif_calls(path, started, completed, response_check, agent_info):
             _, result = results.get(call_id, (None, None))
             try:
                 record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
-                                     call_id == final_shell_request, update_source_matches, checked_step)
+                                     call_id == final_shell_request, update_source_matches, checked_step,
+                                     plan_before_shell_source_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -552,13 +603,8 @@ def atif_calls(path, started, completed, response_check, agent_info):
                     require(atif_agent is None or isinstance(atif_agent, dict) and atif_agent.get("name") == agent_name,
                             f"call {call_id}: ATIF agent identity differs from Harbor")
                     plain = call_id
-                if call_id in pid_files:
-                    pid_file, writes_pid = pid_files[call_id]
-                    if writes_pid:
-                        pid_writers.setdefault(pid_file, call_id)
-                    elif writer := pid_writers.get(pid_file):
-                        # A matching path does not bind the process or prove the outcome.
-                        raise Unsupported(f"call {writer}: UNPROVEN_WAIT; unresolved PID file use at call {call_id}")
+                if agent_name == "codex" and (mixed_requests or record["operation_class"] == "foreground_wrapper"):
+                    check_pid_reference(pid_writers, call_id, record, call_id in mixed_requests)
                 records.append((record, call_id, target))
                 target = None
     return thread, records
@@ -633,7 +679,7 @@ def verified_bash_refusal(arguments, content):
 
 
 def atif_record(call, result, step, response_check, agent_name, image_version_matches,
-                final_shell_request, update_source_matches, after_foreground):
+                final_shell_request, update_source_matches, after_foreground, plan_before_shell_source_matches):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -693,6 +739,9 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                 require(final_shell_request, "shell and plan request must be final with no later operations")
                 return final_shell_plan_record(call, script, mixed, result, step, response_check)
             return wrapper_record(call, script, start.end(), result, step, response_check, agent_name == "codex")
+        if agent_name == "codex" and (source := plan_before_shell_source(script)):
+            require(plan_before_shell_source_matches, "unsupported plan before shell agent version")
+            return plan_before_shell_record(call, script, source, result, step, response_check)
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
             return image_record(call, script, image, result, step, response_check)
@@ -880,6 +929,64 @@ def final_shell_plan_record(call, script, source, result, step, response_check):
     return wrapper_request(statement + TERMINAL_PRINT, False, workdir)
 
 
+def plan_before_shell_source(script):
+    if len(script) <= MAX_WRAPPER_REQUEST_BYTES:
+        return PLAN_BEFORE_SHELL_INPUT.fullmatch(script)
+    return None
+
+
+def plan_before_shell_request(source):
+    invalid = "unsupported plan before shell layout"
+    combined, direct, explanation = source.group("combined", "direct", "explanation")
+    binding, plan_key, quoted_shell = source.group("binding", "plan_key", "quote")
+    before, after, end = source.group("before", "after", "end")
+    require(not before or binding == "p" and not after, invalid)
+    if combined:
+        require(binding == "plan" and not before and plan_key == "plan" and not quoted_shell
+                and PLAN_BEFORE_SHELL_TERMINAL_PLAN.fullmatch(source["entries"]), invalid)
+    elif explanation:
+        require(binding == "p" and PLAN_BEFORE_SHELL_MULTILINE_PLAN.fullmatch(source["entries"]), invalid)
+        if direct:
+            require(not before and plan_key == "plan", invalid)
+        elif before or after:
+            require(plan_key == "plan" and (end or quoted_shell) and (not after or quoted_shell and end), invalid)
+        else:
+            require(bool(end) or quoted_shell and plan_key == "plan", invalid)
+    else:
+        require(not direct and plan_key == "plan" and (not (before or after) or end), invalid)
+    typed = combined or direct
+    projected = source["shell"] + (TERMINAL_PRINT if typed else PLAIN_PRINT)
+    wrapper, _, _, command = parse_wrapper_request(projected, WRAPPER_START.match(projected).end())
+    require(command and wrapper["workdir"] == posixpath.normpath(wrapper["workdir"]),
+            "invalid plan before shell command or workdir")
+    return wrapper
+
+
+def plan_before_shell_record(call, script, source, result, step, response_check):
+    typed = source["combined"] or source["direct"]
+    require(edit_text(script), "invalid wrapper source text")
+    require(len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES, "wrapper request exceeds the encoded bound")
+    check_terminal_wrapper_evidence(call, script, step, "plan before shell", allow_missing_cached_tokens=not typed)
+    receipt = wrapper_receipt(result)
+    invalid = "invalid plan before shell result"
+    if source["combined"]:
+        require(receipt[2] is None, invalid)
+        combined = decode_wrapper_display(receipt[1], invalid, layout=PLAN_BEFORE_SHELL_DISPLAY)
+        check_terminal_result(combined["r"], invalid)
+    elif source["direct"]:
+        require(receipt[2] is None, invalid)
+        shell = decode_wrapper_display(receipt[1], invalid, layout=PLAN_BEFORE_SHELL_DIRECT_DISPLAY)
+        check_terminal_result(shell, invalid)
+    elif source["before"] or source["after"]:
+        require(receipt[1] == "'{}'" and receipt[2] is not None, invalid)
+    else:
+        require(receipt[2] is None, invalid)
+    wrapper = plan_before_shell_request(source)
+    check_wrapper_size(wrapper, foreground=not typed)
+    require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
+    return dict(operation_class="wrapper" if typed else "foreground_wrapper", status="completed", wrapper=wrapper)
+
+
 def image_record(call, script, source, result, step, response_check):
     layout = source.group("binding", "comma", "join", "end")
     require(layout in IMAGE_LAYOUTS and (source["detail"] == "original" or source["binding"] == "r" and not source["comma"]),
@@ -1008,8 +1115,7 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER):
 def codex_shell_refs(groups, results):
     # A number in shell text or a cell ID is not a native shell reference.
     live, producers, polls = {}, {}, {}
-    plain = set()
-    pid_files = {}
+    plain, mixed = set(), set()
     for index, (_, calls, step) in enumerate(groups):
         for call in calls:
             args = call.get("arguments")
@@ -1023,16 +1129,19 @@ def codex_shell_refs(groups, results):
                     with suppress(Unsupported):
                         wrapper_number(reference[1])
                         polls.setdefault(int(reference[1]), []).append((index, call_id))
-            if (start := WRAPPER_START.match(script)) and args.keys() == {"input"}:
+            if args.keys() != {"input"}:
+                continue
+            if source := plan_before_shell_source(script):
                 with suppress(Unsupported):
-                    wrapper, terminal, wait, command = parse_wrapper_request(script, start.end(), foreground=True)
+                    plan_before_shell_request(source)
+                    plain.add(call_id)
+                    mixed.add(call_id)
+                continue
+            if start := WRAPPER_START.match(script):
+                with suppress(Unsupported):
+                    wrapper, terminal, wait, _ = parse_wrapper_request(script, start.end(), foreground=True)
                     if not terminal and not wait:
                         plain.add(call_id)
-                        writer = PID_WRITER.fullmatch(command)
-                        if witness := writer or PID_CONTROL.fullmatch(command):
-                            path = posixpath.join(wrapper["workdir"], witness["path"])
-                            if path == posixpath.normpath(path):
-                                pid_files[call_id] = path, bool(writer)
                         continue
                     if not terminal:
                         continue
@@ -1042,7 +1151,31 @@ def codex_shell_refs(groups, results):
                     check_terminal_wrapper_evidence(call, script, step, "foreground producer")
                     live[call_id] = session, wrapper
                     producers.setdefault(session, []).append(call_id)
-    return live, producers, polls, plain, pid_files
+    return live, producers, polls, plain, mixed
+
+
+def check_pid_reference(pid_writers, call_id, record, mixed):
+    operation = record["operation_class"]
+    plain = operation == "foreground_wrapper" and "covered_observer" not in record
+    if wrapper := record.get("wrapper"):
+        script = wrapper["script"]
+        _, _, _, command = parse_wrapper_request(script, WRAPPER_START.match(script).end())
+        workdir = wrapper["workdir"]
+    elif operation == "exec":
+        command, workdir = record["command"], record["workdir"]
+    else:
+        return
+    writer = PID_WRITER.fullmatch(command)
+    if witness := writer or PID_CONTROL.fullmatch(command):
+        path = posixpath.join(workdir, witness["path"])
+        if path == posixpath.normpath(path):
+            if writer:
+                pid_writers.setdefault(path, {}).setdefault((plain, mixed), call_id)
+            else:
+                # A matching path does not bind the process or prove the outcome.
+                for (writer_plain, writer_mixed), writer_id in pid_writers.get(path, {}).items():
+                    if mixed or writer_mixed or plain and writer_plain:
+                        raise Unsupported(f"call {writer_id}: UNPROVEN_WAIT; unresolved PID file use at call {call_id}")
 
 
 def foreground_pair(groups, index, call_id, results, live, producers, polls):

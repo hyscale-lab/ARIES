@@ -636,9 +636,17 @@ admit new wrapper, wait, receipt, or patch forms by itself.
   that has a sandbox effect. Output omission does not change command
   validation or establish a new checked wrapper form.
 - **Plans.** Omit a verified standalone plan update without a sandbox
-  effect. In a mixed wrapper, omit a plan update only if the shell arguments,
-  order, and failure behavior stay unchanged. Preserve any hook that ATIF
-  establishes as a sandbox operation. Do not omit the entire mixed wrapper.
+  effect. In an approved mixed wrapper, preserve shell arguments, sandbox
+  order, and shell failure behavior. Preserve any hook that ATIF establishes
+  as a sandbox operation. Do not omit the entire mixed wrapper.
+  The unchecked plan-before-shell projection omits only the verified
+  successful plan and display. The shell runs once and must reach a fresh
+  native exit. The output-only form uses the bounded foreground executor.
+  The typed form uses the existing terminal executor. Both retain the
+  source call ID, outer step target, next operation target, and phase end.
+  Replay does not infer an inner start time, add a plan delay, or simulate
+  a hypothetical plan failure. Do not remove real overlap or control
+  dependencies. This projection does not establish full-job eligibility.
 - **Foreground waits.** Keep the ATIF request ID, outer cell ID, and inner
   shell session ID distinct. Omit an empty poll only if prior evidence
   proves it has no effect or operational consumer. A terminal result

@@ -380,6 +380,53 @@ def atif_final_shell_plan_step(script=FINAL_SHELL_PLAN_SOURCE, *, display=None):
     return dict(atif_terminal_step(FINAL_SHELL_CALL, script, display), timestamp=FINAL_SHELL_AT)
 
 
+def atif_plan_before_shell_step(call_id, layout, statement=FINAL_SHELL_STATEMENT):
+    binding = "plan" if layout in {"after", "terminal"} else "p"
+    plan = FINAL_PLAN_STATEMENT.replace('explanation:"Sample progress",', "").replace("const plan", f"const {binding}")
+    display = f"text({binding});\n"
+    if layout == "terminal":
+        script = plan + statement + "text(JSON.stringify({plan,r},null,2));\n"
+        chunks = (json.dumps(dict(plan={}, r=dict(TERMINAL_DISPLAY, exit_code=NONZERO)), indent=2),)
+    else:
+        script = plan + (display if layout == "before" else "") + statement + (
+            display if layout == "after" else "") + "text(r.output);" + ("\n" if layout != "output" else "")
+        chunks = (OUTPUT,) if layout == "output" else ("{}", OUTPUT)
+    step = atif_terminal_step(call_id, script, *chunks)
+    if layout != "terminal":
+        del step["metrics"]["cached_tokens"]
+    return step
+
+
+def atif_extra_plan_before_shell_step(call_id, layout, *, explanation=True, quoted_plan=False,
+                                      quoted_shell=False, final_lf=True, cached=True):
+    binding = "plan" if layout == "combined" else "p"
+    entries = FINAL_PLAN_STATEMENT.split("[", 1)[1].split("]", 1)[0]
+    if binding == "p":
+        entries = "\n  " + entries.replace("},{", "},\n  {") + "\n"
+    fields = 'explanation:"Check \\"sample\\" text",' if explanation else ""
+    key = '"plan"' if quoted_plan else "plan"
+    plan = f"const {binding} = await tools.update_plan({{{fields}{key}:[{entries}]}});"
+    projected = TERMINAL_QUOTED_SOURCE if quoted_shell else TERMINAL_SOURCE
+    shell = projected.removesuffix(f"{TERMINAL_PRINT}\n").removesuffix("\n")
+    ack, output = f"text({binding});", "text(r.output);"
+    layouts = {
+        "output": ([plan, shell, output], (OUTPUT,)),
+        "before": ([plan, ack, shell, output], ("{}", OUTPUT)),
+        "after": ([plan, shell, ack, output], ("{}", OUTPUT)),
+        "combined": ([plan, shell, "text(JSON.stringify({plan,r},null,2));"],
+                     (json.dumps(dict(plan={}, r=TERMINAL_DISPLAY), indent=2),)),
+        "direct": ([plan, shell, TERMINAL_PRINT],
+                   (json.dumps(dict(TERMINAL_DISPLAY, exit_code=NONZERO), separators=(",", ":")),)),
+    }
+    parts, chunks = layouts[layout]
+    step = atif_terminal_step(call_id, "\n".join(parts) + ("\n" if final_lf else ""), *chunks)
+    if not cached:
+        del step["metrics"]["cached_tokens"]
+    if layout not in {"combined", "direct"}:
+        projected = projected.replace(TERMINAL_PRINT, output)
+    return step, projected
+
+
 def atif_foreground_pair(session=PAIR_SESSION, *, chars="", observer_session=None, observer_suffix="",
                          producer_id=PAIR_PRODUCER, observer_id=PAIR_OBSERVER, producer_source=TERMINAL_SOURCE):
     live = dict(TERMINAL_DISPLAY, session_id=session)
@@ -3029,6 +3076,268 @@ class ConvertATIFTest(unittest.TestCase):
             for mode, path in (("--harbor-trial", trial), ("--harbor-run", job)):
                 with self.subTest(label=label, mode=mode):
                     self.assert_no_publication(self.invoke(mode, path, *options), FINAL_SHELL_CALL, reason)
+
+    def test_plan_before_shell_projects_one_call_at_outer_target(self):
+        for layout in ("output", "before", "after", "terminal"):
+            statement = (TERMINAL_QUOTED_SOURCE if layout in {"output", "after"} else TERMINAL_SOURCE
+                         ).removesuffix(f"{TERMINAL_PRINT}\n")
+            mixed = atif_plan_before_shell_step(layout, layout, statement)
+            mixed.update(timestamp=FINAL_SHELL_AT, step_id=FIRST_STEP_ID + 1)
+            prior_call, prior_result = atif_edit_indent("prior")
+            prior = atif_step([prior_call], [prior_result], timestamp=START)
+            following = dict(atif_terminal_step("next", TERMINAL_SOURCE, json.dumps(TERMINAL_DISPLAY)),
+                             timestamp=LATER, step_id=mixed["step_id"] + 1)
+            job = self.parent / layout
+            trial = write_atif_trial(job, [prior, mixed, following], agent_name=CODEX_AGENT,
+                                     agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+            write_atif_run_result(job, trial)
+            trajectory = trial / "agent" / "trajectory.json"
+            original = trajectory.read_bytes()
+            terminal = layout == "terminal"
+            for mode, path in (("--harbor-trial", trial), ("--harbor-run", job)):
+                with self.subTest(layout=layout, mode=mode):
+                    self.output = self.parent / f"{layout}-export{mode}"
+                    self.assert_no_publication(self.invoke(mode, path), f"call {layout}:", "--drop-response-check")
+                    converted = self.invoke(mode, path, "--drop-response-check")
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+                    bridge = self.output / trial.name / "bridge"
+                    runtime = json.loads((bridge / "runtime.json").read_bytes())
+                    self.assertEqual(runtime["harness_completed_at"], END)
+                    self.assertIs(runtime["response_check"], False)
+                    before, projected, after = map(json.loads, (bridge / "tool-calls.jsonl").read_bytes().splitlines())
+                    self.assertEqual((before["tool_call_id"], before["step_target_at"]), ("prior", START))
+                    self.assertEqual(projected, dict(
+                        operation_class="wrapper" if terminal else "foreground_wrapper", status="completed",
+                        tool_call_id=layout, sequence=mixed["step_id"], run_id=RUN, task_id=trial.name,
+                        sandbox_id=THREAD, step_target_at=FINAL_SHELL_TARGET,
+                        wrapper=dict(script=statement + (f"{TERMINAL_PRINT}\n" if terminal else "text(r.output);\n"),
+                                     login=False, workdir=WORKDIR),
+                    ))
+                    self.assertEqual((after["tool_call_id"], after["step_target_at"]), ("next", LATER))
+                    self.assertEqual(trajectory.read_bytes(), original)
+
+    def test_plan_before_shell_rejects_unproved_evidence(self):
+        for label, change, reason in (
+            ("missing-ack", lambda s, c, r, d: r.update(content=r["content"].replace(
+                "{'type': 'input_text', 'text': '{}'}, ", "")), "invalid plan before shell result"),
+            ("failed-ack", lambda s, c, r, d: r.update(content=r["content"].replace("'{}'", "'plan failed'")),
+             "invalid plan before shell result"),
+            ("outer-failed", lambda s, c, r, d: r.update(content=r["content"].replace("completed", "failed")),
+             "invalid wrapper completion envelope"),
+            ("wrong-link", lambda s, c, r, d: r.update(source_call_id="unlinked"), "observation has no request"),
+            ("duplicate-link", lambda s, c, r, d: s["observation"]["results"].append(dict(r)), "duplicate observation"),
+            ("request-hook", lambda s, c, r, d: c.update(hook="sample"), "request or observation metadata"),
+            ("step-hook", lambda s, c, r, d: s["extra"].update(hook="sample"), "plan before shell details"),
+            ("repeated-input", lambda s, c, r, d: d.update(raw_arguments=TERMINAL_SOURCE), "plan before shell details"),
+            ("repeated-status", lambda s, c, r, d: d.update(status="running"), "plan before shell details"),
+            ("boolean-metric", lambda s, c, r, d: s["metrics"].update(completion_tokens=True), "step metadata"),
+            ("extra-metric", lambda s, c, r, d: s["metrics"].update(unproved_tokens=0), "step metadata"),
+            ("boolean-cache", lambda s, c, r, d: s["metrics"].update(cached_tokens=False), "step metadata"),
+        ):
+            with self.subTest(label=label):
+                step = atif_plan_before_shell_step(label, "before")
+                change(step, step["tool_calls"][0], step["observation"]["results"][0],
+                       step["extra"]["tool_call_details"][label])
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
+
+    def test_plan_before_shell_projects_extra_witnessed_layouts(self):
+        # Columns: layout, explanation, quoted plan, quoted shell, final LF, cached tokens.
+        layouts = (
+            ("output", False, False, False, True, False),
+            ("output", False, False, True, True, False),
+            ("output", True, False, False, True, True),
+            ("output", True, False, True, True, True),
+            ("output", True, False, True, False, True),
+            ("output", True, True, False, True, True),
+            ("output", True, True, True, True, True),
+            ("before", True, False, False, True, True),
+            ("before", True, False, True, True, True),
+            ("before", True, False, True, False, True),
+            ("after", False, False, True, True, True),
+            ("after", True, False, True, True, True),
+            ("combined", True, False, False, True, True),
+            ("direct", True, False, False, True, True),
+            ("direct", True, False, True, True, True),
+        )
+        steps, expected = [], []
+        for layout, explanation, quoted_plan, quoted_shell, final_lf, cached in layouts:
+            sequence = FIRST_STEP_ID + len(steps)
+            call_id = f"{layout}-{sequence}"
+            step, script = atif_extra_plan_before_shell_step(
+                call_id, layout, explanation=explanation, quoted_plan=quoted_plan, quoted_shell=quoted_shell,
+                final_lf=final_lf, cached=cached)
+            target = START if not steps else LATER
+            steps.append(dict(step, timestamp=target, step_id=sequence))
+            expected.append(dict(
+                operation_class="wrapper" if layout in {"combined", "direct"} else "foreground_wrapper",
+                status="completed", tool_call_id=call_id, sequence=sequence, run_id=RUN, task_id=TRIAL,
+                sandbox_id=THREAD, step_target_at=target, wrapper=dict(script=script, login=False, workdir=WORKDIR),
+            ))
+        job = self.parent / "job"
+        trial = write_atif_trial(job, steps, agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        write_atif_run_result(job, trial)
+        for mode, path in (("--harbor-trial", trial), ("--harbor-run", job)):
+            with self.subTest(mode=mode):
+                self.output = self.parent / f"extra-{mode}"
+                self.assert_no_publication(self.invoke(mode, path), f"call output-{FIRST_STEP_ID}:",
+                                           "--drop-response-check")
+                converted = self.invoke(mode, path, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / TRIAL / "bridge"
+                self.assertEqual(json.loads((bridge / "runtime.json").read_bytes())["harness_completed_at"], END)
+                self.assertEqual([json.loads(line) for line in (bridge / "tool-calls.jsonl").read_bytes().splitlines()],
+                                 expected)
+
+    def test_plan_before_shell_rejects_unwitnessed_extra_layouts(self):
+        for label, layout, options, change in (
+            ("before-binding", "before", {"explanation": False, "cached": False},
+             lambda script: script.replace("const p =", "const plan =").replace("text(p);", "text(plan);")),
+            ("quoted-before", "before", {"quoted_plan": True}, str),
+            ("unquoted-no-lf", "output", {"final_lf": False}, str),
+            ("direct-no-explanation", "direct", {"explanation": False}, str),
+            ("extra-separator", "direct", {}, lambda script: script.replace("});\nconst r", "});\n\nconst r")),
+            ("computed-explanation", "output", {},
+             lambda script: script.replace('explanation:"', 'explanation:p + "')),
+        ):
+            with self.subTest(label=label):
+                self.output = self.parent / f"extra-{label}"
+                step, _ = atif_extra_plan_before_shell_step(label, layout, **options)
+                args = step["tool_calls"][0]["arguments"]
+                args["input"] = change(args["input"])
+                step["extra"]["tool_call_details"][label]["raw_arguments"] = args["input"]
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           f"call {label}:")
+
+        for label, shell, prefix, suffix, reason in (
+            ("computed-args", FINAL_SHELL_STATEMENT.replace(f"cmd:{json.dumps(SCRIPT)}", "cmd:p.output"),
+             "", "", "unsupported tool request"),
+            ("conditional", FINAL_SHELL_STATEMENT.replace("const r", "if (p) const r"),
+             "", "", "unsupported tool request"),
+            ("parallel", FINAL_SHELL_STATEMENT, "await Promise.all([\n", "]);\n", "unsupported tool request"),
+            ("extra-dispatch", FINAL_SHELL_STATEMENT, "", FINAL_SHELL_STATEMENT, "unsupported tool request"),
+            ("unknown-version", FINAL_SHELL_STATEMENT, "", "", "unsupported plan before shell agent version"),
+        ):
+            with self.subTest(label=label):
+                step = atif_plan_before_shell_step(label, "output", shell)
+                args = step["tool_calls"][0]["arguments"]
+                args["input"] = prefix + args["input"] + suffix
+                step["extra"]["tool_call_details"][label]["raw_arguments"] = args["input"]
+                version = "synthetic-unknown" if label == "unknown-version" else FOREGROUND_PAIR_AGENT_VERSION
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT, agent_version=version)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
+
+    def test_plan_before_shell_keeps_downstream_lifetime_checks(self):
+        producer, observer = atif_foreground_pair()
+        pidfile = f"{WORKDIR}/sample.pid"
+        pid_writer = FINAL_SHELL_STATEMENT.replace(
+            json.dumps(SCRIPT), json.dumps(f'echo "$$" > {pidfile}; exec sleep {SLEEP_DURATION}'))
+        pid_reader = WRAPPER_NO_WAIT_DEFAULT.replace(
+            '"printf \'café<&\'"', json.dumps(f'kill -0 "$(cat {pidfile})"'))
+        for label, tail, reason in (
+            ("inner", [atif_terminal_step("inner", 'text(await tools.write_stdin({session_id:selected,chars:""}));', "")],
+             "unresolved inner session"),
+            ("outer", [atif_terminal_step("outer", "unused", "")], "unresolved outer cell"),
+            ("pid", [atif_terminal_step("pid", pid_reader, "")], "unresolved PID file use"),
+            ("unrelated-pair", [producer, observer], None),
+        ):
+            with self.subTest(label=label):
+                if label == "outer":
+                    tail[0]["tool_calls"][0].update(function_name="wait", arguments=dict(cell_id=PAIR_SESSION))
+                mixed = atif_plan_before_shell_step("mixed", "output",
+                                                    pid_writer if label == "pid" else FINAL_SHELL_STATEMENT)
+                trial = write_atif_trial(self.parent, [mixed, *tail],
+                                         name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if reason:
+                    self.assert_no_publication(converted, "call mixed: UNPROVEN_WAIT", f"call {label}", reason)
+                else:
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+
+    def test_plan_before_shell_rejects_invalid_typed_result(self):
+        for label, display in (
+            ("live", dict(plan={}, r=dict(TERMINAL_DISPLAY, session_id=PAIR_SESSION))),
+            ("no-exit", dict(plan={}, r={key: value for key, value in TERMINAL_DISPLAY.items() if key != "exit_code"})),
+            ("bad-mapping", dict(r=TERMINAL_DISPLAY, plan={})),
+            ("failed-plan", dict(plan={"error": "sample"}, r=TERMINAL_DISPLAY)),
+            ("duplicate-key", json.dumps(dict(plan={}, r=TERMINAL_DISPLAY), indent=2).replace(
+                '  "plan": {},', '  "plan": {},\n  "plan": {},')),
+        ):
+            with self.subTest(label=label):
+                step = atif_plan_before_shell_step(label, "terminal")
+                content = json.dumps(display, indent=2) if isinstance(display, dict) else display
+                step["observation"] = atif_wrapper_step(
+                    label, step["tool_calls"][0]["arguments"]["input"], content)["observation"]
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           "invalid plan before shell result")
+
+        compact = (",", ":")
+        live = dict(TERMINAL_DISPLAY, session_id=PAIR_SESSION)
+        del live["exit_code"]
+        for label, content in (
+            ("direct-live", json.dumps(live, separators=compact)),
+            ("direct-spaced", json.dumps(TERMINAL_DISPLAY)),
+            ("direct-combined", json.dumps(dict(plan={}, r=TERMINAL_DISPLAY), indent=2)),
+            ("direct-wrong-order", json.dumps(dict(reversed(tuple(TERMINAL_DISPLAY.items()))), separators=compact)),
+        ):
+            with self.subTest(label=label):
+                step, _ = atif_extra_plan_before_shell_step(label, "direct")
+                step["observation"] = atif_wrapper_step(
+                    label, step["tool_calls"][0]["arguments"]["input"], content)["observation"]
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           "invalid plan before shell result")
+
+    def test_plan_before_shell_checks_pid_across_admitted_routes(self):
+        path = f"{WORKDIR}/sample.pid"
+        writer = FINAL_SHELL_STATEMENT.replace(
+            json.dumps(SCRIPT), json.dumps(f'echo "$$" > {path}; exec sleep {SLEEP_DURATION}'))
+        def probe(statement):
+            return statement.replace(json.dumps(SCRIPT), json.dumps(f'kill -0 "$(cat {path})"'))
+
+        display = json.dumps(TERMINAL_DISPLAY)
+        mixed = atif_plan_before_shell_step("mixed", "output", writer)
+        terminal = dict(atif_terminal_step("terminal-pid", probe(TERMINAL_SOURCE), display), timestamp=LATER)
+        shell_first = atif_final_shell_plan_step(probe(FINAL_SHELL_PLAN_SOURCE))
+        pair = atif_foreground_pair(producer_source=probe(TERMINAL_SOURCE))
+        bash_call = atif_bash("bash-pid")
+        bash_call["arguments"]["command"] = f'kill -0 "$(cat {path})"'
+        bash = atif_step([bash_call], [atif_bash_result("bash-pid")], timestamp=LATER)
+        terminal_writer = atif_terminal_step("terminal-writer", writer + f"{TERMINAL_PRINT}\n", display)
+        mixed_probe = dict(atif_plan_before_shell_step("mixed-probe", "output", probe(FINAL_SHELL_STATEMENT)),
+                           timestamp=LATER)
+        earlier = atif_terminal_step("first-blocker", 'text("unproved");', "")
+        plain = atif_terminal_step("ordinary-plain", writer + "text(r.output);\n", "")
+        for mode in ("--harbor-trial", "--harbor-run"):
+            for label, steps, reasons in (
+                ("terminal", [mixed, terminal], ("call mixed: UNPROVEN_WAIT", "call terminal-pid")),
+                ("shell-first", [mixed, shell_first], ("call mixed: UNPROVEN_WAIT", f"call {FINAL_SHELL_CALL}")),
+                ("pair", [mixed, *pair], ("call mixed: UNPROVEN_WAIT", f"call {PAIR_PRODUCER}")),
+                ("bash", [mixed, bash], ("call mixed: UNPROVEN_WAIT", "call bash-pid")),
+                ("terminal-writer", [terminal_writer, mixed_probe],
+                 ("call terminal-writer: UNPROVEN_WAIT", "call mixed-probe")),
+                ("earlier-blocker", [mixed, earlier, terminal], ("call first-blocker: unsupported tool request",)),
+                ("existing-standalone", [plain, terminal], ()),
+            ):
+                with self.subTest(mode=mode, label=label):
+                    root = self.parent / f"pid-{mode}-{label}"
+                    self.output = root.with_name(root.name + "-export")
+                    trial = write_atif_trial(root, steps, agent_name=CODEX_AGENT,
+                                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                    write_atif_run_result(root, trial)
+                    converted = self.invoke(mode, trial if mode == "--harbor-trial" else root,
+                                            "--drop-response-check")
+                    if reasons:
+                        self.assert_no_publication(converted, *reasons)
+                    else:
+                        self.assertEqual(converted.returncode, 0, converted.stderr)
 
     def test_final_shell_plan_rejects_unproved_original_input_and_evidence(self):
         script = FINAL_SHELL_PLAN_SOURCE
