@@ -456,6 +456,17 @@ the file. It does not use the historical line count as the limit.
 The caller validates the live stream and RPC status. Bridge audit
 finalization still applies.
 
+**Replay a verified Codex image read.** This mapping assumes equivalent
+initial benchmark task filesystems. Replay uses the recorded absolute
+path inside the selected task sandbox, not on the host. It requires a
+successful live whole-file `ReadFile` with `max_bytes=0`. A missing or
+unreadable file, or an incomplete read, fails replay.
+
+Unchecked replay omits only the image presentation. The converter checks
+the linked receipt but does not decode or export historical media. Replay
+does not compare the live response with the historical result. The
+filesystem assumption does not establish file identity.
+
 **Replay edits with a nonempty old string.** The converter checks the linked
 success and repeated request fields. It checks any original file snapshot
 against the literal change and patch.

@@ -124,7 +124,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def write_atif_trial(parent, steps, *, name=TRIAL, run=RUN, agent_name=ALTERNATE_AGENT):
+def write_atif_trial(parent, steps, *, name=TRIAL, run=RUN, agent_name=ALTERNATE_AGENT, agent_version=None):
     trial = parent / name
     agent = trial / "agent"
     agent.mkdir(parents=True)
@@ -134,16 +134,22 @@ def write_atif_trial(parent, steps, *, name=TRIAL, run=RUN, agent_name=ALTERNATE
                  "ref": DIGEST},
     }
     write_json(trial / "config.json", config)
+    agent_info = dict(name=agent_name)
+    if agent_version is not None:
+        agent_info["version"] = agent_version
     write_json(trial / "result.json", {
         "trial_name": name, "task_name": "terminal-bench/task", "source": config["task"]["source"],
         "task_id": {"org": "terminal-bench", "name": "task", "ref": None},
-        "agent_info": {"name": agent_name}, "config": config,
+        "agent_info": agent_info, "config": config,
         "agent_execution": {"started_at": PHASE_START, "finished_at": END},
         "verifier_result": {"rewards": {"reward": 0}},
     })
-    write_json(agent / "trajectory.json", {
+    trajectory = {
         "schema_version": "ATIF-v1.7", "session_id": THREAD, "steps": steps,
-    })
+    }
+    if agent_version is not None:
+        trajectory["agent"] = agent_info
+    write_json(agent / "trajectory.json", trajectory)
     return trial
 
 
@@ -334,6 +340,31 @@ def atif_terminal_step(call_id, script, *chunks):
     return step
 
 
+IMAGE_PATH = "/fixture assets/éxample.png"
+IMAGE_AGENT_VERSION = "0.144.1"
+IMAGE_TOKEN_QUARTETS = 128
+IMAGE_TOKEN = "AbCd" * IMAGE_TOKEN_QUARTETS + "NotAnImage=="
+
+
+def image_source(path, detail="original", binding="r", comma=" ", join=" ", end="\n"):
+    return (f'const {binding} = await tools.view_image({{path:"{path}",{comma}detail:"{detail}"}});'
+            f'{join}image({binding}.image_url);{end}')
+
+
+def atif_image_step(call_id, script, *, media="png", wall="12.3", token=IMAGE_TOKEN):
+    step = atif_terminal_step(call_id, script)
+    step.update(model_name="fixture/image-model", message="Display a sample image.")
+    step["observation"]["results"][0]["content"] = repr([
+        dict(type="input_text", text=f"Script completed\nWall time {wall} seconds\nOutput:\n"),
+        dict(type="input_image", image_url=f"data:image/{media};base64,{token}", detail="high"),
+    ])
+    return step
+
+
+def write_atif_image_trial(parent, steps, *, name=TRIAL):
+    return write_atif_trial(parent, steps, name=name, agent_name=CODEX_AGENT, agent_version=IMAGE_AGENT_VERSION)
+
+
 def codex_prelude():
     messages = (("system", BEFORE_PHASE), ("user", BEFORE_PHASE), ("user", LAST_PRELUDE))
     return [
@@ -438,6 +469,222 @@ class ConvertATIFTest(unittest.TestCase):
             with self.subTest(name=name, options=options):
                 self.output = self.parent / f"source-{name}{'-unchecked' if options else ''}"
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), *reasons)
+
+    def test_codex_image_read_exports_only_live_read_requests(self):
+        layouts = (
+            ("r", " ", " ", "\n", ("original",)),
+            ("r", " ", "\n", "\n", ("original",)),
+            ("r", "", " ", "\n", ("original", "high")),
+            ("r", "", "\n", "\n", ("original", "high")),
+            ("r", "", "\n", "", ("original", "high")),
+            ("img", "", "\n", "\n", ("original",)),
+            ("a", "", "\n", "\n", ("original",)),
+            ("b", "", "\n", "\n", ("original",)),
+            ("im", "", "\n", "\n", ("original",)),
+        )
+        steps, expected = [], []
+        for binding, comma, join, end, details in layouts:
+            for detail in details:
+                sequence = len(steps) + FIRST_STEP_ID
+                call_id = f"fixture-image-{sequence}"
+                path = f"{IMAGE_PATH}.{sequence}"
+                at = START if not steps else LATER
+                script = image_source(path, detail, binding, comma, join, end)
+                step = atif_image_step(call_id, script, media="png" if detail == "original" else "jpeg")
+                step.update(timestamp=at, step_id=sequence)
+                if detail == "high":
+                    del step["metrics"]["cached_tokens"]
+                steps.append(step)
+                expected.append(dict(operation_class="read", status="completed", path=path, max_bytes=0,
+                                     run_id=RUN, task_id=TRIAL, sandbox_id=THREAD, sequence=sequence,
+                                     tool_call_id=call_id, step_target_at=at, stdin_encoding="utf-8"))
+        root = self.parent / "job"
+        trial = write_atif_image_trial(root, codex_prelude() + steps)
+        write_atif_run_result(root, trial)
+        trajectory = trial / "agent" / "trajectory.json"
+        original = trajectory.read_bytes()
+        for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+            with self.subTest(mode=mode):
+                self.output = self.parent / mode.removeprefix("--")
+                converted = self.invoke(mode, source, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+                self.assertEqual([json.loads(line) for line in (bridge / "tool-calls.jsonl").read_bytes().splitlines()],
+                                 expected)
+                for exported in self.output.rglob("*"):
+                    if exported.is_file():
+                        self.assertNotIn(IMAGE_TOKEN.encode(), exported.read_bytes())
+                self.assertEqual(trajectory.read_bytes(), original)
+
+    def test_codex_image_read_rejects_unproved_source_or_evidence(self):
+        call_id = "fixture-image"
+        script = image_source(IMAGE_PATH)
+        bad_source = "unsupported tool request or outcome"
+        for name, source, reason in (
+            ("environment", script.replace(", detail:", ', environment_id:"other", detail:'), bad_source),
+            ("computed-path", script.replace(f'"{IMAGE_PATH}"', '"fixture" + ".png"'), bad_source),
+            ("escaped-path", image_source(r"/fixture\u002eimg"), bad_source),
+            ("relative", image_source("fixture.png"), "invalid image read path"),
+            ("root", image_source("/"), "invalid image read path"),
+            ("not-normalized", image_source("/fixture/../sample.png"), "invalid image read path"),
+            ("double-slash", image_source("//fixture.png"), "invalid image read path"),
+            ("trailing-slash", image_source("/fixture.png/"), "invalid image read path"),
+            ("second-effect", script + "image(r.image_url);\n", bad_source),
+            ("different-consumer", script.replace("image(", "text("), bad_source),
+            ("wrong-binding", script.replace("image(r.", "image(b."), bad_source),
+            ("unwitnessed-detail-variant", image_source(IMAGE_PATH, "high"), "unsupported image read layout"),
+            ("unwitnessed-spacing", image_source(IMAGE_PATH, end=""), "unsupported image read layout"),
+        ):
+            with self.subTest(name=name):
+                self.output = self.parent / f"out-{name}"
+                trial = write_atif_image_trial(self.parent, [atif_image_step(call_id, source)], name=name)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           call_id, reason)
+
+        content = atif_image_step(call_id, script)["observation"]["results"][0]["content"]
+        envelope = "invalid image read completion envelope"
+        for name, mutate, reason in (
+            ("wrong-source", lambda s, q, r, d: s.update(source="user"), "image read step metadata"),
+            ("hook", lambda s, q, r, d: s.update(hook={}), "image read step metadata"),
+            ("count", lambda s, q, r, d: s.update(llm_call_count=True), "image read step metadata"),
+            ("counter", lambda s, q, r, d: s["metrics"].update(cached_tokens=None), "image read step metadata"),
+            ("message", lambda s, q, r, d: s.update(message="sample\0text"), "image read step metadata"),
+            ("phase", lambda s, q, r, d: s.update(timestamp=BEFORE_PHASE), "timestamp is outside agent phase"),
+            ("request-extra", lambda s, q, r, d: q.update(extra={}), "image read request or observation metadata"),
+            ("observation-extra", lambda s, q, r, d: s["observation"].update(extra={}),
+             "image read request or observation metadata"),
+            ("result-extra", lambda s, q, r, d: r.update(extra={}), envelope),
+            ("missing-result", lambda s, q, r, d: s["observation"]["results"].clear(), "missing observation"),
+            ("extra-result", lambda s, q, r, d: s["observation"]["results"].append(r), "duplicate observation"),
+            ("extra-request", lambda s, q, r, d: s["tool_calls"].append(dict(q, tool_call_id="sibling")),
+             "image read request or observation metadata"),
+            ("wrong-result-id", lambda s, q, r, d: r.update(source_call_id="other"), "observation has no request"),
+            ("wrong-detail-id", lambda s, q, r, d: s["extra"]["tool_call_details"].update(other=d),
+             "contradictory image read details"),
+            ("blank-turn-id", lambda s, q, r, d: s["extra"].update(codex_turn_id=" "), "image read details"),
+            ("wrong-repeated-input", lambda s, q, r, d: d.update(raw_arguments=script + "\n"), "image read details"),
+            ("running-status", lambda s, q, r, d: d.update(status="running"), "image read details"),
+            ("failed-status", lambda s, q, r, d: d.update(status="failed"), "image read details"),
+        ):
+            with self.subTest(name=name):
+                self.output = self.parent / f"out-{name}"
+                step = atif_image_step(call_id, script)
+                mutate(step, step["tool_calls"][0], step["observation"]["results"][0],
+                       step["extra"]["tool_call_details"][call_id])
+                trial = write_atif_image_trial(self.parent, [step], name=name)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
+
+        for name, invalid in (
+            ("running-envelope", content.replace("Script completed", "Script running")),
+            ("failed-envelope", content.replace("Script completed", "Script failed")),
+            ("wrong-wall-format", content.replace("12.3 seconds", "12.34 seconds")),
+            ("text-receipt", PLAN_RESULT),
+            ("wrong-reported-detail", content.replace("'high'", "'original'")),
+            ("bad-media", content.replace("image/png", "image/webp")),
+            ("empty-token", content.replace(IMAGE_TOKEN, "")),
+            ("bad-alphabet", content.replace(IMAGE_TOKEN, "foo_")),
+            ("bad-padding", content.replace(IMAGE_TOKEN, "A===")),
+            ("bad-token-length", content.replace(IMAGE_TOKEN, "ABC")),
+            ("effect-after-image", content[:-1] + ", {'type': 'input_text', 'text': 'extra'}]"),
+        ):
+            with self.subTest(name=name):
+                self.output = self.parent / f"out-{name}"
+                step = atif_image_step(call_id, script)
+                step["observation"]["results"][0]["content"] = invalid
+                trial = write_atif_image_trial(self.parent, [step], name=name)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), envelope)
+
+    def test_codex_image_read_keeps_checked_and_agent_boundaries(self):
+        step = atif_image_step("fixture-image", image_source(IMAGE_PATH))
+        codex = write_atif_image_trial(self.parent, [step], name="codex")
+        claude = write_atif_trial(self.parent, [step], name="claude", agent_name="claude-code")
+        self.assert_no_publication(self.invoke("--harbor-trial", codex), "image read response comparison evidence")
+        self.assert_no_publication(self.invoke("--harbor-trial", claude, "--drop-response-check"),
+                                   "unsupported tool request or outcome")
+
+    def test_codex_image_read_requires_both_recorded_versions(self):
+        step = atif_image_step("fixture-image", image_source(IMAGE_PATH))
+        unsupported_version = "0.144.2"
+        missing = object()
+        for name, atif_version, harbor_version in (
+            ("missing-atif", missing, IMAGE_AGENT_VERSION),
+            ("missing-harbor", IMAGE_AGENT_VERSION, missing),
+            ("null-atif", None, IMAGE_AGENT_VERSION),
+            ("wrong-harbor-type", IMAGE_AGENT_VERSION, [IMAGE_AGENT_VERSION]),
+            ("mismatched-versions", IMAGE_AGENT_VERSION, unsupported_version),
+            ("unsupported-versions", unsupported_version, unsupported_version),
+        ):
+            root = self.parent / name
+            trial = write_atif_image_trial(root, [step])
+            write_atif_run_result(root, trial)
+            for path, field, version in (
+                (trial / "agent" / "trajectory.json", "agent", atif_version),
+                (trial / "result.json", "agent_info", harbor_version),
+            ):
+                record = json.loads(path.read_bytes())
+                if version is missing:
+                    del record[field]["version"]
+                else:
+                    record[field]["version"] = version
+                write_json(path, record)
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                with self.subTest(name=name, mode=mode):
+                    self.output = self.parent / f"out-{name}-{mode}"
+                    self.assert_no_publication(self.invoke(mode, source, "--drop-response-check"),
+                                               "fixture-image", "unsupported image read agent version")
+
+    def test_codex_image_read_path_limits(self):
+        component_limit = 255
+        byte_pair = "é"
+        wide_component = byte_pair * (component_limit // len(byte_pair.encode()))
+        for name, path, accepted in (
+            ("component-limit", f"/fixture assets /{wide_component}a", True),
+            ("too-wide", f"/fixture/{wide_component}{byte_pair}", False),
+            ("del", "/fixture/\x7fimage.png", False),
+            ("leading-space", f" {IMAGE_PATH}", False),
+            ("trailing-space", f"{IMAGE_PATH}\u00a0", False),
+        ):
+            root = self.parent / name
+            trial = write_atif_image_trial(root, [atif_image_step("fixture-image", image_source(path))])
+            write_atif_run_result(root, trial)
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                with self.subTest(name=name, mode=mode):
+                    self.output = self.parent / f"out-{name}-{mode}"
+                    converted = self.invoke(mode, source, "--drop-response-check")
+                    if accepted:
+                        self.assertEqual(converted.returncode, 0, converted.stderr)
+                        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+                        self.assertEqual(json.loads(log.read_bytes())["path"], path)
+                    else:
+                        self.assert_no_publication(converted, "invalid image read path")
+
+    def test_codex_image_read_receipt_size(self):
+        kib = 1 << 10
+        mib = kib * kib
+        near_four_mib = 4 * mib - kib
+        receipt_limit = 64 * mib
+        quartet = "AbCd"
+        for name, body_bytes, accepted in (
+            ("near-four-mib", near_four_mib, True),
+            ("above-cap", receipt_limit, False),  # The receipt also contains the envelope.
+        ):
+            root = self.parent / name
+            step = atif_image_step("fixture-image", image_source(IMAGE_PATH), token=quartet * (body_bytes // len(quartet)))
+            trial = write_atif_image_trial(root, [step])
+            del step
+            write_atif_run_result(root, trial)
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                with self.subTest(name=name, mode=mode):
+                    self.output = self.parent / f"out-{name}-{mode}"
+                    converted = self.invoke(mode, source, "--drop-response-check")
+                    if accepted:
+                        self.assertEqual(converted.returncode, 0, converted.stderr)
+                        for path in self.output.rglob("*"):
+                            if path.is_file():
+                                self.assertNotIn(quartet.encode(), path.read_bytes())
+                    else:
+                        self.assert_no_publication(converted, "invalid image read completion envelope")
 
     def test_codex_prelude_preserves_export_and_call_order(self):
         first, later = "first-exec", "later-exec"

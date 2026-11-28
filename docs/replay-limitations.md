@@ -204,6 +204,25 @@ The limits below describe current behavior, not the
   Separately recorded sandbox calls, including supported hook commands,
   keep their order and use the same admission rules. This does not establish
   whether an unrecorded hook ran.
+- The converter accepts only supported literal layouts for one Codex
+  `view_image` call that displays only its returned image. Both recorded
+  version fields must be the string `0.144.1`: ATIF `agent.version` and
+  Harbor result `agent_info.version`. This checks the recorded Codex
+  version, not an image digest. The call requires a standalone agent
+  step, matching input and call details, and a linked
+  `Script completed` receipt with one PNG or JPEG image reported as
+  `high` detail. The converter does not decode the payload or compare it
+  with the live file.
+  For this form, the path must be a normalized absolute sandbox path
+  under 4096 UTF-8 bytes, with at most 255 UTF-8 bytes per component.
+  ASCII DEL and whitespace at the start or end of the full path are
+  unsupported. Interior spaces and Unicode are allowed. The converter
+  preserves the path as recorded. Relative paths, environment selectors,
+  and extra operations are unsupported.
+  Use `--drop-response-check` and `replay.response_check: false`. Replay
+  [reads the whole live file](design/replayer.md#94-harbor-conversion-and-replay)
+  without reproducing the image presentation. This read does not use the
+  JavaScript runner.
 - A Codex `Add File` import needs one literal patch with a single Add in
   the supported `apply_patch` wrapper. The linked result must report `Script completed`
   with the nested `{}` success receipt. The receipt has no comparable write

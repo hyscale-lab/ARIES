@@ -201,6 +201,8 @@ reads the entire live file, even when the historical result is absent or
 partial. An explicit `limit` keeps the requested line window. An offset
 without a limit needs linked evidence that the historical read reached
 the end of the file. Replay then reads to the live end of the file.
+The supported Codex `view_image` form also needs the opt-out. Replay reads
+the whole live file but does not display or compare the image.
 An empty-old `Edit` needs the opt-out even with a valid patch. The patch
 proves the write body, not a comparable write response.
 Other Edit results without a comparison patch, Codex `Add File` results,

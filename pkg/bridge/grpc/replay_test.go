@@ -2697,16 +2697,17 @@ func TestPreflightHarborReadWindow(t *testing.T) {
 }
 
 func TestPreflightHarborReadWholeFile(t *testing.T) {
-	const path = "/app/whole.txt"
+	const path = "/fixture assets/éxample.png"
 	const occurrence, unlimited = 0, 0
 	const historicalText = "recorded line\n"
 	const liveText = historicalText + "additional line\nlast line"
 	for _, tc := range []struct {
 		name, field, want string
 		value             any
-		checked           bool
+		checked, missing  bool
 	}{
 		{name: "unchecked reads to EOF"},
+		{name: "unchecked missing live file", missing: true},
 		{name: "checked", checked: true, want: "comparison evidence is missing"},
 		{name: "ambiguous without byte limit field", field: "max_bytes", want: "window is invalid"},
 		{name: "null limit", field: "max_bytes", value: json.RawMessage("null"), want: "limit is invalid"},
@@ -2757,14 +2758,25 @@ func TestPreflightHarborReadWholeFile(t *testing.T) {
 				!strings.Contains(err.Error(), "export response_check is false") {
 				t.Fatalf("checked preflight accepted unchecked read: %v", err)
 			}
-			executor := newFakeExecutor(fstest.MapFS{path[1:]: &fstest.MapFile{Data: []byte(liveText)}})
+			files := fstest.MapFS{}
+			if !tc.missing {
+				files[path[1:]] = &fstest.MapFile{Data: []byte(liveText)}
+			}
+			executor := newFakeExecutor(files)
 			manager, client, endpoint := startBridge(t, executor, Options{CaptureReplay: true, OmitRawLog: true})
 			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
 			defer cancel()
-			if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err != nil {
+			err = ReplayCalls(ctx, replayTestDeadline, client, plan)
+			stop(t, manager)
+			if tc.missing {
+				if err == nil || !strings.Contains(err.Error(), "RPC failed (NotFound)") {
+					t.Fatalf("missing live file replay error = %v, want NotFound", err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
-			stop(t, manager)
 			digest := sha256.Sum256([]byte(liveText))
 			records := readToolCalls(t, endpoint.LogPaths[0])
 			if len(records) != len(plan.Calls) || records[occurrence]["sha256"] != hex.EncodeToString(digest[:]) ||

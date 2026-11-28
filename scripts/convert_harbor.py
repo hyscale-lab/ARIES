@@ -48,6 +48,7 @@ EDIT_PROOF_PASSES = 4
 EDIT_LEADING_TAB = re.compile(rb"(?m)^\t")
 # Linux PATH_MAX includes the terminating NUL.
 LINUX_PATH_MAX = 4096
+LINUX_NAME_MAX = 255
 REPLAY_ORIGIN_BYTES = len(',"replay_at":"2006-01-02T15:04:05.999999999Z"')
 MAX_INT64 = (1 << 63) - 1
 MAX_DURATION_NS = MAX_INT64
@@ -172,6 +173,27 @@ WRAPPER_RESULT = re.compile(
 )
 # Allow up to four rendered characters per captured byte plus the envelope.
 MAX_WRAPPER_RECEIPT_CHARS = MAX_WRAPPER_REQUEST_BYTES * len(r"\x00") + MAX_COMPLETION_RECEIPT_CHARS
+
+IMAGE_AGENT_VERSION = "0.144.1"
+IMAGE_INPUT = re.compile(
+    r'const (?P<binding>r|img|a|b|im) = await tools\.view_image\(\{path:"(?P<path>[^"\\\x00-\x1f\u2028\u2029]+)",'
+    r'(?P<comma> ?)detail:"(?P<detail>original|high)"\}\);(?P<join>[ \n])'
+    r'image\((?P=binding)\.image_url\);(?P<end>\n?)'
+)
+IMAGE_LAYOUTS = {
+    ("r", " ", " ", "\n"),
+    ("r", " ", "\n", "\n"),
+    ("r", "", " ", "\n"),
+    ("r", "", "\n", "\n"),
+    ("r", "", "\n", ""),
+    *((binding, "", "\n", "\n") for binding in ("img", "a", "b", "im")),
+}
+IMAGE_HEADER = re.compile(rf"\[{TEXT_ITEM}'Script completed\\nWall time [0-9]+\.[0-9] seconds\\nOutput:\\n'\}}, ")
+IMAGE_RESULT = re.compile(
+    r"\{'type': 'input_image', 'image_url': 'data:image/(?:png|jpeg);base64,"
+    r"(?P<body>[A-Za-z0-9+/]+={0,2})', 'detail': 'high'\}\]"
+)
+BASE64_GROUP_CHARS = len("AAAA")
 
 
 class Unsupported(ValueError):
@@ -351,12 +373,16 @@ def encoded_origin_size(anchor):
     return len(',"source_at":""') + len(canonical_plan_time(anchor[0]))
 
 
-def atif_calls(path, started, completed, response_check, agent_name):
+def atif_calls(path, started, completed, response_check, agent_info):
     document = load_json(path)
     thread, steps = document.get("session_id"), document.get("steps")
     require(document.get("schema_version") == "ATIF-v1.7" and isinstance(thread, str) and thread.strip()
             and isinstance(steps, list), "trajectory.json: invalid format or session ID")
     groups, requests, results = [], {}, {}
+    agent_name = agent_info["name"]
+    atif_agent = document.get("agent")
+    image_version_matches = (isinstance(atif_agent, dict)
+                             and atif_agent.get("version") == IMAGE_AGENT_VERSION == agent_info.get("version"))
     prelude = agent_name == "codex"
     for index, step in enumerate(steps):
         require(isinstance(step, dict), "trajectory.json: invalid step")
@@ -407,7 +433,7 @@ def atif_calls(path, started, completed, response_check, agent_name):
                     f"call {call_id}: missing observation")
             _, result = results.get(call_id, (None, None))
             try:
-                record = atif_record(call, result, step, response_check)
+                record = atif_record(call, result, step, response_check, agent_name, image_version_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -463,7 +489,7 @@ def verified_bash_refusal(arguments, content):
     return True
 
 
-def atif_record(call, result, step, response_check):
+def atif_record(call, result, step, response_check, agent_name, image_version_matches):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -508,6 +534,9 @@ def atif_record(call, result, step, response_check):
         start = WRAPPER_START.match(script)
         if start:
             return wrapper_record(call, script, start.end(), result, step, response_check)
+        if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
+            require(image_version_matches, "unsupported image read agent version")
+            return image_record(call, script, image, result, step, response_check)
     if name == "Bash":
         return bash_record(call, result, extra, metadata, context, response_check)
     if name == "Read":
@@ -584,8 +613,7 @@ def wrapper_number(token):
             "invalid wrapper numeric option")
 
 
-def check_terminal_wrapper_step(step):
-    invalid = "invalid terminal wrapper step metadata"
+def check_terminal_wrapper_step(step, invalid):
     require(step.keys() == STANDALONE_STEP_FIELDS | STANDALONE_DESCRIPTIVE_FIELDS, invalid)
     require(step["source"] == "agent" and isinstance(step["timestamp"], str)
             and type(step["step_id"]) is int and step["step_id"] > 0
@@ -596,19 +624,22 @@ def check_terminal_wrapper_step(step):
     require(valid_standalone_metrics(step["metrics"], allow_missing_cached_tokens=True), invalid)
 
 
-def check_terminal_wrapper(call, script, step, display):
-    check_terminal_wrapper_step(step)
+def check_terminal_wrapper_evidence(call, script, step, operation):
+    check_terminal_wrapper_step(step, f"invalid {operation} step metadata")
     call_id = call["tool_call_id"]
     context = step.get("extra")
     require(call.keys() == STANDALONE_REQUEST_FIELDS
             and len(step["tool_calls"]) == 1 and step["observation"].keys() == {"results"},
-            "unsupported terminal wrapper request or observation metadata")
+            f"unsupported {operation} request or observation metadata")
     require(isinstance(context, dict) and context.keys() == {"api_call_id", "codex_turn_id", "tool_call_details"}
             and all(isinstance(context[key], str) and context[key].strip()
                     for key in ("api_call_id", "codex_turn_id"))
             and context.get("tool_call_details") == {call_id: dict(raw_arguments=script, status="completed")},
-            "missing or contradictory terminal wrapper details")
+            f"missing or contradictory {operation} details")
 
+
+def check_terminal_wrapper(call, script, step, display):
+    check_terminal_wrapper_evidence(call, script, step, "terminal wrapper")
     invalid = "invalid terminal wrapper result"
     try:
         result = json_object(literal_eval(display), TERMINAL_RESULT_DECODER)
@@ -625,6 +656,31 @@ def check_terminal_wrapper(call, script, step, display):
             and type(exit_code) is int and abs(exit_code) <= MAX_JS_SAFE_INTEGER
             and type(count) is int and 0 <= count <= MAX_JS_SAFE_INTEGER
             and isinstance(output, str) and not re.search(r"[\ud800-\udfff]", output), invalid)
+
+
+def image_record(call, script, source, result, step, response_check):
+    layout = source.group("binding", "comma", "join", "end")
+    require(layout in IMAGE_LAYOUTS and (source["detail"] == "original" or source["binding"] == "r" and not source["comma"]),
+            "unsupported image read layout")
+    path = source["path"]
+    invalid_path = "invalid image read path"
+    require(edit_text(path) and path.startswith("/") and path == path.strip() and "\x7f" not in path, invalid_path)
+    encoded_path = path.encode()
+    require(len(encoded_path) < LINUX_PATH_MAX and all(
+        part not in (b"", b".", b"..") and len(part) <= LINUX_NAME_MAX
+        for part in encoded_path[1:].split(b"/")), invalid_path)
+    check_terminal_wrapper_evidence(call, script, step, "image read")
+    require(edit_text(step["message"]), "invalid image read step metadata")
+    invalid = "invalid image read completion envelope"
+    content = result.get("content")
+    require(result.keys() == {"source_call_id", "content"} and isinstance(content, str)
+            and len(content) <= MAX_METADATA_BYTES, invalid)
+    header = IMAGE_HEADER.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS)
+    require(header, invalid)
+    image = IMAGE_RESULT.fullmatch(content, header.end())
+    require(image and (image.end("body") - image.start("body")) % BASE64_GROUP_CHARS == 0, invalid)
+    require(not response_check, "missing image read response comparison evidence; use --drop-response-check")
+    return dict(operation_class="read", status="completed", path=path, max_bytes=0)
 
 
 def wrapper_record(call, script, offset, result, step, response_check):
@@ -1402,7 +1458,7 @@ def convert(trial, response_check):
     started_at = result["agent_execution"].get("started_at")
     started = timestamp(started_at) if started_at is not None else None
     require(started is None or started[1] <= completed[1], "agent phase end is before phase start")
-    thread, calls = atif_calls(trial / "agent" / "trajectory.json", started, completed, response_check, agent_name)
+    thread, calls = atif_calls(trial / "agent" / "trajectory.json", started, completed, response_check, result["agent_info"])
     anchor = (calls[0][2] or started) if calls else None
     records = []
     targets = []
