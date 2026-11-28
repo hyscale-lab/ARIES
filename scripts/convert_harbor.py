@@ -93,15 +93,31 @@ BASH_EXPLICIT_APPROVAL_RECEIPTS = re.compile(
     r"Dangerous (?:rm|rmdir) operation detected: '[^'\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+'\n\n"
     + re.escape(BASH_EXPLICIT_APPROVAL)
 )
-PLAN_STEP = (
-    r'\{\s*step\s*:\s*"(?:[^"\\\x00-\x1f\u2028\u2029]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
-    r'\s*,\s*status\s*:\s*"(?:pending|in_progress|completed)"\s*\}'
-)
+PLAN_STRING = r'"(?:[^"\\\x00-\x1f\u2028\u2029]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
+PLAN_STATUS = r'"(?:pending|in_progress|completed)"'
+PLAN_STEP = rf"\{{\s*step\s*:\s*{PLAN_STRING}\s*,\s*status\s*:\s*{PLAN_STATUS}\s*\}}"
+QUOTED_PLAN_STEP = rf'\{{\s*"step"\s*:\s*{PLAN_STRING}\s*,\s*"status"\s*:\s*{PLAN_STATUS}\s*\}}'
+PLAN_ARRAY = rf"\[\s*{PLAN_STEP}(?:\s*,\s*{PLAN_STEP})*\s*\]"
+PLAN_UPDATE = r"await\s+tools\.update_plan\(\s*\{\s*"
+PLAN_EXPLANATION = rf"explanation\s*:\s*{PLAN_STRING}\s*,\s*"
 PLAN_INPUT = re.compile(
-    rf"\s*const\s+p\s*=\s*await\s+tools\.update_plan\(\s*\{{\s*plan\s*:\s*\[\s*"
-    rf"{PLAN_STEP}(?:\s*,\s*{PLAN_STEP})*\s*\]\s*\}}\s*\);\s*text\(p\);\s*",
+    rf"\s*const\s+p\s*=\s*{PLAN_UPDATE}plan\s*:\s*{PLAN_ARRAY}\s*\}}\s*\);\s*text\(p\);\s*",
     re.ASCII,
 )
+EXPLAINED_PLAN_INPUT = re.compile(
+    rf'\s*(?:const\s+(?P<binding>p|r|plan)\s*=\s*|text\(\s*){PLAN_UPDATE}'
+    rf'{PLAN_EXPLANATION}(?:plan|"plan")\s*:\s*{PLAN_ARRAY}\s*\}}\s*\)'
+    r"(?(binding);\s*text\((?P=binding)\);|\s*\);)\s*",
+    re.ASCII,
+)
+EXPLAINED_QUOTED_PLAN_INPUT = re.compile(
+    rf'\s*const\s+plan\s*=\s*{PLAN_UPDATE}{PLAN_EXPLANATION}"plan"\s*:\s*'
+    rf"\[\s*{QUOTED_PLAN_STEP}(?:\s*,\s*{QUOTED_PLAN_STEP})*\s*\]\s*\}}\s*\);\s*text\(plan\);\s*",
+    re.ASCII,
+)
+STANDALONE_STEP_FIELDS = {"extra", "observation", "source", "timestamp", "tool_calls"}
+STANDALONE_DESCRIPTIVE_FIELDS = {"llm_call_count", "message", "metrics", "model_name", "step_id"}
+STANDALONE_REQUEST_FIELDS = {"tool_call_id", "function_name", "arguments"}
 ADD_INPUT_PREFIX = "const patch = "
 ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
 ADD_CAPTURE_SUFFIXES = (
@@ -436,8 +452,8 @@ def verified_bash_refusal(arguments, content):
 
 
 def atif_record(call, result, step, response_check):
-    context = step.get("extra", {})
     name, arguments = call.get("function_name"), call.get("arguments")
+    context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
     request_extra = call.get("extra", {})
     require(isinstance(request_extra, dict), "invalid tool request extra")
@@ -465,14 +481,19 @@ def atif_record(call, result, step, response_check):
         if "tool_use_result" in metadata:
             require(metadata["tool_use_result"] == "Error: " + EDIT_UNREAD_REASON, reason)
         return None
-    if name == "exec" and arguments.keys() == {"input"}:
-        script = arguments["input"]
-        if isinstance(script, str) and PLAN_INPUT.fullmatch(script):
-            check_plan_result(call["tool_call_id"], script, result, context)
+    if name == "exec" and arguments.keys() == {"input"} and isinstance(script := arguments["input"], str):
+        explained = bool(EXPLAINED_PLAN_INPUT.fullmatch(script) or EXPLAINED_QUOTED_PLAN_INPUT.fullmatch(script))
+        if explained or PLAN_INPUT.fullmatch(script):
+            if explained:
+                check_explained_plan_step(step)
+                require(len(step["tool_calls"]) == 1, "explained plan is not the only call in its step")
+                require(step["observation"].keys() == {"results"}, "unsupported plan observation fields")
+                require(call.keys() == STANDALONE_REQUEST_FIELDS, "unsupported plan request fields")
+            check_plan_result(call["tool_call_id"], script, result, context, explained)
             return None
-        if isinstance(script, str) and script.startswith(ADD_INPUT_PREFIX):
+        if script.startswith(ADD_INPUT_PREFIX):
             return add_record(call["tool_call_id"], script, result, step, response_check)
-        start = WRAPPER_START.match(script) if isinstance(script, str) else None
+        start = WRAPPER_START.match(script)
         if start:
             return wrapper_record(call["tool_call_id"], script, start.end(), result, context, response_check)
     if name == "Bash":
@@ -491,17 +512,53 @@ def completed_code_mode(result):
             and COMPLETION_RESULT.fullmatch(content))
 
 
-def check_plan_result(call_id, script, result, context):
+def check_explained_plan_step(step):
+    require(STANDALONE_STEP_FIELDS <= step.keys() <= STANDALONE_STEP_FIELDS | STANDALONE_DESCRIPTIVE_FIELDS,
+            "unsupported plan step fields")
+    require(isinstance(step["timestamp"], str), "invalid plan timestamp")
+    require(step["source"] == "agent", "invalid plan source")
+    if "step_id" in step:
+        require(type(step["step_id"]) is int and step["step_id"] > 0, "invalid plan step_id")
+    if "llm_call_count" in step:
+        require(type(step["llm_call_count"]) is int and step["llm_call_count"] >= 0, "invalid plan llm_call_count")
+    if "model_name" in step:
+        require(isinstance(step["model_name"], str) and step["model_name"], "invalid plan model_name")
+    if "message" in step:
+        require(isinstance(step["message"], str), "invalid plan message")
+    if "metrics" in step:
+        require(valid_standalone_metrics(step["metrics"]), "invalid plan metrics")
+
+
+def valid_standalone_metrics(metrics):
+    counters = {"cached_tokens", "completion_tokens", "prompt_tokens"}
+    extra_counters = {"reasoning_output_tokens", "total_tokens"}
+    extra_metrics = metrics.get("extra") if isinstance(metrics, dict) else None
+    return (isinstance(extra_metrics, dict) and metrics.keys() == counters | {"extra"}
+            and extra_metrics.keys() == extra_counters
+            and all(type(group[key]) is int and group[key] >= 0
+                    for group, keys in ((metrics, counters), (extra_metrics, extra_counters)) for key in keys))
+
+
+def check_plan_result(call_id, script, result, context, require_details):
     require(completed_code_mode(result), "invalid plan completion envelope")
-    check_code_mode_details(call_id, script, context, "plan")
+    check_code_mode_details(call_id, script, context, "plan", require_details=require_details)
 
 
-def check_code_mode_details(call_id, script, context, operation):
+def check_code_mode_details(call_id, script, context, operation, *, require_details=False):
     require(isinstance(context, dict), f"invalid {operation} step extra")
     details = context.get("tool_call_details", {})
     require(isinstance(details, dict) and isinstance(details.get(call_id, {}), dict),
              f"invalid {operation} tool_call_details")
     evidence = details.get(call_id, {})
+    if require_details:
+        require(context.keys() == {"api_call_id", "codex_turn_id", "tool_call_details"},
+                f"unsupported {operation} step extra fields")
+        for field in ("api_call_id", "codex_turn_id"):
+            require(isinstance(context[field], str) and context[field], f"invalid {operation} {field}")
+        require(details.keys() == {call_id}, f"unsupported {operation} tool_call_details fields")
+        fields = {"raw_arguments", "status"}
+        require(evidence.keys() >= fields, f"missing {operation} repeated evidence")
+        require(evidence.keys() <= fields, f"unsupported {operation} detail fields")
     require(evidence.get("raw_arguments", script) == script, f"{operation} raw_arguments contradict input")
     require(evidence.get("status", "completed") == "completed", f"{operation} status contradicts completion")
 
@@ -586,24 +643,15 @@ def add_record(call_id, script, result, step, response_check):
             "missing or contradictory Add File raw_arguments")
     require(evidence.get("status") == "completed", "missing or contradictory Add File status")
     if capture:
-        require(step.keys() == {"extra", "llm_call_count", "message", "metrics", "model_name", "observation",
-                                "source", "step_id", "timestamp", "tool_calls"}
+        require(step.keys() == STANDALONE_STEP_FIELDS | STANDALONE_DESCRIPTIVE_FIELDS
                 and step["source"] == "agent" and len(step["tool_calls"]) == 1
                 and step["timestamp"] is not None and step["observation"].keys() == {"results"},
                 "invalid Add File capture step")
         require(type(step["step_id"]) is int and type(step["llm_call_count"]) is int
                 and isinstance(step["model_name"], str) and isinstance(step["message"], str),
                 "invalid Add File capture step fields")
-        counters = {"cached_tokens", "completion_tokens", "prompt_tokens"}
-        extra_counters = {"reasoning_output_tokens", "total_tokens"}
-        metrics = step["metrics"]
-        extra_metrics = metrics.get("extra") if isinstance(metrics, dict) else None
-        require(isinstance(extra_metrics, dict) and metrics.keys() == counters | {"extra"}
-                and extra_metrics.keys() == extra_counters
-                and all(type(group[key]) is int and group[key] >= 0
-                        for group, keys in ((metrics, counters), (extra_metrics, extra_counters)) for key in keys),
-                "invalid Add File capture metrics")
-        require(step["tool_calls"][0].keys() == {"tool_call_id", "function_name", "arguments"},
+        require(valid_standalone_metrics(step["metrics"]), "invalid Add File capture metrics")
+        require(step["tool_calls"][0].keys() == STANDALONE_REQUEST_FIELDS,
                 "invalid Add File capture request")
         ids = ("api_call_id", "codex_turn_id")
         require(context.keys() == {*ids, "tool_call_details"}

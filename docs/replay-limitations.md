@@ -195,8 +195,13 @@ The limits below describe current behavior, not the
   result entry.
 - The converter omits a standalone Codex `update_plan` call only if the
   complete literal request and linked completion match the supported ATIF
-  form. It does not run JavaScript or omit a request that also calls a sandbox
-  tool. Separately recorded sandbox calls, including supported hook commands,
+  form. The supported explanation forms display the update result directly.
+  They require a literal `explanation` and repeated input and status that
+  agree with the request and completion. An explained plan must be the only
+  request in its ATIF step. Its step, request, observation, and per-call
+  details must use the supported evidence fields. The converter does not run
+  JavaScript or omit a request that also calls a sandbox tool.
+  Separately recorded sandbox calls, including supported hook commands,
   keep their order and use the same admission rules. This does not establish
   whether an unrecorded hook ran.
 - A Codex `Add File` import needs one literal patch with a single Add in

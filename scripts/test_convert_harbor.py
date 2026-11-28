@@ -85,6 +85,11 @@ PLAN_INPUT = (
     ']});\n'
     'text(p);'
 )
+EXPLAINED_PLAN_INPUT = PLAN_INPUT.replace('{plan:', '{explanation:"Check \\"sample\\" text",plan:')
+EXPLAINED_QUOTED_ENTRIES = (
+    EXPLAINED_PLAN_INPUT.replace("const p", "const plan").replace("text(p)", "text(plan)")
+    .replace(",plan:", ',"plan":').replace("{step:", '{"step":').replace(",status:", ',"status":')
+)
 PLAN_RESULT = (
     r"[{'type': 'input_text', 'text': 'Script completed\nWall time 0.0 seconds\nOutput:\n'}, "
     r"{'type': 'input_text', 'text': '{}'}]"
@@ -278,11 +283,22 @@ def atif_add_capture_step(call_id, patch, tail):
     return step
 
 
-def atif_plan_step(call_id):
-    call = dict(tool_call_id=call_id, function_name="exec", arguments={"input": PLAN_INPUT})
+def atif_plan_step(call_id, script=PLAN_INPUT):
+    call = dict(tool_call_id=call_id, function_name="exec", arguments={"input": script})
     result = dict(source_call_id=call_id, content=PLAN_RESULT)
     step = atif_step([call], [result], timestamp=START)
-    step["extra"]["tool_call_details"] = {call_id: dict(raw_arguments=PLAN_INPUT, status="completed")}
+    if script != PLAN_INPUT:
+        first_step = 1
+        one_model_call = 1
+        no_tokens = 0
+        step["extra"] = dict(api_call_id="sample-api", codex_turn_id="sample-turn")
+        step.update(
+            step_id=first_step, source="agent", model_name="sample-model", llm_call_count=one_model_call,
+            message='{"hooks": ["sample display only"]}',
+            metrics=dict(cached_tokens=no_tokens, completion_tokens=no_tokens, prompt_tokens=no_tokens,
+                         extra=dict(reasoning_output_tokens=no_tokens, total_tokens=no_tokens)),
+        )
+    step["extra"]["tool_call_details"] = {call_id: dict(raw_arguments=script, status="completed")}
     return step
 
 
@@ -394,6 +410,13 @@ class ConvertATIFTest(unittest.TestCase):
             self.assertIn(reason, converted.stderr)
         self.assertFalse(self.output.exists())
         self.assertEqual(list(self.parent.glob(".harbor-*")), [])
+
+    def assert_rejects_standalone_step(self, step, name, *reasons):
+        trial = write_atif_trial(self.parent, [step], name=name)
+        for options in ((), ("--drop-response-check",)):
+            with self.subTest(name=name, options=options):
+                self.output = self.parent / f"source-{name}{'-unchecked' if options else ''}"
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), *reasons)
 
     def test_codex_prelude_preserves_export_and_call_order(self):
         first, later = "first-exec", "later-exec"
@@ -2162,12 +2185,7 @@ class ConvertATIFTest(unittest.TestCase):
         ):
             step = atif_add_capture_step(call_id, patch, ADD_CAPTURE_TAILS["same-line"])
             change(step, step["tool_calls"][0], step["extra"])
-            trial = write_atif_trial(self.parent, [step], name=name)
-            self.output = self.parent / f"source-{name}"
-            for options in ((), ("--drop-response-check",)):
-                with self.subTest(name=name, options=options):
-                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
-                                               trial.name, call_id, reason)
+            self.assert_rejects_standalone_step(step, name, name, call_id, reason)
 
     def test_add_relative_path_cannot_use_session_or_shell_workdir(self):
         call_id = "call-relative-add"
@@ -2338,17 +2356,36 @@ class ConvertATIFTest(unittest.TestCase):
         self.assertEqual(converted.returncode, 0, converted.stderr)
 
     def test_verified_plan_only_trial_has_a_checked_empty_log(self):
-        step = atif_plan_step("call-plan")
-        trial = write_atif_trial(self.parent, [step])
-        converted = self.invoke("--harbor-trial", trial)
-        self.assertEqual(converted.returncode, 0, converted.stderr)
-        bridge = self.output / trial.name / "bridge"
-        log = (bridge / "tool-calls.jsonl").read_bytes()
-        runtime = json.loads((bridge / "runtime.json").read_bytes())
-        self.assertEqual(log, b"")
-        self.assertIs(runtime["response_check"], True)
-        self.assertEqual(runtime["tool_calls_bytes"], len(log))
-        self.assertEqual(runtime["tool_calls_sha256"], hashlib.sha256(log).hexdigest())
+        direct = EXPLAINED_PLAN_INPUT.replace("const p = await", "text(await").replace(");\ntext(p);", "));")
+        explained_r = EXPLAINED_PLAN_INPUT.replace("const p", "const r").replace("text(p)", "text(r)")
+        explained_plan = EXPLAINED_PLAN_INPUT.replace("const p", "const plan").replace("text(p)", "text(plan)")
+        for label, script in (
+            ("plain", PLAN_INPUT),
+            ("explained", EXPLAINED_PLAN_INPUT),
+            ("explained-r", explained_r),
+            ("explained-plan", explained_plan),
+            ("explained-direct", direct),
+            ("quoted-p", EXPLAINED_PLAN_INPUT.replace(",plan:", ',"plan":')),
+            ("quoted-r", explained_r.replace(",plan:", ',"plan":')),
+            ("quoted-plan", explained_plan.replace(",plan:", ',"plan":')),
+            ("quoted-direct", direct.replace(",plan:", ',"plan":')),
+            ("quoted-entries", EXPLAINED_QUOTED_ENTRIES),
+        ):
+            with self.subTest(label=label):
+                self.output = self.parent / f"output-{label}"
+                step = atif_plan_step("call-plan", script)
+                if label == "plain":
+                    del step["extra"]["tool_call_details"]
+                trial = write_atif_trial(self.parent, [step], name=label)
+                converted = self.invoke("--harbor-trial", trial)
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                log = (bridge / "tool-calls.jsonl").read_bytes()
+                runtime = json.loads((bridge / "runtime.json").read_bytes())
+                self.assertEqual(log, b"")
+                self.assertIs(runtime["response_check"], True)
+                self.assertEqual(runtime["tool_calls_bytes"], len(log))
+                self.assertEqual(runtime["tool_calls_sha256"], hashlib.sha256(log).hexdigest())
 
     def test_plan_omission_keeps_recorded_calls_in_step_order(self):
         step = atif_plan_step("call-plan")
@@ -2368,6 +2405,23 @@ class ConvertATIFTest(unittest.TestCase):
         self.assertEqual([record["tool_call_id"] for record in records], [hook_id, read_id])
         self.assertEqual([record["sequence"] for record in records], list(range(1, len(calls))))
         self.assertEqual([record.get("step_target_at") for record in records], [START, None])
+        self.assertEqual(records[0]["argv"], ["/bin/bash", "-c", SCRIPT])
+
+    def test_explained_plan_omission_keeps_recorded_calls_in_a_separate_step(self):
+        plan = atif_plan_step("call-plan", EXPLAINED_PLAN_INPUT)
+        hook_id, read_id = "call-z-hook", "call-a-read"
+        step = atif_step([atif_bash(hook_id), atif_read(read_id)],
+                         [atif_read_result(read_id), atif_bash_result(hook_id)], timestamp=LATER)
+        trial = write_atif_trial(self.parent, [plan, step])
+        self.assert_no_publication(self.invoke("--harbor-trial", trial),
+                                   hook_id, "missing exit_code comparison evidence")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        path = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+        records = [json.loads(line) for line in path.read_bytes().splitlines()]
+        self.assertEqual([record["tool_call_id"] for record in records], [hook_id, read_id])
+        self.assertEqual([record["sequence"] for record in records], list(range(1, len(step["tool_calls"]) + 1)))
+        self.assertEqual([record.get("step_target_at") for record in records], [LATER, None])
         self.assertEqual(records[0]["argv"], ["/bin/bash", "-c", SCRIPT])
 
     def test_plan_omission_rejects_oversized_completion_in_both_modes(self):
@@ -2417,6 +2471,112 @@ class ConvertATIFTest(unittest.TestCase):
                     self.output = self.parent / f"source-{label}{'-unchecked' if options else ''}"
                     self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
                                                result["source_call_id"], reason)
+
+    def test_explained_plan_omission_rejects_unproved_input_and_evidence(self):
+        plan_id = "call-plan"
+        unsupported = "unsupported tool request"
+        changes = (
+            ("computed-explanation", 'explanation:"Check \\"sample\\" text"', 'explanation:"Check" + " sample"'),
+            ("computed-key", "explanation:", '["explanation"]:'),
+            ("unexpected-binding", "const p", "const result"),
+            ("wrong-binding", "text(p)", "text(r)"),
+            ("serialization", "text(p)", "text(JSON.stringify(p))"),
+            ("extra-call", "text(p);", "text(p); text(p);"),
+            ("mixed-wrapper", "text(p);", 'text(p); await tools.exec_command({cmd:":"});'),
+            ("hook-property", ",plan:", ',hook:"sample",plan:'),
+            ("unknown-status", '"pending"', '"Pending"'),
+        )
+        for label, script in (
+            *((label, EXPLAINED_PLAN_INPUT.replace(old, new)) for label, old, new in changes),
+            ("quoted-entries-p", EXPLAINED_QUOTED_ENTRIES.replace("const plan", "const p").replace("text(plan)", "text(p)")),
+            ("quoted-entries-bare-plan", EXPLAINED_QUOTED_ENTRIES.replace(',"plan":', ",plan:")),
+            ("mixed-entry-layout", EXPLAINED_QUOTED_ENTRIES.replace('{"step":"Next","status":', '{step:"Next",status:')),
+            ("mixed-entry-keys", EXPLAINED_QUOTED_ENTRIES.replace(',"status":', ",status:")),
+        ):
+            trial = write_atif_trial(self.parent, [atif_plan_step(plan_id, script)], name=label)
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(label=label, options=options):
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), plan_id, unsupported)
+
+        for label, change, reason in (
+            ("missing-result", lambda c, r, d: r.clear(), "missing observation"),
+            ("bad-link", lambda c, r, d: r[0].update(source_call_id="other"), "observation has no request"),
+            ("failed-result", lambda c, r, d: r[0].update(content=PLAN_RESULT.replace("completed", "failed")),
+             "plan completion envelope"),
+            ("altered-result", lambda c, r, d: r[0].update(content=PLAN_RESULT.replace("'{}'", "'null'")),
+             "plan completion envelope"),
+            ("missing-raw", lambda c, r, d: d.pop("raw_arguments"), "missing plan repeated evidence"),
+            ("missing-status", lambda c, r, d: d.pop("status"), "missing plan repeated evidence"),
+            ("bad-raw", lambda c, r, d: d.update(raw_arguments=PLAN_INPUT), "raw_arguments contradict"),
+            ("bad-status", lambda c, r, d: d.update(status="failed"), "status contradicts"),
+            ("request-hook", lambda c, r, d: c.update(extra={"hooks": ["sample"]}), "unsupported plan request fields"),
+            ("detail-hook", lambda c, r, d: d.update(hooks=["sample"]), "unsupported plan detail fields"),
+        ):
+            step = atif_plan_step(plan_id, EXPLAINED_PLAN_INPUT)
+            change(step["tool_calls"][0], step["observation"]["results"], step["extra"]["tool_call_details"][plan_id])
+            trial = write_atif_trial(self.parent, [step], name=label)
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(label=label, options=options):
+                    self.output = self.parent / f"output-{label}{'-unchecked' if options else ''}"
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), reason)
+
+    def test_explained_plan_omission_requires_supported_step_metadata(self):
+        plan_id = "call-plan"
+        for label, change, reason in (
+            ("step-hook", lambda extra: extra.update(hooks=["sample"]), "unsupported plan step extra fields"),
+            ("missing-api-id", lambda extra: extra.pop("api_call_id"), "unsupported plan step extra fields"),
+            ("invalid-api-id", lambda extra: extra.update(api_call_id=["sample"]), "invalid plan api_call_id"),
+            ("empty-turn-id", lambda extra: extra.update(codex_turn_id=""), "invalid plan codex_turn_id"),
+            ("foreign-details", lambda extra: extra["tool_call_details"].update(other={"hooks": ["sample"]}),
+             "unsupported plan tool_call_details fields"),
+        ):
+            step = atif_plan_step(plan_id, EXPLAINED_PLAN_INPUT)
+            change(step["extra"])
+            trial = write_atif_trial(self.parent, [step], name=label)
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(label=label, options=options):
+                    self.output = self.parent / f"output-{label}{'-unchecked' if options else ''}"
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), plan_id, reason)
+
+    def test_explained_plan_omission_rejects_same_step_sibling(self):
+        plan_id = "call-plan"
+        step = atif_plan_step(plan_id, EXPLAINED_PLAN_INPUT)
+        sibling = atif_plan_step("call-legacy")
+        step["tool_calls"].extend(sibling["tool_calls"])
+        step["observation"]["results"].extend(sibling["observation"]["results"])
+        trial = write_atif_trial(self.parent, [step])
+        for options in ((), ("--drop-response-check",)):
+            with self.subTest(options=options):
+                self.output = self.parent / ("unchecked" if options else "checked")
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                           plan_id, "explained plan is not the only call in its step")
+
+    def test_explained_plan_omission_requires_exact_request_and_observation(self):
+        plan_id = "call-plan"
+        for label, change, reason in (
+            ("observation-hook", lambda step: step["observation"].update(hooks=["sample"]),
+             "unsupported plan observation fields"),
+            ("request-extra", lambda step: step["tool_calls"][0].update(extra={"tool_use_name": "exec"}),
+             "unsupported plan request fields"),
+        ):
+            step = atif_plan_step(plan_id, EXPLAINED_PLAN_INPUT)
+            change(step)
+            self.assert_rejects_standalone_step(step, label, plan_id, reason)
+
+    def test_explained_plan_omission_rejects_unknown_step_and_descriptive_shapes(self):
+        plan_id = "call-plan"
+        for label, change, reason in (
+            ("top-level-hook", lambda step: step.update(hooks=["sample"]), "unsupported plan step fields"),
+            ("structured-message", lambda step: step.update(message={"hooks": ["sample"]}), "invalid plan message"),
+            ("metric-hook", lambda step: step["metrics"]["extra"].update(hooks=["sample"]), "invalid plan metrics"),
+            ("invalid-metric-count", lambda step: step["metrics"].update(prompt_tokens=True), "invalid plan metrics"),
+            ("missing-timestamp", lambda step: step.pop("timestamp"), "unsupported plan step fields"),
+            ("missing-source", lambda step: step.pop("source"), "unsupported plan step fields"),
+            ("wrong-source", lambda step: step.update(source="user"), "invalid plan source"),
+        ):
+            step = atif_plan_step(plan_id, EXPLAINED_PLAN_INPUT)
+            change(step)
+            self.assert_rejects_standalone_step(step, label, plan_id, reason)
 
     def test_run_rejects_phase_end_outside_shared_duration(self):
         root = self.parent / "harbor-job"
