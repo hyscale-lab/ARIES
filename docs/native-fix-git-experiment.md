@@ -16,6 +16,10 @@ Default mode uses the canonical caller's strict checks, then requires all Docker
 
 After restore, queued requests enter the transport by recorded start offset. Equal offsets retain source order. Outgoing RPC headers open the next admission; earlier requests may still be running. Recorded arrival times and caller deadlines do not restart. A bounded file read returns its requested window and drains the read helper to confirmed exit. A real cancellation during the drain still quarantines the guest if termination is unconfirmed.
 
+The optional `-source-dependency -complete-evidence` mode applies only to this recording. The source completed write 12 before submitting hash probe 13. Native canonical controls observed both the old and new file. In this mode only 13 waits for the exact successful write acknowledgement. Its arrival and original deadline remain unchanged. Other calls retain their schedule. `DependencyWaitNS` is a monotonic elapsed duration, not a timestamp: it measures time in this wait before checkpoint admission and is zero when the acknowledgement was already available. It is not an estimate of added end-to-end latency; waits can overlap checkpoint work.
+
+Use `dispatch_mode=source-dependency-12-to-13` for every baseline, off and on arm in a dependency comparison. Do not pool these results with `dispatch_mode=canonical`. Require `source_dependency_post_confirmed=true`: the caller and bridge must both match the complete raw source reply for 13, which contains the independently verified POST SHA-256. PRE, missing evidence or any other reply fails release. Keep raw sequence 15 hashes and independently verify the reported Git objects on each released guest before deletion. The mode does not classify differing commit IDs as raw matches.
+
 Timing fields are Unix nanoseconds on the caller host:
 
 - `RequestUnixNS`: the external caller reached the RPC interceptor.

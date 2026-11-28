@@ -32,12 +32,14 @@ func run(ctx context.Context) error {
 	var l lifecycle
 	var source, runtimePin, parentPin string
 	var evidence bool
+	var dependency bool
 	var checkpoint bool
 	var timeout time.Duration
 	flag.StringVar(&source, "source", "", "private source occurrence")
 	flag.StringVar(&runtimePin, "runtime-sha256", "", "trusted recording runtime metadata SHA-256")
 	flag.StringVar(&parentPin, "parent-sha256", "", "trusted parent result SHA-256")
 	flag.BoolVar(&evidence, "complete-evidence", false, "collect completed outcome drift; retain all raw comparisons")
+	flag.BoolVar(&dependency, "source-dependency", false, "require the bound write 12 acknowledgement before dispatching call 13; requires -complete-evidence")
 	flag.StringVar(&l.helper, "helper", "", "stock checkpoint.py")
 	flag.StringVar(&l.service, "service", "", "private AgentENV service directory")
 	flag.StringVar(&l.url, "url", "", "namespace-local AgentENV URL")
@@ -45,6 +47,9 @@ func run(ctx context.Context) error {
 	flag.DurationVar(&timeout, "call-timeout", 20*time.Minute, "managed caller RPC deadline, including admission wait")
 	flag.BoolVar(&checkpoint, "checkpoint", false, "checkpoint after source sequence 2")
 	flag.Parse()
+	if dependency && !evidence {
+		return errors.New("-source-dependency requires -complete-evidence")
+	}
 	u, err := url.Parse(l.url)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || timeout <= 0 || !filepath.IsAbs(l.helper) || !filepath.IsAbs(l.service) || !filepath.IsAbs(l.dir) {
 		return errors.New("invalid service, helper, deadline or attempt path")
@@ -90,6 +95,9 @@ func run(ctx context.Context) error {
 		action = l.cycle
 	}
 	o := observer{ctx: ctx, g: newGate(action)}
+	if dependency {
+		o.write12 = make(chan struct{})
+	}
 	o.g.schedule(plan.Calls)
 	cc, err := grpc.NewClient(ep.Address, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithDisableRetry(), grpc.WithStatsHandler(&o), grpc.WithUnaryInterceptor(o.unary), grpc.WithStreamInterceptor(o.stream), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(bridge.MaxMessageBytes), grpc.MaxCallSendMsgSize(bridge.MaxMessageBytes)))
 	if err != nil {
@@ -114,7 +122,14 @@ func run(ctx context.Context) error {
 	client := v1.NewSandboxClient(cc)
 	wire := make(map[uint64]string)
 	if evidence {
-		runErr = bridge.ReplayEvidence(ctx, timeout, client, plan, func(n uint64, h string) { o.mu.Lock(); defer o.mu.Unlock(); wire[n] = h })
+		runErr = bridge.ReplayEvidence(ctx, timeout, client, plan, func(n uint64, h string) {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			wire[n] = h
+			if dependency && n == 12 {
+				o.writeReceipt(h)
+			}
+		})
 	} else {
 		runErr = bridge.ReplayCalls(ctx, timeout, client, plan)
 	}
@@ -159,6 +174,15 @@ func run(ctx context.Context) error {
 	summary["runtime_sha256"] = plan.RuntimeSHA256
 	summary["parent_sha256"] = plan.ParentSHA256
 	summary["complete_evidence"] = evidence
+	summary["dispatch_mode"] = "canonical"
+	if dependency {
+		summary["dispatch_mode"] = "source-dependency-12-to-13"
+		ok := confirmedPOST(rows)
+		summary["source_dependency_post_confirmed"] = ok
+		if !ok {
+			runErr = errors.Join(runErr, errors.New("source dependency: call 13 did not confirm POST"))
+		}
+	}
 	equal := auditErr == nil
 	for _, row := range rows {
 		if row.Comparison != "matched" {
@@ -192,6 +216,18 @@ func run(ctx context.Context) error {
 }
 func boundReceipts(p replay.Plan, runtime, parent string) bool {
 	return len(runtime) == 64 && len(parent) == 64 && p.RuntimeSHA256 == runtime && p.ParentSHA256 == parent
+}
+
+// This exact response contains the independently verified POST file digest.
+// Match the complete reply, including all other output; do not normalize it.
+func confirmedPOST(rows []replay.EvidenceRow) bool {
+	const postResponse = "4c2cccd8bcf630486fb1725030590effa9899c10ec1a3d91ba1fe9721e477d26"
+	for _, r := range rows {
+		if r.Sequence == 13 {
+			return r.Operation == "Exec" && r.Comparison == "matched" && r.ExpectedSHA256 == postResponse && r.CallerSHA256 == postResponse && r.ActualSHA256 == postResponse
+		}
+	}
+	return false
 }
 func main() {
 	syscall.Umask(0077)

@@ -165,14 +165,26 @@ func (g *gate) finish(ctx context.Context, n int, err error) {
 }
 
 type timing struct {
+	DependencyWaitNS                                                int64
 	Sequence                                                        int
 	RequestUnixNS, DispatchUnixNS, FirstReplyUnixNS, CompleteUnixNS int64
 }
 type observer struct {
-	ctx   context.Context
-	g     *gate
-	mu    sync.Mutex
-	calls [18]timing
+	write12 chan struct{}
+	writeOK bool
+	ctx     context.Context
+	g       *gate
+	mu      sync.Mutex
+	calls   [18]timing
+}
+
+// This is the successful WriteFile response for the bound occurrence, including
+// its byte count, creation flag and terminal OK status. It is not a file digest.
+const write12Ack = "1f5cb67f1b305c0096c552aa02bbe4c762cc0be4d960da8191ba7458f882b76f"
+
+func (o *observer) writeReceipt(h string) {
+	o.writeOK = h == write12Ack
+	close(o.write12)
 }
 
 func seq(ctx context.Context) int {
@@ -196,6 +208,27 @@ func (o *observer) admit(ctx context.Context) error {
 	}
 	o.calls[n] = timing{Sequence: n, RequestUnixNS: time.Now().UnixNano()}
 	o.mu.Unlock()
+	if n == 13 && o.write12 != nil {
+		select {
+		case <-o.write12:
+		default:
+			start := time.Now()
+			select {
+			case <-ctx.Done():
+			case <-o.write12:
+			}
+			wait := time.Since(start)
+			o.mu.Lock()
+			o.calls[n].DependencyWaitNS = wait.Nanoseconds()
+			o.mu.Unlock()
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !o.writeOK {
+			return errors.New("source dependency: write 12 acknowledgement differs")
+		}
+	}
 	if err := o.g.admit(ctx, n); err != nil {
 		return err
 	}
