@@ -133,6 +133,9 @@ LOCAL_POLL = (
 RUNNING_OUTER_RECEIPT = "Script running with cell ID 8\nWall time 47.6 seconds\nOutput:\n"
 RUNNING_OUTER_REASON = "outer wrapper is still running; foreground completion is unproved"
 INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
+FAILED_OUTER_HEADER = "Script failed\nWall time 0.1 seconds\nOutput:\n"
+FAILED_OUTER_REASON = "receipt_does_not_establish_effect_or_nondispatch"
+PLAN_LAYOUT_REASON = "plan_before_shell_receipt_layout_conflict"
 TERMINAL_DISPLAY = dict(chunk_id="abc123", wall_time_seconds=0.125, exit_code=0,
                         original_token_count=READ_TOKEN_COUNT, output="historical display")
 FINAL_SHELL_AT = "2026-11-05T12:00:02.234567891+00:00"
@@ -3640,6 +3643,148 @@ class ConvertATIFTest(unittest.TestCase):
                                                f"call {call_id}: {RUNNING_OUTER_REASON}")
                     if mode == "--harbor-trial":
                         self.assert_no_publication(self.invoke(mode, source), f"call {call_id}: {RUNNING_OUTER_REASON}")
+
+    def assert_receipt_rejects_both_modes(self, label, steps, reason, *, absent=(), change_source=None):
+        root = self.parent / label
+        valid = write_atif_trial(root, [atif_plan_step("valid-plan", PLAN_INPUT)], name="a-valid",
+                                 agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        blocked = write_atif_trial(root, steps, name="z-blocked", agent_name=CODEX_AGENT,
+                                   agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        if change_source is not None:
+            trajectory = blocked / "agent/trajectory.json"
+            document = json.loads(trajectory.read_bytes())
+            change_source(document["agent"])
+            write_json(trajectory, document)
+        write_atif_run_result(root, valid, blocked)
+        for mode, source in (("--harbor-trial", blocked), ("--harbor-run", root)):
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(label=label, mode=mode, options=options):
+                    converted = self.invoke(mode, source, *options)
+                    self.assert_no_publication(converted, reason)
+                    for rejected_reason in absent:
+                        self.assertNotIn(rejected_reason, converted.stderr)
+
+    def test_failed_outer_receipt_explains_unproved_effects(self):
+        call_id = "failed"
+        for label, script in (
+            ("misspelled-option", LOCAL_SHELL.replace("yield_time_ms", "yield_time_m")),
+            ("incomplete-display", LOCAL_SHELL.removesuffix(");\n")),
+            ("plan-output", atif_plan_before_shell_step(call_id, "output")["tool_calls"][0]["arguments"]["input"]),
+        ):
+            step = atif_terminal_step(call_id, script, "sample diagnostic")
+            result = step["observation"]["results"][0]
+            result["content"] = result["content"].replace("Script completed", "Script failed")
+            self.assert_receipt_rejects_both_modes(label, [step], f"call {call_id}: {FAILED_OUTER_REASON}")
+
+    def test_failed_outer_receipt_keeps_other_rejections(self):
+        call_id = "failed"
+        script = LOCAL_SHELL.replace("yield_time_ms", "yield_time_m")
+        header = dict(type="input_text", text=FAILED_OUTER_HEADER)
+        body = dict(type="input_text", text="sample diagnostic")
+        failed = repr([header, body])
+        for label, content in (
+            ("plain", FAILED_OUTER_HEADER),
+            ("missing-item", repr([header])),
+            ("empty-item", repr([header, dict(type="input_text", text="")])),
+            ("extra-item", repr([header, body, body])),
+            ("wrong-item-type", repr([header, dict(type="output_text", text=body["text"])])),
+            ("inexact-wall-time", failed.replace("0.1", "0.10")),
+            ("completed-quote", repr([dict(header, text=FAILED_OUTER_HEADER.replace("failed", "completed")),
+                                      dict(body, text=FAILED_OUTER_HEADER)])),
+        ):
+            step = atif_running_outer_step(call_id, script, content)
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {call_id}: unknown or duplicate wrapper option", absent=(FAILED_OUTER_REASON,))
+
+        for label, reason, change in (
+            ("repeat", f"call {call_id}: unknown or duplicate wrapper option",
+             lambda s, c, r, d: d.update(raw_arguments=LOCAL_SHELL)),
+            ("status", f"call {call_id}: unknown or duplicate wrapper option",
+             lambda s, c, r, d: d.update(status="failed")),
+            ("link", "call other: observation has no request",
+             lambda s, c, r, d: r.update(source_call_id="other")),
+            ("duplicate-result", f"call {call_id}: duplicate observation",
+             lambda s, c, r, d: s["observation"]["results"].append(dict(r))),
+            ("request-contradiction", f"call {call_id}: tool raw_arguments contradict arguments",
+             lambda s, c, r, d: c.update(extra={"raw_arguments": {"input": LOCAL_SHELL}})),
+        ):
+            step = atif_running_outer_step(call_id, script, failed)
+            change(step, step["tool_calls"][0], step["observation"]["results"][0],
+                   step["extra"]["tool_call_details"][call_id])
+            self.assert_receipt_rejects_both_modes(label, [step], reason, absent=(FAILED_OUTER_REASON,))
+
+        step = atif_running_outer_step(call_id, script, failed)
+        self.assert_receipt_rejects_both_modes(
+            "version", [step], f"call {call_id}: unknown or duplicate wrapper option",
+            absent=(FAILED_OUTER_REASON,), change_source=lambda agent: agent.update(version="synthetic-other"))
+        earlier = atif_terminal_step("earlier", 'text("sample");', "")
+        step.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        self.assert_receipt_rejects_both_modes(
+            "earlier", [earlier, step], "call earlier: unsupported tool request or outcome",
+            absent=(FAILED_OUTER_REASON,))
+
+    def test_failed_outer_receipt_keeps_duplicate_option_as_first_blocker(self):
+        call_id = "duplicate-workdir"
+        content = repr([dict(type="input_text", text=text) for text in (FAILED_OUTER_HEADER, "sample diagnostic")])
+        later = atif_running_outer_step("later-failed", LOCAL_SHELL.replace("yield_time_ms", "yield_time_m"), content)
+        later.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        for label, key in (("quoted", '"workdir"'), ("unquoted", "workdir")):
+            script = LOCAL_SHELL.replace('"yield_time_ms":', f'{key}:"/sample", "yield_time_ms":')
+            duplicate = atif_running_outer_step(call_id, script, content)
+            self.assert_receipt_rejects_both_modes(
+                f"duplicate-{label}", [duplicate, later], f"call {call_id}: unknown or duplicate wrapper option",
+                absent=(FAILED_OUTER_REASON,))
+
+    def test_running_plan_before_shell_conflicts_with_display_layout(self):
+        call_id = "plan-shell"
+        step, _ = atif_extra_plan_before_shell_step(call_id, "after", quoted_shell=True, cached=False)
+        step["observation"]["results"][0]["content"] = RUNNING_OUTER_RECEIPT
+        self.assert_receipt_rejects_both_modes("layout", [step], f"call {call_id}: {PLAN_LAYOUT_REASON}",
+                                              absent=(RUNNING_OUTER_REASON, FAILED_OUTER_REASON))
+
+    def test_running_plan_before_shell_requires_verified_layout_and_receipt(self):
+        call_id = "plan-shell"
+        invalid = f"call {call_id}: {INVALID_WRAPPER_RECEIPT}"
+        for label, layout, reason, change in (
+            ("running-list", "after", invalid,
+             lambda s, r, d: r.update(content=repr([dict(type="input_text", text=RUNNING_OUTER_RECEIPT)]))),
+            ("running-payload", "after", invalid, lambda s, r, d: r.update(content=RUNNING_OUTER_RECEIPT + OUTPUT)),
+            ("running-repeat", "after", f"call {call_id}: missing or contradictory plan before shell details",
+             lambda s, r, d: d.update(raw_arguments=LOCAL_SHELL)),
+            ("running-result-extra", "after", invalid, lambda s, r, d: r.update(note="sample")),
+            ("running-source", "output", invalid, lambda s, r, d: None),
+        ):
+            step, _ = atif_extra_plan_before_shell_step(call_id, layout, quoted_shell=True)
+            result = step["observation"]["results"][0]
+            result["content"] = RUNNING_OUTER_RECEIPT
+            change(step, result, step["extra"]["tool_call_details"][call_id])
+            self.assert_receipt_rejects_both_modes(label, [step], reason, absent=(PLAN_LAYOUT_REASON,))
+
+        step, _ = atif_extra_plan_before_shell_step(call_id, "after", quoted_shell=True)
+        step["observation"]["results"][0]["content"] = RUNNING_OUTER_RECEIPT
+        self.assert_receipt_rejects_both_modes(
+            "running-version", [step], f"call {call_id}: unsupported plan before shell agent version",
+            absent=(PLAN_LAYOUT_REASON,), change_source=lambda agent: agent.update(version="synthetic-other"))
+
+    def test_plan_before_shell_completed_output_can_quote_status(self):
+        call_id = "plan-shell"
+        for mode in ("--harbor-trial", "--harbor-run"):
+            with self.subTest(mode=mode):
+                step, projected = atif_extra_plan_before_shell_step(call_id, "after", quoted_shell=True)
+                completed = FAILED_OUTER_HEADER.replace("Script failed", "Script completed")
+                step["observation"]["results"][0]["content"] = repr([
+                    dict(type="input_text", text=text) for text in (completed, "{}", FAILED_OUTER_HEADER)
+                ])
+                root = self.parent / mode
+                trial = write_atif_trial(root, [step], agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                write_atif_run_result(root, trial)
+                self.output = self.parent / f"export-{mode}"
+                converted = self.invoke(mode, trial if mode == "--harbor-trial" else root, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+                self.assertEqual((record["tool_call_id"], record["status"], record["wrapper"]["script"]),
+                                 (call_id, "completed", projected))
 
     def test_running_outer_receipt_rejects_decoys_and_accepts_completed_output(self):
         call_id = "shell"

@@ -243,12 +243,17 @@ REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0
 REPR_TEXT = rf"""(?:'(?:[^'\\\x00-\x1f\x7f]|{REPR_ESCAPE})*'|"(?:[^"\\\x00-\x1f\x7f]|{REPR_ESCAPE})*")"""
 TEXT_ITEM = r"\{'type': 'input_text', 'text': "
 WRAPPER_HEADER = re.compile(rf"\[{TEXT_ITEM}'{COMPLETION_HEADER}'\}}, ")
+FAILED_WRAPPER_HEADER = re.compile(
+    rf"\[{TEXT_ITEM}'Script failed\\nWall time [0-9]\.[0-9] seconds\\nOutput:\\n'\}}, "
+)
 RUNNING_WRAPPER_RECEIPT = re.compile(
     r"Script running with cell ID [1-9][0-9]?\nWall time [1-9][0-9]\.[0-9] seconds\nOutput:\n"
 )
 WRAPPER_RESULT = re.compile(
     rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}{REPR_TEXT}\}})?\]"
 )
+INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
+INVALID_WRAPPER_OPTION = "unknown or duplicate wrapper option"
 FINAL_SHELL_PLAN_HEADER = re.compile(
     rf"\[{TEXT_ITEM}'Script completed\\nWall time [0-9]+\.[0-9] seconds\\nOutput:\\n'\}}, "
 )
@@ -301,6 +306,10 @@ BASE64_GROUP_CHARS = len("AAAA")
 
 
 class Unsupported(ValueError):
+    pass
+
+
+class UnknownWrapperOption(Unsupported):
     pass
 
 
@@ -755,16 +764,34 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
         if prefix:
             return literal_patch_record(call, script, prefix, result, step, response_check, update_source_matches)
         start = WRAPPER_START.match(script)
-        if start:
-            if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (
-                    mixed := FINAL_SHELL_PLAN_INPUT.fullmatch(script)):
-                require(final_shell_request, "shell and plan request must be final with no later operations")
-                return final_shell_plan_record(call, script, mixed, result, step, response_check)
-            return wrapper_record(call, script, start.end(), result, step, response_check, agent_name == "codex",
-                                  atif_agent_matches)
-        if agent_name == "codex" and (source := plan_before_shell_source(script)):
-            require(plan_before_shell_source_matches, "unsupported plan before shell agent version")
-            return plan_before_shell_record(call, script, source, result, step, response_check)
+        if start and agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (
+                mixed := FINAL_SHELL_PLAN_INPUT.fullmatch(script)):
+            require(final_shell_request, "shell and plan request must be final with no later operations")
+            return final_shell_plan_record(call, script, mixed, result, step, response_check)
+        source = plan_before_shell_source(script) if agent_name == "codex" and not start else None
+        if start or source:
+            try:
+                if start:
+                    return wrapper_record(call, script, start.end(), result, step, response_check,
+                                          agent_name == "codex", atif_agent_matches)
+                require(plan_before_shell_source_matches, "unsupported plan before shell agent version")
+                return plan_before_shell_record(call, script, source, result, step, response_check)
+            except Unsupported as error:
+                if plan_before_shell_source_matches:
+                    reason = str(error)
+                    if (isinstance(error, UnknownWrapperOption) or reason in {
+                        INVALID_WRAPPER_RECEIPT,
+                        "unsupported wrapper options", "unsupported wrapper",
+                    }) and failed_wrapper_receipt(call, script, source, result, step):
+                        raise Unsupported("receipt_does_not_establish_effect_or_nondispatch: "
+                                          "The receipt does not prove effects or nondispatch. "
+                                          "It does not identify which operation failed.") from None
+                    if reason == INVALID_WRAPPER_RECEIPT and source and source["binding"] == "p" and source["after"]:
+                        if running_plan_receipt(source, result):
+                            raise Unsupported("plan_before_shell_receipt_layout_conflict: "
+                                              "The running receipt does not confirm completion or show "
+                                              "the required plan acknowledgement and shell output.") from None
+                raise
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
             return image_record(call, script, image, result, step, response_check)
@@ -1075,7 +1102,9 @@ def parse_wrapper_request(script, offset, *, foreground=False):
         key, token = option.groups()
         keys.append(key)
         key = json.loads(key) if key.startswith('"') else key
-        require(key in WRAPPER_OPTIONS and key not in options, "unknown or duplicate wrapper option")
+        require(key not in options, INVALID_WRAPPER_OPTION)
+        if key not in WRAPPER_OPTIONS:
+            raise UnknownWrapperOption(INVALID_WRAPPER_OPTION)
         if key in WRAPPER_LIMITS:
             require(token.isascii() and token.isdigit(), "invalid wrapper numeric option")
             wrapper_number(token)
@@ -1156,7 +1185,7 @@ def wrapper_request(script, login, workdir):
 
 def wrapper_receipt(result, header_pattern=WRAPPER_HEADER, *, check_running=None):
     content = result.get("content") if result is not None else None
-    invalid_receipt = "invalid wrapper completion envelope"
+    invalid_receipt = INVALID_WRAPPER_RECEIPT
     require(isinstance(content, str) and result.keys() == {"source_call_id", "content"}
             and len(content) <= MAX_WRAPPER_RECEIPT_CHARS, invalid_receipt)
     if (check_running is not None and len(content) <= MAX_COMPLETION_RECEIPT_CHARS
@@ -1173,6 +1202,35 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER, *, check_running=None
     receipt = WRAPPER_RESULT.fullmatch(content, header.end())
     require(receipt, invalid_receipt)
     return receipt
+
+
+def failed_wrapper_receipt(call, script, source, result, step):
+    with suppress(Unsupported):
+        receipt = wrapper_receipt(result, FAILED_WRAPPER_HEADER)
+        if receipt[2] is not None or receipt[1] in {"''", '""'}:
+            return False
+        if (not edit_text(result["content"]) or not edit_text(script)
+                or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
+            return False
+        check_terminal_wrapper_evidence(call, script, step, "failed wrapper", exact_llm_count=source is not None)
+        if source:
+            if any(source.group("before", "after", "combined", "direct")):
+                return False
+            check_wrapper_size(plan_before_shell_request(source), foreground=True)
+        return True
+    return False
+
+
+def running_plan_receipt(source, result):
+    content = result.get("content")
+    if not (result.keys() == {"source_call_id", "content"} and isinstance(content, str)
+            and len(content) <= MAX_COMPLETION_RECEIPT_CHARS and RUNNING_WRAPPER_RECEIPT.fullmatch(content)):
+        return False
+    # The plan route checks the source bound and repeated evidence before it checks the receipt.
+    with suppress(Unsupported):
+        check_wrapper_size(plan_before_shell_request(source), foreground=True)
+        return True
+    return False
 
 
 def codex_shell_refs(groups, results, local_observer_source_matches, plan_before_shell_source_matches, response_check):
