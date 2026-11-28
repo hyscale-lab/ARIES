@@ -14,10 +14,15 @@ TRIAL = "task__example"
 THREAD = "thread"
 RUN = "source-run"
 ALTERNATE_AGENT = "synthetic-agent"
+CODEX_AGENT = "codex"
+FIRST_STEP_ID = 1
+BEFORE_PHASE = "2026-11-05T11:59:57.207849Z"
+LAST_PRELUDE = "2026-11-05T11:59:57.214849Z"
 PHASE_START = "2026-11-05T12:00:00Z"
 START = "2026-11-05T12:00:01.123456789Z"
 LATER = "2026-11-05T12:00:03Z"
 END = "2026-11-05T12:00:04Z"
+AFTER_PHASE = "2026-11-05T12:00:05Z"
 DIGEST = "sha256:" + hashlib.sha256(b"package").hexdigest()
 PRIVATE_DIR = 0o700
 PRIVATE_FILE = 0o600
@@ -99,12 +104,12 @@ def write_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def write_atif_trial(parent, steps, *, name=TRIAL, run=RUN):
+def write_atif_trial(parent, steps, *, name=TRIAL, run=RUN, agent_name=ALTERNATE_AGENT):
     trial = parent / name
     agent = trial / "agent"
     agent.mkdir(parents=True)
     config = {
-        "trial_name": name, "job_id": run, "agent": {"name": ALTERNATE_AGENT},
+        "trial_name": name, "job_id": run, "agent": {"name": agent_name},
         "task": {"name": "terminal-bench/task", "source": "terminal-bench/terminal-bench-2-1",
                  "ref": DIGEST},
     }
@@ -112,7 +117,7 @@ def write_atif_trial(parent, steps, *, name=TRIAL, run=RUN):
     write_json(trial / "result.json", {
         "trial_name": name, "task_name": "terminal-bench/task", "source": config["task"]["source"],
         "task_id": {"org": "terminal-bench", "name": "task", "ref": None},
-        "agent_info": {"name": ALTERNATE_AGENT}, "config": config,
+        "agent_info": {"name": agent_name}, "config": config,
         "agent_execution": {"started_at": PHASE_START, "finished_at": END},
         "verifier_result": {"rewards": {"reward": 0}},
     })
@@ -272,6 +277,14 @@ def atif_wrapper_step(call_id, script, *chunks):
     return step
 
 
+def codex_prelude():
+    messages = (("system", BEFORE_PHASE), ("user", BEFORE_PHASE), ("user", LAST_PRELUDE))
+    return [
+        dict(step_id=index, source=role, timestamp=at, message=f"Synthetic {role} message")
+        for index, (role, at) in enumerate(messages, start=FIRST_STEP_ID)
+    ]
+
+
 def atif_read(call_id):
     arguments = dict(file_path=READ_PATH, offset=READ_OFFSET, limit=READ_LIMIT)
     return dict(tool_call_id=call_id, function_name="Read", arguments=arguments,
@@ -361,6 +374,62 @@ class ConvertATIFTest(unittest.TestCase):
             self.assertIn(reason, converted.stderr)
         self.assertFalse(self.output.exists())
         self.assertEqual(list(self.parent.glob(".harbor-*")), [])
+
+    def test_codex_prelude_preserves_export_and_call_order(self):
+        first, later = "first-exec", "later-exec"
+        calls = [
+            dict(atif_wrapper_step(first, WRAPPER_NO_WAIT, ""), source="agent"),
+            dict(atif_wrapper_step(later, WRAPPER_NO_WAIT, ""), source="agent", timestamp=LATER),
+        ]
+        exports = []
+        for label, prefix in (("without-prelude", []), ("with-prelude", codex_prelude())):
+            trial = write_atif_trial(self.parent / label, prefix + calls, agent_name=CODEX_AGENT)
+            source = trial / "agent" / "trajectory.json"
+            original = source.read_bytes()
+            self.output = self.parent / f"source-{label}"
+            converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+            self.assertEqual(converted.returncode, 0, converted.stderr)
+            self.assertEqual(source.read_bytes(), original)
+            exports.append({path.relative_to(self.output): path.read_bytes()
+                            for path in self.output.rglob("*") if path.is_file()})
+        self.assertEqual(*exports)
+        log = exports[0][Path(TRIAL, "bridge", "tool-calls.jsonl")]
+        records = [json.loads(line) for line in log.splitlines()]
+        self.assertEqual([(record["tool_call_id"], record["step_target_at"]) for record in records],
+                         [(first, START), (later, LATER)])
+
+    def test_codex_prelude_keeps_phase_checks_and_atomic_publication(self):
+        root = self.parent / "harbor-job"
+        wrapper = dict(atif_wrapper_step("wrapper", WRAPPER_NO_WAIT, ""), source="agent")
+        valid = write_atif_trial(root, [wrapper], name="a-valid", agent_name=CODEX_AGENT)
+        system, user, _ = codex_prelude()
+        plan = atif_plan_step("plan")
+        for label, agent_name, steps in (
+            ("early-call", CODEX_AGENT, [system, dict(wrapper, **user)]),
+            ("early-omitted-call", CODEX_AGENT, [system, dict(plan, **user), wrapper]),
+            ("early-observation", CODEX_AGENT, [system, dict(user, observation=plan["observation"]), wrapper]),
+            ("early-operation", CODEX_AGENT, [system, dict(user, extra=plan["extra"]), wrapper]),
+            ("early-later-step", CODEX_AGENT, [system, wrapper, user]),
+            ("late-step", CODEX_AGENT, [system, wrapper, dict(user, timestamp=AFTER_PHASE)]),
+            ("other-agent", ALTERNATE_AGENT, [system, wrapper]),
+        ):
+            with self.subTest(label=label):
+                trial = write_atif_trial(root, steps, name=f"z-{label}", agent_name=agent_name)
+                write_atif_run_result(root, valid, trial)
+                converted = self.invoke("--harbor-run", root, "--drop-response-check")
+                shutil.rmtree(trial)
+                self.assert_no_publication(converted, trial.name, "step timestamp is outside agent phase")
+
+    def test_codex_prelude_with_invalid_step_id_does_not_publish(self):
+        system, user, _ = codex_prelude()
+        wrapper = atif_wrapper_step("wrapper", WRAPPER_NO_WAIT, "")
+        for label, step_id in (("object", {"id": FIRST_STEP_ID}), ("boolean", True)):
+            with self.subTest(label=label):
+                steps = [system, dict(user, step_id=step_id), wrapper]
+                trial = write_atif_trial(self.parent, steps, name=label, agent_name=CODEX_AGENT)
+                self.output = self.parent / f"source-{label}"
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, label, "step timestamp is outside agent phase")
 
     def test_confirmed_refusals_produce_a_private_empty_log(self):
         edit_id = "call-edit"

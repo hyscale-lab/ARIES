@@ -484,6 +484,13 @@ trial ID. Trials without an anchor, including zero-call trials, come last.
 Replay maps that schedule to the earliest selected anchor when one exists.
 Concurrency and readiness can delay admission without resetting that clock.
 
+For Codex trials, the converter omits the initial system and user
+message-only prefix. It emits no records or schedule entries for those
+steps. Their timestamps do not set the clock anchor or need to be inside
+the agent phase. The converter still checks timestamp syntax and leaves
+the source ATIF unchanged. It checks phase membership for all other steps,
+including those with calls or observations.
+
 Each trial follows step order and then the recorded call list within each
 step. Each call finishes before the next starts. A timed step uses its
 timestamp as an approximate start target, with no extra wait between calls

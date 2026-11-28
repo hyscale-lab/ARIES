@@ -1796,9 +1796,9 @@ func TestHarborATIFConverterPreflight(t *testing.T) {
 from pathlib import Path
 import sys
 from test_convert_harbor import (
-    READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, atif_add_step, atif_bash, atif_bash_result,
+    CODEX_AGENT, LATER, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, atif_add_step, atif_bash, atif_bash_result,
     atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
-    atif_step, atif_wrapper_step, write_atif_run_result, write_atif_trial,
+    atif_step, atif_wrapper_step, codex_prelude, write_atif_run_result, write_atif_trial,
 )
 
 job = Path(sys.argv[1])
@@ -1826,11 +1826,12 @@ elif sys.argv[2] == "empty-old":
 elif sys.argv[2] == "add":
     patch = "*** Begin Patch\n*** Add File: /app/add.txt\n+café\n+\n*** End Patch"
     trial = write_atif_trial(job, [atif_add_step("add", patch)])
-elif sys.argv[2] == "wrapper":
-    trial = write_atif_trial(job, [
+elif sys.argv[2] in ("wrapper", "wrapper-prelude"):
+    prefix = codex_prelude() if sys.argv[2] == "wrapper-prelude" else []
+    trial = write_atif_trial(job, prefix + [
         atif_wrapper_step("no-wait", sys.argv[3], "output"),
-        atif_wrapper_step("wait", sys.argv[4], "first"),
-    ])
+        dict(atif_wrapper_step("wait", sys.argv[4], "first"), timestamp=LATER),
+    ], agent_name=CODEX_AGENT)
     import json
     path = trial / "result.json"
     result = json.loads(path.read_bytes())
@@ -2019,16 +2020,21 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 						continue
 					}
 					if scenario == "wrapper" {
+						const laterTarget = "2026-11-05T12:00:03Z"
+						wantIDs := []string{"no-wait", "wait"}
+						wantTargets := []string{stepTarget, laterTarget}
 						want := []replay.Wrapper{
 							{Script: noWait, Workdir: "/app"},
 							{Script: wait, Login: true, Workdir: "/app/"},
 						}
-						if !plan.HasWrapper() || len(plan.Calls) != len(want) {
+						if !plan.HasWrapper() || len(plan.Calls) != len(want) ||
+							plan.ATIF.SourceAt == nil || plan.ATIF.SourceAt.Format(time.RFC3339Nano) != stepTarget {
 							t.Fatalf("wrong wrapper plan: %+v", plan)
 						}
 						for i, call := range plan.Calls {
 							if call.Operation != replay.WrapperOperation || call.Wrapper == nil || *call.Wrapper != want[i] ||
-								call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
+								call.ToolCallID != wantIDs[i] || call.StepTargetAt == nil ||
+								call.StepTargetAt.Format(time.RFC3339Nano) != wantTargets[i] ||
 								call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil {
 								t.Fatalf("converted wrapper %d changed: %+v", i, call)
 							}
@@ -2040,6 +2046,29 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 							encoded, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
 							if err != nil {
 								t.Fatal(err)
+							}
+							preludeJob, preludeSource := filepath.Join(dir, "prelude-job"), filepath.Join(dir, "prelude-source")
+							run("-B", "-c", fixture, preludeJob, "wrapper-prelude", noWait, wait)
+							preludeInput := preludeJob
+							if mode == "--harbor-trial" {
+								preludeInput = filepath.Join(preludeJob, occurrence)
+							}
+							run("convert_harbor.py", mode, preludeInput, "--output-dir", preludeSource, "--drop-response-check")
+							withPrelude, err := PreflightReplaySourceWithResponseCheck(t.Context(), preludeSource,
+								[]core.Task{replayTask}, replayBenchmark, replayRevisions, nil, false)
+							if err != nil {
+								t.Fatal(err)
+							}
+							preludePlan, err := withPrelude.Load(t.Context(), onlyOccurrence)
+							if err != nil {
+								t.Fatal(err)
+							}
+							preludeEncoded, err := replay.EncodePlan(preludePlan, replay.MaxPlanBytes)
+							if err != nil {
+								t.Fatal(err)
+							}
+							if !bytes.Equal(encoded, preludeEncoded) {
+								t.Fatal("Codex message prelude changed the replay plan")
 							}
 							const boundedCLI = `import sys, convert_harbor as c; c.MAX_PLAN_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())`
 							for _, limit := range []int{len(encoded), len(encoded) - 1} {

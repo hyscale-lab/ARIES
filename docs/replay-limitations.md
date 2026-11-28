@@ -46,6 +46,10 @@ The limits below describe current behavior, not the
   `lock.json` must agree with the trial package evidence. A job input also
   needs a job `result.json` that accounts for every trial directory.
   Transcripts, rollouts, and raw sessions are not alternative inputs.
+- Only the initial Codex system and user message-only prefix can have
+  timestamps outside the agent phase. Calls, an observation, nonempty
+  `extra` fields, or unknown fields end the prefix. The converter checks
+  timestamp syntax and keeps all other phase and linkage checks.
 - Direct `Bash` needs a complete script and a valid
   `step.extra.cwd`. Replay uses `/bin/bash -c` and preserves the script.
   The converter validates and omits `timeout` and `dangerouslyDisableSandbox`.

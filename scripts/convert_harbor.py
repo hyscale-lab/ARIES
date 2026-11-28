@@ -318,15 +318,26 @@ def encoded_origin_size(anchor):
     return len(',"source_at":""') + len(canonical_plan_time(anchor[0]))
 
 
-def atif_calls(path, started, completed, response_check):
+def atif_calls(path, started, completed, response_check, agent_name):
     document = load_json(path)
     thread, steps = document.get("session_id"), document.get("steps")
     require(document.get("schema_version") == "ATIF-v1.7" and isinstance(thread, str) and thread.strip()
             and isinstance(steps, list), "trajectory.json: invalid format or session ID")
     groups, requests, results = [], {}, {}
+    prelude = agent_name == "codex"
     for index, step in enumerate(steps):
         require(isinstance(step, dict), "trajectory.json: invalid step")
         target = None if step.get("timestamp") is None else timestamp(step["timestamp"])
+        # Keep unknown or operational fields subject to the normal phase checks.
+        prelude = (
+            prelude and step.get("source") in ("system", "user") and isinstance(step.get("message"), str)
+            and step.keys() <= {"step_id", "source", "message", "timestamp", "tool_calls", "observation", "extra"}
+            and ("step_id" not in step or type(step["step_id"]) is int)
+            and step.get("tool_calls", []) == [] and step.get("observation") is None
+            and step.get("extra", {}) == {}
+        )
+        if prelude:
+            continue
         require(target is None or (target[1] <= completed[1] and (started is None or started[1] <= target[1])),
                 "trajectory.json: step timestamp is outside agent phase")
         calls = step.get("tool_calls", [])
@@ -1239,7 +1250,7 @@ def convert(trial, response_check):
     started_at = result["agent_execution"].get("started_at")
     started = timestamp(started_at) if started_at is not None else None
     require(started is None or started[1] <= completed[1], "agent phase end is before phase start")
-    thread, calls = atif_calls(trial / "agent" / "trajectory.json", started, completed, response_check)
+    thread, calls = atif_calls(trial / "agent" / "trajectory.json", started, completed, response_check, agent_name)
     anchor = (calls[0][2] or started) if calls else None
     records = []
     targets = []
