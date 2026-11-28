@@ -17,22 +17,34 @@ type gate struct {
 	action func(context.Context) error
 	opened chan struct{}
 	err    error
+	due    time.Time
+	state  string
 }
 
 func newGate(action func(context.Context) error) *gate {
-	g := &gate{action: action, opened: make(chan struct{})}
+	g := &gate{action: action, opened: make(chan struct{}), state: "pending"}
 	if action == nil {
+		g.state = "disabled"
 		close(g.opened)
 	}
 	return g
 }
 func (g *gate) admit(ctx context.Context, n int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if n < 1 || n > 17 {
 		return errors.New("unknown source sequence")
 	}
 	if n <= 2 {
 		return nil
 	}
+	g.mu.Lock()
+	if g.state == "pending" {
+		g.state = "missed"
+		close(g.opened)
+	}
+	g.mu.Unlock()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -50,13 +62,44 @@ func (g *gate) finish(ctx context.Context, n int, err error) {
 		return
 	}
 	g.before[n] = true
+	if g.state != "pending" {
+		return
+	}
 	if err != nil {
 		g.err = err
 	}
 	if g.before[1] && g.before[2] {
+		if g.err != nil {
+			g.state = "failed"
+			close(g.opened)
+			return
+		}
+		if !time.Now().Before(g.due) {
+			g.state = "missed"
+			close(g.opened)
+			return
+		}
 		go func() {
-			if g.err == nil {
-				g.err = g.action(ctx)
+			g.mu.Lock()
+			if g.state != "pending" {
+				g.mu.Unlock()
+				return
+			}
+			if !time.Now().Before(g.due) {
+				g.state = "missed"
+				close(g.opened)
+				g.mu.Unlock()
+				return
+			}
+			g.state = "running"
+			g.mu.Unlock()
+			err := g.action(ctx)
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			g.err = err
+			g.state = "restored"
+			if err != nil {
+				g.state = "failed"
 			}
 			close(g.opened)
 		}()
@@ -72,7 +115,6 @@ type observer struct {
 	g     *gate
 	mu    sync.Mutex
 	calls [18]timing
-	ended [18]chan struct{}
 }
 
 func seq(ctx context.Context) int {
@@ -98,15 +140,6 @@ func (o *observer) admit(ctx context.Context) error {
 	o.mu.Unlock()
 	if err := o.g.admit(ctx, n); err != nil {
 		return err
-	}
-	// The bound audit has no overlapping requests. A late restore must not
-	// reorder reads and writes that are already waiting on the host.
-	if n > 1 {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-o.ended[n-1]:
-		}
 	}
 	o.mu.Lock()
 	o.calls[n].DispatchUnixNS = time.Now().UnixNano()
@@ -142,7 +175,6 @@ func (o *observer) HandleRPC(ctx context.Context, s stats.RPCStats) {
 		}
 	case *stats.End:
 		o.calls[n].CompleteUnixNS = time.Now().UnixNano()
-		close(o.ended[n])
 		o.g.finish(o.ctx, n, e.Error)
 	}
 }

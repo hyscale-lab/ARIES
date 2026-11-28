@@ -30,10 +30,14 @@ const rev = "7131e4375048a0e408a8fb404b5f499d726b695b"
 
 func run(ctx context.Context) error {
 	var l lifecycle
-	var source string
+	var source, runtimePin, parentPin string
+	var evidence bool
 	var checkpoint bool
 	var timeout time.Duration
 	flag.StringVar(&source, "source", "", "private source occurrence")
+	flag.StringVar(&runtimePin, "runtime-sha256", "", "trusted recording runtime metadata SHA-256")
+	flag.StringVar(&parentPin, "parent-sha256", "", "trusted parent result SHA-256")
+	flag.BoolVar(&evidence, "complete-evidence", false, "collect completed outcome drift; retain all raw comparisons")
 	flag.StringVar(&l.helper, "helper", "", "stock checkpoint.py")
 	flag.StringVar(&l.service, "service", "", "private AgentENV service directory")
 	flag.StringVar(&l.url, "url", "", "namespace-local AgentENV URL")
@@ -52,7 +56,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if plan.RecordingSHA256 != digest || plan.OriginType != "aries" || plan.SourceTaskID != g.TaskID() || plan.SourceRunID != "20261128T224401.460583285Z-hermes-tb2-fix-git-grpc-deepseek" || len(plan.Calls) != 17 || plan.FinalWait != 7698367096 {
+	if !boundReceipts(plan, runtimePin, parentPin) || plan.RecordingSHA256 != digest || plan.OriginType != "aries" || plan.SourceTaskID != g.TaskID() || plan.SourceRunID != "20261128T224401.460583285Z-hermes-tb2-fix-git-grpc-deepseek" || len(plan.Calls) != 17 || plan.FinalWait != 7698367096 {
 		return errors.New("source binding differs")
 	}
 	for i, c := range plan.Calls {
@@ -88,9 +92,6 @@ func run(ctx context.Context) error {
 		action = l.cycle
 	}
 	o := observer{ctx: ctx, g: newGate(action)}
-	for i := range o.ended {
-		o.ended[i] = make(chan struct{})
-	}
 	cc, err := grpc.NewClient(ep.Address, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithDisableRetry(), grpc.WithStatsHandler(&o), grpc.WithUnaryInterceptor(o.unary), grpc.WithStreamInterceptor(o.stream), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(bridge.MaxMessageBytes), grpc.MaxCallSendMsgSize(bridge.MaxMessageBytes)))
 	if err != nil {
 		return err
@@ -109,7 +110,15 @@ func run(ctx context.Context) error {
 	start := time.Now()
 	plan.ReplayAt = &start
 	l.wake = start.Add(plan.Calls[2].StartOffset)
-	runErr := bridge.ReplayCalls(ctx, timeout, v1.NewSandboxClient(cc), plan)
+	o.g.due = l.wake
+	var runErr error
+	client := v1.NewSandboxClient(cc)
+	wire := make(map[uint64]string)
+	if evidence {
+		runErr = bridge.ReplayEvidence(ctx, timeout, client, plan, func(n uint64, h string) { o.mu.Lock(); defer o.mu.Unlock(); wire[n] = h })
+	} else {
+		runErr = bridge.ReplayCalls(ctx, timeout, client, plan)
+	}
 	end := time.Now()
 	closeErr := cc.Close()
 	stopErr := m.Stop(context.Background())
@@ -126,20 +135,63 @@ func run(ctx context.Context) error {
 			runErr = errors.Join(runErr, o.g.err)
 		}
 	}
-	responses := replay.ReadResponses(ep.LogPaths[0], plan, log)
+	rows, auditErr := replay.NativeEvidence(ep.LogPaths[0], plan)
+	if evidence {
+		o.mu.Lock()
+		for i := range rows {
+			r := &rows[i]
+			r.CallerSHA256 = wire[r.Sequence]
+			if r.CallerSHA256 == "" || r.CallerSHA256 != r.ActualSHA256 {
+				auditErr = errors.Join(auditErr, fmt.Errorf("sequence %d: missing or inconsistent caller receipt", r.Sequence))
+			}
+		}
+		o.mu.Unlock()
+	}
+	auditStatus := "available"
+	if auditErr != nil {
+		auditStatus = "incomplete"
+	}
+	responses := map[string]any{"status": auditStatus, "calls": rows}
 	o.mu.Lock()
 	calls := o.calls
 	o.mu.Unlock()
 	summary := map[string]any{"source_run": plan.SourceRunID, "source_occurrence": plan.SourceTaskID, "recording_sha256": digest, "base_snapshot": base, "last_snapshot": l.snapshot, "start_unix_ns": start.UnixNano(), "caller_end_unix_ns": end.UnixNano(), "final_wait_ns": plan.FinalWait, "checkpoint": checkpoint, "call_timeout_ns": timeout, "timing": calls[1:], "responses": responses, "native_verifier": "not_run", "source_evaluation": plan.Evaluation, "caller_succeeded": runErr == nil, "bridge_revoked": stopErr == nil}
+	summary["checkpoint_status"] = o.g.state
+	summary["runtime_sha256"] = plan.RuntimeSHA256
+	summary["parent_sha256"] = plan.ParentSHA256
+	summary["complete_evidence"] = evidence
+	equal := auditErr == nil
+	for _, row := range rows {
+		if row.Comparison != "matched" {
+			equal = false
+		}
+	}
+	summary["docker_exact_match"] = equal
+	if checkpoint && o.g.state != "restored" {
+		runErr = errors.Join(runErr, errors.New("checkpoint opportunity did not complete"))
+	}
+	if !evidence && !equal {
+		runErr = errors.Join(runErr, errors.New("strict Docker reproduction failed"))
+	}
+	err = errors.Join(runErr, closeErr, stopErr, auditErr, ctx.Err())
+	if g.quarantined.Load() {
+		err = errors.Join(err, errors.New("guest process termination unconfirmed"))
+	}
+	summary["quarantined"] = err != nil
+	summary["eligible_for_native_verifier"] = err == nil
+	attemptErr := err
 	body, err := json.MarshalIndent(summary, "", "  ")
 	if err != nil {
 		return err
 	}
 	err = os.WriteFile(filepath.Join(l.dir, "result.json"), body, 0600)
-	if responses.Status != "available" || len(responses.Calls) != 17 {
-		err = errors.Join(err, errors.New("incomplete canonical audit"))
+	if err != nil || attemptErr != nil {
+		return errors.Join(attemptErr, err)
 	}
-	return errors.Join(runErr, closeErr, stopErr, err)
+	return os.WriteFile(filepath.Join(l.dir, "final-sandbox-id"), []byte(g.sandbox+"\n"), 0600)
+}
+func boundReceipts(p replay.Plan, runtime, parent string) bool {
+	return len(runtime) == 64 && len(parent) == 64 && p.RuntimeSHA256 == runtime && p.ParentSHA256 == parent
 }
 func main() {
 	syscall.Umask(0077)

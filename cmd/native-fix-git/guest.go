@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
@@ -20,6 +21,7 @@ import (
 type guest struct {
 	url, sandbox, token string
 	client              *http.Client
+	quarantined         atomic.Bool
 }
 
 func (g *guest) ContainerID() string   { return g.sandbox }
@@ -74,6 +76,9 @@ func (g *guest) input(ctx context.Context, method string, payload any) error {
 }
 func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, out, stderr io.Writer) (core.CommandResult, error) {
 	bad := core.CommandResult{ExitCode: -1}
+	if g.quarantined.Load() {
+		return bad, errors.New("guest quarantined")
+	}
 	if c.User != "" || len(c.Stdin) != 0 {
 		return bad, errors.New("unsupported command defaults")
 	}
@@ -92,6 +97,12 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 		}
 	}
 	p := map[string]any{"cmd": c.Path, "args": c.Args, "cwd": c.Dir, "envs": c.Env}
+	confirmed := false
+	defer func() {
+		if !confirmed {
+			g.quarantined.Store(true)
+		}
+	}()
 	res, err := g.request(ctx, "Start", map[string]any{"process": p, "stdin": len(data) > 0}, true)
 	if err != nil {
 		return bad, err
@@ -176,7 +187,8 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 				return bad, err
 			}
 		case e.End != nil:
-			if !e.End.Exited || e.End.ExitCode < 0 || e.End.ExitCode > 255 || e.End.Error != "" {
+			ordinaryNonzero := e.End.ExitCode > 0 && e.End.Error == "exit status "+strconv.Itoa(e.End.ExitCode)
+			if !e.End.Exited || e.End.ExitCode < 0 || e.End.ExitCode > 255 || e.End.Error != "" && !ordinaryNonzero {
 				return bad, errors.New("abnormal guest exit")
 			}
 			if inputDone != nil {
@@ -186,6 +198,7 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 					return bad, err
 				}
 			}
+			confirmed = true
 			return core.CommandResult{ExitCode: e.End.ExitCode}, nil
 		case e.Keepalive != nil:
 		default:

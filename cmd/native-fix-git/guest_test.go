@@ -33,7 +33,7 @@ func TestBorrowedExec(t *testing.T) {
 				t.Error("lost command fields")
 			}
 			w.Header().Set("Content-Type", "application/connect+json")
-			for _, v := range []string{`{"event":{"start":{"pid":7}}}`, `{"event":{"data":{"stdout":"YQ=="}}}`, `{"event":{"data":{"stderr":"Yg=="}}}`, `{"event":{"end":{"exited":true,"exitCode":3}}}`} {
+			for _, v := range []string{`{"event":{"start":{"pid":7}}}`, `{"event":{"data":{"stdout":"YQ=="}}}`, `{"event":{"data":{"stderr":"Yg=="}}}`, `{"event":{"end":{"exited":true,"exitCode":7,"error":"exit status 7"}}}`} {
 				h := make([]byte, 5)
 				binary.BigEndian.PutUint32(h[1:], uint32(len(v)))
 				w.Write(h)
@@ -54,7 +54,7 @@ func TestBorrowedExec(t *testing.T) {
 	g := guest{url: s.URL, sandbox: "bound", token: "secret", client: s.Client()}
 	var out, stderr bytes.Buffer
 	res, err := g.ExecStream(context.Background(), core.Command{Path: "/bin/bash", Args: []string{"-l", "-c", "x"}, Dir: g.Workdir()}, bytes.NewReader([]byte{0, 1}), &out, &stderr)
-	if err != nil || res.ExitCode != 3 || out.String() != "a" || stderr.String() != "b" || len(ops) != 3 || ops[2] != "/process.Process/CloseStdin" {
+	if err != nil || res.ExitCode != 7 || out.String() != "a" || stderr.String() != "b" || len(ops) != 3 || ops[2] != "/process.Process/CloseStdin" {
 		t.Fatal(res, err, ops)
 	}
 }

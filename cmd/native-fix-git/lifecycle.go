@@ -77,7 +77,7 @@ func (l *lifecycle) bind(ctx context.Context, r reply) error {
 		return errors.New("invalid restored identity")
 	}
 	l.g.sandbox, l.g.token = r.Sandbox, r.Token
-	if err := os.WriteFile(filepath.Join(l.dir, "final-sandbox-id"), []byte(r.Sandbox+"\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(l.dir, "cleanup-sandbox-id"), []byte(r.Sandbox+"\n"), 0600); err != nil {
 		return err
 	}
 	var out bytes.Buffer
@@ -91,6 +91,9 @@ func (l *lifecycle) bind(ctx context.Context, r reply) error {
 	return nil
 }
 func (l *lifecycle) cycle(ctx context.Context) error {
+	if l.g.quarantined.Load() {
+		return errors.New("guest quarantined before checkpoint")
+	}
 	r, err := l.invoke(ctx, "checkpoint")
 	if err != nil {
 		return err

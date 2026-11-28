@@ -45,6 +45,8 @@ const (
 type Plan struct {
 	// RecordingSHA256 binds local experiments to the bytes the source loader parsed.
 	RecordingSHA256   string        `json:"-"`
+	RuntimeSHA256     string        `json:"-"`
+	ParentSHA256      string        `json:"-"`
 	Calls             []Call        `json:"calls"`
 	FinalWait         time.Duration `json:"final_wait"`
 	SourceRunID       string        `json:"source_run_id"`

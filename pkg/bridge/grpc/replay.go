@@ -183,6 +183,8 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 		return replay.Plan{}, errors.New("replay source occurrence binding is missing")
 	}
 	plan.SourceRunID = result.RunID
+	plan.RuntimeSHA256 = fmt.Sprintf("%x", sha256.Sum256(runtimeData))
+	plan.ParentSHA256 = hex.EncodeToString(result.digest[:])
 
 	var first, latest time.Time
 	starts := make(map[uint64]time.Time)

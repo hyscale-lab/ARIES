@@ -30,6 +30,35 @@ import (
 
 const replayTestDeadline = time.Second * 5
 
+func TestEvidenceReplayRetainsScheduleAcrossCompletedOutputDrift(t *testing.T) {
+	source := &sandboxv1.ExecResponse{Stdout: []byte("Ubuntu"), Reason: sandboxv1.Reason_REASON_COMPLETED}
+	call := expectedReplayCall("Exec", source)
+	plan := replay.Plan{OriginType: replay.OriginARIES, Calls: []replay.Call{call, call}, FinalWait: 15 * time.Millisecond}
+	for _, bad := range []bool{false, true} {
+		var count atomic.Int32
+		client := replayEndpoint(t, &replayServer{exec: func(context.Context, *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+			count.Add(1)
+			if bad {
+				return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_SANDBOX_ERROR}, nil
+			}
+			return &sandboxv1.ExecResponse{Stdout: []byte("AgentENV"), Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+		}})
+		ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+		start := time.Now()
+		var receipts atomic.Int32
+		err := ReplayEvidence(ctx, replayTestDeadline, client, plan, func(_ uint64, h string) {
+			if len(h) != 64 || h == call.ResponseSHA256 {
+				t.Error("missing wire drift")
+			}
+			receipts.Add(1)
+		})
+		cancel()
+		if bad && err == nil || !bad && (err != nil || count.Load() != 2 || receipts.Load() != 2 || time.Since(start) < plan.FinalWait) {
+			t.Fatal(bad, err, count.Load())
+		}
+	}
+}
+
 // The fake is a local gRPC endpoint. It exercises the generated client, not a
 // mock client that could conceal stream framing or metadata errors.
 type replayServer struct {

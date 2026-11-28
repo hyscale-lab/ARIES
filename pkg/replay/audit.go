@@ -16,6 +16,10 @@ const (
 )
 
 func readPrivateAudit(path string, live bool, decode func(*json.Decoder) error) error {
+	return readPrivateAuditStream(path, live, func(r io.Reader) error { return decode(json.NewDecoder(r)) })
+}
+
+func readPrivateAuditStream(path string, live bool, decode func(io.Reader) error) error {
 	label := "replay bridge audit"
 	if live {
 		label = "live bridge audit"
@@ -47,7 +51,7 @@ func readPrivateAudit(path string, live bool, decode func(*json.Decoder) error) 
 	if !auditUnchanged(file, info) {
 		return errors.New(label + " changed before reading")
 	}
-	if err := decode(json.NewDecoder(io.LimitReader(file, maxTimingAuditBytes+1))); err != nil {
+	if err := decode(io.LimitReader(file, maxTimingAuditBytes+1)); err != nil {
 		return err
 	}
 	if !auditUnchanged(file, info) {

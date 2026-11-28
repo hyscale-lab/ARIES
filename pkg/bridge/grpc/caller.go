@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,18 @@ import (
 // ReplayCalls sends a validated plan through a ready, private bridge client.
 // It does not return while any started call can still use the bridge.
 func ReplayCalls(ctx context.Context, callTimeout time.Duration, client sandboxv1.SandboxClient, plan replay.Plan) error {
+	return replayCalls(ctx, callTimeout, client, plan, nil)
+}
+
+// ReplayEvidence collects native ARIES responses across completed outcome drift.
+// Callers must compare the finalized audit. Transport and sandbox failures remain fatal.
+func ReplayEvidence(ctx context.Context, callTimeout time.Duration, client sandboxv1.SandboxClient, plan replay.Plan, receipt func(uint64, string)) error {
+	if plan.OriginType != replay.OriginARIES || receipt == nil {
+		return errors.New("evidence collection requires an ARIES source and receipt sink")
+	}
+	return replayCalls(ctx, callTimeout, client, plan, receipt)
+}
+func replayCalls(ctx context.Context, callTimeout time.Duration, client sandboxv1.SandboxClient, plan replay.Plan, receipt func(uint64, string)) error {
 	if len(plan.Calls) == 0 {
 		return ctx.Err()
 	}
@@ -95,7 +108,7 @@ launch:
 		callCtx, done := context.WithTimeout(callsCtx, callTimeout)
 		go func() {
 			defer done()
-			results <- replayCall(callCtx, client, call, plan.OriginType == replay.OriginHarbor)
+			results <- replayCall(callCtx, client, call, plan.OriginType == replay.OriginHarbor, receipt)
 		}()
 	}
 	for active > 0 {
@@ -123,7 +136,8 @@ launch:
 	return ctx.Err()
 }
 
-func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor bool) error {
+func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, harbor bool, receipt func(uint64, string)) error {
+	evidence := receipt != nil
 	if harbor && (call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" ||
 		call.Operation != "Exec" && call.Operation != "WriteFile" ||
 		call.Operation == "Exec" && call.HarborOutput == nil ||
@@ -149,6 +163,9 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 		outcome = newResponseOutcome(sandboxv1.Sandbox_Exec_FullMethodName)
 		err = callErr
 		if err == nil {
+			if evidence && response.GetReason() != sandboxv1.Reason_REASON_COMPLETED {
+				return fmt.Errorf("replay call %d did not complete", call.Sequence)
+			}
 			outcome.message(response)
 			exitCodeChanged = response.GetExitCode() != call.ExitCode
 		}
@@ -244,7 +261,11 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 	}
 	outcome.field([]byte(status.Code(err).String()))
 	outcome.field([]byte(status.Convert(err).Message()))
-	if outcome.invalid || outcome.bytes != call.ResponseBytes || status.Code(err).String() != call.ResponseCode || exitCodeChanged || written != nil && written.GetBytesWritten() != int64(len(call.Body)) {
+	if evidence && !outcome.invalid {
+		receipt(call.Sequence, hex.EncodeToString(outcome.hash.Sum(nil)))
+	}
+	drift := outcome.bytes != call.ResponseBytes || exitCodeChanged
+	if outcome.invalid || (!evidence && drift) || (evidence && err != nil) || status.Code(err).String() != call.ResponseCode || written != nil && written.GetBytesWritten() != int64(len(call.Body)) {
 		return fmt.Errorf("replay call %d %s response mismatch", call.Sequence, call.Operation)
 	}
 	return nil

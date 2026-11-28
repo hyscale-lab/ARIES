@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +21,21 @@ import (
 )
 
 func TestNativeBridgeReportsRPCBoundaries(t *testing.T) {
+	var entered atomic.Int32
+	second := make(chan struct{})
+	first := make(chan struct{})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch entered.Add(1) {
+		case 1:
+			close(first)
+			select {
+			case <-second:
+			case <-time.After(time.Second):
+				t.Error("second read blocked behind slow first read")
+			}
+		case 2:
+			close(second)
+		}
 		w.Header().Set("Content-Type", "application/connect+json")
 		for _, msg := range []string{`{"event":{"start":{"pid":1}}}`, `{"event":{"data":{"stdout":"MzMxODggMwoA/y4="}}}`, `{"event":{"end":{"exited":true}}}`} {
 			var h [5]byte
@@ -44,20 +59,18 @@ func TestNativeBridgeReportsRPCBoundaries(t *testing.T) {
 	defer m.Stop(ctx)
 	count := 0
 	o := observer{ctx: ctx, g: newGate(func(context.Context) error { count++; return nil })}
-	for i := range o.ended {
-		o.ended[i] = make(chan struct{})
-	}
+	o.g.due = time.Now().Add(3 * time.Second)
 	cc, err := grpc.NewClient(ep.Address, grpc.WithNoProxy(), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(o.unary), grpc.WithStreamInterceptor(o.stream), grpc.WithStatsHandler(&o))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cc.Close()
 	client := v1.NewSandboxClient(cc)
-	for n := 1; n <= 3; n++ {
+	read := func(n int) error {
 		c := metadata.AppendToOutgoingContext(ctx, "aries-replay-source-sequence", strconv.Itoa(n))
 		stream, err := client.ReadFile(c, &v1.ReadFileRequest{Path: "/file"})
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
 		var data []byte
 		for {
@@ -66,13 +79,35 @@ func TestNativeBridgeReportsRPCBoundaries(t *testing.T) {
 				break
 			}
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
 			data = append(data, msg.GetChunk()...)
 		}
 		if !bytes.Equal(data, []byte{0, 255, '.'}) {
-			t.Fatal(data)
+			t.Errorf("bad data: %v", data)
 		}
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- read(1) }()
+	select {
+	case <-first:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := read(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-o.g.opened:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := read(3); err != nil {
+		t.Fatal(err)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
