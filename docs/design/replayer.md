@@ -414,6 +414,15 @@ checks the JavaScript and its agreement with the resolved settings before
 execution. The caller sends one fixed `Exec` per wrapper. The JavaScript
 goes in stdin.
 
+The terminal JSON form uses the same wrapper row and requires the
+[unchecked import evidence](../replay-limitations.md#harbor-conversion-limits).
+Historical result fields are not replay arguments, response evidence, or
+session handles. The runner returns fresh fields only after it observes
+native exit, including a nonzero exit. A live inner result fails and uses
+the existing termination path. Fresh output and elapsed time do not
+establish historical equality. The text-output and same-wrapper wait
+paths do not change.
+
 Only a trial with wrapper calls starts a supervisor. The Docker task image
 must supply the verified Node `v24.22.3` and Codex `0.157.1` executables,
 `runner.cjs`, and `supervisor.cjs` under `/opt/aries/codex-replay`. ARIES

@@ -108,6 +108,16 @@ WRAPPER_WAIT = (
 )
 WRAPPER_NO_WAIT_DEFAULT = WRAPPER_NO_WAIT.replace(",login:false", "")
 WRAPPER_WAIT_DEFAULT = WRAPPER_WAIT.replace('"login":true,', "")
+TERMINAL_YIELD_MS = 1_000
+TERMINAL_MAX_TOKENS = 200
+SINGLE_LLM_CALL = 1
+TERMINAL_PRINT = "text(JSON.stringify(r));"
+TERMINAL_SOURCE = (
+    f'const r = await tools.exec_command({{cmd:{json.dumps(SCRIPT)},workdir:{json.dumps(WORKDIR)},'
+    f'yield_time_ms:{TERMINAL_YIELD_MS},max_output_tokens:{TERMINAL_MAX_TOKENS}}});\n{TERMINAL_PRINT}\n'
+)
+TERMINAL_DISPLAY = dict(chunk_id="abc123", wall_time_seconds=0.125, exit_code=0,
+                        original_token_count=READ_TOKEN_COUNT, output="historical display")
 
 
 def write_json(path, value):
@@ -310,6 +320,17 @@ def atif_wrapper_step(call_id, script, *chunks):
     ]))
     step = atif_step([call], [result], timestamp=START)
     step["extra"]["tool_call_details"] = {call_id: dict(raw_arguments=script, status="completed")}
+    return step
+
+
+def atif_terminal_step(call_id, script, *chunks):
+    step = atif_wrapper_step(call_id, script, *chunks)
+    step.update(source="agent", step_id=FIRST_STEP_ID, model_name="synthetic-model",
+                llm_call_count=SINGLE_LLM_CALL, message="",
+                metrics=dict(cached_tokens=0, completion_tokens=READ_LIMIT, prompt_tokens=READ_OFFSET,
+                             extra=dict(reasoning_output_tokens=0, total_tokens=READ_LIMIT + READ_OFFSET)))
+    del step["extra"]["cwd"]
+    step["extra"].update(api_call_id="synthetic-api", codex_turn_id="synthetic-turn")
     return step
 
 
@@ -2268,6 +2289,183 @@ class ConvertATIFTest(unittest.TestCase):
         self.assert_no_publication(self.invoke("--harbor-trial", trial),
                                    "no-wait-default", "wrapper response comparison evidence",
                                    "--drop-response-check")
+
+    def test_terminal_wrapper_preserves_source_and_discards_display(self):
+        quoted_source = TERMINAL_SOURCE
+        for option in ("workdir", "yield_time_ms", "max_output_tokens"):
+            quoted_source = quoted_source.replace(f",{option}:", f',"{option}":')
+        cases = (
+            ("bare", TERMINAL_SOURCE, dict(TERMINAL_DISPLAY, wall_time_seconds=0)),
+            ("quoted", quoted_source.replace("});\n", "}); \t").removesuffix("\n"),
+             dict(TERMINAL_DISPLAY, exit_code=NONZERO, output="historical\0display")),
+            ("no-cached-tokens", TERMINAL_SOURCE, TERMINAL_DISPLAY),
+        )
+        for call_id, script, display in cases:
+            with self.subTest(call_id=call_id):
+                step = atif_terminal_step(call_id, script, json.dumps(display))
+                if call_id == "no-cached-tokens":
+                    del step["metrics"]["cached_tokens"]
+                trial = write_atif_trial(self.parent, [step], name=call_id, agent_name=CODEX_AGENT)
+                trajectory = trial / "agent" / "trajectory.json"
+                original = trajectory.read_bytes()
+                self.output = self.parent / f"checked-{call_id}"
+                self.assert_no_publication(self.invoke("--harbor-trial", trial), call_id,
+                                           "wrapper response comparison evidence", "--drop-response-check")
+                self.output = self.parent / f"unchecked-{call_id}"
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+                self.assertEqual([json.loads(line) for line in (bridge / "tool-calls.jsonl").read_bytes().splitlines()], [
+                    dict(operation_class="wrapper", status="completed", tool_call_id=call_id,
+                         sequence=FIRST_STEP_ID, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                         step_target_at=START, wrapper=dict(script=script, login=False, workdir=WORKDIR))
+                ])
+                self.assertEqual(trajectory.read_bytes(), original)
+
+    def test_terminal_wrapper_rejects_invalid_display(self):
+        outside_safe_integer = 1 << 53
+        terminal = json.dumps(TERMINAL_DISPLAY)
+        invalid_fields = (
+            dict(TERMINAL_DISPLAY, session_id=FIRST_STEP_ID),
+            {key: value for key, value in TERMINAL_DISPLAY.items() if key != "exit_code"},
+            dict(TERMINAL_DISPLAY, unexpected=True),
+            dict(TERMINAL_DISPLAY, chunk_id="ABC123"),
+            dict(TERMINAL_DISPLAY, chunk_id=NONZERO),
+            dict(TERMINAL_DISPLAY, wall_time_seconds=-0.125),
+            dict(TERMINAL_DISPLAY, wall_time_seconds=True),
+            dict(TERMINAL_DISPLAY, wall_time_seconds="0.125"),
+            dict(TERMINAL_DISPLAY, wall_time_seconds=float("nan")),
+            dict(TERMINAL_DISPLAY, exit_code=None),
+            dict(TERMINAL_DISPLAY, exit_code=True),
+            dict(TERMINAL_DISPLAY, exit_code=float(NONZERO)),
+            dict(TERMINAL_DISPLAY, exit_code=outside_safe_integer),
+            dict(TERMINAL_DISPLAY, original_token_count=True),
+            dict(TERMINAL_DISPLAY, original_token_count=-NONZERO),
+            dict(TERMINAL_DISPLAY, original_token_count=outside_safe_integer),
+            dict(TERMINAL_DISPLAY, output=[]),
+            dict(TERMINAL_DISPLAY, output="\ud800"),
+        )
+        missing_exit = {key: value for key, value in TERMINAL_DISPLAY.items() if key != "exit_code"}
+        invalid_json = (
+            "plain output",
+            json.dumps(dict(missing_exit, session_id=FIRST_STEP_ID)),
+            terminal[:-1] + f', "exit_code": {NONZERO}}}',
+            terminal.replace("0.125", "1e9999"),
+            terminal.replace("historical display", "literal\0NUL"),
+        )
+        for index, display in enumerate((*invalid_json, *(json.dumps(fields) for fields in invalid_fields))):
+            with self.subTest(display=display):
+                trial = write_atif_trial(self.parent, [atif_terminal_step("terminal", TERMINAL_SOURCE, display)],
+                                         name=f"invalid-display-{index}", agent_name=CODEX_AGENT)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           "call terminal", "invalid terminal wrapper result")
+
+    def test_terminal_wrapper_rejects_evidence_before_comparison(self):
+        terminal = json.dumps(TERMINAL_DISPLAY)
+        negative_underflow = terminal.replace("0.125", "-1e-999")
+        bad_step = "invalid terminal wrapper step metadata"
+        bad_details = "terminal wrapper details"
+        for name, display, mutate, reason in (
+            ("step-hook", terminal, lambda s: s.update(hook={"command": ":"}), bad_step),
+            ("structured-message", terminal, lambda s: s.update(message=[{"type": "tool_use"}]), bad_step),
+            ("metrics-hook", terminal, lambda s: s["metrics"]["extra"].update(hook={"command": ":"}), bad_step),
+            ("missing-prompt-count", terminal, lambda s: s["metrics"].pop("prompt_tokens"), bad_step),
+            ("null-cached-count", terminal, lambda s: s["metrics"].update(cached_tokens=None), bad_step),
+            ("bool-count", terminal, lambda s: s["metrics"].update(completion_tokens=True), bad_step),
+            ("invalid-extra-count", terminal,
+             lambda s: s["metrics"]["extra"].update(total_tokens=-READ_TOKEN_COUNT), bad_step),
+            ("missing-source", terminal, lambda s: s.pop("source"), bad_step),
+            ("wrong-source", terminal, lambda s: s.update(source="user"), bad_step),
+            ("null-timestamp", terminal, lambda s: s.update(timestamp=None), bad_step),
+            ("step-id-bool", terminal, lambda s: s.update(step_id=True), bad_step),
+            ("llm-count-bool", terminal, lambda s: s.update(llm_call_count=True), bad_step),
+            ("model-name-blank", terminal, lambda s: s.update(model_name=" "), bad_step),
+            ("missing-api", terminal, lambda s: s["extra"].pop("api_call_id"), bad_details),
+            ("missing-turn", terminal, lambda s: s["extra"].pop("codex_turn_id"), bad_details),
+            ("empty-api", terminal, lambda s: s["extra"].update(api_call_id=""), bad_details),
+            ("blank-turn", terminal, lambda s: s["extra"].update(codex_turn_id=" \t"), bad_details),
+            ("non-string-api", terminal, lambda s: s["extra"].update(api_call_id=FIRST_STEP_ID), bad_details),
+            ("non-string-turn", terminal, lambda s: s["extra"].update(codex_turn_id=True), bad_details),
+            ("negative-underflow", negative_underflow, None, "invalid terminal wrapper result"),
+        ):
+            step = atif_terminal_step(name, TERMINAL_SOURCE, display)
+            if mutate:
+                mutate(step)
+            trial = write_atif_trial(self.parent, [step], name=name, agent_name=CODEX_AGENT)
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(name=name, options=options):
+                    self.output = self.parent / (f"unchecked-{name}" if options else f"checked-{name}")
+                    converted = self.invoke("--harbor-trial", trial, *options)
+                    self.assert_no_publication(converted, f"call {name}", reason)
+                    self.assertNotIn("wrapper response comparison evidence", converted.stderr)
+
+    def test_terminal_wrapper_rejects_unproved_source(self):
+        terminal = json.dumps(TERMINAL_DISPLAY)
+        for name, script in (
+            ("wait", TERMINAL_SOURCE + "if " + WRAPPER_WAIT.partition("\nif ")[2]),
+            ("second-operation", TERMINAL_SOURCE + 'await tools.exec_command({cmd:":"});'),
+            ("projection", TERMINAL_SOURCE.replace("stringify(r)", "stringify(r.output)")),
+            ("computed", TERMINAL_SOURCE.replace('cmd:"', 'cmd:"" + "')),
+            ("escaped-key", TERMINAL_SOURCE.replace("workdir:", r'"w\u006frkdir":')),
+            ("unknown-key", TERMINAL_SOURCE.replace("yield_time_ms:", "timeout_ms:")),
+            ("duplicate-key", TERMINAL_SOURCE.replace("workdir:", f'workdir:"{WORKDIR}",workdir:')),
+            ("extra-key", TERMINAL_SOURCE.replace("max_output_tokens:", "login:false,max_output_tokens:")),
+            ("bad-separator", TERMINAL_SOURCE.replace("});\n", "});\r\n")),
+            ("relative-workdir", TERMINAL_SOURCE.replace(WORKDIR, "app")),
+            ("parent-workdir", TERMINAL_SOURCE.replace(WORKDIR, WORKDIR + "/../tmp")),
+            ("slash-workdir", TERMINAL_SOURCE.replace(WORKDIR, WORKDIR + "/")),
+            ("nul-command", TERMINAL_SOURCE.replace('cmd:"', r'cmd:"\u0000')),
+            ("literal-nul", TERMINAL_SOURCE.replace('cmd:"', 'cmd:"\0')),
+        ):
+            with self.subTest(name=name):
+                trial = write_atif_trial(self.parent, [atif_terminal_step(name, script, terminal)],
+                                         name=name, agent_name=CODEX_AGENT)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           f"call {name}")
+
+    def test_terminal_wrapper_rejects_conflicting_evidence_atomically(self):
+        terminal = json.dumps(TERMINAL_DISPLAY)
+        root = self.parent / "harbor-job"
+        valid = write_atif_trial(root, [atif_terminal_step("valid", TERMINAL_SOURCE, terminal)],
+                                 name="a-valid", agent_name=CODEX_AGENT)
+        call_id = "terminal"
+        for name, mutate, reason in (
+            ("raw", lambda s, c, d, r: d.update(raw_arguments=WRAPPER_NO_WAIT), "terminal wrapper details"),
+            ("status", lambda s, c, d, r: d.update(status="failed"), "terminal wrapper details"),
+            ("details-extra", lambda s, c, d, r: d.update(session_id=None), "terminal wrapper details"),
+            ("missing-raw", lambda s, c, d, r: d.pop("raw_arguments"), "terminal wrapper details"),
+            ("missing-status", lambda s, c, d, r: d.pop("status"), "terminal wrapper details"),
+            ("missing-details", lambda s, c, d, r: s["extra"].pop("tool_call_details"), "terminal wrapper details"),
+            ("no-observation", lambda s, c, d, r: s.pop("observation"), "missing observation"),
+            ("wrong-link", lambda s, c, d, r: r.update(source_call_id="other"), "observation has no request"),
+            ("duplicate-link", lambda s, c, d, r: s["observation"]["results"].append(r), "duplicate observation"),
+            ("failed", lambda s, c, d, r: r.update(content=r["content"].replace("Script completed", "Script failed")),
+             "wrapper completion envelope"),
+            ("running", lambda s, c, d, r: r.update(content=r["content"].replace("Script completed", "Script running")),
+             "wrapper completion envelope"),
+            ("extra-item", lambda s, c, d, r: r.update(content=r["content"][:-1] + ", {'type': 'input_text', 'text': ''}]"),
+             "wrapper completion envelope"),
+            ("wrong-item", lambda s, c, d, r: r.update(content=r["content"].replace("'input_text'", "'other'")),
+             "wrapper completion envelope"),
+            ("extra-result-field", lambda s, c, d, r: r.update(extra={"tool_result_is_error": True}),
+             "wrapper completion envelope"),
+            ("extra-request-field", lambda s, c, d, r: c.update(extra={"raw_arguments": c["arguments"]}),
+             "terminal wrapper request or observation metadata"),
+            ("extra-observation-field", lambda s, c, d, r: s["observation"].update(status="failed"),
+             "terminal wrapper request or observation metadata"),
+            ("second-call", lambda s, c, d, r: s["tool_calls"].append(atif_read("other")),
+             "terminal wrapper request or observation metadata"),
+        ):
+            with self.subTest(name=name):
+                step = atif_terminal_step(call_id, TERMINAL_SOURCE, terminal)
+                mutate(step, step["tool_calls"][0], step["extra"]["tool_call_details"][call_id],
+                       step["observation"]["results"][0])
+                trial = write_atif_trial(root, [step], name=f"z-{name}", agent_name=CODEX_AGENT)
+                write_atif_run_result(root, valid, trial)
+                converted = self.invoke("--harbor-run", root, "--drop-response-check")
+                shutil.rmtree(trial)
+                self.assert_no_publication(converted, trial.name, reason)
 
     def test_shell_wrappers_reject_unsupported_literals(self):
         cases = (

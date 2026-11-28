@@ -135,8 +135,10 @@ The object has no `session_id`. The outer `exit_code` repeats the observed
 native status. A nonzero shell status is not a wrapper failure.
 
 The [Harbor converter](../../docs/replay-limitations.md#harbor-conversion-limits)
-does not yet admit this form. Runner support does not establish saved-job
-eligibility or checked comparison support.
+admits this exact form only with a verified terminal receipt and
+`--drop-response-check`. Replay also requires `replay.response_check: false`.
+The receipt fields are not passed to the runner. Import of this form does
+not establish saved-job eligibility or historical output equality.
 
 Run `node --test scripts/harbor-js-runner/*.test.cjs` to test with a
 mock of the [pinned protocol]. These tests do not verify native pipe

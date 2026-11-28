@@ -234,7 +234,7 @@ The limits below describe current behavior, not the
   A missing trace is not.
   The converter does not publish partial output or skip a bad trial.
 - Harbor v1 sources are invalid. Reconvert them from the original ATIF.
-- A Codex shell wrapper must contain one literal `exec_command` followed
+- A Codex text-output wrapper must contain one literal `exec_command` followed
   by `text(r.output)`. It can include one conditional empty `write_stdin`
   wait on `r.session_id` that prints the wait result. The converter accepts
   a literal `cmd`, an optional boolean `login`, a normalized absolute
@@ -247,8 +247,21 @@ The limits below describe current behavior, not the
 - The same-step linked observation must contain a rendered `Script completed`
   header and one text item for output. A wait wrapper can have a second output
   item. Repeated input and status must agree. This evidence does not establish
-  shell exit or byte-exact output. Use `--drop-response-check`
-  and `replay.response_check: false`. The converter preserves the script
+  shell exit or byte-exact output.
+- The [terminal JSON form](../scripts/harbor-js-runner/README.md#terminal-json-form)
+  allows one literal `exec_command` followed by `text(JSON.stringify(r));`.
+  It does not allow a wait or a live inner session. The request must be the
+  only one in an agent step. The step needs API call and Codex turn IDs.
+  One `Script completed` observation and its per-call details must link to
+  the request, with exact repeated source and `completed` status.
+  Of the expected metrics counters, only `cached_tokens` can be absent.
+  The observation's one output item must
+  contain a JSON object with exactly the five terminal fields listed in the
+  runner contract. The converter validates the field types and values.
+  Only the nested output field can contain a decoded NUL. Command and
+  source validation do not change.
+- For either wrapper form, use `--drop-response-check` and
+  `replay.response_check: false`. The converter preserves the script
   unchanged. The encoded wrapper client request is limited to 1 MiB.
   [Wrapper replay](design/replayer.md#94-harbor-conversion-and-replay)
   requires Docker with the pinned executables and scripts in the task image.

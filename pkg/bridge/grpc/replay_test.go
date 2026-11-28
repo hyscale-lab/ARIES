@@ -1794,11 +1794,13 @@ func TestHarborATIFConverterPreflight(t *testing.T) {
 	}
 	const fixture = `
 from pathlib import Path
+import json
 import sys
 from test_convert_harbor import (
-    CODEX_AGENT, LATER, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, atif_add_step, atif_bash, atif_bash_result,
+    CODEX_AGENT, LATER, NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, TERMINAL_DISPLAY,
+    atif_add_step, atif_bash, atif_bash_result,
     atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
-    atif_step, atif_wrapper_step, codex_prelude, write_atif_run_result, write_atif_trial,
+    atif_step, atif_terminal_step, atif_wrapper_step, codex_prelude, write_atif_run_result, write_atif_trial,
 )
 
 job = Path(sys.argv[1])
@@ -1832,11 +1834,13 @@ elif sys.argv[2] in ("wrapper", "wrapper-prelude"):
         atif_wrapper_step("no-wait", sys.argv[3], "output"),
         dict(atif_wrapper_step("wait", sys.argv[4], "first"), timestamp=LATER),
     ], agent_name=CODEX_AGENT)
-    import json
     path = trial / "result.json"
     result = json.loads(path.read_bytes())
     del result["verifier_result"]
     path.write_text(json.dumps(result), encoding="utf-8")
+elif sys.argv[2] == "terminal-wrapper":
+    display = json.dumps(dict(TERMINAL_DISPLAY, exit_code=NONZERO, output="historical\0display"))
+    trial = write_atif_trial(job, [atif_terminal_step("terminal", sys.argv[5], display)], agent_name=CODEX_AGENT)
 elif sys.argv[2] == "reads":
     calls, results = [], []
     for name in ("whole", "image", "pdf", "file_unchanged", "partial"):
@@ -1871,9 +1875,10 @@ write_atif_run_result(job, trial)
 text(r.output);
 if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:""})).output);
 `
+	const terminal = `const r = await tools.exec_command({cmd:"printf 'café<&'","workdir":"/app","yield_time_ms":250,"max_output_tokens":1000}); text(JSON.stringify(r));`
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "wrapper", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "wrapper", "terminal-wrapper", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -1886,7 +1891,7 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 						t.Fatalf("python %q: %v\n%s", args, err, output)
 					}
 				}
-				run("-B", "-c", fixture, job, scenario, noWait, wait)
+				run("-B", "-c", fixture, job, scenario, noWait, wait, terminal)
 				input := job
 				if mode == "--harbor-trial" {
 					input = filepath.Join(job, occurrence)
@@ -2016,6 +2021,24 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 						if call.Operation != "WriteFile" || call.Path != "/app/edit.txt" || string(call.Body) != "first  \n\ncafé\n" ||
 							call.Edit != nil || call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" {
 							t.Fatalf("converted WriteFile changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "terminal-wrapper" {
+						const onlyCall = 1
+						if !plan.HasWrapper() || len(plan.Calls) != onlyCall {
+							t.Fatalf("wrong terminal wrapper plan: %+v", plan)
+						}
+						call := plan.Calls[0]
+						want := replay.Wrapper{Script: terminal, Workdir: "/app"}
+						if call.Operation != replay.WrapperOperation || call.Wrapper == nil || *call.Wrapper != want ||
+							call.Sequence != onlyCall || call.ToolCallID != "terminal" || call.StepTargetAt == nil ||
+							call.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
+							call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil || call.ResponseSHA256 != "" {
+							t.Fatalf("converted terminal wrapper changed: %+v", call)
+						}
+						if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS); err != nil {
+							t.Fatal(err)
 						}
 						continue
 					}
