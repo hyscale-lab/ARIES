@@ -502,9 +502,14 @@ do not prove the native response bytes.
 
 Checked `Edit` with a nonempty old string requires a recorded patch, not
 the rendered success text. For these edits, both modes require a matching
-structured result. Both check any supplied
-patch against the live file and require the edit to complete and publish
-the replacement.
+structured result. In either mode, the converter can recover an exact
+single hunk from the supported [indentation rendering](../replay-limitations.md#harbor-conversion-limits).
+It uses the bounded snapshot and the unique literal replacement result.
+It verifies both displayed sides at one placement before checking its
+coordinates. The exact recovered hunk must pass the existing validators.
+The converter does not export the snapshot. Preflight and live replay
+use exact bytes, not normalized whitespace. Replay must complete and
+publish the replacement.
 
 The verified empty-old Edit requires unchecked replay. Its patch proves the
 body, not a historical `WriteFile` reply. The caller still checks the live

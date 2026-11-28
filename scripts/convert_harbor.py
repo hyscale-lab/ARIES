@@ -34,6 +34,7 @@ MAX_EXEC_INPUT_BYTES = 16 << 20
 MAX_EDIT_BYTES = MAX_EXEC_INPUT_BYTES
 EDIT_FIELD_OVERHEAD = 64
 EDIT_PROOF_PASSES = 4
+EDIT_LEADING_TAB = re.compile(rb"(?m)^\t")
 # Linux PATH_MAX includes the terminating NUL.
 LINUX_PATH_MAX = 4096
 REPLAY_ORIGIN_BYTES = len(',"replay_at":"2006-01-02T15:04:05.999999999Z"')
@@ -1018,6 +1019,52 @@ def check_edit_snapshot(snapshot, hunks, old, new, replace_all, offset, size):
     require(placement is not None and snapshot.count(b"\n", 0, placement) + 1 == hunks[0][0], invalid)
 
 
+def recover_edit_hunk(snapshot, hunk, old, new):
+    invalid = "Edit patch contradicts replacement or has ambiguous placement"
+    require(edit_text(snapshot), "invalid Edit snapshot")
+    snapshot = snapshot.encode()
+    delta = len(new) - len(old)
+    require(len(snapshot) <= MAX_EDIT_BYTES, "Edit snapshot exceeds the bound")
+    require(len(snapshot) + delta <= MAX_EDIT_BYTES, "Edit snapshot replacement exceeds the bound")
+    start = snapshot.find(old)
+    require(start >= 0 and snapshot.find(old, start + 1) < 0,
+            "Edit indentation recovery requires one literal snapshot match")
+    postimage = snapshot[:start] + new + snapshot[start + len(old):]
+    prefix = edit_common_prefix(snapshot, postimage)
+    suffix = edit_common_prefix(snapshot[::-1], postimage[::-1])
+    line = 1
+    at = end = 0
+    for _ in range(edit_line_count(hunk["before"])):
+        require(end < len(snapshot), invalid)
+        end = snapshot.find(b"\n", end) + 1 or len(snapshot)
+    before, after = hunk["before"].encode(), hunk["after"].encode()
+    work = MAX_EDIT_BYTES * EDIT_PROOF_PASSES
+    recovered = None
+    # Check line windows with exact bytes outside the hunk before using the recorded line.
+    while at <= prefix:
+        after_end = end + delta
+        if (end >= len(snapshot) - suffix and after_end >= at
+                and (after_end in (at, len(postimage)) or postimage[after_end - 1:after_end] == b"\n")
+                and end - at <= len(before) and after_end - at <= len(after)):
+            work -= EDIT_FIELD_OVERHEAD + len(before) + len(after)
+            require(work >= 0, "Edit patch matching exceeds the bound")
+            exact_before, exact_after = snapshot[at:end], postimage[at:after_end]
+            if EDIT_LEADING_TAB.sub(b"  ", exact_before) == before and EDIT_LEADING_TAB.sub(b"  ", exact_after) == after:
+                require(recovered is None, "Edit snapshot placement is ambiguous")
+                recovered = dict(old_start=line, new_start=line, before=exact_before.decode(),
+                                 after=exact_after.decode())
+        if end == len(snapshot):
+            break
+        newline = snapshot.find(b"\n", at)
+        if newline < 0:
+            break
+        at = newline + 1
+        end = snapshot.find(b"\n", end) + 1 or len(snapshot)
+        line += 1
+    require(recovered is not None and recovered["old_start"] == hunk["old_start"] == hunk["new_start"], invalid)
+    return recovered
+
+
 def edit_record(call, extra, metadata, response_check, outer_content):
     arguments = call["arguments"]
     require(arguments.keys() == {"file_path", "old_string", "new_string", "replace_all"},
@@ -1086,9 +1133,17 @@ def edit_record(call, extra, metadata, response_check, outer_content):
     require(hunks or not response_check, "missing Edit patch comparison evidence; use --drop-response-check")
     byte_hunks = [(h["old_start"], h["before"].encode(), h["after"].encode()) for h in hunks]
     old_bytes, new_bytes = old.encode(), new.encode()
+    snapshot = outcome["originalFile"]
+    if len(hunks) == single_hunk and not replace_all and snapshot is not None:
+        _, before, after = byte_hunks[0]
+        if len(after) - len(before) != len(new_bytes) - len(old_bytes):
+            hunks[0] = recover_edit_hunk(snapshot, hunks[0], old_bytes, new_bytes)
+            exact_before, exact_after = hunks[0]["before"].encode(), hunks[0]["after"].encode()
+            size += len(exact_before) + len(exact_after) - len(before) - len(after)
+            byte_hunks[0] = (hunks[0]["old_start"], exact_before, exact_after)
     offset = edit_patch_offset(byte_hunks, old_bytes, new_bytes, size) if hunks and not replace_all else 0
-    if outcome["originalFile"] is not None:
-        check_edit_snapshot(outcome["originalFile"], byte_hunks, old_bytes, new_bytes, replace_all, offset, size)
+    if snapshot is not None:
+        check_edit_snapshot(snapshot, byte_hunks, old_bytes, new_bytes, replace_all, offset, size)
     if hunks:
         edit["hunks"] = hunks
     return dict(operation_class="edit", status="completed", path=path, edit=edit)

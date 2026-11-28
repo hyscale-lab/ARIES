@@ -47,6 +47,10 @@ EDIT_REFUSAL = (
     "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
     "\n\n[error] tool reported failure"
 )
+EDIT_INDENT_PREFIX = "private header\n\tmenu:\n"
+EDIT_INDENT_TAIL = "private tail\n"
+EDIT_INDENT_BEFORE = "\t\told café\tlabel  \n\tkeep\n"
+EDIT_INDENT_AFTER = "\t\tnew café\tlabel  \n\n\tmore\n\tkeep\n"
 STALE_EDIT = (
     "<tool_use_error>File has been modified since read, either by the user or by a linter. "
     "Read it again before attempting to write it.</tool_use_error>"
@@ -135,6 +139,20 @@ def atif_edit_success(call_id, arguments, patch):
     metadata = dict(tool_use_result=outcome, raw_tool_result=raw)
     return call, dict(source_call_id=call_id, content="Rendered display",
                       extra=dict(tool_result_metadata=metadata))
+
+
+def atif_edit_indent(call_id):
+    line = READ_FIRST_LINE + EDIT_INDENT_PREFIX.count("\n")
+    arguments = dict(file_path=READ_PATH, replace_all=False,
+                     old_string="\tmenu:\n" + EDIT_INDENT_BEFORE,
+                     new_string="\tmenu:\n" + EDIT_INDENT_AFTER)
+    hunk = dict(oldStart=line, newStart=line, oldLines=EDIT_INDENT_BEFORE.count("\n"),
+                newLines=EDIT_INDENT_AFTER.count("\n"),
+                lines=["-  \told café\tlabel  ", "+  \tnew café\tlabel  ", "+", "+  more", "   keep"])
+    call, result = atif_edit_success(call_id, arguments, [hunk])
+    result["extra"]["tool_result_metadata"]["tool_use_result"]["originalFile"] = (
+        EDIT_INDENT_PREFIX + EDIT_INDENT_BEFORE + EDIT_INDENT_TAIL)
+    return call, result
 
 
 def atif_bash(call_id):
@@ -895,6 +913,130 @@ class ConvertATIFTest(unittest.TestCase):
                     self.output = self.parent / f"source-{side}-{mode}"
                     self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
                                                trial.name, call_id, "Edit patch continues after EOF")
+
+    def test_edit_recovers_exact_indentation_hunk(self):
+        call_id = "indent-edit"
+        call, result = atif_edit_indent(call_id)
+        trial = write_atif_trial(self.parent, [atif_step([call], [result], timestamp=START)])
+        line = READ_FIRST_LINE + EDIT_INDENT_PREFIX.count("\n")
+        expected = dict(call["arguments"], hunks=[dict(
+            old_start=line, new_start=line, before=EDIT_INDENT_BEFORE, after=EDIT_INDENT_AFTER)])
+        del expected["file_path"]
+        for mode, options in (("checked", ()), ("unchecked", ("--drop-response-check",))):
+            with self.subTest(mode=mode):
+                self.output = self.parent / f"source-{mode}"
+                converted = self.invoke("--harbor-trial", trial, *options)
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], not options)
+                record = json.loads((bridge / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record, dict(sequence=READ_FIRST_LINE, run_id=RUN, task_id=trial.name,
+                                              sandbox_id=THREAD, tool_call_id=call_id, step_target_at=START,
+                                              stdin_encoding="utf-8", operation_class="edit", status="completed",
+                                              path=READ_PATH, edit=expected))
+                for path in self.output.rglob("*.json*"):
+                    for private in (b"originalFile", b"private header", b"private tail", b"Rendered display"):
+                        self.assertNotIn(private, path.read_bytes(), path.name)
+
+    def test_edit_rejects_unproved_indentation_hunks(self):
+        cases = ("missing-snapshot", "null-snapshot", "wrong-snapshot", "duplicate-literal",
+                 "old-byte", "new-byte", "trailing-space", "internal-tab", "all-leading-tabs", "only-old-rendered",
+                 "equal-delta", "shifted-both", "shifted-new", "two-hunks", "replace-all",
+                 "ambiguous-first", "ambiguous-second")
+        one_line = 1
+        for name in cases:
+            call_id = f"indent-{name}"
+            reason = "Edit"
+            call, result = atif_edit_indent(call_id)
+            outcome = result["extra"]["tool_result_metadata"]["tool_use_result"]
+            hunk, = outcome["structuredPatch"]
+            rows = hunk["lines"]
+            if name == "missing-snapshot":
+                del outcome["originalFile"]
+            elif name == "null-snapshot":
+                outcome["originalFile"] = None
+            elif name == "wrong-snapshot":
+                outcome["originalFile"] = outcome["originalFile"].replace("old café", "bad café")
+            elif name == "duplicate-literal":
+                outcome["originalFile"] += call["arguments"]["old_string"]
+                reason = "one literal snapshot match"
+            elif name == "old-byte":
+                rows[0] = rows[0].replace("old", "bad")
+            elif name == "new-byte":
+                rows[1] = rows[1].replace("new", "bad")
+            elif name == "trailing-space":
+                rows[1] += " "
+            elif name == "internal-tab":
+                rows[1] = rows[1].replace("\tlabel", "  label")
+            elif name == "all-leading-tabs":
+                rows[0] = rows[0].replace("  \t", "    ")
+            elif name == "only-old-rendered":
+                hunk["lines"] = [rows[0], "+\t\tnew café\tlabel  ", "+", "+\tmore",
+                                 "-  keep", "+\tkeep"]
+            elif name == "equal-delta":
+                new = call["arguments"]["new_string"].replace("\tmore", "more")
+                call["arguments"]["new_string"] = call["extra"]["raw_arguments"]["new_string"] = new
+                outcome["newString"] = new
+                rows[rows.index("+  more")] = "+more"
+            elif name in ("shifted-both", "shifted-new"):
+                hunk["newStart"] += one_line
+                if name == "shifted-both":
+                    hunk["oldStart"] += one_line
+            elif name == "two-hunks":
+                next_line = hunk["oldStart"] + one_line
+                extra_lines = rows[2:]
+                outcome["structuredPatch"] = [
+                    dict(hunk, oldLines=one_line, newLines=one_line, lines=rows[:2]),
+                    dict(oldStart=next_line, newStart=next_line, oldLines=one_line,
+                         newLines=len(extra_lines), lines=extra_lines),
+                ]
+            elif name == "replace-all":
+                call["arguments"]["replace_all"] = call["extra"]["raw_arguments"]["replace_all"] = True
+                outcome["replaceAll"] = True
+            else:
+                reason = "Edit snapshot placement is ambiguous"
+                first_row, item, last_row = "\tstart\n", "\titem\n", "\tend\n"
+                before = first_row + item + item + last_row
+                after = first_row + item + item + item + last_row
+                line = READ_FIRST_LINE + first_row.count("\n")
+                if name == "ambiguous-second":
+                    line += one_line
+                arguments = dict(file_path=READ_PATH, old_string=before, new_string=after, replace_all=False)
+                hunk = dict(oldStart=line, newStart=line, oldLines=one_line, newLines=one_line + one_line,
+                            lines=["   item", "+  item"])
+                call, result = atif_edit_success(call_id, arguments, [hunk])
+                result["extra"]["tool_result_metadata"]["tool_use_result"]["originalFile"] = before + EDIT_INDENT_TAIL
+            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{name}")
+            for mode, options in (("checked", ()), ("unchecked", ("--drop-response-check",))):
+                with self.subTest(name=name, mode=mode):
+                    self.output = self.parent / f"source-{name}-{mode}"
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), trial.name, call_id,
+                                               reason)
+
+    def test_edit_indentation_recovery_bounds_both_snapshots(self):
+        call_id = "indent-bound"
+        call, result = atif_edit_indent(call_id)
+        outcome = result["extra"]["tool_result_metadata"]["tool_use_result"]
+        snapshot = outcome["originalFile"]
+        delta = len(outcome["newString"].encode()) - len(outcome["oldString"].encode())
+        bound = 1 << 12
+        beyond_bound = bound + 1
+        cli = "import sys, convert_harbor as c; c.MAX_EDIT_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())"
+        for name, size, reason in (
+            ("preimage", beyond_bound, "Edit snapshot exceeds the bound"),
+            ("postimage", beyond_bound - delta, "Edit snapshot replacement exceeds the bound"),
+        ):
+            outcome["originalFile"] = snapshot + "x" * (size - len(snapshot.encode()))
+            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{name}")
+            for mode, options in (("checked", ()), ("unchecked", ("--drop-response-check",))):
+                with self.subTest(name=name, mode=mode):
+                    self.output = self.parent / f"source-{name}-{mode}"
+                    converted = subprocess.run(
+                        [sys.executable, "-B", "-c", cli, str(bound), "--harbor-trial", str(trial),
+                         "--output-dir", str(self.output), *options],
+                        cwd=CONVERTER.parent, capture_output=True, text=True, check=False,
+                    )
+                    self.assert_no_publication(converted, trial.name, call_id, reason)
 
     def test_read_without_observation_keeps_only_unchecked_request(self):
         for label, arguments, window in (

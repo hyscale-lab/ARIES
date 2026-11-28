@@ -1797,7 +1797,7 @@ from pathlib import Path
 import sys
 from test_convert_harbor import (
     READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, atif_add_step, atif_bash, atif_bash_result,
-    atif_edit, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
+    atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
     atif_step, atif_wrapper_step, write_atif_run_result, write_atif_trial,
 )
 
@@ -1811,6 +1811,9 @@ elif sys.argv[2] == "edit":
     patch = [dict(oldStart=first_line, newStart=first_line, oldLines=first_line, newLines=first_line,
                   lines=["-before", marker, "+after", marker])]
     call, result = atif_edit_success("edit", request, patch)
+    trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
+elif sys.argv[2] in ("indent-edit", "indent-edit-unchecked"):
+    call, result = atif_edit_indent("indent-edit")
     trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
 elif sys.argv[2] == "empty-old":
     request = dict(file_path="/app/edit.txt", old_string="", new_string="first  \n\ncafé\n", replace_all=False)
@@ -1869,11 +1872,11 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "empty-old", "add", "wrapper", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "wrapper", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
-				check := scenario == "checked" || scenario == "edit"
+				check := scenario == "checked" || scenario == "edit" || scenario == "indent-edit"
 				run := func(args ...string) {
 					t.Helper()
 					command := exec.CommandContext(t.Context(), python, args...)
@@ -1970,6 +1973,24 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 							call.Edit.OldString != "before" || call.Edit.NewString != "after" || call.Edit.ReplaceAll ||
 							len(call.Edit.Hunks) != onlyCall || call.Edit.Hunks[0].Before != "before" || call.Edit.Hunks[0].After != "after" {
 							t.Fatalf("converted Edit changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "indent-edit" || scenario == "indent-edit-unchecked" {
+						const onlyCall = 1
+						const hunkLine = 3 // The hunk follows the header and the menu row.
+						const requestPrefix = "\tmenu:\n"
+						want := replay.EditHunk{OldStart: hunkLine, NewStart: hunkLine,
+							Before: "\t\told café\tlabel  \n\tkeep\n", After: "\t\tnew café\tlabel  \n\n\tmore\n\tkeep\n"}
+						if len(plan.Calls) != onlyCall {
+							t.Fatalf("converted Edit count = %d, want %d", len(plan.Calls), onlyCall)
+						}
+						call := plan.Calls[0]
+						if call.Operation != "Edit" || call.Path != readPath || call.ToolCallID != "indent-edit" ||
+							call.Edit == nil || call.Edit.OldString != requestPrefix+want.Before ||
+							call.Edit.NewString != requestPrefix+want.After || call.Edit.ReplaceAll ||
+							len(call.Edit.Hunks) != onlyCall || call.Edit.Hunks[0] != want {
+							t.Fatalf("converted indentation Edit changed: %+v", call)
 						}
 						continue
 					}

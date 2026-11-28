@@ -141,6 +141,17 @@ The limits below describe current behavior, not the
   comparison opt-out.
   The opt-out does not waive RPC, execution, or write success. Replay does
   not retry an edit when its write status is unknown.
+- In either response mode, the converter can recover one linked hunk for
+  `replace_all: false` when the displayed byte count change differs from
+  the requested change. The `originalFile` snapshot must contain exactly
+  one literal old-string match. The snapshot and the exact replacement
+  result must fit the size bounds above. For display comparison only,
+  change only the first tab at the start of each line to two ASCII spaces.
+  Both displayed sides must match at exactly one placement. Recorded
+  coordinates must agree with that placement. They cannot select it.
+  The recovered hunk must pass the existing exact checks. Export the
+  unchanged request and exact hunk, not the snapshot. Replay does not
+  normalize whitespace.
 - An empty-old `Edit` needs a linked success receipt, matching repeated
   request fields, and consistent success flags. Contradictory linked failure
   evidence prevents admission. The original snapshot must be empty.
