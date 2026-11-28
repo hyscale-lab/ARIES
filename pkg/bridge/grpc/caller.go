@@ -29,6 +29,11 @@ func ReplayCalls(ctx context.Context, callTimeout time.Duration, client sandboxv
 	if plan.HasWrapper() && plan.ATIF == nil {
 		return errors.New("Harbor wrapper replay requires the ATIF schedule")
 	}
+	for _, call := range plan.Calls {
+		if call.StdoutSpill != nil && plan.ATIF == nil {
+			return errors.New("Harbor stdout spill replay requires the ATIF schedule")
+		}
+	}
 	if _, bounded := ctx.Deadline(); !bounded {
 		return errors.New("replay caller requires a deadline")
 	}
@@ -175,6 +180,14 @@ func replayCall(ctx context.Context, client sandboxv1.SandboxClient, call replay
 	}
 	if call.ToolCallID != "" {
 		ctx = metadata.AppendToOutgoingContext(ctx, toolCallIDKey, call.ToolCallID)
+	}
+	if call.StdoutSpill != nil {
+		if !harbor || !skipResponseCheck || call.Operation != "Exec" || len(call.Body) != 0 ||
+			call.Login || call.HarborOutput != nil || call.HarborToolError != nil || call.HarborTruncated ||
+			call.ExitCode != nil || call.Path != "" || call.Edit != nil || call.Wrapper != nil {
+			return fmt.Errorf("replay call %d has invalid Bash stdout spill evidence", call.Sequence)
+		}
+		return replayHarborStdoutSpill(ctx, client, call)
 	}
 	var outcome *responseOutcome
 	var err error

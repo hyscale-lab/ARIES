@@ -29,6 +29,7 @@ Use `configs/versions.json` for pins; do not duplicate the field inventory here.
   or [replay](../docs/configuration.md#sandbox-call-replay).
 - Require historical response checks unless the replay profile disables them.
   Admit [request-only Harbor evidence](../docs/design/replayer.md#harbor-response-comparison)
+  and [foreground Bash stdout spills](../docs/replay-limitations.md#harbor-conversion-limits)
   only when both the export `response_check` and profile `replay.response_check`
   are `false`. Validate source integrity and request evidence in all modes.
   Do not treat request-only evidence as historical dispatch or completion.

@@ -46,6 +46,10 @@ GO_JSON_ESCAPES = {character: len(f"\\u{ord(character):04x}") - len(character.en
                    for character in "<>&\u2028\u2029"}
 CALL_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")  # ARIES tool call ID contract.
 BASH_GIT_SHORT_SHA = re.compile(r"[0-9a-f]{7}")
+BASH_SPILL_PREVIEW_LIMIT = 2_000
+BYTES_PER_KIB = 1 << 10
+# Match the fixed capture header and hexadecimal stage name in the Go caller.
+BASH_SPILL_INPUT_OVERHEAD = len("capture\0\0.aries-stdout-0123456789abcdef0123456789abcdef\0\0")
 UTC = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.([0-9]{1,9}))?(?:Z|\+00:00)")
 JOB_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
                       r"(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-5][0-9])?")
@@ -272,6 +276,8 @@ def staged_call_size(record, sequence, call_id, target):
         call.update(operation="Wrapper", wrapper=record["wrapper"])
     else:
         call.update(operation="Exec", workdir=record["workdir"], script=record["command"])
+        if "stdout_spill" in record:
+            call["stdout_spill"] = record["stdout_spill"]
     if target is not None:
         call["step_target_at"] = canonical_plan_time(target[0])
     for field in ("harbor_output", "harbor_tool_error", "exit_code"):
@@ -442,7 +448,7 @@ def atif_record(call, result, context, response_check):
         if start:
             return wrapper_record(call["tool_call_id"], script, start.end(), result, context, response_check)
     if name == "Bash":
-        return bash_record(call, extra, metadata, context, response_check, request_only=result is None)
+        return bash_record(call, result, extra, metadata, context, response_check)
     if name == "Read":
         return read_record(call, result, extra, metadata, response_check)
     if name == "Edit" and "raw_tool_result" in metadata:
@@ -613,7 +619,60 @@ def check_bash_git_operation(operation):
                 and isinstance(push["branch"], str) and push["branch"], invalid)
 
 
-def bash_record(call, extra, metadata, context, response_check, *, request_only):
+def bash_spill(call, result, extra, metadata, raw, outcome, response_check):
+    invalid = "invalid or contradictory Bash stdout spill receipt"
+    request_extra = call.get("extra", {})
+    require(request_extra.get("tool_use_name") == "Bash" and "raw_arguments" in request_extra
+            and result.keys() == {"source_call_id", "content", "extra"}
+            and result["source_call_id"] == call["tool_call_id"]
+            and extra.keys() == {"tool_result_is_error", "tool_result_metadata"}
+            and metadata.keys() == {"raw_tool_result", "tool_use_result"}
+            and raw.keys() == {"type", "tool_use_id", "is_error", "content"}
+            and raw["type"] == "tool_result" and raw["is_error"] is False
+            and extra["tool_result_is_error"] is False, invalid)
+    rendered = {"noOutputExpected": False}
+    override = call["arguments"].get("dangerouslyDisableSandbox", False)
+    if override:
+        rendered["dangerouslyDisableSandbox"] = True
+    fields = {"stdout", "stderr", "interrupted", "isImage", "persistedOutputPath", "persistedOutputSize"}
+    require(outcome.keys() == fields | rendered.keys()
+            and all(outcome[key] is value for key, value in rendered.items())
+            and outcome["interrupted"] is False and outcome["isImage"] is False, invalid)
+    stdout, stderr = outcome["stdout"], outcome["stderr"]
+    path, size = outcome["persistedOutputPath"], outcome["persistedOutputSize"]
+    require(edit_text(path) and len(path.encode()) < LINUX_PATH_MAX
+            and path.startswith("/") and path != "/" and path == path.strip() and not re.search(r"[\r\n]", path)
+            and all(part not in {"", ".", ".."} for part in path[1:].split("/")), "invalid Bash stdout spill path")
+    require(type(size) is int and 0 < size <= MAX_INT64, invalid)
+    require(isinstance(stdout, str) and isinstance(stderr, str)
+            and not re.search(r"[\ud800-\udfff]", stdout) and not re.search(r"[\ud800-\udfff]", stderr)
+            and 0 < len(stdout.encode()) < size
+            and (not stderr or (stderr.startswith("\n") and not stderr.startswith("\n\n") and not stderr.endswith("\n"))),
+            invalid)
+    label = format(Decimal(size) / BYTES_PER_KIB, ".1f").removesuffix(".0")
+    header = (f"<persisted-output>\nOutput too large ({label}KB). Full output saved to: {path}\n\n"
+              "Preview (first 2KB):\n")
+    footer = "\n...\n</persisted-output>" + stderr
+    content = raw["content"]
+    require(content.startswith(header) and content.endswith(footer), invalid)
+    preview = content[len(header):-len(footer)]
+    cut = len(preview)
+    require(0 < cut <= BASH_SPILL_PREVIEW_LIMIT and preview.isascii() and stdout.startswith(preview)
+            and (cut == stdout.rfind("\n", 0, BASH_SPILL_PREVIEW_LIMIT)
+                 or (cut == BASH_SPILL_PREVIEW_LIMIT and stdout[cut:cut + 1] not in {"", "\n"})), invalid)
+    rendered.update(persistedOutputPath=path, persistedOutputSize=size)
+    display = f"{content}\n\n[stdout]\n{stdout}"
+    if stderr:
+        display += f"\n[stderr]\n{stderr}"
+    require(result["content"] == f"{display}\n[metadata] {json.dumps(rendered)}", invalid)
+    require(not response_check, "missing Bash spill comparison evidence; use --drop-response-check")
+    require(len(path.encode()) + len(call["arguments"]["command"].encode()) + BASH_SPILL_INPUT_OVERHEAD
+            <= MAX_EXEC_INPUT_BYTES, "Bash stdout spill input exceeds the bound")
+    return dict(path=path, recorded_size=size)
+
+
+def bash_record(call, result, extra, metadata, context, response_check):
+    request_only = result is None
     arguments = call["arguments"].copy()
     explicit_foreground = "run_in_background" in arguments
     require(arguments.pop("run_in_background", False) is False, "unsupported Bash run_in_background")
@@ -636,6 +695,9 @@ def bash_record(call, extra, metadata, context, response_check, *, request_only)
     content = raw.get("content")
     require(isinstance(content, str), "missing or invalid Bash raw_tool_result.content")
     outcome = metadata.get("tool_use_result")
+    if isinstance(outcome, dict) and {"persistedOutputPath", "persistedOutputSize"} & outcome.keys():
+        record["stdout_spill"] = bash_spill(call, result, extra, metadata, raw, outcome, response_check)
+        return record
     record["harbor_tool_error"] = error
     if error:
         has_approval_list = content.startswith(BASH_APPROVAL_HEADER)

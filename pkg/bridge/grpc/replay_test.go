@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -494,6 +496,447 @@ func harborExecSource(t *testing.T) string {
 		fields["harbor_output"] = output
 	})
 	return source
+}
+
+func TestPreflightHarborStdoutSpill(t *testing.T) {
+	const destination = "/app/spill $file"
+	const recordedSize = 4400
+	const occurrence = 0
+	for _, tc := range []struct {
+		name, field, want string
+		value             any
+		checked           bool
+	}{
+		{name: "unchecked"},
+		{name: "checked", checked: true, want: "comparison evidence"},
+		{name: "null", field: "stdout_spill", want: "spill"},
+		{name: "unsafe", field: "stdout_spill", value: map[string]any{"path": "/app/../file", "recorded_size": recordedSize}, want: "path"},
+		{name: "zero size", field: "stdout_spill", value: map[string]any{"path": destination, "recorded_size": 0}, want: "size"},
+		{name: "historic preview", field: "stdout_spill", value: map[string]any{"path": destination, "recorded_size": recordedSize, "preview": "not input"}, want: "spill"},
+		{name: "historic exit", field: "exit_code", value: 0, want: "spill"},
+		{name: "historic output", field: "harbor_output", value: "not input", want: "spill"},
+		{name: "other operation", field: "operation_class", value: kindFileRead, want: "spill"},
+		{name: "request-only", field: "status", value: "request_only", want: "spill"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := harborExecSource(t)
+			updateReplayMetadata(t, source, "response_check", tc.checked)
+			rewriteReplayRecord(t, source, func(fields map[string]any) {
+				for _, key := range []string{"container_id", "container_name", "stdout_bytes", "stderr_bytes", "exit_code", "harbor_output"} {
+					delete(fields, key)
+				}
+				fields["stdout_spill"] = map[string]any{"path": destination, "recorded_size": recordedSize}
+				if tc.field != "" {
+					fields[tc.field] = tc.value
+				}
+			})
+			selection, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil, tc.checked)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("preflight error = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := selection.Load(t.Context(), occurrence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := plan.Calls[occurrence]
+			encoded, err := json.Marshal(call)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(fields["stdout_spill"]); got != fmt.Sprintf(`{"path":%q,"recorded_size":%d}`, destination, recordedSize) ||
+				call.Script != "printf 'é\\n'" || call.ExitCode != nil || call.HarborOutput != nil {
+				t.Fatalf("unexpected staged call: %s", encoded)
+			}
+		})
+	}
+}
+
+func TestReplayHarborStdoutSpill(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("foreground stdout spill uses Linux file utilities")
+	}
+	const producerSequence, readerSequence = 1, 2
+	const recordedSize = 4400
+	const previous = "previous file"
+	const head, tail = "head\x00\n", "tail\r\n"
+	const diagnostic = "stderr only"
+	const liveExit = 7
+	const extraByte = 1
+	const missingTargetMarker = "changed to a directory"
+	const producer = `[[ $(umask) == 0027 ]] || exit 1; printf 'head\0\n'; head -c "$SPILL_COUNT" /dev/zero; printf 'tail\r\n'; printf 'stderr only' >&2; exit 7`
+	const reader = `[[ $(wc -c < "$SPILL_TARGET") == "$SPILL_TOTAL" ]] || exit 1`
+	want := head + strings.Repeat("\x00", defaultOutputLimit+extraByte) + tail
+	for _, scenario := range []string{"whole stdout", "capture failure", "publication failure", "canceled", "symlink", "symlink parent",
+		"prepare timeout", "publish timeout", "missing prepare receipt", "missing stage"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "target $file")
+			actual := target
+			script := producer
+			switch scenario {
+			case "capture failure", "canceled", "symlink", "symlink parent", "prepare timeout", "publish timeout", "missing prepare receipt", "missing stage":
+				script = `printf 'head\0\n'; printf 'stderr only' >&2; exit 7`
+			case "publication failure":
+				script = `mkdir -- "$SPILL_TARGET"; printf '%s' 'changed to a directory' >&2; printf 'head\0\n'; exit 7`
+			}
+			if scenario != "publication failure" {
+				if err := os.WriteFile(actual, []byte(previous), replayFileMode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch scenario {
+			case "symlink":
+				target = filepath.Join(dir, "alias")
+				if err := os.Symlink(actual, target); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink parent":
+				alias := filepath.Join(dir, "alias")
+				if err := os.Symlink(dir, alias); err != nil {
+					t.Fatal(err)
+				}
+				target = filepath.Join(alias, filepath.Base(actual))
+			}
+			call := replay.Call{Operation: "Exec", Script: script, Sequence: producerSequence}
+			field := fmt.Sprintf(`{"stdout_spill":{"path":%q,"recorded_size":%d}}`, target, recordedSize)
+			if err := json.Unmarshal([]byte(field), &call); err != nil {
+				t.Fatal(err)
+			}
+			plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ATIF: &replay.ATIFSchedule{}, Calls: []replay.Call{call}}
+			plan.Calls = append(plan.Calls, replay.Call{Operation: "Exec", Script: reader, Sequence: readerSequence})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			sawProducer := new(atomic.Bool)
+			sawReader := new(atomic.Bool)
+			sawCleanup := new(atomic.Bool)
+			late := make(chan *exec.Cmd, 1)
+			server := &replayServer{exec: func(rpcCtx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+				body := request.GetScript()
+				action, fields, _ := strings.Cut(string(request.GetStdin()), "\x00")
+				isProducer := body == script || bytes.Contains(request.GetStdin(), []byte(script))
+				if action == "cleanup" {
+					sawCleanup.Store(true)
+				}
+				if body == reader {
+					sawReader.Store(true)
+				}
+				if isProducer && scenario == "capture failure" {
+					body = "ulimit -f 0; trap '' XFSZ\n" + body
+				}
+				ambiguous := (action == "prepare" && scenario == "prepare timeout") || (action == "publish" && scenario == "publish timeout")
+				execCtx := rpcCtx
+				if ambiguous {
+					execCtx = ctx
+				}
+				command := exec.CommandContext(execCtx, bridgekit.RemoteShellPath, "-c", "umask 0027\n"+body)
+				command.Dir = dir
+				command.Env = append(os.Environ(), "SPILL_TARGET="+target,
+					fmt.Sprintf("SPILL_COUNT=%d", defaultOutputLimit+extraByte), fmt.Sprintf("SPILL_TOTAL=%d", len(want)))
+				command.Stdin = bytes.NewReader(request.GetStdin())
+				if ambiguous {
+					late <- command
+					return nil, status.Error(codes.DeadlineExceeded, "fixture attachment lost")
+				}
+				if action == "publish" && scenario == "missing stage" {
+					_, fields, _ = strings.Cut(fields, "\x00")
+					stage, _, _ := strings.Cut(fields, "\x00")
+					if err := os.Remove(filepath.Join(dir, stage)); err != nil {
+						return nil, err
+					}
+				}
+				var output, stderr bytes.Buffer
+				stdout := newBoundedWriter(&output, defaultOutputLimit)
+				command.Stdout, command.Stderr = stdout, &stderr
+				runErr := command.Run()
+				reply := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output.Bytes(),
+					Stderr: stderr.Bytes(), Truncated: stdout.truncated()}
+				if exit, ok := runErr.(*exec.ExitError); ok {
+					reply.ExitCode = int32(exit.ExitCode())
+				} else if runErr != nil {
+					return nil, runErr
+				}
+				if action == "prepare" && scenario == "missing prepare receipt" {
+					reply.Stdout = nil
+				}
+				if isProducer {
+					sawProducer.Store(true)
+					if scenario == "canceled" {
+						cancel()
+					}
+					if scenario == "whole stdout" && (reply.ExitCode != liveExit || stderr.String() != diagnostic) {
+						return nil, status.Error(codes.Internal, "producer result changed")
+					}
+					if scenario == "publication failure" && stderr.String() != missingTargetMarker {
+						return nil, status.Error(codes.Internal, "producer did not change target")
+					}
+				}
+				if body == reader && reply.ExitCode != 0 {
+					return nil, status.Error(codes.Internal, "reader did not see whole stdout")
+				}
+				return reply, nil
+			}}
+			err := ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), plan)
+			success := scenario == "whole stdout"
+			if (err == nil) != success || sawReader.Load() != success {
+				t.Fatalf("replay error = %v, reader dispatched = %t, want success %t", err, sawReader.Load(), success)
+			}
+			if scenario == "canceled" && !errors.Is(err, context.Canceled) {
+				t.Fatalf("replay returned %v, want cancellation", err)
+			}
+			ambiguousPrepare := scenario == "prepare timeout" || scenario == "missing prepare receipt"
+			ambiguousPublish := scenario == "publish timeout"
+			if ambiguousPrepare || ambiguousPublish {
+				phase := "preparation"
+				if ambiguousPublish {
+					phase = "publication"
+				}
+				if err == nil || !strings.Contains(err.Error(), phase+" is unconfirmed") || sawCleanup.Load() {
+					t.Errorf("replay error = %v, cleanup attempted = %t, want unconfirmed %s and no cleanup", err, sawCleanup.Load(), phase)
+				}
+			}
+			if sawProducer.Load() == (scenario == "symlink" || scenario == "symlink parent" || ambiguousPrepare) {
+				t.Fatalf("unexpected producer dispatch: %t", sawProducer.Load())
+			}
+			if scenario == "prepare timeout" || ambiguousPublish {
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("replay error lost the deadline: %v", err)
+				}
+				select {
+				case command := <-late:
+					if body, err := command.CombinedOutput(); err != nil {
+						t.Fatalf("late helper could not complete: %v: %s", err, body)
+					}
+				default:
+					t.Fatal("mock did not receive the delayed phase")
+				}
+			}
+			names, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stages := 0
+			for _, name := range names {
+				if name.Name() != filepath.Base(actual) && name.Name() != "alias" {
+					stages++
+				}
+			}
+			if (stages == 1) != ambiguousPrepare || stages > 1 {
+				t.Fatalf("unexpected staging entry count: %d", stages)
+			}
+			if scenario == "publication failure" {
+				info, err := os.Stat(actual)
+				if err != nil || !info.IsDir() {
+					t.Fatalf("target directory changed: %v, %v", info, err)
+				}
+				return
+			}
+			content, err := os.ReadFile(actual)
+			expected := previous
+			if success {
+				expected = want
+			} else if ambiguousPublish {
+				expected = head
+			}
+			if err != nil || string(content) != expected {
+				t.Fatalf("published %d bytes, want exact %d bytes, error = %v", len(content), len(expected), err)
+			}
+		})
+	}
+}
+
+type stdoutSpillTimingTarget struct {
+	*fakeExecutor
+	failCapture bool
+}
+
+func (target stdoutSpillTimingTarget) ExecStream(_ context.Context, _ core.Command, stdin io.Reader, stdout, _ io.Writer) (core.CommandResult, error) {
+	input, err := io.ReadAll(stdin)
+	if err != nil {
+		return core.CommandResult{}, err
+	}
+	action, _, _ := strings.Cut(string(input), "\x00")
+	if action == "capture" && target.failCapture {
+		const failedCapture = 1
+		return core.CommandResult{ExitCode: failedCapture}, nil
+	}
+	reply := map[string]string{"prepare": "prepared\n", "capture": "captured\n", "publish": "published\n"}
+	_, err = io.WriteString(stdout, reply[action])
+	return core.CommandResult{}, err
+}
+
+func TestReplayHarborStdoutSpillTiming(t *testing.T) {
+	const producerSequence, readerSequence = 1, 2
+	const prepareRow, captureRow, publishRow, readerRow = 0, 1, 2, 3
+	const spillID = "spill-fixture"
+	const expectedReason = "ATIF has no recorded per-call start times"
+	const unconfirmedCleanup = "replay bridge audit has unconfirmed Harbor stdout spill cleanup"
+	const sourceSequenceField = "replay_source_sequence"
+	const fingerprintField = "command_hash"
+	const successfulExit, nonzeroExit = 0, 7
+	plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ATIF: &replay.ATIFSchedule{}, Calls: []replay.Call{
+		{Operation: "Exec", Script: "printf fixture", Sequence: producerSequence, ToolCallID: spillID,
+			StdoutSpill: &replay.StdoutSpill{Path: "/app/spill", RecordedSize: defaultOutputLimit}},
+		{Operation: "Exec", Script: "true", Sequence: readerSequence, ToolCallID: "reader-fixture"},
+	}}
+	manager := newTestManager(t, Options{CaptureReplay: true, OmitRawLog: true})
+	endpoint, err := manager.StartTarget(t.Context(), stdoutSpillTimingTarget{fakeExecutor: newFakeExecutor(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+	defer cancel()
+	if err := ReplayCalls(ctx, replayTestDeadline, dial(t, endpoint), plan); err != nil {
+		t.Fatal(err)
+	}
+	stop(t, manager)
+	audit := endpoint.LogPaths[0]
+	records := readToolCalls(t, audit)
+	if len(records) != readerRow+1 {
+		t.Fatalf("audit has %d rows; want all three spill phases and the reader", len(records))
+	}
+	if got := replay.ReadTiming(audit, plan); got.Reason != expectedReason || got.Status != "unavailable" {
+		t.Errorf("timing = %+v, want %q", got, expectedReason)
+	}
+	if records[prepareRow][sourceSequenceField] != nil || records[publishRow][sourceSequenceField] != nil ||
+		records[captureRow][sourceSequenceField] != float64(producerSequence) ||
+		records[readerRow][sourceSequenceField] != float64(readerSequence) {
+		t.Error("only capture and reader must have source sequences")
+	}
+	seen := make(map[any]bool)
+	for _, record := range records[:readerRow] {
+		fingerprint := record[fingerprintField]
+		if !validReplayDigest(fmt.Sprint(fingerprint)) || seen[fingerprint] || record["tool_call_id"] != spillID {
+			t.Error("spill phase fingerprints are not distinct and linked")
+		}
+		seen[fingerprint] = true
+	}
+	missing, invalid := "spill", "invalid"
+	writeAudit := func(t *testing.T, rows []map[string]any) string {
+		t.Helper()
+		var output bytes.Buffer
+		encoder := json.NewEncoder(&output)
+		for _, record := range rows {
+			if err := encoder.Encode(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		modified := filepath.Join(t.TempDir(), "tool-calls.jsonl")
+		if err := os.WriteFile(modified, output.Bytes(), replayFileMode); err != nil {
+			t.Fatal(err)
+		}
+		return modified
+	}
+	for _, tc := range []struct {
+		name, want string
+		mutate     func([]map[string]any) []map[string]any
+	}{
+		{"missing prepare", missing, func(rows []map[string]any) []map[string]any { return rows[captureRow:] }},
+		{"missing capture", missing, func(rows []map[string]any) []map[string]any { return slices.Delete(rows, captureRow, publishRow) }},
+		{"missing publish", missing, func(rows []map[string]any) []map[string]any { return slices.Delete(rows, publishRow, readerRow) }},
+		{"duplicate prepare", invalid, func(rows []map[string]any) []map[string]any { return slices.Insert(rows, captureRow, rows[prepareRow]) }},
+		{"early publish", invalid, func(rows []map[string]any) []map[string]any {
+			rows[captureRow], rows[publishRow] = rows[publishRow], rows[captureRow]
+			return rows
+		}},
+		{"wrong helper hash", invalid, func(rows []map[string]any) []map[string]any {
+			rows[publishRow][fingerprintField] = rows[readerRow][fingerprintField]
+			return rows
+		}},
+		{"wrong capture hash", invalid, func(rows []map[string]any) []map[string]any {
+			rows[captureRow][fingerprintField] = rows[readerRow][fingerprintField]
+			return rows
+		}},
+		{"wrong helper ID", invalid, func(rows []map[string]any) []map[string]any {
+			rows[publishRow]["tool_call_id"] = rows[readerRow]["tool_call_id"]
+			return rows
+		}},
+		{"invalid helper start", invalid, func(rows []map[string]any) []map[string]any {
+			delete(rows[prepareRow], "started_at")
+			return rows
+		}},
+		{"reader before publication", invalid, func(rows []map[string]any) []map[string]any {
+			rows[publishRow], rows[readerRow] = rows[readerRow], rows[publishRow]
+			return rows
+		}},
+		{"publish helper in place of reader", invalid, func(rows []map[string]any) []map[string]any {
+			sequence := rows[readerRow][sourceSequenceField]
+			rows[readerRow] = maps.Clone(rows[publishRow])
+			rows[readerRow][sourceSequenceField] = sequence
+			return rows
+		}},
+		{"completed capture with nonzero process exit", expectedReason, func(rows []map[string]any) []map[string]any {
+			rows[captureRow]["exit_code"] = nonzeroExit
+			return rows
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := tc.mutate(readToolCalls(t, audit))
+			if got := replay.ReadTiming(writeAudit(t, rows), plan); !strings.Contains(got.Reason, tc.want) {
+				t.Errorf("timing = %+v, want reason containing %q", got, tc.want)
+			}
+		})
+	}
+	plan.OriginType, plan.ATIF = replay.OriginARIES, nil
+	if got := replay.ReadTiming(audit, plan); got.Reason != "replay bridge audit has missing source sequence" {
+		t.Errorf("native timing accepted Harbor helper rows: %+v", got)
+	}
+	t.Run("confirmed cleanup after failed capture", func(t *testing.T) {
+		plan.OriginType, plan.ATIF = replay.OriginHarbor, &replay.ATIFSchedule{}
+		plan.Calls = plan.Calls[:readerSequence-1]
+		manager := newTestManager(t, Options{CaptureReplay: true, OmitRawLog: true})
+		endpoint, err := manager.StartTarget(t.Context(), stdoutSpillTimingTarget{fakeExecutor: newFakeExecutor(nil), failCapture: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+		defer cancel()
+		if err := ReplayCalls(ctx, replayTestDeadline, dial(t, endpoint), plan); err == nil {
+			t.Fatal("replay accepted the failed capture")
+		}
+		stop(t, manager)
+		records := readToolCalls(t, endpoint.LogPaths[0])
+		if len(records) != readerRow || records[publishRow][sourceSequenceField] != nil ||
+			records[publishRow]["tool_call_id"] != spillID || seen[records[publishRow][fingerprintField]] {
+			t.Fatalf("cleanup did not leave a distinct linked helper row: %v", records)
+		}
+		if got := replay.ReadTiming(endpoint.LogPaths[0], plan); got.Reason != expectedReason {
+			t.Errorf("timing = %+v, want %q", got, expectedReason)
+		}
+		for _, tc := range []struct {
+			name, status string
+			exit         any
+		}{
+			{"canceled with zero exit", "canceled", successfulExit},
+			{"rejected with zero exit", "rejected", successfulExit},
+			{"completed with nonzero exit", "completed", nonzeroExit},
+			{"completed without an exit code", "completed", nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rows := slices.Clone(records)
+				cleanup := maps.Clone(rows[publishRow])
+				rows[publishRow] = cleanup
+				cleanup["status"] = tc.status
+				if tc.exit == nil {
+					delete(cleanup, "exit_code")
+				} else {
+					cleanup["exit_code"] = tc.exit
+				}
+				if got := replay.ReadTiming(writeAudit(t, rows), plan); got.Reason != unconfirmedCleanup {
+					t.Errorf("timing = %+v, want %q", got, unconfirmedCleanup)
+				}
+			})
+		}
+	})
 }
 
 const harborWrapperFixture = "const r = await tools.exec_command({cmd:\"printf ok\",workdir:\"/app\"});\ntext(r.output);\n"

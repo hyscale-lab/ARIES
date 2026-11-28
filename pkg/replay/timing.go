@@ -24,6 +24,16 @@ func ReadTiming(path string, plan Plan) core.ReplayTiming {
 	if path == "" {
 		return unavailable("replay bridge audit is missing")
 	}
+	if plan.OriginType == OriginHarbor && plan.ATIF != nil && plan.SkipResponseCheck {
+		for _, call := range plan.Calls {
+			if call.StdoutSpill != nil {
+				if err := readHarborSpillTiming(path, plan.Calls); err != nil {
+					return unavailable(err.Error())
+				}
+				return unavailable("ATIF has no recorded per-call start times")
+			}
+		}
+	}
 	count := len(plan.Calls)
 	var starts map[uint64]time.Time
 	var first time.Time

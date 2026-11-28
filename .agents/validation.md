@@ -36,7 +36,12 @@
   the live end of the file, not the historical line count.
   Check acceptance of an unchecked final Bash request with no result or
   timeout. Check rejection if any call follows it in raw ATIF order, even
-  if the converter omits that call. Run Go preflight on the synthetic export.
+  if the converter omits that call. For foreground spills, check
+  unchecked-only admission, complete fresh stdout without stderr, and
+  visibility to the next call. Check that failure or cancellation cannot
+  publish a partial destination. Check that an unconfirmed prepare or
+  publication stops replay. A valid spill audit must retain the normal
+  ATIF timing limitation. Run Go preflight on the synthetic export.
 - Keep credentials, datasets, and run artifacts ignored. Report actual evidence
   and validation gaps.
 

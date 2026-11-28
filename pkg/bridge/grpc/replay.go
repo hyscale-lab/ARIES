@@ -466,6 +466,15 @@ func parseReplayCall(record toolCallRecord, line []byte, sequence uint64, runID,
 	if err != nil {
 		return call, time.Time{}, time.Time{}, err
 	}
+	if fields["stdout_spill"] != nil {
+		if !harbor || record.OperationClass != kindExec || record.Status != "completed" {
+			return call, time.Time{}, time.Time{}, errors.New("unexpected Bash stdout spill evidence")
+		}
+		call.StdoutSpill, err = parseHarborStdoutSpill(fields, record, skipResponseCheck)
+		if err != nil {
+			return call, time.Time{}, time.Time{}, err
+		}
+	}
 	var started, stamped time.Time
 	if harbor {
 		if record.ToolCallID == "" {

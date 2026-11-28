@@ -23,6 +23,7 @@ type Call struct {
 	Path            string        `json:"path,omitempty"`
 	Edit            *TextEdit     `json:"edit,omitempty"`
 	Wrapper         *Wrapper      `json:"wrapper,omitempty"`
+	StdoutSpill     *StdoutSpill  `json:"stdout_spill,omitempty"`
 	Body            []byte        `json:"body,omitempty"`
 	MaxBytes        int64         `json:"max_bytes,omitempty"`
 	FirstLine       int64         `json:"first_line,omitempty"`
@@ -41,6 +42,13 @@ type Call struct {
 }
 
 const WrapperOperation = "Wrapper"
+
+// StdoutSpill identifies a verified foreground Bash spill. Its recorded size
+// is evidence, not a limit or a required size for the new output.
+type StdoutSpill struct {
+	Path         string `json:"path"`
+	RecordedSize int64  `json:"recorded_size"`
+}
 
 // Wrapper holds verbatim JavaScript and its resolved execution settings.
 type Wrapper struct {

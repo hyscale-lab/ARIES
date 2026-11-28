@@ -193,6 +193,9 @@ unsupported or incomplete evidence without publishing a partial source.
 The supported Bash results lack an exit code or captured process output.
 The final ATIF request can be Bash with no linked result. It needs the
 comparison opt-out but does not need a reported timeout.
+Verified foreground Bash spills also need the comparison opt-out. Replay
+publishes fresh stdout at the recorded sandbox path. See the
+[destination and utility requirements](replay-limitations.md#harbor-conversion-limits).
 Supported `Read` requests need the comparison opt-out. A path-only `Read`
 reads the entire live file, even when the historical result is absent or
 partial. An explicit `limit` keeps the requested line window. An offset

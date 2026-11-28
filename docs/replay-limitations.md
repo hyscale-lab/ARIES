@@ -78,13 +78,25 @@ The limits below describe current behavior, not the
   linked Bash results that establish uninterrupted completion or an explicit
   nonzero exit. It does not infer exit zero from a tool success flag or
   treat tool diagnostics as captured process output. If both streams contain
-  data, only unchecked conversion accepts them. The linked raw result must
-  equal `stdout + stderr` exactly. For stderr alone, the raw display may
+  data, only unchecked conversion accepts them. For ordinary output, the
+  linked raw result must equal `stdout + stderr` exactly. For stderr alone, the raw display may
   omit one leading line feed before non-whitespace text. The converter
   preserves the original structured output. This output does not show the
   order of process writes.
   The converter validates descriptive Git metadata for a commit, a push,
   or both. This metadata does not supply an exit code or add a Git operation.
+- An unchecked foreground Bash spill needs a linked receipt with agreeing
+  streams, preview, destination, and size. Replay writes fresh stdout, not
+  historical bytes or stderr. The recorded size does not limit fresh output.
+  The destination must be a normalized absolute sandbox path with a stable,
+  existing parent directory. Replay rejects symbolic links and nonregular
+  targets. The sandbox needs Bash, GNU `dd` with `oflag=nofollow` and
+  `conv=nocreat,notrunc` and `status=none`, GNU `stat -c`, `rm`, and GNU `mv`
+  with `--no-copy -fT`.
+  The command and its descendants must leave the stage and publication path
+  unchanged. Replay stops on an unconfirmed prepare or publication. Sandbox
+  teardown handles the remaining stage. Both conversion and replay must be
+  unchecked.
 - The supported Bash and Read results lack required comparison fields.
   `--drop-response-check` permits unchecked export. The replay profile needs
   `replay.response_check: false`. The flag does not waive conflicting

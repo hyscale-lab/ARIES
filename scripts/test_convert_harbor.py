@@ -154,6 +154,39 @@ def atif_bash_result(call_id, *, error=False, output=None):
             }}}
 
 
+def atif_bash_spill(call_id, variant):
+    path = "/app/spill $file"
+    preview_limit = 2_000
+    prefix = "synthetic\r\0\x1b prefix"
+    full_cut = variant == "sandbox"
+    preview = prefix.ljust(preview_limit, "x") if full_cut else prefix
+    stdout = preview + (" remainder" if full_cut else "\nremainder") + " café"
+    stderr = "\nsynthetic warning" if variant == "both-streams" else ""
+    size, label = (4096, "4") if variant == "integer" else (4400, "4.3")
+    call = atif_bash(call_id)
+    if full_cut:
+        call["arguments"]["dangerouslyDisableSandbox"] = True
+    call["extra"] = {"raw_arguments": dict(call["arguments"]), "tool_use_name": "Bash"}
+    rendered = {"noOutputExpected": False}
+    if full_cut:
+        rendered["dangerouslyDisableSandbox"] = True
+    rendered.update(persistedOutputPath=path, persistedOutputSize=size)
+    outcome = dict(stdout=stdout, stderr=stderr, interrupted=False, isImage=False, **rendered)
+    raw = (f"<persisted-output>\nOutput too large ({label}KB). Full output saved to: {path}\n\n"
+           f"Preview (first 2KB):\n{preview}\n...\n</persisted-output>{stderr}")
+    display = f"{raw}\n\n[stdout]\n{stdout}"
+    if stderr:
+        display += f"\n[stderr]\n{stderr}"
+    result = dict(source_call_id=call_id, content=f"{display}\n[metadata] {json.dumps(rendered)}", extra={
+        "tool_result_is_error": False,
+        "tool_result_metadata": {
+            "raw_tool_result": dict(type="tool_result", tool_use_id=call_id, is_error=False, content=raw),
+            "tool_use_result": outcome,
+        },
+    })
+    return call, result, path, size
+
+
 def atif_bash_refusal(call_id, content=BASH_APPROVAL_RECEIPT):
     result = atif_bash_result(call_id, error=True)
     metadata = result["extra"]["tool_result_metadata"]
@@ -1276,6 +1309,63 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertNotIn("exit_code", record)
                 self.assertIs(record["harbor_tool_error"], False)
                 self.assertEqual(record["harbor_output"], OUTPUT)
+
+    def test_linked_foreground_spill_exports_only_destination_and_size(self):
+        for variant in ("baseline", "integer", "sandbox", "both-streams", "checked"):
+            with self.subTest(variant=variant):
+                call, result, path, size = atif_bash_spill(variant, variant)
+                self.output = self.parent / f"source-{variant}"
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=variant)
+                options = () if variant == "checked" else ("--drop-response-check",)
+                converted = self.invoke("--harbor-trial", trial, *options)
+                if variant == "checked":
+                    self.assert_no_publication(converted, variant, "Bash spill comparison evidence")
+                    continue
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+                self.assertEqual(record["operation_class"], "exec")
+                self.assertEqual(record["argv"], ["/bin/bash", "-c", SCRIPT])
+                self.assertEqual(record["stdout_spill"], {"path": path, "recorded_size": size})
+                self.assertEqual(record["stdin"], "")
+                for field in ("harbor_output", "harbor_tool_error", "exit_code"):
+                    self.assertNotIn(field, record)
+
+    def test_foreground_spill_rejects_disagreement(self):
+        for name, container, field, value in (
+            ("wrong-link", "raw", "tool_use_id", "unrelated"),
+            ("bad-error", "extra", "tool_result_is_error", True),
+            ("image", "outcome", "isImage", True),
+            ("interrupted", "outcome", "interrupted", True),
+            ("background", "outcome", "backgroundTaskId", "fixture"),
+            ("unsafe-path", "outcome", "persistedOutputPath", "/app/../target"),
+            ("wrong-size", "outcome", "persistedOutputSize", 0),
+            ("wrong-stream", "outcome", "stderr", "\nother warning"),
+            ("wrong-rendering", "result", "content", "different display"),
+            ("rendered-size", "display", '"persistedOutputSize": 4400', '"persistedOutputSize": 4401'),
+            ("wrong-preview", "envelope", "synthetic\r\0\x1b prefix", "different prefix"),
+            ("wrong-display-size", "envelope", "(4.3KB)", "(4KB)"),
+            ("wrong-envelope-path", "envelope", "/app/spill $file", "/app/other"),
+            ("extra-raw-separator", "envelope", "</persisted-output>\n", "</persisted-output>\n\n"),
+        ):
+            with self.subTest(name=name):
+                call, result, _, _ = atif_bash_spill(name, "both-streams")
+                extra = result["extra"]
+                metadata = extra["tool_result_metadata"]
+                containers = {"result": result, "extra": extra, "raw": metadata["raw_tool_result"],
+                              "outcome": metadata["tool_use_result"]}
+                if container == "envelope":
+                    raw = containers["raw"]
+                    original = raw["content"]
+                    raw["content"] = original.replace(field, value, 1)
+                    result["content"] = result["content"].replace(original, raw["content"], 1)
+                elif container == "display":
+                    result["content"] = result["content"].replace(field, value, 1)
+                else:
+                    containers[container][field] = value
+                self.output = self.parent / f"source-{name}"
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=name)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, name, "Bash")
 
     def test_bash_two_streams_require_unchecked_mode_and_exact_raw_output(self):
         stdout, stderr = "  hello\r\n", "warning\n\n"

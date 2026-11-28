@@ -368,13 +368,40 @@ The package digest, when present, is not a benchmark revision or image.
 Use the target catalog for sandbox preparation and the
 [starting-state checks](#93-starting-state-checks-and-application-flow).
 
-**Replay direct Bash.** One supported Bash request becomes one `Exec` with
+**Replay direct Bash.** One ordinary Bash request becomes one `Exec` with
 the recorded script and workdir. When a linked result exists, it must prove
 a dispatched outcome or qualify as a confirmed pre-dispatch refusal.
 Without a linked result, only an eligible unchecked final request becomes
 an `Exec`. The converter validates and omits historical timeout and sandbox
 options. ARIES uses its own deadlines and isolation rules.
 See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
+
+**Recreate a foreground Bash stdout spill.** A verified receipt supplies
+the destination and recorded size. The export `response_check` and profile
+`replay.response_check` must both be `false`. The row does not carry the
+historical preview or infer an exit code.
+The caller uses existing `Exec` requests to reserve a private file beside
+the destination, capture complete fresh stdout, and publish by atomic
+rename. The recorded script is one unchanged Bash argument. Stderr stays
+separate. The unary reply does not carry the file body.
+
+The caller waits for confirmed capture before it starts publication.
+The next ATIF call waits for confirmed publication. Cancellation during
+capture prevents publication. An admitted rename gets its own bounded
+context. If prepare or publication is ambiguous, the caller reports the
+outcome as unconfirmed and stops replay. It neither retries nor tries to
+remove the stage. Sandbox teardown handles that case. A rename already in
+progress may finish after the connection closes. On other failures, the
+caller attempts to remove an owned stage with a fresh bounded context.
+The producer and its descendants must leave the stage and publication path
+unchanged. Deliberate interference by a process with the same sandbox
+permissions is outside this contract.
+
+Of the spill phases, only capture carries the source sequence. The bridge
+audit keeps all helper rows without duplicate source sequences. Harbor
+timing checks their identity, order, and completeness. A valid audit
+still reports that ATIF has no recorded per-call start times. Missing or
+invalid phases can instead report an evidence gap.
 
 **Replay a Codex wrapper.** The converter emits an unchecked Harbor v2
 `wrapper` row only for a supported literal command with an explicit `workdir`
