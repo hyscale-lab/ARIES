@@ -125,6 +125,10 @@ TERMINAL_QUOTED_SOURCE = TERMINAL_SOURCE
 for option in ("workdir", "yield_time_ms", "max_output_tokens"):
     TERMINAL_QUOTED_SOURCE = TERMINAL_QUOTED_SOURCE.replace(f",{option}:", f',"{option}":')
 TERMINAL_TTY_FALSE_SOURCE = TERMINAL_QUOTED_SOURCE.replace("});\n", ',"tty":false});\n')
+PARALLEL_START = "const results = await Promise.all([\n"
+PARALLEL_END = "\n]);\nfor (const r of results) text(r.output);\n"
+PARALLEL_REASON = "unsupported parallel shell dispatch"
+GENERIC_REASON = "unsupported tool request or outcome"
 LOCAL_SHELL = TERMINAL_QUOTED_SOURCE.replace(TERMINAL_PRINT, "text(r.output);")
 LOCAL_POLL = (
     'if (r.session_id) text((await tools.write_stdin({session_id:r.session_id,chars:"",'
@@ -389,6 +393,12 @@ def atif_running_outer_step(call_id, script, content=RUNNING_OUTER_RECEIPT):
     step = atif_terminal_step(call_id, script)
     step["observation"]["results"][0]["content"] = content
     return step
+
+
+def parallel_shell_source(single=TERMINAL_SOURCE):
+    member = single.removeprefix("const r = await ").removesuffix(f";\n{TERMINAL_PRINT}\n")
+    other = member.replace(json.dumps(SCRIPT), json.dumps("printf sample"))
+    return PARALLEL_START + f"  {member},\n  {other}" + PARALLEL_END
 
 
 def atif_final_shell_plan_step(script=FINAL_SHELL_PLAN_SOURCE, *, display=None):
@@ -3944,6 +3954,152 @@ class ConvertATIFTest(unittest.TestCase):
                 record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
                 self.assertEqual((record["tool_call_id"], record["status"], record["wrapper"]["script"]),
                                  (call_id, "completed", projected))
+
+    def test_parallel_shell_diagnostic_in_trial_and_run(self):
+        call_id = "parallel-shell"
+        for label, single in (("bare", TERMINAL_SOURCE), ("quoted", TERMINAL_QUOTED_SOURCE)):
+            with self.subTest(layout=label):
+                root = self.parent / label
+                blocked = atif_terminal_step(call_id, parallel_shell_source(single), "", OUTPUT)
+                trial = write_atif_trial(root, [blocked], name="z-blocked", agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                valid = write_atif_trial(root, [atif_terminal_step("valid", PLAN_INPUT, "{}")],
+                                         name="a-valid", agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                write_atif_run_result(root, valid, trial)
+                for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                    for options in ((), ("--drop-response-check",)):
+                        with self.subTest(mode=mode, options=options):
+                            result = self.invoke(mode, source, *options)
+                            self.assert_no_publication(result, f"call {call_id}: {PARALLEL_REASON}")
+
+    def test_parallel_shell_diagnostic_after_literal_plan(self):
+        call_id = "parallel-after-plan"
+        prefix = PLAN_BEFORE_SHELL_MULTILINE.removesuffix("text(p);\n")
+        for label, plan, single in (("p", prefix, TERMINAL_SOURCE),
+                                     ("plan", prefix.replace("const p ", "const plan "), TERMINAL_QUOTED_SOURCE)):
+            with self.subTest(binding=label):
+                root = self.parent / label
+                grouped = atif_terminal_step(call_id, plan + parallel_shell_source(single), "", "")
+                earlier = atif_bash("earlier-bash")
+                earlier["extra"] = {"fixture_note": "Not foreground ownership evidence."}
+                trial = write_atif_trial(
+                    root, [atif_step([earlier], [atif_bash_result("earlier-bash")], timestamp=START), grouped],
+                    agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                write_atif_run_result(root, trial)
+                for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                    converted = self.invoke(mode, source, "--drop-response-check")
+                    self.assert_no_publication(converted, f"call {call_id}: {PARALLEL_REASON}")
+
+    def test_parallel_shell_diagnostic_with_clipped_display_list(self):
+        call_id = "clipped-list"
+        root = self.parent / "run"
+        blocked = atif_terminal_step(call_id, parallel_shell_source(), "Sample clipped text…")
+        trial = write_atif_trial(root, [blocked], agent_name=CODEX_AGENT,
+                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        write_atif_run_result(root, trial)
+        for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+            self.assert_no_publication(self.invoke(mode, source), f"call {call_id}: {PARALLEL_REASON}")
+
+    def test_parallel_shell_diagnostic_member_bound(self):
+        max_members = 5
+        member = parallel_shell_source().splitlines()[1].removesuffix(",")
+        call_id = "parallel-member-bound"
+        for count, reason in ((max_members, PARALLEL_REASON), (max_members + 1, GENERIC_REASON)):
+            root = self.parent / f"members-{count}"
+            script = PARALLEL_START + ",\n".join([member] * count) + PARALLEL_END
+            blocked = atif_terminal_step(call_id, script, *([""] * count))
+            trial = write_atif_trial(root, [blocked], agent_name=CODEX_AGENT,
+                                     agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+            write_atif_run_result(root, trial)
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                with self.subTest(count=count, mode=mode):
+                    self.assert_no_publication(self.invoke(mode, source), f"call {call_id}: {reason}")
+
+    def test_parallel_shell_diagnostic_requires_exact_source(self):
+        script = parallel_shell_source()
+        quoted = parallel_shell_source(TERMINAL_QUOTED_SOURCE)
+        bare_member = script.split("\n", 1)[1].partition(",\n")[0]
+        quoted_member = quoted.split("\n", 1)[1].partition(",\n")[0]
+        prefix = PLAN_BEFORE_SHELL_MULTILINE.removesuffix("text(p);\n")
+        plan_call = prefix.removeprefix("const p = await ").strip().removesuffix(";")
+        unsafe_integer = 1 << 53
+        for label, source in (
+            ("quoted", f"text({json.dumps(script)});\n"),
+            ("comment", f"/*\n{script}*/\n"),
+            ("opaque-command", f"tools.exec_command({{cmd:{json.dumps(script)}}});\n"),
+            ("computed-command", script.replace(json.dumps(SCRIPT), "args.command")),
+            ("spread", script.replace("{cmd:", "{...args,cmd:")),
+            ("template", script.replace(json.dumps(SCRIPT), "`printf sample`")),
+            ("number", script.replace(str(TERMINAL_YIELD_MS), str(unsafe_integer))),
+            ("directory", script.replace(json.dumps(WORKDIR), '"/app/../app"')),
+            ("login", parallel_shell_source(TERMINAL_SOURCE.replace("});\n", ",login:false});\n"))),
+            ("mixed-keys", script.replace(bare_member, quoted_member)),
+            ("wrong-result", script.replace("const results =", "const all =")),
+            ("wrong-output", script.replace("text(r.output)", "text(results.output)")),
+            ("no-final-lf", script.removesuffix("\n")),
+            ("extra-statement", script + 'text("sample");\n'),
+            ("plan-read", prefix + "text(p);\n" + script),
+            ("plan-status", prefix.replace('"pending"', '"unknown"') + script),
+            ("plan-in-array", script.replace(PARALLEL_START, PARALLEL_START + f"  {plan_call},\n")),
+            ("fixed-map", 'const results = await Promise.all([{"cmd":"printf sample"}]'
+                          '.map(x => tools.exec_command(x)));' + PARALLEL_END.split("]);")[1]),
+        ):
+            with self.subTest(label=label):
+                step = atif_terminal_step(label, source, "", OUTPUT)
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial), f"call {label}: {GENERIC_REASON}")
+
+    def test_parallel_shell_diagnostic_requires_exact_linked_completion(self):
+        script = parallel_shell_source()
+        for defect, reason in (
+            ("running", GENERIC_REASON), ("failed", GENERIC_REASON),
+            ("extra-item", GENERIC_REASON), ("broken-item", GENERIC_REASON), ("missing-item", GENERIC_REASON),
+            ("repeat", GENERIC_REASON), ("status", GENERIC_REASON), ("detail-id", GENERIC_REASON),
+            ("harbor-version", GENERIC_REASON), ("atif-version", GENERIC_REASON),
+            ("missing", "missing observation"), ("link", "observation has no request"),
+            ("earlier", GENERIC_REASON),
+        ):
+            with self.subTest(defect=defect):
+                step = atif_terminal_step(defect, script, "", OUTPUT)
+                receipt = step["observation"]["results"][0]
+                evidence = step["extra"]["tool_call_details"][defect]
+                if defect == "running":
+                    receipt["content"] = RUNNING_OUTER_RECEIPT
+                elif defect == "failed":
+                    receipt["content"] = receipt["content"].replace("Script completed", "Script failed")
+                elif defect == "extra-item":
+                    step = atif_terminal_step(defect, script, "", OUTPUT, "")
+                elif defect == "broken-item":
+                    receipt["content"] = receipt["content"].removesuffix("}]")
+                elif defect == "missing-item":
+                    step = atif_terminal_step(defect, script)
+                elif defect == "repeat":
+                    evidence["raw_arguments"] += "\n"
+                elif defect == "status":
+                    evidence["status"] = "failed"
+                elif defect == "detail-id":
+                    step["extra"]["tool_call_details"] = {"other": evidence}
+                elif defect == "missing":
+                    del step["observation"]
+                elif defect == "link":
+                    receipt["source_call_id"] = "unlinked"
+                steps = [step]
+                if defect == "earlier":
+                    steps.insert(0, atif_terminal_step("first-blocker", 'text("unproved");', ""))
+                trial = write_atif_trial(self.parent, steps, name=defect, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                if defect in ("harbor-version", "atif-version"):
+                    path = trial / ("result.json" if defect == "harbor-version" else "agent/trajectory.json")
+                    doc = json.loads(path.read_bytes())
+                    doc["agent_info" if defect == "harbor-version" else "agent"]["version"] = "synthetic-other"
+                    write_json(path, doc)
+                call_id = {"link": "unlinked", "earlier": "first-blocker"}.get(defect, defect)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, f"call {call_id}: {reason}")
+                self.assertNotIn(PARALLEL_REASON, converted.stderr)
+
 
     def test_running_outer_receipt_rejects_decoys_and_accepts_completed_output(self):
         call_id = "shell"

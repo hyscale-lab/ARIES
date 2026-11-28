@@ -147,6 +147,7 @@ WRAPPER_NODE_VERSION = "v24.22.3"
 FOREGROUND_PAIR_AGENT_VERSION = "0.144.1"
 PLAN_BEFORE_SHELL_AGENT_VERSION = "0.144.1"
 LOCAL_OBSERVER_AGENT_VERSION = "0.144.1"
+PARALLEL_SHELL_AGENT_VERSION = "0.144.1"
 MAX_WRAPPER_TIMEOUT_MS = (1 << 31) - 1
 MAX_JS_SAFE_INTEGER = (1 << 53) - 1
 JS_SPACE = r"[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
@@ -238,6 +239,20 @@ PLAN_BEFORE_SHELL_TERMINAL_PLAN = re.compile(
 PLAN_BEFORE_SHELL_MULTILINE_PLAN = re.compile(
     rf"\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP})*\n"
 )
+PARALLEL_SHELL_START = "const results = await Promise.all([\n"
+PARALLEL_SHELL_END = "\n]);\nfor (const r of results) text(r.output);\n"
+PARALLEL_SHELL_SEPARATOR = ",\n"
+PARALLEL_SHELL_MIN_MEMBERS = 2
+PARALLEL_SHELL_MAX_MEMBERS = 5
+PARALLEL_SHELL_PLAN = re.compile(
+    rf"const (?:p|plan) = await tools\.update_plan\(\{{plan:\[\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}"
+    rf"(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP})"
+    rf"{{{PLAN_BEFORE_SHELL_MIN_STEPS - 1},{PLAN_BEFORE_SHELL_MAX_STEPS - 1}}}\n\]\}}\);\n"
+)
+PARALLEL_SHELL_MEMBER = re.compile(
+    rf'  tools\.exec_command\(\{{cmd:({JSON_STRING}),(?P<quote>"?)workdir(?P=quote):({JSON_STRING}),'
+    rf'(?P=quote)yield_time_ms(?P=quote):({UNSIGNED}),(?P=quote)max_output_tokens(?P=quote):({UNSIGNED})\}}\)'
+)
 
 # ATIF renders text items as Python literals. Decode only the structured display.
 REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})"""
@@ -257,6 +272,7 @@ RUNNING_WRAPPER_RECEIPT = re.compile(
 WRAPPER_RESULT = re.compile(
     rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}{REPR_TEXT}\}})?\]"
 )
+PARALLEL_SHELL_RECEIPT_ITEM = re.compile(rf"{TEXT_ITEM}{REPR_TEXT}\}}(, |\])")
 INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
 INVALID_WRAPPER_OPTION = "unknown or duplicate wrapper option"
 FINAL_SHELL_PLAN_HEADER = re.compile(
@@ -541,6 +557,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     local_observer_source_matches = (
         agent_name == "codex" and atif_version == LOCAL_OBSERVER_AGENT_VERSION == harbor_version
         and atif_agent.get("name") == agent_name)
+    parallel_shell_source_matches = (
+        agent_name == "codex" and atif_version == PARALLEL_SHELL_AGENT_VERSION == harbor_version
+        and atif_agent_matches)
     prelude = agent_name == "codex"
     for index, step in enumerate(steps):
         require(isinstance(step, dict), "trajectory.json: invalid step")
@@ -652,7 +671,8 @@ def atif_calls(path, started, completed, response_check, agent_info):
                 else:
                     record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
                                          call_id == final_shell_request, update_source_matches, checked_step,
-                                         plan_before_shell_source_matches, atif_agent_matches)
+                                         plan_before_shell_source_matches, atif_agent_matches,
+                                         parallel_shell_source_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -738,7 +758,7 @@ def verified_bash_refusal(arguments, content):
 
 def atif_record(call, result, step, response_check, agent_name, image_version_matches,
                 final_shell_request, update_source_matches, after_foreground, plan_before_shell_source_matches,
-                atif_agent_matches):
+                atif_agent_matches, parallel_shell_source_matches):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -829,6 +849,8 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
             return image_record(call, script, image, result, step, response_check)
+        if parallel_shell_source_matches and proved_parallel_shell(call, script, result, step):
+            raise Unsupported("unsupported parallel shell dispatch")
     if name == "Bash":
         return bash_record(call, result, extra, metadata, context, response_check)
     if name == "Read":
@@ -1240,6 +1262,55 @@ def check_wrapper_paths(command, workdir):
             "missing or invalid wrapper workdir")
     clean = posixpath.normpath("/" + workdir.lstrip("/"))
     require(workdir == clean or clean != "/" and workdir == clean + "/", "invalid wrapper workdir")
+
+
+def proved_parallel_shell(call, script, result, step):
+    if len(script) > MAX_WRAPPER_REQUEST_BYTES or not script.endswith(PARALLEL_SHELL_END):
+        return False
+    plan = PARALLEL_SHELL_PLAN.match(script)
+    start = plan.end() if plan else 0
+    if (not script.startswith(PARALLEL_SHELL_START, start) or not edit_text(script)
+            or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
+        return False
+    members = script[start + len(PARALLEL_SHELL_START):-len(PARALLEL_SHELL_END)].split(
+        PARALLEL_SHELL_SEPARATOR, PARALLEL_SHELL_MAX_MEMBERS)
+    if not PARALLEL_SHELL_MIN_MEMBERS <= len(members) <= PARALLEL_SHELL_MAX_MEMBERS:
+        return False
+    invalid = "invalid parallel shell evidence"
+    with suppress(Unsupported):
+        spellings = set()
+        for line in members:
+            member = PARALLEL_SHELL_MEMBER.fullmatch(line)
+            require(member, invalid)
+            command, quote, directory, yield_time, tokens = member.groups()
+            spellings.add(quote)
+            wrapper_number(yield_time)
+            wrapper_number(tokens)
+            cmd, workdir = json.loads(command), json.loads(directory)
+            check_wrapper_paths(cmd, workdir)
+            require(cmd and workdir == posixpath.normpath(workdir), invalid)
+        require(len(spellings) == 1, invalid)
+        check_terminal_wrapper_evidence(call, script, step, "parallel shell", exact_llm_count=False)
+        return parallel_shell_receipt(result, len(members))
+    return False
+
+
+def parallel_shell_receipt(result, member_count):
+    content = result.get("content")
+    if (result.keys() != {"source_call_id", "content"} or not isinstance(content, str)
+            or len(content) > MAX_WRAPPER_RECEIPT_CHARS or not edit_text(content)
+            or not (header := WRAPPER_HEADER.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS))):
+        return False
+    offset = header.end()
+    for _ in range(member_count):
+        item = PARALLEL_SHELL_RECEIPT_ITEM.match(content, offset)
+        if not item:
+            return False
+        offset = item.end()
+        if item[1] == "]":
+            # A clipped list does not identify which members produced the items.
+            return offset == len(content)
+    return False
 
 
 def wrapper_request(script, login, workdir):
