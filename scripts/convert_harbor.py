@@ -124,8 +124,9 @@ ADD_INPUT_PREFIX = "const patch = "
 ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
 UPDATE_HEADER = "*** Update File: "
 UPDATE_AGENT_VERSION = "0.144.1"
+BOUND_PATCH_PREFIX = "const p = "
 UPDATE_ONLY_WRAPPERS = {
-    "const p = ": ";\ntext(await tools.apply_patch(p));\n",
+    BOUND_PATCH_PREFIX: ";\ntext(await tools.apply_patch(p));\n",
     "text(await tools.apply_patch(": "));\n",
 }
 ADD_CAPTURE_SUFFIXES = (
@@ -240,7 +241,11 @@ PLAN_BEFORE_SHELL_MULTILINE_PLAN = re.compile(
 
 # ATIF renders text items as Python literals. Decode only the structured display.
 REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})"""
-REPR_TEXT = rf"""(?:'(?:[^'\\\x00-\x1f\x7f]|{REPR_ESCAPE})*'|"(?:[^"\\\x00-\x1f\x7f]|{REPR_ESCAPE})*")"""
+REPR_PLAIN = r"[^{}\\\x00-\x1f\x7f]*"
+REPR_TEXT = "(?:" + "|".join(
+    rf"{quote}{plain}(?:{REPR_ESCAPE}{plain})*{quote}"
+    for quote in ("'", '"') for plain in (REPR_PLAIN.format(quote),)
+) + ")"
 TEXT_ITEM = r"\{'type': 'input_text', 'text': "
 WRAPPER_HEADER = re.compile(rf"\[{TEXT_ITEM}'{COMPLETION_HEADER}'\}}, ")
 FAILED_WRAPPER_HEADER = re.compile(
@@ -284,10 +289,10 @@ PLAN_BEFORE_SHELL_DIRECT_DISPLAY = re.compile(
 MAX_WRAPPER_RECEIPT_CHARS = MAX_WRAPPER_REQUEST_BYTES * len(r"\x00") + MAX_COMPLETION_RECEIPT_CHARS
 
 IMAGE_AGENT_VERSION = "0.144.1"
+IMAGE_DISPLAY = r'(?P<join>[ \n])image\((?P=binding)\.image_url\);'
 IMAGE_INPUT = re.compile(
     r'const (?P<binding>r|img|a|b|im) = await tools\.view_image\(\{path:"(?P<path>[^"\\\x00-\x1f\u2028\u2029]+)",'
-    r'(?P<comma> ?)detail:"(?P<detail>original|high)"\}\);(?P<join>[ \n])'
-    r'image\((?P=binding)\.image_url\);(?P<end>\n?)'
+    r'(?P<comma> ?)detail:"(?P<detail>original|high)"\}\);' + IMAGE_DISPLAY + r'(?P<end>\n?)'
 )
 IMAGE_LAYOUTS = {
     ("r", " ", " ", "\n"),
@@ -303,6 +308,29 @@ IMAGE_RESULT = re.compile(
     r"(?P<body>[A-Za-z0-9+/]+={0,2})', 'detail': 'high'\}\]"
 )
 BASE64_GROUP_CHARS = len("AAAA")
+SHELL_IMAGE_PREFIX = (
+    rf'(?P<shell>const r = await tools\.exec_command\(\{{cmd:{JSON_STRING},(?P<quote>"?)'
+    rf'workdir(?P=quote):{JSON_STRING},(?P=quote)yield_time_ms(?P=quote):{UNSIGNED},'
+    rf'(?P=quote)max_output_tokens(?P=quote):{UNSIGNED}\}}\);)'
+    r'(?:(?P<separator>[ \n])text\(r\.output\);)?\n'
+    r'const (?P<binding>img|im) = await tools\.view_image\('
+)
+SHELL_IMAGE_START = re.compile(SHELL_IMAGE_PREFIX)
+SHELL_IMAGE_INPUT = re.compile(
+    SHELL_IMAGE_PREFIX + rf'\{{path:(?P<path>{PLAN_STRING}),'
+    r'detail:"(?P<detail>original|high)"\}\);' + IMAGE_DISPLAY + r'\n'
+)
+# The value is the required shell display: absent, nonempty, or empty.
+SHELL_IMAGE_LAYOUTS = {
+    ('"', None, "img", "high", "\n"): None,
+    ("", " ", "img", "original", " "): True,
+    ('"', "\n", "img", "original", "\n"): True,
+    ('"', "\n", "im", "original", "\n"): False,
+}
+SHELL_IMAGE_RESULT = re.compile(
+    rf"(?:{TEXT_ITEM}(?P<text>{REPR_TEXT})\}}, )?"
+    rf"\{{'type': 'input_image', 'image_url': {REPR_TEXT}, 'detail': 'high'\}}\]"
+)
 
 
 class Unsupported(ValueError):
@@ -777,8 +805,14 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                 require(plan_before_shell_source_matches, "unsupported plan before shell agent version")
                 return plan_before_shell_record(call, script, source, result, step, response_check)
             except Unsupported as error:
+                reason = str(error)
+                if (start and agent_name == "codex" and reason in {"unsupported wrapper", "unsupported wrapper wait"}
+                        and SHELL_IMAGE_START.match(script)):
+                    if (image_version_matches and atif_agent_matches
+                            and proved_shell_image(call, script, start.end(), result, step)):
+                        raise Unsupported("unsupported wrapper containing a shell and an image read") from None
+                    raise
                 if plan_before_shell_source_matches:
-                    reason = str(error)
                     if (isinstance(error, UnknownWrapperOption) or reason in {
                         INVALID_WRAPPER_RECEIPT,
                         "unsupported wrapper options", "unsupported wrapper",
@@ -1069,12 +1103,7 @@ def image_record(call, script, source, result, step, response_check):
     require(layout in IMAGE_LAYOUTS and (source["detail"] == "original" or source["binding"] == "r" and not source["comma"]),
             "unsupported image read layout")
     path = source["path"]
-    invalid_path = "invalid image read path"
-    require(edit_text(path) and path.startswith("/") and path == path.strip() and "\x7f" not in path, invalid_path)
-    encoded_path = path.encode()
-    require(len(encoded_path) < LINUX_PATH_MAX and all(
-        part not in (b"", b".", b"..") and len(part) <= LINUX_NAME_MAX
-        for part in encoded_path[1:].split(b"/")), invalid_path)
+    check_image_path(path)
     check_terminal_wrapper_evidence(call, script, step, "image read")
     require(edit_text(step["message"]), "invalid image read step metadata")
     invalid = "invalid image read completion envelope"
@@ -1087,6 +1116,42 @@ def image_record(call, script, source, result, step, response_check):
     require(image and (image.end("body") - image.start("body")) % BASE64_GROUP_CHARS == 0, invalid)
     require(not response_check, "missing image read response comparison evidence; use --drop-response-check")
     return dict(operation_class="read", status="completed", path=path, max_bytes=0)
+
+
+def check_image_path(path):
+    invalid = "invalid image read path"
+    require(edit_text(path) and path.startswith("/") and path == path.strip() and "\x7f" not in path, invalid)
+    encoded_path = path.encode()
+    require(len(encoded_path) < LINUX_PATH_MAX and all(
+        part not in (b"", b".", b"..") and len(part) <= LINUX_NAME_MAX
+        for part in encoded_path[1:].split(b"/")), invalid)
+
+
+def proved_shell_image(call, script, offset, result, step):
+    if not (source := SHELL_IMAGE_INPUT.fullmatch(script)):
+        return False
+    layout = source.group("quote", "separator", "binding", "detail", "join")
+    if layout not in SHELL_IMAGE_LAYOUTS:
+        return False
+    with suppress(Unsupported):
+        # Validate shell options separately. Never export the projected shell.
+        shell = source["shell"] + "\n" + PLAIN_PRINT
+        wrapper, _, _, _ = parse_wrapper_request(shell, offset)
+        require(wrapper["workdir"] == posixpath.normpath(wrapper["workdir"]), "invalid plain foreground workdir")
+        check_wrapper_size(dict(wrapper, script=script), foreground=True)
+        check_image_path(json.loads(source["path"]))
+        check_terminal_wrapper_evidence(call, script, step, "shell and image", allow_missing_cached_tokens=False)
+        invalid = "invalid shell and image completion envelope"
+        content = result.get("content")
+        require(result.keys() == {"source_call_id", "content"} and isinstance(content, str)
+                and len(content) <= MAX_METADATA_BYTES and edit_text(content) and edit_text(step["message"]), invalid)
+        header = FINAL_SHELL_PLAN_HEADER.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS)
+        require(header, invalid)
+        receipt = SHELL_IMAGE_RESULT.fullmatch(content, header.end())
+        require(receipt, invalid)
+        start, end = receipt.span("text")
+        return (None if start < 0 else end - start > len("''")) is SHELL_IMAGE_LAYOUTS[layout]
+    return False
 
 
 def parse_wrapper_request(script, offset, *, foreground=False):
@@ -1421,8 +1486,24 @@ def literal_patch_record(call, script, prefix, result, step, response_check, upd
     if patch.startswith("*** Begin Patch\n" + UPDATE_HEADER):
         require(update_source_matches, "unsupported Update File agent name or version")
         return update_record(call, script, patch, result, step, response_check)
+    if (prefix == BOUND_PATCH_PREFIX and update_source_matches
+            and proved_alternate_add(call, script, patch, result, step)):
+        raise Unsupported("unsupported Add File wrapper layout")
     require(not update_only, "unsupported Update File patch")
     return add_record(call["tool_call_id"], script, patch, result, step, response_check, capture)
+
+
+def proved_alternate_add(call, script, patch, result, step):
+    with suppress(Unsupported):
+        require(len(script) <= MAX_WRAPPER_REQUEST_BYTES and edit_text(script)
+                and len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES and not patch.endswith("\n"),
+                "invalid alternate Add File source")
+        check_terminal_wrapper_evidence(call, script, step, "alternate Add File", allow_missing_cached_tokens=False)
+        require(edit_text(step["message"]) and completed_code_mode(result)
+                and FINAL_SHELL_PLAN_HEADER.match(result["content"]), "invalid alternate Add File evidence")
+        _, body, _ = check_add_patch(patch)
+        return bool(body)
+    return False
 
 
 def patch_path_size(path, operation):
@@ -1457,6 +1538,12 @@ def add_record(call_id, script, patch, result, step, response_check, capture):
                 "invalid Add File capture step metadata")
         require(details.keys() == {call_id} and evidence.keys() == {"raw_arguments", "status"},
                 "invalid Add File capture tool_call_details")
+    path, body, size = check_add_patch(patch)
+    require(not response_check, "missing Add File response comparison evidence; use --drop-response-check")
+    return dict(operation_class="add", status="completed", path=path, stdin=body, stdin_bytes=size)
+
+
+def check_add_patch(patch):
     require(edit_text(patch) and "\r" not in patch, "invalid Add File patch text")
     invalid = "invalid Add File patch"
     try:
@@ -1471,8 +1558,7 @@ def add_record(call_id, script, patch, result, step, response_check, capture):
     body = "".join(line[1:] + "\n" for line in added)
     size = len(body.encode())
     require(path_size + size + len(b"\0\0") <= MAX_EXEC_INPUT_BYTES, "Add File input exceeds the bound")
-    require(not response_check, "missing Add File response comparison evidence; use --drop-response-check")
-    return dict(operation_class="add", status="completed", path=path, stdin=body, stdin_bytes=size)
+    return path, body, size
 
 
 def update_record(call, script, patch, result, step, response_check):

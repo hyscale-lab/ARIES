@@ -501,6 +501,18 @@ def write_atif_image_trial(parent, steps, *, name=TRIAL):
     return write_atif_trial(parent, steps, name=name, agent_name=CODEX_AGENT, agent_version=IMAGE_AGENT_VERSION)
 
 
+def atif_shell_image_step(call_id, *, quoted=True, binding="img", detail="original", join="\n", output=OUTPUT):
+    shell = (TERMINAL_QUOTED_SOURCE if quoted else TERMINAL_SOURCE).removesuffix(f"{TERMINAL_PRINT}\n")
+    if output is not None:
+        shell = shell.removesuffix("\n") + join + "text(r.output);\n"
+    script = shell + image_source("/fixtures/sample.png", detail, binding, comma="", join=join)
+    step = atif_terminal_step(call_id, script, *((output,) if output is not None else ()))
+    result = step["observation"]["results"][0]
+    image = dict(type="input_image", image_url="opaque sample, not image bytes", detail="high")
+    result["content"] = result["content"].removesuffix("]") + f", {image!r}]"
+    return step
+
+
 def codex_prelude():
     messages = (("system", BEFORE_PHASE), ("user", BEFORE_PHASE), ("user", LAST_PRELUDE))
     return [
@@ -605,6 +617,118 @@ class ConvertATIFTest(unittest.TestCase):
             with self.subTest(name=name, options=options):
                 self.output = self.parent / f"source-{name}{'-unchecked' if options else ''}"
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), *reasons)
+
+    def test_codex_shell_image_diagnoses_only_proved_rejections(self):
+        call_id = "shell-image"
+        reason = "unsupported wrapper containing a shell and an image read"
+        for label, layout in (
+            ("no-display", dict(detail="high", output=None)),
+            ("compact", dict(quoted=False, join=" ")),
+            ("lines", {}),
+            ("empty-display", dict(binding="im", output="")),
+        ):
+            with self.subTest(layout=label):
+                root = self.parent / label
+                step = atif_shell_image_step(call_id, **layout)
+                trial = write_atif_image_trial(root, [step], name="z-blocked")
+                valid = write_atif_image_trial(root, [atif_image_step("valid", image_source(IMAGE_PATH))],
+                                               name="a-valid")
+                write_atif_run_result(root, valid, trial)
+                blocker = f"trial {trial.name!r}: call {call_id}: {reason}\n"
+                for mode, source, options in (
+                    ("--harbor-trial", trial, ()),
+                    ("--harbor-trial", trial, ("--drop-response-check",)),
+                    ("--harbor-run", root, ("--drop-response-check",)),
+                ):
+                    with self.subTest(mode=mode, options=options):
+                        converted = self.invoke(mode, source, *options)
+                        self.assert_no_publication(converted)
+                        self.assertEqual(converted.stderr, f"{source.name!r}: {blocker}")
+
+        for label, change in (
+            ("binding", lambda s, r, d: s["tool_calls"][0]["arguments"].update(
+                input=d["raw_arguments"].replace("image(img.", "image(im."))),
+            ("missing-item", lambda s, r, d: r.update(
+                content=atif_shell_image_step(call_id, output=None)["observation"]["results"][0]["content"])),
+            ("text-decoy", lambda s, r, d: r.update(content=r["content"].replace(
+                "{'type': 'input_image', 'image_url': 'opaque sample, not image bytes', 'detail': 'high'}",
+                repr(dict(type="input_text", text="{'type': 'input_image', 'image_url': 'opaque'}"))))),
+            ("running", lambda s, r, d: r.update(content=RUNNING_OUTER_RECEIPT)),
+            ("failed", lambda s, r, d: r.update(content=r["content"].replace("completed", "failed"))),
+            ("missing-cache", lambda s, r, d: s["metrics"].pop("cached_tokens")),
+            ("blank-turn", lambda s, r, d: s["extra"].update(codex_turn_id=" ")),
+            ("repeat", lambda s, r, d: d.update(raw_arguments=d["raw_arguments"].removesuffix("\n"))),
+        ):
+            with self.subTest(label=label):
+                step = atif_shell_image_step(call_id)
+                result = step["observation"]["results"][0]
+                details = step["extra"]["tool_call_details"][call_id]
+                change(step, result, details)
+                if label == "binding":
+                    details["raw_arguments"] = step["tool_calls"][0]["arguments"]["input"]
+                trial = write_atif_image_trial(self.parent, [step], name=label)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, f"call {call_id}: unsupported wrapper wait")
+                self.assertNotIn(reason, converted.stderr)
+
+        for label, step in (
+            ("cross-product", atif_shell_image_step(call_id, binding="im", quoted=False, join=" ", output="")),
+            ("wrong-display-content", atif_shell_image_step(call_id, output="")),
+            ("wrong-version", atif_shell_image_step(call_id)),
+        ):
+            with self.subTest(label=label):
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT,
+                                         agent_version=None if label == "wrong-version" else IMAGE_AGENT_VERSION)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, f"call {call_id}: unsupported wrapper wait")
+                self.assertNotIn(reason, converted.stderr)
+
+        earlier = atif_terminal_step("first", 'text("sample");', "")
+        trial = write_atif_image_trial(self.parent, [earlier, atif_shell_image_step(call_id)], name="earlier")
+        converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+        self.assert_no_publication(converted)
+        self.assertEqual(converted.stderr,
+                         "'earlier': trial 'earlier': call first: unsupported tool request or outcome\n")
+
+    def test_codex_shell_image_keeps_syntax_blocker_for_failed_or_running_receipts(self):
+        call_id = "mixed-shell"
+        failed = repr([dict(type="input_text", text=text) for text in (FAILED_OUTER_HEADER, "sample diagnostic")])
+        for label, receipt, wrong_binding in (
+            ("mixed-failed", failed, False),
+            ("mixed-failed-binding", failed, True),
+            ("mixed-running", RUNNING_OUTER_RECEIPT, False),
+        ):
+            step = atif_shell_image_step(call_id, detail="high", output=None)
+            if wrong_binding:
+                arguments = step["tool_calls"][0]["arguments"]
+                arguments["input"] = arguments["input"].replace("image(img.", "image(im.")
+                step["extra"]["tool_call_details"][call_id]["raw_arguments"] = arguments["input"]
+            step["observation"]["results"][0]["content"] = receipt
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {call_id}: unsupported wrapper\n",
+                absent=(FAILED_OUTER_REASON, PLAN_LAYOUT_REASON, "containing a shell and an image read"))
+
+    def test_codex_shell_image_rejects_raw_surrogates_in_receipt(self):
+        call_id = "shell-image"
+        text = "sample shell text"
+        image = "opaque sample, not image bytes"
+        for label, value, suffix, reason in (
+            ("raw-image", image, "\ud800", "unsupported wrapper wait"),
+            ("raw-text", text, "\udfff", "unsupported wrapper wait"),
+            ("escaped-text", text, r"\u200b", "unsupported wrapper containing a shell and an image read"),
+        ):
+            root = self.parent / label
+            step = atif_shell_image_step(call_id, output=text)
+            result = step["observation"]["results"][0]
+            result["content"] = result["content"].replace(value, value + suffix)
+            trial = write_atif_image_trial(root, [step], name="z-blocked")
+            valid = write_atif_image_trial(root, [atif_image_step("valid", image_source(IMAGE_PATH))], name="a-valid")
+            write_atif_run_result(root, valid, trial)
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                with self.subTest(label=label, mode=mode):
+                    converted = self.invoke(mode, source, "--drop-response-check")
+                    self.assert_no_publication(converted)
+                    self.assertEqual(converted.stderr, f"{source.name!r}: trial {trial.name!r}: call {call_id}: {reason}\n")
 
     def test_codex_image_read_exports_only_live_read_requests(self):
         layouts = (
@@ -2484,6 +2608,41 @@ class ConvertATIFTest(unittest.TestCase):
                     "sequence": FIRST_STEP_ID, "run_id": RUN, "task_id": trial.name, "sandbox_id": THREAD,
                     "tool_call_id": call_id, "stdin_encoding": "utf-8", "step_target_at": START,
                 }])
+
+    def test_alternate_add_wrapper_diagnoses_only_proved_rejection(self):
+        call_id = "alternate-add"
+        patch = "*** Begin Patch\n*** Add File: /fixtures/sample.txt\n+sample\n*** End Patch"
+        wrapper = UPDATE_WRAPPERS["bound"]
+        script = wrapper.format(json.dumps(patch))
+        reason = "unsupported Add File wrapper layout"
+        old_reason = "unsupported Update File patch"
+        root = self.parent / "add-run"
+        blocked = write_atif_image_trial(root, [atif_alternate_update_step(call_id, script)], name="z-blocked")
+        valid = write_atif_image_trial(root, [atif_update_step("canonical-add", patch)], name="a-valid")
+        write_atif_run_result(root, valid, blocked)
+        for mode, source, options in (
+            ("--harbor-trial", blocked, ()),
+            ("--harbor-trial", blocked, ("--drop-response-check",)),
+            ("--harbor-run", root, ("--drop-response-check",)),
+        ):
+            with self.subTest(mode=mode, options=options):
+                converted = self.invoke(mode, source, *options)
+                self.assert_no_publication(converted)
+                self.assertEqual(converted.stderr, f"{source.name!r}: trial {blocked.name!r}: call {call_id}: {reason}\n")
+
+        for label, source, content in (
+            ("inline", UPDATE_WRAPPERS["inline"].format(json.dumps(patch)), PLAN_RESULT),
+            ("patch-final-lf", wrapper.format(json.dumps(patch + "\n")), PLAN_RESULT),
+            ("relative-path", wrapper.format(json.dumps(patch.replace("/fixtures/", ""))), PLAN_RESULT),
+            ("malformed-receipt", script, PLAN_RESULT.replace("'{}'", "'sample'")),
+            ("integer-wall", script, PLAN_RESULT.replace("0.0", "0")),
+        ):
+            with self.subTest(label=label):
+                step = atif_alternate_update_step(call_id, source)
+                step["observation"]["results"][0]["content"] = content
+                trial = write_atif_image_trial(self.parent, [step], name=label)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, f"call {call_id}: {old_reason}")
 
     def test_alternate_update_wrappers_export_the_same_single_operation(self):
         path = "/app/sample note.txt"
