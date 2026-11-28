@@ -191,9 +191,11 @@ python3 scripts/convert_harbor.py --harbor-trial "$HARBOR_RUN/$TRIAL_ID" \
 Each destination must be new and its parent must exist. The converter rejects
 unsupported or incomplete evidence without publishing a partial source.
 The supported Bash results lack an exit code or captured process output.
-Supported text `Read` results lack byte-exact response evidence.
-A verified path-only `Read` reads the entire live file, not the recorded
-number of lines. An explicit `limit` keeps the recorded line window.
+Supported `Read` requests need the comparison opt-out. A path-only `Read`
+reads the entire live file, even when the historical result is absent or
+partial. An explicit `limit` keeps the requested line window. An offset
+without a limit needs linked evidence that the historical read reached
+the end of the file. Replay then reads to the live end of the file.
 Edit results without a comparison patch, Codex `Add File` results, and
 supported Codex shell wrappers also need the opt-out. A shell wrapper
 needs an absolute `workdir`. If it omits `login`, replay uses ARIES's

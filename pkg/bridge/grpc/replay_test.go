@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/replay"
 	"github.com/sirupsen/logrus"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -1237,8 +1239,9 @@ func TestHarborATIFConverterPreflight(t *testing.T) {
 from pathlib import Path
 import sys
 from test_convert_harbor import (
-    START, atif_add_step, atif_bash, atif_bash_result, atif_edit, atif_edit_success, atif_refusal,
-    atif_read, atif_read_result, atif_step, atif_wrapper_step, write_atif_run_result, write_atif_trial,
+    READ_FIRST_LINE, READ_OFFSET, READ_PATH, START, atif_add_step, atif_bash, atif_bash_result,
+    atif_edit, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
+    atif_step, atif_wrapper_step, write_atif_run_result, write_atif_trial,
 )
 
 job = Path(sys.argv[1])
@@ -1265,6 +1268,18 @@ elif sys.argv[2] == "wrapper":
     result = json.loads(path.read_bytes())
     del result["verifier_result"]
     path.write_text(json.dumps(result), encoding="utf-8")
+elif sys.argv[2] == "reads":
+    calls, results = [], []
+    for name in ("whole", "image", "pdf", "file_unchanged", "partial"):
+        calls.append(dict(tool_call_id=name, function_name="Read", arguments=dict(file_path=READ_PATH)))
+        if name != "whole":
+            results.append(atif_read_gap(name, name))
+    calls.append(atif_read("bounded"))
+    calls.append(dict(tool_call_id="eof", function_name="Read", arguments=dict(file_path=READ_PATH, offset=READ_OFFSET)))
+    eof = atif_read_result("eof", limit=READ_FIRST_LINE)
+    eof["extra"]["tool_result_metadata"]["tool_use_result"]["file"]["totalLines"] = READ_OFFSET
+    results.append(eof)
+    trial = write_atif_trial(job, [atif_step(calls, results, timestamp=START)])
 else:
     trial = write_atif_trial(job, [
         atif_step([atif_bash("first"), atif_bash("second"), atif_read("read")],
@@ -1287,11 +1302,11 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "add", "wrapper", "unchecked"} {
+		for _, scenario := range []string{"checked", "edit", "add", "wrapper", "unchecked", "reads"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
-				check := scenario != "unchecked" && scenario != "add" && scenario != "wrapper"
+				check := scenario != "unchecked" && scenario != "add" && scenario != "wrapper" && scenario != "reads"
 				run := func(args ...string) {
 					t.Helper()
 					command := exec.CommandContext(t.Context(), python, args...)
@@ -1335,6 +1350,33 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 						plan.ATIF.PhaseEnd.Format(time.RFC3339Nano) != phaseEnd ||
 						plan.SkipResponseCheck == check || plan.Evaluation.Status != wantEvaluation {
 						t.Fatalf("wrong source binding, phase end, policy, or grade: %+v", plan)
+					}
+					if scenario == "reads" {
+						want := []replay.Call{
+							{ToolCallID: "whole", Operation: "ReadFile"},
+							{ToolCallID: "image", Operation: "ReadFile"},
+							{ToolCallID: "pdf", Operation: "ReadFile"},
+							{ToolCallID: "file_unchanged", Operation: "ReadFile"},
+							{ToolCallID: "partial", Operation: "ReadFile"},
+							{ToolCallID: "bounded", Operation: "ReadLines", FirstLine: readFirst, MaxLines: readLimit},
+							{ToolCallID: "eof", Operation: "ReadLines", FirstLine: readFirst, MaxLines: math.MaxInt64},
+						}
+						if len(plan.Calls) != len(want) {
+							t.Fatalf("converted Reads = %d, want %d", len(plan.Calls), len(want))
+						}
+						for i, call := range plan.Calls {
+							if call.ToolCallID != want[i].ToolCallID || call.Operation != want[i].Operation ||
+								call.Path != readPath || call.MaxBytes != 0 || call.FirstLine != want[i].FirstLine ||
+								call.MaxLines != want[i].MaxLines || call.MaxLineBytes != 0 ||
+								call.HarborOutput != nil || call.ResponseSHA256 != "" || call.ExitCode != nil {
+								t.Fatalf("converted Read %d changed: %+v", i, call)
+							}
+						}
+						if path == source {
+							plan.Calls = plan.Calls[len(plan.Calls)-1:]
+							checkLiveReadEOF(t, plan)
+						}
+						continue
 					}
 					if scenario == "edit" {
 						const onlyCall = 1
@@ -1433,6 +1475,38 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 				}
 			})
 		}
+	}
+}
+
+func checkLiveReadEOF(t *testing.T, plan replay.Plan) {
+	t.Helper()
+	const historical = "recorded line\n"
+	const want = historical + "additional line\nunterminated tail"
+	call := plan.Calls[0]
+	live := strings.Repeat("earlier line\n", int(call.FirstLine)-1) + want
+	var called atomic.Bool
+	client := replayEndpoint(t, &replayServer{
+		readLines: func(req *sandboxv1.ReadLinesRequest, stream grpc.ServerStreamingServer[sandboxv1.ReadLinesResponse]) error {
+			called.Store(true)
+			var body bytes.Buffer
+			summary, err := readLines(strings.NewReader(live), &body, req.GetFirstLine(), req.GetMaxLines(), req.GetMaxLineBytes())
+			if err != nil {
+				return err
+			}
+			if req.GetPath() != call.Path || body.String() != want || summary.GetMore() {
+				t.Errorf("ReadLines did not read to live EOF: request = %v, body = %q, summary = %v", req, body.String(), summary)
+			}
+			if err := stream.Send(&sandboxv1.ReadLinesResponse{Part: &sandboxv1.ReadLinesResponse_Chunk{Chunk: body.Bytes()}}); err != nil {
+				return err
+			}
+			summary.Size = int64(len(live))
+			return stream.Send(&sandboxv1.ReadLinesResponse{Part: &sandboxv1.ReadLinesResponse_Summary{Summary: summary}})
+		},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+	defer cancel()
+	if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err != nil || !called.Load() {
+		t.Fatalf("replayed ReadLines: called = %t, error = %v", called.Load(), err)
 	}
 }
 

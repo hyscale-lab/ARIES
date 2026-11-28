@@ -42,6 +42,7 @@ READ_LIMIT = 25
 READ_FIRST_LINE = 1
 READ_DEFAULT_OFFSET_LIMIT = 45
 READ_TOTAL = 120
+READ_EOF_LIMIT = (1 << 63) - 1
 EDIT_REFUSAL = (
     "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
     "\n\n[error] tool reported failure"
@@ -232,6 +233,30 @@ def atif_read_result(call_id, *, error_flags=True, first_line=READ_OFFSET, limit
     if error_flags:
         extra["tool_result_is_error"] = metadata["is_error"] = raw["is_error"] = False
     return dict(source_call_id=call_id, content=display, extra=extra)
+
+
+def atif_read_gap(call_id, scenario):
+    result = atif_read_result(call_id, first_line=READ_FIRST_LINE, limit=READ_TOTAL)
+    metadata = result["extra"]["tool_result_metadata"]
+    file = metadata["tool_use_result"]["file"]
+    if scenario == "partial":
+        file["totalLines"] += READ_FIRST_LINE
+    elif scenario == "short content":
+        file["content"] = "only one line"
+    elif scenario == "truncated":
+        metadata["raw_tool_result"]["truncated"] = True
+    elif scenario == "no structured result":
+        del metadata["tool_use_result"]
+    elif scenario == "file_unchanged":
+        metadata["tool_use_result"] = dict(type=scenario)
+    else:
+        payload = "synthetic opaque payload"
+        metadata["tool_use_result"] = dict(type=scenario, file=dict(filePath=READ_PATH, base64=payload))
+        metadata["raw_tool_result"]["content"] = (
+            [dict(type="image", source=dict(type="base64", media_type="image/png", data=payload))]
+            if scenario == "image" else "Synthetic PDF display"
+        )
+    return result
 
 
 def write_atif_run_result(root, *trials):
@@ -778,6 +803,27 @@ class ConvertATIFTest(unittest.TestCase):
                     self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
                                                trial.name, call_id, "Edit patch continues after EOF")
 
+    def test_read_without_observation_keeps_only_unchecked_request(self):
+        for label, arguments, window in (
+            ("whole", dict(file_path=READ_PATH), dict(max_bytes=0)),
+            ("bounded", dict(file_path=READ_PATH, offset=READ_OFFSET, limit=READ_LIMIT),
+             dict(first_line=READ_OFFSET, max_lines=READ_LIMIT)),
+        ):
+            with self.subTest(shape=label):
+                call = dict(tool_call_id=label, function_name="Read", arguments=arguments,
+                            extra=dict(raw_arguments=arguments))
+                trial = write_atif_trial(self.parent, [atif_step([call], [], timestamp=START)], name=label)
+                self.output = self.parent / f"source-{label}"
+                self.assert_no_publication(self.invoke("--harbor-trial", trial), label, "missing observation")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                self.assertIs(json.loads((bridge / "runtime.json").read_bytes())["response_check"], False)
+                self.assertEqual(json.loads((bridge / "tool-calls.jsonl").read_bytes()),
+                                 dict(sequence=1, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                                      tool_call_id=label, step_target_at=START, stdin_encoding="utf-8",
+                                      status="request_only", operation_class="read", path=READ_PATH, **window))
+
     def test_read_window_requires_unchecked_conversion_and_keeps_only_request(self):
         call_id = "read-window"
         for label, error_flags in (("explicit-false", True), ("absent", False)):
@@ -834,13 +880,121 @@ class ConvertATIFTest(unittest.TestCase):
         self.assertNotIn("synthetic text", log.read_text())
         self.assertNotIn("Rendered display", log.read_text())
 
-    def test_unchecked_read_whole_file_rejects_incomplete_or_conflicting_evidence(self):
+    def test_unchecked_read_whole_file_keeps_request_for_incomplete_evidence(self):
+        for scenario in ("partial", "short content", "truncated", "no structured result",
+                         "image", "pdf", "pdf-text-block", "file_unchanged"):
+            with self.subTest(scenario=scenario):
+                call = dict(tool_call_id=scenario.replace(" ", "-"), function_name="Read",
+                            arguments=dict(file_path=READ_PATH))
+                call_id = call["tool_call_id"]
+                result = atif_read_gap(call_id, "pdf" if scenario == "pdf-text-block" else scenario)
+                if scenario == "pdf-text-block":
+                    raw = result["extra"]["tool_result_metadata"]["raw_tool_result"]
+                    raw["content"] = [dict(type="text", text=raw["content"])]
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=call_id)
+                self.output = self.parent / f"source-{call_id}"
+                self.assert_no_publication(self.invoke("--harbor-trial", trial), call_id, "--drop-response-check")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+                self.assertEqual(json.loads(log.read_bytes()),
+                                 dict(sequence=1, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                                      tool_call_id=call_id, stdin_encoding="utf-8", status="request_only",
+                                      operation_class="read", path=READ_PATH, max_bytes=0))
+
+    def test_unchecked_offset_only_read_requires_linked_eof(self):
+        count = READ_TOTAL - READ_OFFSET + READ_FIRST_LINE
+        for scenario, reason in (
+            ("eof", None), ("missing", "Read offset requires linked EOF"),
+            ("partial", "Read offset requires linked EOF"), ("truncated", "Read offset requires linked EOF"),
+            ("wrong start", "Read result range"), ("wrong step", "observation links to a different step"),
+        ):
+            with self.subTest(scenario=scenario):
+                call_id = scenario.replace(" ", "-")
+                call = dict(tool_call_id=call_id, function_name="Read",
+                            arguments=dict(file_path=READ_PATH, offset=READ_OFFSET))
+                result = atif_read_result(call_id, limit=count if scenario != "partial" else count - READ_FIRST_LINE)
+                metadata = result["extra"]["tool_result_metadata"]
+                if scenario == "truncated":
+                    metadata["isTruncated"] = True
+                if scenario == "wrong start":
+                    metadata["tool_use_result"]["file"]["startLine"] -= READ_FIRST_LINE
+                results = [] if scenario in ("missing", "wrong step") else [result]
+                steps = [atif_step([call], results)]
+                if scenario == "wrong step":
+                    steps.append(atif_step([], [result]))
+                trial = write_atif_trial(self.parent, steps, name=call_id)
+                self.output = self.parent / f"source-{call_id}"
+                if not reason:
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial), call_id, "--drop-response-check")
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                if reason:
+                    self.assert_no_publication(converted, call_id, reason)
+                    continue
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+                self.assertEqual(json.loads(log.read_bytes()),
+                                 dict(sequence=1, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                                      tool_call_id=call_id, stdin_encoding="utf-8", status="completed",
+                                      operation_class="read", path=READ_PATH,
+                                      first_line=READ_OFFSET, max_lines=READ_EOF_LIMIT))
+
+    def test_linked_generic_read_error_never_publishes(self):
+        call_id = "read-error"
+        call = dict(tool_call_id=call_id, function_name="Read", arguments=dict(file_path=READ_PATH))
+        display = "<tool_use_error>Cannot read file</tool_use_error>"
+        raw = dict(type="tool_result", tool_use_id=call_id, is_error=True, content=display)
+        metadata = dict(is_error=True, raw_tool_result=raw, tool_use_result="Error: Cannot read file")
+        extra = dict(tool_result_is_error=True, tool_result_metadata=metadata)
+        result = dict(source_call_id=call_id, content=display, extra=extra)
+        for label, receipt in (
+            ("flagged", result),
+            ("display-only", dict(source_call_id=call_id, content=display)),
+            ("trailer-only", dict(source_call_id=call_id, content="Cannot read file\n\n[error] tool reported failure")),
+        ):
+            trial = write_atif_trial(self.parent, [atif_step([call], [receipt])], name=label)
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(receipt=label, options=options):
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), call_id, "successful Read")
+
+    def test_unchecked_read_media_rejects_conflicts(self):
+        call_id = "read-media"
+        call = dict(tool_call_id=call_id, function_name="Read", arguments=dict(file_path=READ_PATH))
+        for label, kind, change, reason in (
+            ("path", "pdf", lambda m: m["tool_use_result"]["file"].update(filePath="/other"), "Read result path"),
+            ("link", "image", lambda m: m["raw_tool_result"].update(tool_use_id="other"), "raw_tool_result"),
+            ("error", "pdf", lambda m: m["raw_tool_result"].update(is_error=True), "raw_tool_result"),
+        ):
+            with self.subTest(conflict=label):
+                result = atif_read_gap(call_id, kind)
+                change(result["extra"]["tool_result_metadata"])
+                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=label)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), call_id, reason)
+
+    def test_read_media_rejects_inconsistent_raw_blocks_in_both_modes(self):
+        call_id = "read-media"
+        call = dict(tool_call_id=call_id, function_name="Read", arguments=dict(file_path=READ_PATH))
+        for label, kind, block, reason in (
+            ("pdf-in-image", "image", dict(type="pdf", data="opaque"), "Read raw_tool_result"),
+            ("image-in-pdf", "pdf", dict(type="image", source={}), "Read raw_tool_result"),
+            ("error-tag", "image", dict(type="text", text="<tool_use_error>Cannot read</tool_use_error>"),
+             "successful Read"),
+            ("error-trailer", "pdf", dict(type="text", text="Cannot read\n\n[error] tool reported failure"),
+             "successful Read"),
+        ):
+            result = atif_read_gap(call_id, kind)
+            result["extra"]["tool_result_metadata"]["raw_tool_result"]["content"] = [block]
+            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=label)
+            self.output = self.parent / f"source-{label}"
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(receipt=label, options=options):
+                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), call_id, reason)
+
+    def test_unchecked_read_whole_file_rejects_conflicting_evidence(self):
         for scenario, change, reason in (
-            ("partial", lambda r, m, f: f.update(totalLines=READ_TOTAL + READ_FIRST_LINE), "Read result range"),
             ("wrong start", lambda r, m, f: f.update(startLine=READ_OFFSET), "Read result range"),
-            ("short content", lambda r, m, f: f.update(content="only one line"), "Read result line count"),
+            ("too much content", lambda r, m, f: f.update(content=f["content"] + "\nextra"), "Read result line count"),
             ("wrong path", lambda r, m, f: f.update(filePath="/other"), "Read result path"),
-            ("truncated", lambda r, m, f: m["raw_tool_result"].update(truncated=True), "truncated Read"),
             ("unlinked", lambda r, m, f: r.update(source_call_id="other"), "observation has no request"),
             ("unlinked raw", lambda r, m, f: m["raw_tool_result"].update(tool_use_id="other"), "raw_tool_result"),
             ("failed", lambda r, m, f: r["extra"].update(tool_result_is_error=True), "successful Read"),
@@ -855,11 +1009,11 @@ class ConvertATIFTest(unittest.TestCase):
                 trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=scenario)
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), reason)
 
-    def test_unchecked_read_whole_file_rejects_non_false_is_truncated(self):
+    def test_unchecked_read_whole_file_rejects_non_boolean_is_truncated(self):
         call_id = "read-whole-file"
         call = dict(tool_call_id=call_id, function_name="Read", arguments=dict(file_path=READ_PATH))
         numeric_zero = 0
-        for value in (True, None, numeric_zero, "false"):
+        for value in (None, numeric_zero, "false"):
             with self.subTest(value=value):
                 result = atif_read_result(call_id, first_line=READ_FIRST_LINE, limit=READ_TOTAL)
                 result["extra"]["tool_result_metadata"]["isTruncated"] = value
@@ -890,8 +1044,8 @@ class ConvertATIFTest(unittest.TestCase):
 
     def test_unchecked_read_window_rejects_unproved_shapes(self):
         for scenario, change, reason in (
-            ("partial path-only", lambda a, r, m, f: (a.pop("offset"), a.pop("limit")), "Read result range"),
-            ("missing limit", lambda a, r, m, f: a.pop("limit"), "Read requires"),
+            ("partial path-only wrong start", lambda a, r, m, f: (a.pop("offset"), a.pop("limit")), "Read result range"),
+            ("missing limit before EOF", lambda a, r, m, f: a.pop("limit"), "Read offset requires linked EOF"),
             ("relative path", lambda a, r, m, f: a.update(file_path="relative"), "Read file_path"),
             ("boolean limit", lambda a, r, m, f: a.update(limit=True), "Read window"),
             ("empty limit", lambda a, r, m, f: a.update(limit=0), "Read window"),
@@ -906,16 +1060,16 @@ class ConvertATIFTest(unittest.TestCase):
              "observation has no request"),
             ("unlinked raw result", lambda a, r, m, f: m["raw_tool_result"].update(tool_use_id="other"),
              "raw_tool_result"),
-            ("no structured result", lambda a, r, m, f: m.pop("tool_use_result"), "Read text result"),
             ("image", lambda a, r, m, f: m["tool_use_result"].update(type="image"), "Read text result"),
             ("invalid content", lambda a, r, m, f: f.update(content=[]), "Read text file"),
             ("wrong path", lambda a, r, m, f: f.update(filePath="/other"), "Read result path"),
             ("wrong start", lambda a, r, m, f: f.update(startLine=READ_OFFSET + 1), "Read result range"),
-            ("short before EOF", lambda a, r, m, f: f.update(numLines=READ_LIMIT - 1), "Read result range"),
+            ("short count conflicts with content", lambda a, r, m, f: f.update(numLines=READ_LIMIT - 1),
+             "Read result line count"),
             ("wrong default start", lambda a, r, m, f: a.pop("offset"), "Read result range"),
             ("short default range",
              lambda a, r, m, f: (a.pop("offset"), f.update(startLine=READ_FIRST_LINE, numLines=READ_LIMIT - 1)),
-             "Read result range"),
+             "Read result line count"),
             ("past EOF", lambda a, r, m, f: f.update(totalLines=READ_OFFSET - 1), "Read result range"),
         ):
             with self.subTest(scenario=scenario):

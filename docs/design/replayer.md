@@ -355,10 +355,10 @@ ARIES does not read the original Harbor artifacts at replay time. The
 **Bind evidence to the occurrence.** The converter checks the recording agent
 name for trial identity, not to select an artifact format. It reads tool calls
 and observations only from ATIF at `agent/trajectory.json`. It joins each
-observation to its call by ID in the same step. Duplicate IDs, missing
-observations, and conflicting evidence fail conversion. The converter omits
-only confirmed pre-dispatch refusals. A complete trace with no dispatched calls
-is a zero-call occurrence, not missing evidence.
+observation to its call by ID in the same step. Duplicate IDs, orphan
+observations, and conflicting evidence fail conversion. Only eligible
+unchecked `Read` requests can lack an observation. The converter omits only
+confirmed pre-dispatch refusals. An occurrence can have no retained calls.
 The supported benchmark source is Terminal-Bench 2.1. Each trial ID remains a
 separate source occurrence, even for repeated logical task IDs. The converted parent index and each
 occurrence's binding use the [ordinary replay layout](#92-source-occurrence-and-recorded-artifacts).
@@ -396,13 +396,20 @@ exit. A failed join still permits audit collection after confirmed release;
 it remains a cleanup failure. Replay must confirm sandbox removal in all
 cases. A clean join does not prove absence of all descendants before removal.
 
-**Replay text reads.** The converter requires a linked successful text result
-that confirms the absolute path and range. A path-only request with a complete
-result becomes one `ReadFile` with `max_bytes=0`. The historical line count does not limit
-the live read. The caller requires one untruncated header, the declared byte
-count, and successful stream completion. A bounded request becomes one
-`ReadLines` with the recorded offset and limit. The caller checks the final
-summary and RPC status. Bridge audit finalization still applies to both.
+**Replay file reads.** An eligible unchecked path-only `Read` becomes one
+`ReadFile` with `max_bytes=0`. A bounded request becomes one `ReadLines`
+with the requested offset and limit. These forms can lack a historical
+result. A partial result or an unchanged-file notice need not prove historical
+completion. Only path-only requests accept matching image and PDF receipts.
+The converter does not decode historical media or retain historical output.
+It rejects linked errors and contradictions.
+
+A request with an offset but no limit needs linked text evidence that
+confirms the requested start and the end of the file. Replay uses the
+largest positive line limit of `ReadLines` to read to the live end of
+the file. It does not use the historical line count as the limit.
+The caller validates the live stream and RPC status. Bridge audit
+finalization still applies.
 
 **Replay literal text edits.** A supported Claude `Edit` becomes one typed
 operation. The converter checks the linked success and repeated request fields.
@@ -465,18 +472,19 @@ write response bytes for comparison. Add File requires the converter opt-out
 and an unchecked profile. Replay still requires a completed `Exec` with exit
 zero.
 
-The `--drop-response-check` flag allows missing comparison fields when all
-available evidence establishes the dispatched operation. It marks the source as
-unchecked. Preflight requires the [replay profile](../configuration.md#sandbox-call-replay)
+The `--drop-response-check` flag allows missing comparison fields. Supported
+`Read` requests can also lack historical completion evidence. The flag marks
+the source as unchecked. Preflight requires the [replay profile](../configuration.md#sandbox-call-replay)
 to set `replay.response_check: false` for that source. It still rejects an
 export that claims to be checked but lacks required evidence.
 
 **Request-only Harbor evidence.** The loader accepts `status: "request_only"`
 in a finalized Harbor v2 call log only when `bridge/runtime.json` has
 `response_check: false` and the profile has `replay.response_check: false`.
-It accepts supported `ReadFile` and bounded `ReadLines` requests. It also
+It accepts supported `ReadFile` and `ReadLines` requests. The converter emits
+these rows for supported reads without completion evidence. The loader also
 accepts a Bash request without outcome fields as the last row of that
-occurrence's finalized call log. The converter does not yet emit these rows.
+occurrence's finalized call log. The converter does not yet emit such Bash rows.
 Request-only rows prove neither historical dispatch nor completion.
 The loader keeps the normal source integrity, request, and timing checks.
 It stages ordinary replay calls without historical outcomes. It does not copy

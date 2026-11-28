@@ -30,7 +30,10 @@
   [Harbor import](../docs/quick-start.md#replay-a-harbor-atif-recording) for a
   complete run and one occurrence. Check zero calls with comparisons enabled,
   Bash with comparisons disabled, source provenance, and preflight rejection
-  of incompatible evidence and Harbor v1.
+  of incompatible evidence and Harbor v1. Check unchecked request-only `Read`
+  without an observation and rejection of linked errors or contradictions.
+  Check that an offset-only `Read` requires linked EOF evidence and reads to
+  the live end of the file, not the historical line count.
 - Keep credentials, datasets, and run artifacts ignored. Report actual evidence
   and validation gaps.
 

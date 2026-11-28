@@ -52,7 +52,8 @@ JOB_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
 NANOSECOND_DIGITS = 9
 EDIT_UNREAD_REASON = "File has not been read yet. Read it first before writing to it."
 EDIT_UNREAD_DISPLAY = f"<tool_use_error>{EDIT_UNREAD_REASON}</tool_use_error>"
-EDIT_UNREAD_REFUSAL = EDIT_UNREAD_DISPLAY + "\n\n[error] tool reported failure"
+ATIF_TOOL_FAILURE_TRAILER = "\n\n[error] tool reported failure"
+EDIT_UNREAD_REFUSAL = EDIT_UNREAD_DISPLAY + ATIF_TOOL_FAILURE_TRAILER
 EDIT_STALE_DISPLAY = (
     "<tool_use_error>File has been modified since read, either by the user or by a linter. "
     "Read it again before attempting to write it.</tool_use_error>"
@@ -332,8 +333,9 @@ def atif_calls(path, started, completed, response_check):
     for target, calls, context in groups:
         for call in calls:
             call_id = call["tool_call_id"]
-            require(call_id in results, f"call {call_id}: missing observation")
-            _, result = results[call_id]
+            require(call_id in results or (call.get("function_name") == "Read" and not response_check),
+                    f"call {call_id}: missing observation")
+            _, result = results.get(call_id, (None, None))
             try:
                 record = atif_record(call, result, context, response_check)
             except Unsupported as error:
@@ -398,7 +400,7 @@ def atif_record(call, result, context, response_check):
     require(isinstance(request_extra, dict), "invalid tool request extra")
     if "raw_arguments" in request_extra:
         require(same_json(arguments, request_extra["raw_arguments"]), "tool raw_arguments contradict arguments")
-    extra = result.get("extra", {})
+    extra = result.get("extra", {}) if result is not None else {}
     require(isinstance(extra, dict), "invalid observation extra")
     for evidence in (request_extra, extra):
         require(evidence.get("tool_use_name", name) == name, "tool_use_name contradicts function_name")
@@ -407,7 +409,7 @@ def atif_record(call, result, context, response_check):
     raw = metadata.get("raw_tool_result")
     if isinstance(raw, dict):
         require(raw.get("type", "tool_result") == "tool_result", "invalid raw_tool_result.type")
-    if verified_refusal(call, result, request_extra, extra, metadata, raw):
+    if result is not None and verified_refusal(call, result, request_extra, extra, metadata, raw):
         return None
     if (name == "Edit" and result.get("content") == EDIT_UNREAD_REFUSAL
             and extra.get("tool_result_is_error") is True):
@@ -676,45 +678,85 @@ def bash_record(call, extra, metadata, context, response_check):
 def read_record(call, result, extra, metadata, response_check):
     arguments = call["arguments"]
     whole = arguments.keys() == {"file_path"}
-    require(whole or arguments.keys() in ({"file_path", "limit"}, {"file_path", "offset", "limit"}),
-            "Read requires file_path alone or with limit and optional offset")
-    path, limit = arguments["file_path"], arguments.get("limit")
+    eof = arguments.keys() == {"file_path", "offset"}
+    require(whole or eof or arguments.keys() in ({"file_path", "limit"}, {"file_path", "offset", "limit"}),
+            "Read requires file_path with optional offset and limit")
+    # The live line window accepts MAX_INT64 without adding it to the offset.
+    path, limit = arguments["file_path"], arguments.get("limit", MAX_INT64)
     offset = arguments.get("offset", DEFAULT_READ_OFFSET)
     require(isinstance(path, str) and path.startswith("/") and "\0" not in path, "invalid Read file_path")
     require(whole or all(type(value) is int and 0 < value <= MAX_INT64 for value in (offset, limit)),
             "invalid Read window")
-    require(extra.get("tool_result_is_error", False) is False and metadata.get("is_error", False) is False,
-            "invalid or contradictory successful Read result flags")
-    raw = metadata.get("raw_tool_result", {})
-    if "raw_tool_result" in metadata:
-        require(isinstance(raw, dict) and raw.get("tool_use_id") == call["tool_call_id"]
-                and raw.get("is_error", False) is False and isinstance(raw.get("content"), str),
-                "invalid or unlinked Read raw_tool_result")
-    outcome = metadata.get("tool_use_result")
-    require(isinstance(outcome, dict) and outcome.keys() == {"type", "file"} and outcome["type"] == "text",
-            "missing or unsupported Read text result")
-    file = outcome["file"]
-    require(isinstance(file, dict) and file.keys() == {"filePath", "content", "startLine", "numLines", "totalLines"}
-            and isinstance(file["content"], str) and not re.search(r"[\0\ud800-\udfff]", file["content"]),
-            "invalid Read text file evidence")
-    require(file["filePath"] == path, "Read result path differs from request")
-    first, count, total = (file[key] for key in ("startLine", "numLines", "totalLines"))
-    require(all(type(value) is int and 0 < value <= MAX_INT64 for value in (first, count, total))
-            and first == offset and count == (total if whole else min(limit, total - offset + 1)),
-            "Read result range differs from request")
-    if whole:
-        require(all(evidence.get(key, False) is False for evidence in (result, extra, metadata, raw)
-                    for key in ("truncated", "is_truncated", "isTruncated")), "invalid or truncated Read result")
-        content = file["content"]
-        lines = content.count("\n") + DEFAULT_READ_OFFSET
-        require(lines - content.endswith("\n") <= count <= lines, "Read result line count differs from content")
+    complete = result is not None and complete_read_result(call, result, extra, metadata, path, offset, limit, whole)
+    require(not eof or complete, "Read offset requires linked EOF evidence")
     require(not response_check, "missing response_sha256 byte-exact Read comparison evidence; use --drop-response-check")
-    record = dict(operation_class="read", status="completed", path=path)
+    record = dict(operation_class="read", status="completed" if complete else "request_only", path=path)
     if whole:
         record["max_bytes"] = 0  # ReadFile uses zero for no byte limit.
     else:
         record.update(first_line=offset, max_lines=limit)
     return record
+
+
+def check_read_display(content):
+    require(not isinstance(content, str) or not (
+        content.startswith("<tool_use_error>") or content.endswith(ATIF_TOOL_FAILURE_TRAILER)
+    ), "expected a successful Read receipt, got a tool error")
+
+
+def complete_read_result(call, result, extra, metadata, path, offset, limit, whole):
+    require(extra.get("tool_result_is_error", False) is False and metadata.get("is_error", False) is False,
+            "invalid or contradictory successful Read result flags")
+    outcome = metadata.get("tool_use_result", {})
+    require(isinstance(outcome, dict), "invalid Read structured result")
+    kind = outcome.get("type")
+    media = whole and kind in ("image", "pdf")
+    raw = metadata.get("raw_tool_result", {})
+    if "raw_tool_result" in metadata:
+        require(isinstance(raw, dict) and raw.get("tool_use_id") == call["tool_call_id"]
+                and raw.get("is_error", False) is False
+                and (isinstance(raw.get("content"), str)
+                     or (media and isinstance(raw.get("content"), list))),
+                "invalid or unlinked Read raw_tool_result")
+    check_read_display(result.get("content"))
+    content = raw.get("content")
+    check_read_display(content)
+    if isinstance(content, list):
+        require(content, "empty Read raw_tool_result blocks")
+        for block in content:
+            require(isinstance(block, dict), "invalid Read raw_tool_result block")
+            if block.get("type") == "text":
+                text = block.get("text")
+                check_read_display(text)
+                require(kind == "pdf" and isinstance(text, str), "Read raw_tool_result block differs from receipt")
+            else:
+                require(block.get("type") == kind, "Read raw_tool_result block differs from receipt")
+    flags = [evidence[key] for evidence in (result, extra, metadata, raw)
+             for key in ("truncated", "is_truncated", "isTruncated") if key in evidence]
+    require(all(type(flag) is bool for flag in flags), "invalid truncated Read flag")
+    if "tool_use_result" not in metadata:
+        return False
+    if media or kind == "file_unchanged":
+        file = outcome.get("file", {})
+        require(isinstance(file, dict) and not (file.keys() & {"startLine", "numLines", "totalLines"}),
+                "invalid Read text result fields on a non-text receipt")
+        require(all(evidence.get("filePath", path) == path for evidence in (outcome, file)),
+                "Read result path differs from request")
+        return False
+    require(kind == "text" and outcome.keys() == {"type", "file"}, "unsupported Read text result")
+    file = outcome["file"]
+    require(isinstance(file, dict) and file.keys() == {"filePath", "content", "startLine", "numLines", "totalLines"}
+            and edit_text(file["content"]), "invalid Read text file evidence")
+    require(file["filePath"] == path, "Read result path differs from request")
+    first, count, total = (file[key] for key in ("startLine", "numLines", "totalLines"))
+    require(all(type(value) is int and 0 < value <= MAX_INT64 for value in (first, count, total))
+            and first == offset and count <= min(limit, total - offset + 1),
+            "Read result range differs from request")
+    content = file["content"]
+    lines = content.count("\n") + DEFAULT_READ_OFFSET
+    minimum = lines - content.endswith("\n")
+    require(minimum <= count, "Read result line count differs from content")
+    return count == min(limit, total - offset + 1) and count <= lines and not any(flags)
 
 
 def edit_text(value):

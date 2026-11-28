@@ -56,16 +56,21 @@ The limits below describe current behavior, not the
   skip them or convert them to foreground calls. If any trial contains an
   unsupported launch, full-job conversion fails and publishes no partial
   output. The converter still omits verified pre-dispatch refusals.
-- Text `Read` needs an absolute `file_path` and a linked successful text
-  result that confirms the path. A path-only request needs a complete,
-  untruncated result starting at line 1, with equal returned and total line
-  counts. Replay uses `ReadFile` with no byte or line limit.
-  A bounded request needs a positive integer `limit` and matching result
-  window. An absent `offset` defaults to 1. An explicit `offset` must be a
-  positive one-based integer, not `null`. Replay uses `ReadLines` without a
-  line-byte limit. Other result types and failed reads are not supported.
-- Each operation needs an observation with the same call ID in the same step.
-  Repeated request or result evidence must agree. The converter accepts
+- Unchecked `Read` needs an absolute `file_path`. Replay uses `ReadFile`
+  with no byte or line limit for a path-only request. It uses `ReadLines`
+  without a line-byte limit for a request with a positive integer `limit`.
+  An absent `offset` defaults to 1. An explicit `offset` must be a positive
+  one-based integer, not `null`. A request with an offset but no limit
+  needs linked text evidence that confirms the start and end of the file.
+  Replay reads from that offset to the live end of the file.
+- A path-only or bounded `Read` can lack an observation. A partial result
+  or an unchanged-file notice need not prove completion. Path-only reads
+  also accept matching image and PDF receipts without decoding the payload.
+  Linked Read errors remain unsupported. The converter does not retain
+  historical Read content.
+- Other requests need an observation with the same call ID in the same step.
+  All observations must link to their request. Repeated request or result
+  evidence must agree. The converter accepts
   linked Bash results that establish uninterrupted completion or an explicit
   nonzero exit. It does not infer exit zero from a tool success flag or
   treat tool diagnostics as captured process output. If both streams contain
@@ -76,12 +81,11 @@ The limits below describe current behavior, not the
   order of process writes.
   The converter validates descriptive Git metadata for a commit, a push,
   or both. This metadata does not supply an exit code or add a Git operation.
-- The supported Bash and Read results lack required comparison fields. The
-  Read result supplies line text, not the byte-exact stream or its fingerprint.
-  `--drop-response-check` permits export of those results only after the
-  linked evidence establishes a dispatched operation. The replay profile then
-  needs `replay.response_check: false`. The flag does not waive missing
-  observations, conflicting evidence, or unsupported operations.
+- The supported Bash and Read results lack required comparison fields.
+  `--drop-response-check` permits unchecked export. Bash still requires
+  linked evidence of dispatch. The replay profile needs
+  `replay.response_check: false`. The flag does not waive conflicting
+  evidence or unsupported operations.
   Only unchecked conversion accepts the Bash metadata hint
   `noOutputExpected: true`. The hint does not establish dispatch or an exit
   code and does not replace or erase observed output.
