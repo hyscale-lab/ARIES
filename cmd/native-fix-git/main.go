@@ -59,10 +59,8 @@ func run(ctx context.Context) error {
 	if !boundReceipts(plan, runtimePin, parentPin) || plan.RecordingSHA256 != digest || plan.OriginType != "aries" || plan.SourceTaskID != g.TaskID() || plan.SourceRunID != "20261128T224401.460583285Z-hermes-tb2-fix-git-grpc-deepseek" || len(plan.Calls) != 17 || plan.FinalWait != 7698367096 {
 		return errors.New("source binding differs")
 	}
-	for i, c := range plan.Calls {
-		if c.Sequence != uint64(i+1) {
-			return errors.New("source admission order differs")
-		}
+	if plan.Calls[0].Sequence != 1 || plan.Calls[1].Sequence != 2 || plan.Calls[2].Sequence != 3 {
+		return errors.New("source checkpoint boundary differs")
 	}
 	if err := os.Mkdir(l.dir, 0700); err != nil {
 		return err
@@ -92,6 +90,7 @@ func run(ctx context.Context) error {
 		action = l.cycle
 	}
 	o := observer{ctx: ctx, g: newGate(action)}
+	o.g.schedule(plan.Calls)
 	cc, err := grpc.NewClient(ep.Address, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithDisableRetry(), grpc.WithStatsHandler(&o), grpc.WithUnaryInterceptor(o.unary), grpc.WithStreamInterceptor(o.stream), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(bridge.MaxMessageBytes), grpc.MaxCallSendMsgSize(bridge.MaxMessageBytes)))
 	if err != nil {
 		return err
@@ -178,6 +177,7 @@ func run(ctx context.Context) error {
 		err = errors.Join(err, errors.New("guest process termination unconfirmed"))
 	}
 	summary["quarantined"] = err != nil
+	summary["first_guest_quarantine_cause"] = g.firstCause.Load()
 	summary["eligible_for_native_verifier"] = err == nil
 	attemptErr := err
 	body, err := json.MarshalIndent(summary, "", "  ")

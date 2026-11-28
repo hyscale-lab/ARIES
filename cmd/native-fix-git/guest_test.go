@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"google.golang.org/grpc/metadata"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,5 +57,57 @@ func TestBorrowedExec(t *testing.T) {
 	res, err := g.ExecStream(context.Background(), core.Command{Path: "/bin/bash", Args: []string{"-l", "-c", "x"}, Dir: g.Workdir()}, bytes.NewReader([]byte{0, 1}), &out, &stderr)
 	if err != nil || res.ExitCode != 7 || out.String() != "a" || stderr.String() != "b" || len(ops) != 3 || ops[2] != "/process.Process/CloseStdin" {
 		t.Fatal(res, err, ops)
+	}
+}
+
+func TestFirstQuarantineCauseRetainsOnlySafeFields(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "private diagnostic", 503) }))
+	defer s.Close()
+	g := guest{url: s.URL, client: s.Client()}
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("aries-replay-source-sequence", "14"))
+	_, _ = g.StatFile(ctx, "/private-name")
+	_, _ = g.ExecStream(t.Context(), core.Command{Path: "private-command"}, nil, io.Discard, io.Discard)
+	cause := g.firstCause.Load()
+	if cause == nil || cause.Sequence != 14 || cause.Operation != "stat" || cause.Phase != "start" || cause.HTTPStatus != 503 {
+		t.Fatal(cause)
+	}
+	b, err := json.Marshal(cause)
+	if err != nil || bytes.Contains(b, []byte("private")) {
+		t.Fatal("unsafe cause")
+	}
+}
+
+func TestCanceledReadDrainRequiresQuarantine(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/connect+json")
+		for _, msg := range []string{`{"event":{"start":{"pid":1}}}`, `{"event":{"data":{"stdout":"MzMxODggNjU1MzYKYWJj"}}}`} {
+			var h [5]byte
+			binary.BigEndian.PutUint32(h[1:], uint32(len(msg)))
+			w.Write(h[:])
+			io.WriteString(w, msg)
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer s.Close()
+	g := guest{url: s.URL, client: s.Client()}
+	ctx, cancel := context.WithCancel(metadata.NewIncomingContext(t.Context(), metadata.Pairs("aries-replay-source-sequence", "11")))
+	defer cancel()
+	r, _, err := g.OpenFile(ctx, "/file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(r, make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.Close() }()
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("unconfirmed drain succeeded")
+	}
+	c := g.firstCause.Load()
+	if !g.quarantined.Load() || c == nil || c.Sequence != 11 || c.Operation != "open" || c.Context != "canceled" {
+		t.Fatal(c)
 	}
 }

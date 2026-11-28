@@ -1,28 +1,68 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"github.com/hyscale-lab/aries/pkg/replay"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/stats"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 )
 
 type gate struct {
-	mu     sync.Mutex
-	before [3]bool
-	action func(context.Context) error
-	opened chan struct{}
-	err    error
-	due    time.Time
-	state  string
+	mu          sync.Mutex
+	before      [3]bool
+	action      func(context.Context) error
+	opened      chan struct{}
+	err         error
+	due         time.Time
+	state       string
+	rank        map[int]int
+	waiting     map[int]chan struct{}
+	dispatching int
 }
 
+func (g *gate) schedule(calls []replay.Call) {
+	ordered := slices.Clone(calls)
+	slices.SortStableFunc(ordered, func(a, b replay.Call) int { return cmp.Compare(a.StartOffset, b.StartOffset) })
+	g.rank = make(map[int]int, len(calls))
+	for i, c := range ordered {
+		g.rank[int(c.Sequence)] = i
+	}
+}
+
+// Release one admission. Outgoing headers release the next one before completion.
+func (g *gate) next() {
+	if g.dispatching != 0 || g.state != "restored" {
+		return
+	}
+	next := 0
+	for n := range g.waiting {
+		if next == 0 || g.rank[n] < g.rank[next] {
+			next = n
+		}
+	}
+	if next != 0 {
+		g.dispatching = next
+		close(g.waiting[next])
+	}
+}
+func (g *gate) dispatched(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.waiting, n)
+	if g.dispatching == n {
+		g.dispatching = 0
+		g.next()
+	}
+}
 func newGate(action func(context.Context) error) *gate {
-	g := &gate{action: action, opened: make(chan struct{}), state: "pending"}
+	g := &gate{action: action, opened: make(chan struct{}), state: "pending", waiting: make(map[int]chan struct{})}
 	if action == nil {
 		g.state = "disabled"
 		close(g.opened)
@@ -44,13 +84,30 @@ func (g *gate) admit(ctx context.Context, n int) error {
 		g.state = "missed"
 		close(g.opened)
 	}
+	var turn chan struct{}
+	if g.state == "running" || len(g.waiting) > 0 && g.state == "restored" {
+		turn = make(chan struct{})
+		g.waiting[n] = turn
+	}
 	g.mu.Unlock()
 	select {
 	case <-ctx.Done():
+		g.dispatched(n)
 		return ctx.Err()
 	case <-g.opened:
-		return g.err
+		if g.err != nil || turn == nil {
+			return g.err
+		}
 	}
+	select {
+	case <-turn:
+		if ctx.Err() == nil {
+			return nil
+		}
+	case <-ctx.Done():
+	}
+	g.dispatched(n)
+	return ctx.Err()
 }
 func (g *gate) finish(ctx context.Context, n int, err error) {
 	if n < 1 || n > 2 || g.action == nil {
@@ -101,6 +158,7 @@ func (g *gate) finish(ctx context.Context, n int, err error) {
 			if err != nil {
 				g.state = "failed"
 			}
+			g.next()
 			close(g.opened)
 		}()
 	}
@@ -150,13 +208,18 @@ func (o *observer) unary(ctx context.Context, m string, req, reply any, cc *grpc
 	if err := o.admit(ctx); err != nil {
 		return err
 	}
+	defer o.g.dispatched(seq(ctx))
 	return invoke(ctx, m, req, reply, cc, opts...)
 }
 func (o *observer) stream(ctx context.Context, d *grpc.StreamDesc, cc *grpc.ClientConn, m string, stream grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	if err := o.admit(ctx); err != nil {
 		return nil, err
 	}
-	return stream(ctx, d, cc, m, opts...)
+	s, err := stream(ctx, d, cc, m, opts...)
+	if err != nil {
+		o.g.dispatched(seq(ctx))
+	}
+	return s, err
 }
 func (o *observer) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context   { return ctx }
 func (o *observer) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context { return ctx }
@@ -169,11 +232,14 @@ func (o *observer) HandleRPC(ctx context.Context, s stats.RPCStats) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch e := s.(type) {
+	case *stats.OutHeader:
+		o.g.dispatched(n)
 	case *stats.InPayload:
 		if o.calls[n].FirstReplyUnixNS == 0 {
 			o.calls[n].FirstReplyUnixNS = time.Now().UnixNano()
 		}
 	case *stats.End:
+		o.g.dispatched(n)
 		o.calls[n].CompleteUnixNS = time.Now().UnixNano()
 		o.g.finish(o.ctx, n, e.Error)
 	}

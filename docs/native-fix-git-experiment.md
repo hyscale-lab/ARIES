@@ -14,6 +14,8 @@ Default mode uses the canonical caller's strict checks, then requires all Docker
 
 `result.json` retains a row for each source sequence. Compare expected and actual raw hashes, response byte counts, RPC codes, exit codes, operation status, truncation and file payload hashes. Missing, invalid or ambiguous evidence fails the run. Other valid rows remain available. `docker_exact_match` reports raw source equality separately. For native treatment eligibility, require complete evidence for all three arms. Compare each checkpoint arm against the matched native no-checkpoint baseline, not solely against Docker. Preserve every raw drift; do not treat normalization as equality. Verify task output artifacts and obtain a fresh native evaluator receipt per arm. An unexplained difference across native arms precludes a matched performance claim.
 
+After restore, queued requests enter the transport by recorded start offset. Equal offsets retain source order. Outgoing RPC headers open the next admission; earlier requests may still be running. Recorded arrival times and caller deadlines do not restart. A bounded file read returns its requested window and drains the read helper to confirmed exit. A real cancellation during the drain still quarantines the guest if termination is unconfirmed.
+
 Timing fields are Unix nanoseconds on the caller host:
 
 - `RequestUnixNS`: the external caller reached the RPC interceptor.
@@ -22,6 +24,8 @@ Timing fields are Unix nanoseconds on the caller host:
 - `CompleteUnixNS`: the client observed the end of that sandbox RPC.
 
 A zero timestamp means unavailable. These events do not identify model tool returns or isolated guest CPU time. Use the private bridge audit for the server operation interval. Stock `lifecycle.jsonl` uses host monotonic time, not Unix time. Sample both clocks on the worker before combining those time series. Host memory, I/O, provider counters and verifier execution require independent measurements.
+
+`first_guest_quarantine_cause` identifies the first observed uncertain guest operation. It records the source sequence, operation, transport phase and host monotonic timestamp. It can include an HTTP status, process exit code or cancellation category. It contains no commands, file paths, guest output, tokens or raw error messages. A later RPC refused by quarantine does not replace the cause. A null value means that no guest transport quarantine was recorded; other acceptance failures can still quarantine the attempt.
 
 The control process never transfers a model credential. It takes the envd token from the stock helper's private stdout pipe. The private bridge audit can contain guest input and output. Keep that audit on the worker. The envd adapter supports a direct root guest with `python3`, non-PTY processes, binary streams, EOF and shell argument preservation. Canceling a borrowed command closes transport but does not prove guest process termination.
 

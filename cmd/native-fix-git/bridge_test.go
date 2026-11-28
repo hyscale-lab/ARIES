@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"io"
 	"net/http"
@@ -37,7 +38,8 @@ func TestNativeBridgeReportsRPCBoundaries(t *testing.T) {
 			close(second)
 		}
 		w.Header().Set("Content-Type", "application/connect+json")
-		for _, msg := range []string{`{"event":{"start":{"pid":1}}}`, `{"event":{"data":{"stdout":"MzMxODggMwoA/y4="}}}`, `{"event":{"end":{"exited":true}}}`} {
+		payload := append([]byte("33188 65536\n"), bytes.Repeat([]byte{'z'}, 65536)...)
+		for _, msg := range []string{`{"event":{"start":{"pid":1}}}`, `{"event":{"data":{"stdout":"` + base64.StdEncoding.EncodeToString(payload) + `"}}}`, `{"event":{"end":{"exited":true}}}`} {
 			var h [5]byte
 			binary.BigEndian.PutUint32(h[1:], uint32(len(msg)))
 			w.Write(h[:])
@@ -68,7 +70,7 @@ func TestNativeBridgeReportsRPCBoundaries(t *testing.T) {
 	client := v1.NewSandboxClient(cc)
 	read := func(n int) error {
 		c := metadata.AppendToOutgoingContext(ctx, "aries-replay-source-sequence", strconv.Itoa(n))
-		stream, err := client.ReadFile(c, &v1.ReadFileRequest{Path: "/file"})
+		stream, err := client.ReadFile(c, &v1.ReadFileRequest{Path: "/file", MaxBytes: 3})
 		if err != nil {
 			return err
 		}
@@ -83,7 +85,7 @@ func TestNativeBridgeReportsRPCBoundaries(t *testing.T) {
 			}
 			data = append(data, msg.GetChunk()...)
 		}
-		if !bytes.Equal(data, []byte{0, 255, '.'}) {
+		if !bytes.Equal(data, []byte("zzz")) {
 			t.Errorf("bad data: %v", data)
 		}
 		return nil

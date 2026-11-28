@@ -70,7 +70,7 @@ func (g *guest) file(ctx context.Context, op, path string, in io.Reader, out io.
 	if b, ok := in.(*bytes.Reader); ok {
 		args = append(args, strconv.Itoa(b.Len()))
 	}
-	res, err := g.ExecStream(ctx, core.Command{Path: "python3", Args: args, Dir: g.Workdir()}, in, out, io.Discard)
+	res, err := g.exec(ctx, op, core.Command{Path: "python3", Args: args, Dir: g.Workdir()}, in, out, io.Discard)
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,16 @@ func (g *guest) OpenFile(ctx context.Context, path string) (io.ReadCloser, fs.Fi
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); w.CloseWithError(g.file(ctx, "open", path, nil, w)) }()
-	rd := readHandle{bufio.NewReader(r), func() error { cancel(); r.Close(); <-done; return nil }}
+	reader := bufio.NewReader(r)
+	rd := readHandle{reader, func() error {
+		// A bounded gRPC read can finish before envd reports process exit.
+		// The parent context still cancels a blocked transfer during the drain.
+		_, err := io.Copy(io.Discard, reader)
+		cancel()
+		r.Close()
+		<-done
+		return err
+	}}
 	line, err := rd.ReadString('\n')
 	if err != nil {
 		rd.Close()

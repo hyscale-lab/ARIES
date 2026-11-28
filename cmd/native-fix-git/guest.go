@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
+	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/metadata"
 )
 
 // The lifecycle owner changes this binding only between fully drained RPCs.
@@ -22,8 +24,21 @@ type guest struct {
 	url, sandbox, token string
 	client              *http.Client
 	quarantined         atomic.Bool
+	firstCause          atomic.Pointer[quarantineCause]
 }
 
+type quarantineCause struct {
+	MonotonicNS int64  `json:"host_monotonic_ns,omitempty"`
+	Sequence    int    `json:"source_sequence"`
+	Operation   string `json:"operation"`
+	Phase       string `json:"phase"`
+	HTTPStatus  int    `json:"http_status,omitempty"`
+	ExitCode    *int   `json:"exit_code,omitempty"`
+	Context     string `json:"context,omitempty"`
+}
+type envdStatus int
+
+func (s envdStatus) Error() string     { return fmt.Sprintf("envd HTTP %d", s) }
 func (g *guest) ContainerID() string   { return g.sandbox }
 func (g *guest) ContainerName() string { return "fix-git" }
 func (g *guest) RunID() string         { return "native-fix-git" }
@@ -61,7 +76,7 @@ func (g *guest) request(ctx context.Context, method string, payload any, stream 
 	}
 	if res.StatusCode != 200 {
 		res.Body.Close()
-		return nil, fmt.Errorf("envd %s: HTTP %d", method, res.StatusCode)
+		return nil, envdStatus(res.StatusCode)
 	}
 	return res, nil
 }
@@ -75,6 +90,9 @@ func (g *guest) input(ctx context.Context, method string, payload any) error {
 	return json.NewDecoder(res.Body).Decode(&ack)
 }
 func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, out, stderr io.Writer) (core.CommandResult, error) {
+	return g.exec(ctx, "exec", c, in, out, stderr)
+}
+func (g *guest) exec(ctx context.Context, op string, c core.Command, in io.Reader, out, stderr io.Writer) (result core.CommandResult, failure error) {
 	bad := core.CommandResult{ExitCode: -1}
 	if g.quarantined.Load() {
 		return bad, errors.New("guest quarantined")
@@ -97,10 +115,35 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 		}
 	}
 	p := map[string]any{"cmd": c.Path, "args": c.Args, "cwd": c.Dir, "envs": c.Env}
+	md, _ := metadata.FromIncomingContext(ctx)
+	n := 0
+	if ids := md.Get("aries-replay-source-sequence"); len(ids) == 1 {
+		n, _ = strconv.Atoi(ids[0])
+	}
+	phase := "start"
+	var endCode *int
+	record := func(phase string, err error, code *int) {
+		cause := &quarantineCause{Sequence: n, Operation: op, Phase: phase, ExitCode: code}
+		var ts unix.Timespec
+		if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) == nil {
+			cause.MonotonicNS = ts.Nano()
+		}
+		var status envdStatus
+		if errors.As(err, &status) {
+			cause.HTTPStatus = int(status)
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			cause.Context = "canceled"
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			cause.Context = "deadline"
+		}
+		g.firstCause.CompareAndSwap(nil, cause)
+		g.quarantined.Store(true)
+	}
 	confirmed := false
 	defer func() {
 		if !confirmed {
-			g.quarantined.Store(true)
+			record(phase, failure, endCode)
 		}
 	}()
 	res, err := g.request(ctx, "Start", map[string]any{"process": p, "stdin": len(data) > 0}, true)
@@ -108,6 +151,7 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 		return bad, err
 	}
 	defer res.Body.Close()
+	phase = "content_type"
 	if typ, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type")); typ != "application/connect+json" {
 		return bad, errors.New("unexpected envd response type")
 	}
@@ -121,6 +165,7 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 		}
 	}()
 	for {
+		phase = "frame_header"
 		var h [5]byte
 		if _, err := io.ReadFull(res.Body, h[:]); err != nil {
 			return bad, err
@@ -130,6 +175,7 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 			return bad, errors.New("missing process exit or invalid envd frame")
 		}
 		body := make([]byte, n)
+		phase = "frame_body"
 		if _, err := io.ReadFull(res.Body, body); err != nil {
 			return bad, err
 		}
@@ -149,6 +195,7 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 			return bad, err
 		}
 		e := m.Event
+		phase = "event"
 		switch {
 		case e.Start != nil && !started && e.Start.PID > 0:
 			started = true
@@ -158,15 +205,20 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 				pid := map[string]uint32{"pid": e.Start.PID}
 				go func() {
 					var err error
+					inputPhase := "send_input"
 					for len(data) > 0 && err == nil {
 						n := min(32768, len(data))
 						err = g.input(inputCtx, "SendInput", map[string]any{"process": pid, "input": map[string][]byte{"stdin": data[:n]}})
 						data = data[n:]
 					}
 					if err == nil {
+						inputPhase = "close_stdin"
 						err = g.input(inputCtx, "CloseStdin", map[string]any{"process": pid})
 					}
 					if err != nil {
+						if inputCtx.Err() == nil {
+							record(inputPhase, err, nil)
+						}
 						res.Body.Close()
 					}
 					ch <- err
@@ -175,6 +227,7 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 		case !started:
 			return bad, errors.New("envd did not confirm process start")
 		case e.Data != nil:
+			phase = "output"
 			switch {
 			case e.Data.Stdout != nil && e.Data.Stderr == nil:
 				_, err = out.Write(*e.Data.Stdout)
@@ -187,6 +240,8 @@ func (g *guest) ExecStream(ctx context.Context, c core.Command, in io.Reader, ou
 				return bad, err
 			}
 		case e.End != nil:
+			phase = "process_end"
+			endCode = &e.End.ExitCode
 			ordinaryNonzero := e.End.ExitCode > 0 && e.End.Error == "exit status "+strconv.Itoa(e.End.ExitCode)
 			if !e.End.Exited || e.End.ExitCode < 0 || e.End.ExitCode > 255 || e.End.Error != "" && !ordinaryNonzero {
 				return bad, errors.New("abnormal guest exit")

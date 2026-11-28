@@ -223,7 +223,7 @@ func loadReplaySourceContext(ctx context.Context, sourceDir string, task core.Ta
 		plan.StartedAt = first
 		// File order follows call completion, not admission. The start time is the
 		// schedule's origin even when a later file line started first.
-		slices.SortFunc(plan.Calls, func(left, right replay.Call) int {
+		slices.SortStableFunc(plan.Calls, func(left, right replay.Call) int {
 			return starts[left.Sequence].Compare(starts[right.Sequence])
 		})
 		for index := range plan.Calls {
