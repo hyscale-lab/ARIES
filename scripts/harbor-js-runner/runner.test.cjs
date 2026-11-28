@@ -3,9 +3,10 @@ const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { constants: { signals }, tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
+const { pathToFileURL } = require('node:url');
 
 const RUNNER = join(__dirname, 'runner.cjs');
 const SUPERVISOR = join(__dirname, 'supervisor.cjs');
@@ -36,6 +37,7 @@ const WAIT = 'if (r.session_id) text((await tools.write_stdin({session_id:r.sess
 const STRUCTURED_PRINT = 'text(JSON.stringify(r));';
 const TERMINAL_LOSSY_TOKEN_COUNT = 4;
 const TERMINAL_PLAIN_TOKEN_COUNT = 2;
+const TTY_FALSE = ',"tty":false';
 
 let socketPath;
 let stopTrial;
@@ -115,13 +117,40 @@ function wrapper(cmd, options = {}) {
     + 'text(r.output);\n';
 }
 
-function terminalWrapper(cmd, { workdir = __dirname, quoted = false } = {}) {
+function terminalWrapper(cmd, { workdir = __dirname, quoted = false, ttyFalse = false } = {}) {
   const key = (name) => quoted ? JSON.stringify(name) : name;
   return `const r = await tools.exec_command({cmd:${JSON.stringify(cmd)},`
     + `${key('workdir')}:${JSON.stringify(workdir)},${key('yield_time_ms')}:${INITIAL_YIELD_MS},`
-    + `${key('max_output_tokens')}:${INITIAL_TOKEN_LIMIT}});`
-    + (quoted ? ` ${STRUCTURED_PRINT}` : `\n${STRUCTURED_PRINT}\n`);
+    + `${key('max_output_tokens')}:${INITIAL_TOKEN_LIMIT}${ttyFalse ? TTY_FALSE : ''}});`
+    + (quoted && !ttyFalse ? ` ${STRUCTURED_PRINT}` : `\n${STRUCTURED_PRINT}\n`);
 }
+
+test('terminal tty false uses the same single non-PTY launch as omission', () => {
+  const cmd = `printf working; exit ${COMMAND_EXIT}`;
+  const explicit = terminalWrapper(cmd, { quoted: true, ttyFalse: true });
+  const omitted = explicit.replace(TTY_FALSE, '');
+  const expectedStart = {
+    cwd: pathToFileURL(__dirname).href, argv: ['/bin/bash', '-c', cmd],
+    tty: false, pipeStdin: false, arg0: null,
+  };
+  const starts = [];
+  for (const script of [omitted, explicit]) {
+    const { status, result } = run(script);
+    assert.equal(status, 0, JSON.stringify(result));
+    assert.equal(result.exit_code, COMMAND_EXIT);
+    const [serialized, ...other] = result.output;
+    assert.deepEqual(other, []);
+    const { chunk_id, wall_time_seconds, ...rest } = JSON.parse(serialized);
+    assert.match(chunk_id, /^[0-9a-f]{6}$/);
+    assert.ok(Number.isFinite(wall_time_seconds) && wall_time_seconds >= 0);
+    assert.deepEqual(rest, {
+      exit_code: COMMAND_EXIT, original_token_count: TERMINAL_PLAIN_TOKEN_COUNT, output: 'working',
+    });
+    starts.push(expectedStart);
+    const actual = readFileSync(join(dirname(socketPath), 'mock-starts'), 'utf8').trimEnd().split('\n');
+    assert.deepEqual(actual.map((entry) => JSON.parse(entry)), starts);
+  }
+});
 
 test('prints only fresh terminal fields and preserves decoded NUL and nonzero exit', () => {
   const fixtures = [
@@ -162,13 +191,16 @@ test('rejects a live structured result and reaps only its owned process', async 
 
   const workdir = mkdtempSync(join(tmpdir(), 'aries-terminal-'));
   t.after(() => rmSync(workdir, { recursive: true, force: true }));
-  const cmd = `printf '%s' "$$" > active-pid; exec sleep ${LONG_SLEEP_SECONDS}`;
-  assert.deepEqual(run(terminalWrapper(cmd, { workdir }), { workdir }),
-    failure('structured result requires a native exit'));
-  const pid = Number(readFileSync(join(workdir, 'active-pid'), 'utf8'));
-  assert.ok(pid > 0);
-  await awaitProcessExit(pid);
-  assert.doesNotThrow(() => process.kill(survivorPid, 0));
+  for (const ttyFalse of [false, true]) {
+    const marker = ttyFalse ? 'explicit-pid' : 'omitted-pid';
+    const cmd = `printf '%s' "$$" > ${marker}; exec sleep ${LONG_SLEEP_SECONDS}`;
+    assert.deepEqual(run(terminalWrapper(cmd, { workdir, quoted: true, ttyFalse }), { workdir }),
+      failure('structured result requires a native exit'));
+    const pid = Number(readFileSync(join(workdir, marker), 'utf8'));
+    assert.ok(pid > 0);
+    await awaitProcessExit(pid);
+    assert.doesNotThrow(() => process.kill(survivorPid, 0));
+  }
   assert.deepEqual(run(wrapper('printf next')).result, { output: ['next'], exit_code: 0 });
 });
 
@@ -176,6 +208,7 @@ test('rejects unsupported structured forms before launch', (t) => {
   const workdir = mkdtempSync(join(tmpdir(), 'aries-terminal-'));
   t.after(() => rmSync(workdir, { recursive: true, force: true }));
   const script = terminalWrapper('touch started', { workdir });
+  const explicit = terminalWrapper('touch started', { workdir, quoted: true, ttyFalse: true });
   const unsupported = [
     script + WAIT,
     script + script.replace('const r', 'const s'),
@@ -186,6 +219,12 @@ test('rejects unsupported structured forms before launch', (t) => {
     script.replace('cmd:', 'tty:false,cmd:'),
     script.replace('cmd:', 'cmd:"true",cmd:'),
     script.replace('"touch started"', '"touch" + " started"'),
+    explicit.replace(TTY_FALSE, ',"tty":true'),
+    explicit.replace(TTY_FALSE, ',"tty":"false"'),
+    explicit.replace(TTY_FALSE, TTY_FALSE + TTY_FALSE),
+    explicit.replace(TTY_FALSE, ',"tty":!true'),
+    explicit.replace(TTY_FALSE, ',tty:false'),
+    explicit.replace(STRUCTURED_PRINT, 'text(r.output);'),
   ];
   for (const invalid of unsupported) {
     assert.equal(run(invalid, { workdir }).status, 1, invalid);

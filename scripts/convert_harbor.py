@@ -155,10 +155,11 @@ WRAPPER_WAIT = re.compile(
     rf'(?:,{JS_SPACE}*(?:max_output_tokens|"max_output_tokens"):({UNSIGNED}))?\}}\)\)\.output\);{JS_SPACE}*'
 )
 WRAPPER_LIMITS = {"yield_time_ms", "max_output_tokens"}
-WRAPPER_OPTIONS = WRAPPER_LIMITS | {"cmd", "workdir", "login"}
+WRAPPER_OPTIONS = WRAPPER_LIMITS | {"cmd", "workdir", "login", "tty"}
 TERMINAL_WRAPPER_KEYS = {
     ("cmd", "workdir", "yield_time_ms", "max_output_tokens"),
     ("cmd", '"workdir"', '"yield_time_ms"', '"max_output_tokens"'),
+    ("cmd", '"workdir"', '"yield_time_ms"', '"max_output_tokens"', '"tty"'),
 }
 WRAPPER_CHUNK_ID = re.compile(r"[0-9a-f]{6}")
 TERMINAL_LLM_CALL_COUNT = 1
@@ -702,6 +703,8 @@ def wrapper_record(call, script, offset, result, step, response_check):
             wrapper_number(token)
         elif key == "login":
             require(token in {"true", "false"}, "invalid explicit wrapper login")
+        elif key == "tty":
+            require(token == "false", "unsupported wrapper option: tty")
         else:
             require(token.startswith('"'), f"invalid wrapper {'command' if key == 'cmd' else key}")
         options[key] = json.loads(token)
@@ -712,6 +715,7 @@ def wrapper_record(call, script, offset, result, step, response_check):
         offset += 1
     require(end, "unsupported wrapper")
     terminal = end[1] is not None
+    require(terminal or "tty" not in options, "unsupported wrapper option: tty")
     wait = None
     if end.end() < len(script):
         require(not terminal, "unsupported terminal wrapper suffix")

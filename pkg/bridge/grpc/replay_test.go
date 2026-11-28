@@ -1838,7 +1838,7 @@ elif sys.argv[2] in ("wrapper", "wrapper-prelude"):
     result = json.loads(path.read_bytes())
     del result["verifier_result"]
     path.write_text(json.dumps(result), encoding="utf-8")
-elif sys.argv[2] == "terminal-wrapper":
+elif sys.argv[2] in ("terminal-wrapper", "terminal-wrapper-tty-false"):
     display = json.dumps(dict(TERMINAL_DISPLAY, exit_code=NONZERO, output="historical\0display"))
     trial = write_atif_trial(job, [atif_terminal_step("terminal", sys.argv[5], display)], agent_name=CODEX_AGENT)
 elif sys.argv[2] == "reads":
@@ -1875,10 +1875,15 @@ write_atif_run_result(job, trial)
 text(r.output);
 if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:""})).output);
 `
-	const terminal = `const r = await tools.exec_command({cmd:"printf 'café<&'","workdir":"/app","yield_time_ms":250,"max_output_tokens":1000}); text(JSON.stringify(r));`
+	const terminalOptions = `const r = await tools.exec_command({cmd:"printf 'café<&'","workdir":"/app","yield_time_ms":250,"max_output_tokens":1000`
+	const terminalEnd = `});
+text(JSON.stringify(r));
+`
+	const terminal = terminalOptions + terminalEnd
+	const terminalTTYFalse = terminalOptions + `,"tty":false` + terminalEnd
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "wrapper", "terminal-wrapper", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -1891,7 +1896,11 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 						t.Fatalf("python %q: %v\n%s", args, err, output)
 					}
 				}
-				run("-B", "-c", fixture, job, scenario, noWait, wait, terminal)
+				terminalSource := terminal
+				if scenario == "terminal-wrapper-tty-false" {
+					terminalSource = terminalTTYFalse
+				}
+				run("-B", "-c", fixture, job, scenario, noWait, wait, terminalSource)
 				input := job
 				if mode == "--harbor-trial" {
 					input = filepath.Join(job, occurrence)
@@ -2024,13 +2033,13 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 						}
 						continue
 					}
-					if scenario == "terminal-wrapper" {
+					if scenario == "terminal-wrapper" || scenario == "terminal-wrapper-tty-false" {
 						const onlyCall = 1
 						if !plan.HasWrapper() || len(plan.Calls) != onlyCall {
 							t.Fatalf("wrong terminal wrapper plan: %+v", plan)
 						}
 						call := plan.Calls[0]
-						want := replay.Wrapper{Script: terminal, Workdir: "/app"}
+						want := replay.Wrapper{Script: terminalSource, Workdir: "/app"}
 						if call.Operation != replay.WrapperOperation || call.Wrapper == nil || *call.Wrapper != want ||
 							call.Sequence != onlyCall || call.ToolCallID != "terminal" || call.StepTargetAt == nil ||
 							call.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||

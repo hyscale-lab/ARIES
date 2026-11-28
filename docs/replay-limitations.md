@@ -269,6 +269,8 @@ The limits below describe current behavior, not the
   shell exit or byte-exact output.
 - The [terminal JSON form](../scripts/harbor-js-runner/README.md#terminal-json-form)
   allows one literal `exec_command` followed by `text(JSON.stringify(r));`.
+  Only the specified terminal layout accepts a trailing `"tty":false`.
+  `tty: true` and `tty` in text-output wrappers remain unsupported.
   It does not allow a wait or a live inner session. The request must be the
   only one in an agent step. The step needs API call and Codex turn IDs.
   One `Script completed` observation and its per-call details must link to

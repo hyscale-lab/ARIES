@@ -109,11 +109,12 @@ output equality.
 The runner also accepts one literal `exec_command` bound to `r`, followed
 by `text(JSON.stringify(r));`. The four keys, in order, are `cmd`,
 `workdir`, `yield_time_ms`, and `max_output_tokens`. Use either all bare
-keys or bare `cmd` with the other three quoted. Separate the command and
-print with one LF or one or more spaces or tabs. One final LF is optional. Use a
-matching normalized absolute workdir without a trailing slash and
-resolved `login: false`. No wait, second operation, or extra option is
-allowed.
+keys or bare `cmd` with the other three quoted. Only the latter layout
+may add a fifth key, `"tty":false`, with the quoted key and literal
+boolean `false`. Separate the command and print with one LF or one or
+more spaces or tabs. One final LF is optional. Use a matching normalized
+absolute workdir without a trailing slash and resolved `login: false`.
+No wait, second operation, or other option is allowed.
 
 The runner uses the existing launcher, yield, deadline, and post-exit drain.
 It preserves the command bytes. If collection ends before native exit

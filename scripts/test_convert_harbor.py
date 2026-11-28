@@ -116,6 +116,10 @@ TERMINAL_SOURCE = (
     f'const r = await tools.exec_command({{cmd:{json.dumps(SCRIPT)},workdir:{json.dumps(WORKDIR)},'
     f'yield_time_ms:{TERMINAL_YIELD_MS},max_output_tokens:{TERMINAL_MAX_TOKENS}}});\n{TERMINAL_PRINT}\n'
 )
+TERMINAL_QUOTED_SOURCE = TERMINAL_SOURCE
+for option in ("workdir", "yield_time_ms", "max_output_tokens"):
+    TERMINAL_QUOTED_SOURCE = TERMINAL_QUOTED_SOURCE.replace(f",{option}:", f',"{option}":')
+TERMINAL_TTY_FALSE_SOURCE = TERMINAL_QUOTED_SOURCE.replace("});\n", ',"tty":false});\n')
 TERMINAL_DISPLAY = dict(chunk_id="abc123", wall_time_seconds=0.125, exit_code=0,
                         original_token_count=READ_TOKEN_COUNT, output="historical display")
 
@@ -2538,14 +2542,13 @@ class ConvertATIFTest(unittest.TestCase):
                                    "--drop-response-check")
 
     def test_terminal_wrapper_preserves_source_and_discards_display(self):
-        quoted_source = TERMINAL_SOURCE
-        for option in ("workdir", "yield_time_ms", "max_output_tokens"):
-            quoted_source = quoted_source.replace(f",{option}:", f',"{option}":')
         cases = (
             ("bare", TERMINAL_SOURCE, dict(TERMINAL_DISPLAY, wall_time_seconds=0)),
-            ("quoted", quoted_source.replace("});\n", "}); \t").removesuffix("\n"),
+            ("quoted", TERMINAL_QUOTED_SOURCE.replace("});\n", "}); \t").removesuffix("\n"),
              dict(TERMINAL_DISPLAY, exit_code=NONZERO, output="historical\0display")),
             ("no-cached-tokens", TERMINAL_SOURCE, TERMINAL_DISPLAY),
+            ("tty-omitted", TERMINAL_QUOTED_SOURCE, TERMINAL_DISPLAY),
+            ("tty-false", TERMINAL_TTY_FALSE_SOURCE, TERMINAL_DISPLAY),
         )
         for call_id, script, display in cases:
             with self.subTest(call_id=call_id):
@@ -2569,6 +2572,30 @@ class ConvertATIFTest(unittest.TestCase):
                          step_target_at=START, wrapper=dict(script=script, login=False, workdir=WORKDIR))
                 ])
                 self.assertEqual(trajectory.read_bytes(), original)
+
+    def test_terminal_wrapper_rejects_unproved_tty_forms(self):
+        terminal = json.dumps(TERMINAL_DISPLAY)
+        live = dict(TERMINAL_DISPLAY, session_id=FIRST_STEP_ID)
+        del live["exit_code"]
+        for name, script, display, reason in (
+            ("true", TERMINAL_TTY_FALSE_SOURCE.replace(":false", ":true"), terminal, "wrapper option"),
+            ("nonboolean", TERMINAL_TTY_FALSE_SOURCE.replace(":false", ':"false"'), terminal, "wrapper option"),
+            ("duplicate", TERMINAL_TTY_FALSE_SOURCE.replace(":false", ':false,"tty":false'), terminal, "wrapper option"),
+            ("computed", TERMINAL_TTY_FALSE_SOURCE.replace(":false", ":!true"), terminal, "wrapper option"),
+            ("bare", TERMINAL_TTY_FALSE_SOURCE.replace('"tty":', "tty:"), terminal, "wrapper option"),
+            ("text-output", TERMINAL_TTY_FALSE_SOURCE.replace(TERMINAL_PRINT, "text(r.output);"),
+             terminal, "wrapper option"),
+            ("live", TERMINAL_TTY_FALSE_SOURCE, json.dumps(live), "invalid terminal wrapper result"),
+            ("untyped", TERMINAL_TTY_FALSE_SOURCE, "plain output", "invalid terminal wrapper result"),
+            ("changed-source", TERMINAL_TTY_FALSE_SOURCE, terminal, "terminal wrapper details"),
+        ):
+            with self.subTest(name=name):
+                step = atif_terminal_step(name, script, display)
+                if name == "changed-source":
+                    step["extra"]["tool_call_details"][name]["raw_arguments"] = TERMINAL_QUOTED_SOURCE
+                trial = write_atif_trial(self.parent, [step], name=name, agent_name=CODEX_AGENT)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           f"call {name}", reason)
 
     def test_terminal_wrapper_rejects_invalid_display(self):
         outside_safe_integer = 1 << 53

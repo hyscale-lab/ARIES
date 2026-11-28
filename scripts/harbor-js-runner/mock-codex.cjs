@@ -3,7 +3,7 @@
 
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
 const { constants: { signals } } = require('node:os');
 const { createInterface } = require('node:readline');
 const { fileURLToPath } = require('node:url');
@@ -46,6 +46,9 @@ function launch(id, params) {
   assert.equal(pipeStdin, false);
   assert.equal(arg0, null);
   assert.equal(env.OPENAI_API_KEY, undefined);
+  if (mode === 'record-pid') {
+    appendFileSync('mock-starts', `${JSON.stringify({ cwd, argv, tty, pipeStdin, arg0 })}\n`);
+  }
   if (argv.at(-1) === ORDER_FIXTURE) {
     const events = [
       ['process/output', { seq: 2, stream: 'stderr', chunk: 'bGF0ZQ==' }],

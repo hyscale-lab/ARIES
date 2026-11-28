@@ -416,6 +416,8 @@ goes in stdin.
 
 The terminal JSON form uses the same wrapper row and requires the
 [unchecked import evidence](../replay-limitations.md#harbor-conversion-limits).
+The explicit `"tty":false` form keeps the original script bytes. It uses
+the same launch without a PTY or input as the form without `tty`.
 Historical result fields are not replay arguments, response evidence, or
 session handles. The runner returns fresh fields only after it observes
 native exit, including a nonzero exit. A live inner result fails and uses

@@ -34,10 +34,11 @@ const EXEC_START = /^\s*const r = await tools\.exec_command\(\{/y;
 const EXEC_END = /\s*\}\);(?:\s*text\(r\.output\);\s*|(?:\n|[ \t]+)(text\(JSON\.stringify\(r\)\);)\n?)/y;
 const WAIT = new RegExp(String.raw`if \(r\.session_id\)\s*text\(\(await tools\.write_stdin\(\{session_id:r\.session_id,\s*chars:""(?:,\s*(?:yield_time_ms|"yield_time_ms"):(${UNSIGNED}))?(?:,\s*(?:max_output_tokens|"max_output_tokens"):(${UNSIGNED}))?\}\)\)\.output\);\s*$`, 'y');
 const PROPERTY = new RegExp(String.raw`\s*(${JSON_STRING}|[a-z_]+)\s*:\s*(${JSON_STRING}|${UNSIGNED}|true|false)\s*`, 'y');
-const EXEC_KEYS = new Set(['cmd', 'workdir', 'login', 'yield_time_ms', 'max_output_tokens']);
+const EXEC_KEYS = new Set(['cmd', 'workdir', 'login', 'yield_time_ms', 'max_output_tokens', 'tty']);
 const TERMINAL_KEYS = new Set([
   'cmd,workdir,yield_time_ms,max_output_tokens',
   'cmd,"workdir","yield_time_ms","max_output_tokens"',
+  'cmd,"workdir","yield_time_ms","max_output_tokens","tty"',
 ]);
 
 function requireValue(condition, message) {
@@ -80,6 +81,7 @@ function validate({ script, login, workdir }) {
   }
   requireValue(end, 'unsupported wrapper');
   const structured = Boolean(end[1]);
+  requireValue(args.tty === undefined || (structured && args.tty === false), 'unsupported command arguments');
   if (EXEC_END.lastIndex < script.length) {
     requireValue(!structured, 'unsupported wrapper');
     const wait = matchAt(WAIT, script, EXEC_END.lastIndex);
