@@ -243,6 +243,9 @@ REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0
 REPR_TEXT = rf"""(?:'(?:[^'\\\x00-\x1f\x7f]|{REPR_ESCAPE})*'|"(?:[^"\\\x00-\x1f\x7f]|{REPR_ESCAPE})*")"""
 TEXT_ITEM = r"\{'type': 'input_text', 'text': "
 WRAPPER_HEADER = re.compile(rf"\[{TEXT_ITEM}'{COMPLETION_HEADER}'\}}, ")
+RUNNING_WRAPPER_RECEIPT = re.compile(
+    r"Script running with cell ID [1-9][0-9]?\nWall time [1-9][0-9]\.[0-9] seconds\nOutput:\n"
+)
 WRAPPER_RESULT = re.compile(
     rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}{REPR_TEXT}\}})?\]"
 )
@@ -490,6 +493,7 @@ def atif_calls(path, started, completed, response_check, agent_info):
     agent_name = agent_info["name"]
     atif_agent = document.get("agent")
     atif_version = atif_agent.get("version") if isinstance(atif_agent, dict) else None
+    atif_agent_matches = atif_agent is None or isinstance(atif_agent, dict) and atif_agent.get("name") == agent_name
     harbor_version = agent_info.get("version")
     image_version_matches = atif_version == IMAGE_AGENT_VERSION == harbor_version
     update_source_matches = (agent_name == "codex" and atif_version == UPDATE_AGENT_VERSION == harbor_version
@@ -611,13 +615,13 @@ def atif_calls(path, started, completed, response_check, agent_info):
                 else:
                     record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
                                          call_id == final_shell_request, update_source_matches, checked_step,
-                                         plan_before_shell_source_matches)
+                                         plan_before_shell_source_matches, atif_agent_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
                 check_following_target(call_id, target, observer_at)
                 if record["operation_class"] == "foreground_wrapper" and plain is None:
-                    require(atif_agent is None or isinstance(atif_agent, dict) and atif_agent.get("name") == agent_name,
+                    require(atif_agent_matches,
                             f"call {call_id}: ATIF agent identity differs from Harbor")
                     plain = call_id
                 if agent_name == "codex" and (mixed_requests or record["operation_class"] == "foreground_wrapper"):
@@ -696,7 +700,8 @@ def verified_bash_refusal(arguments, content):
 
 
 def atif_record(call, result, step, response_check, agent_name, image_version_matches,
-                final_shell_request, update_source_matches, after_foreground, plan_before_shell_source_matches):
+                final_shell_request, update_source_matches, after_foreground, plan_before_shell_source_matches,
+                atif_agent_matches):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -755,7 +760,8 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                     mixed := FINAL_SHELL_PLAN_INPUT.fullmatch(script)):
                 require(final_shell_request, "shell and plan request must be final with no later operations")
                 return final_shell_plan_record(call, script, mixed, result, step, response_check)
-            return wrapper_record(call, script, start.end(), result, step, response_check, agent_name == "codex")
+            return wrapper_record(call, script, start.end(), result, step, response_check, agent_name == "codex",
+                                  atif_agent_matches)
         if agent_name == "codex" and (source := plan_before_shell_source(script)):
             require(plan_before_shell_source_matches, "unsupported plan before shell agent version")
             return plan_before_shell_record(call, script, source, result, step, response_check)
@@ -1013,8 +1019,14 @@ def local_observer_record(call, source, result, step, response_check):
     require(edit_text(script), "invalid wrapper source text")
     require(len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES, "wrapper request exceeds the encoded bound")
     check_terminal_wrapper_evidence(call, script, step, "local observer", allow_missing_cached_tokens=False)
-    receipt = wrapper_receipt(result)
+    receipt = wrapper_receipt(result, check_running=lambda: local_observer_request(source))
     require(receipt[2] is None, "invalid local observer result: expected one display item")
+    wrapper = local_observer_request(source)
+    require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
+    return dict(operation_class="foreground_wrapper", status="completed", wrapper=wrapper)
+
+
+def local_observer_request(source):
     for token in source.group("yield_time", "tokens"):
         wrapper_number(token)
     projected = source["shell"]
@@ -1022,8 +1034,7 @@ def local_observer_record(call, source, result, step, response_check):
     require(command and wrapper["workdir"] == posixpath.normpath(wrapper["workdir"]),
             "invalid local observer command or workdir")
     check_wrapper_size(wrapper, foreground=True)
-    require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
-    return dict(operation_class="foreground_wrapper", status="completed", wrapper=wrapper)
+    return wrapper
 
 
 def image_record(call, script, source, result, step, response_check):
@@ -1106,19 +1117,23 @@ def check_wrapper_size(wrapper, foreground=False):
     require(go_json_size(request) <= MAX_WRAPPER_REQUEST_BYTES, "wrapper request exceeds the encoded bound")
 
 
-def wrapper_record(call, script, offset, result, step, response_check, codex):
+def wrapper_record(call, script, offset, result, step, response_check, codex, atif_agent_matches):
     wrapper, terminal, wait, _ = parse_wrapper_request(script, offset)
     foreground = codex and not terminal
     if foreground:
         require(not wait, "unsupported local wait in a plain foreground wrapper")
         require(wrapper["workdir"] == posixpath.normpath(wrapper["workdir"]), "invalid plain foreground workdir")
     check_wrapper_size(wrapper, foreground)
-    receipt = wrapper_receipt(result)
+
+    def check_plain_evidence():
+        check_terminal_wrapper_evidence(call, script, step, "plain foreground", exact_llm_count=False)
+
+    receipt = wrapper_receipt(result, check_running=check_plain_evidence if foreground and atif_agent_matches else None)
     require(receipt[2] is None or wait, "invalid wrapper completion envelope")
     if terminal:
         check_terminal_wrapper(call, script, step, receipt[1])
     elif foreground:
-        check_terminal_wrapper_evidence(call, script, step, "plain foreground", exact_llm_count=False)
+        check_plain_evidence()
     else:
         check_code_mode_details(call["tool_call_id"], script, step.get("extra", {}), "wrapper")
     require(not response_check, "missing wrapper response comparison evidence; use --drop-response-check")
@@ -1139,11 +1154,20 @@ def wrapper_request(script, login, workdir):
     return dict(operation_class="wrapper", status="completed", wrapper=wrapper)
 
 
-def wrapper_receipt(result, header_pattern=WRAPPER_HEADER):
+def wrapper_receipt(result, header_pattern=WRAPPER_HEADER, *, check_running=None):
     content = result.get("content") if result is not None else None
     invalid_receipt = "invalid wrapper completion envelope"
     require(isinstance(content, str) and result.keys() == {"source_call_id", "content"}
             and len(content) <= MAX_WRAPPER_RECEIPT_CHARS, invalid_receipt)
+    if (check_running is not None and len(content) <= MAX_COMPLETION_RECEIPT_CHARS
+            and RUNNING_WRAPPER_RECEIPT.fullmatch(content)):
+        # Unproved running evidence keeps the original rejection.
+        try:
+            check_running()
+        except Unsupported:
+            raise Unsupported(invalid_receipt) from None
+        else:
+            raise Unsupported("outer wrapper is still running; foreground completion is unproved")
     header = header_pattern.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS)
     require(header, invalid_receipt)
     receipt = WRAPPER_RESULT.fullmatch(content, header.end())

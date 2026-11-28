@@ -130,6 +130,9 @@ LOCAL_POLL = (
     'if (r.session_id) text((await tools.write_stdin({session_id:r.session_id,chars:"",'
     f'yield_time_ms:{TERMINAL_YIELD_MS},max_output_tokens:{TERMINAL_MAX_TOKENS}}})).output);\n'
 )
+RUNNING_OUTER_RECEIPT = "Script running with cell ID 8\nWall time 47.6 seconds\nOutput:\n"
+RUNNING_OUTER_REASON = "outer wrapper is still running; foreground completion is unproved"
+INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
 TERMINAL_DISPLAY = dict(chunk_id="abc123", wall_time_seconds=0.125, exit_code=0,
                         original_token_count=READ_TOKEN_COUNT, output="historical display")
 FINAL_SHELL_AT = "2026-11-05T12:00:02.234567891+00:00"
@@ -376,6 +379,12 @@ def atif_terminal_step(call_id, script, *chunks):
                              extra=dict(reasoning_output_tokens=0, total_tokens=READ_LIMIT + READ_OFFSET)))
     del step["extra"]["cwd"]
     step["extra"].update(api_call_id="synthetic-api", codex_turn_id="synthetic-turn")
+    return step
+
+
+def atif_running_outer_step(call_id, script, content=RUNNING_OUTER_RECEIPT):
+    step = atif_terminal_step(call_id, script)
+    step["observation"]["results"][0]["content"] = content
     return step
 
 
@@ -3606,6 +3615,146 @@ class ConvertATIFTest(unittest.TestCase):
                                          name=f"invalid-display-{index}", agent_name=CODEX_AGENT)
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                            "call terminal", "invalid terminal wrapper result")
+
+    def test_running_outer_receipt_rejects_trial_and_run_without_publication(self):
+        call_id = "running-outer"
+        for route, script, content in (
+            ("plain", LOCAL_SHELL, RUNNING_OUTER_RECEIPT.replace("ID 8", "ID 82")),
+            ("local", LOCAL_SHELL + LOCAL_POLL, RUNNING_OUTER_RECEIPT),
+        ):
+            for mode in ("--harbor-trial", "--harbor-run"):
+                with self.subTest(route=route, mode=mode):
+                    root = self.parent / f"{route}-{mode}"
+                    blocked = atif_running_outer_step(call_id, script, content)
+                    outer = atif_running_outer_step("outer-wait", script, content)
+                    outer["tool_calls"][0].update(function_name="wait", arguments={"cell_id": PAIR_SESSION})
+                    trial = write_atif_trial(root, [blocked, outer], name="z-blocked", agent_name=CODEX_AGENT,
+                                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                    valid = write_atif_trial(root, [atif_terminal_step("valid", LOCAL_SHELL, "")],
+                                             name="a-valid", agent_name=CODEX_AGENT,
+                                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                    write_atif_run_result(root, valid, trial)
+                    source = trial if mode == "--harbor-trial" else root
+                    options = ("--drop-response-check",)
+                    self.assert_no_publication(self.invoke(mode, source, *options),
+                                               f"call {call_id}: {RUNNING_OUTER_REASON}")
+                    if mode == "--harbor-trial":
+                        self.assert_no_publication(self.invoke(mode, source), f"call {call_id}: {RUNNING_OUTER_REASON}")
+
+    def test_running_outer_receipt_rejects_decoys_and_accepts_completed_output(self):
+        call_id = "shell"
+        receipt = RUNNING_OUTER_RECEIPT
+        items = [dict(type="input_text", text=receipt)]
+        for label, content in (
+            ("prefix", " " + receipt),
+            ("case", receipt.replace("Script", "script")),
+            ("space", receipt.replace("Wall time", "Wall  time")),
+            ("crlf", receipt.replace("\n", "\r\n")),
+            ("missing-lf", receipt.removesuffix("\n")),
+            ("extra-lf", receipt + "\n"),
+            ("payload", receipt + "output text"),
+            ("empty-item", repr([*items, dict(type="input_text", text="")])),
+            ("sign", receipt.replace("ID 8", "ID +8")),
+            ("zero", receipt.replace("ID 8", "ID 0")),
+            ("leading-zero", receipt.replace("ID 8", "ID 08")),
+            ("wide-cell", receipt.replace("ID 8", "ID 802")),
+            ("exponent", receipt.replace("47.6", "47e6")),
+            ("low-wall", receipt.replace("47.6", "07.6")),
+            ("extra-decimal", receipt.replace("47.6", "47.61")),
+            ("unicode", receipt.replace("ID 8", "ID ８")),
+            ("escaped-lf", receipt.replace("\n", r"\n")),
+            ("quoted", json.dumps(receipt)),
+            ("actual-list", items),
+            ("actual-object", dict(content=receipt)),
+            ("running-list-display", repr(items)),
+            ("failed", receipt.replace("running with cell ID 8", "failed")),
+        ):
+            with self.subTest(label=label):
+                step = atif_running_outer_step(call_id, LOCAL_SHELL, content)
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           f"call {call_id}: {INVALID_WRAPPER_RECEIPT}")
+
+        for label, script in (("plain", LOCAL_SHELL), ("local", LOCAL_SHELL + LOCAL_POLL)):
+            with self.subTest(label=label):
+                trial = write_atif_trial(self.parent, [atif_terminal_step(call_id, script, receipt)],
+                                         name=f"completed-{label}", agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.output = self.parent / f"export-{label}"
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                record = json.loads((self.output / trial.name / "bridge" / "tool-calls.jsonl").read_bytes())
+                self.assertEqual((record["tool_call_id"], record["status"], record["wrapper"]["script"]),
+                                 (call_id, "completed", LOCAL_SHELL))
+                self.assertNotIn("harbor_output", record)
+
+    def test_running_outer_receipt_keeps_existing_blockers(self):
+        call_id = "shell"
+        local_script = LOCAL_SHELL + LOCAL_POLL
+        unsupported = "unsupported tool request or outcome"
+        for label, script, reason, change in (
+            ("request-fields", LOCAL_SHELL, INVALID_WRAPPER_RECEIPT, lambda s, c, r, d: c.update(note="sample")),
+            ("arg-fields", LOCAL_SHELL, unsupported, lambda s, c, r, d: c["arguments"].update(other="sample")),
+            ("observation-fields", LOCAL_SHELL, INVALID_WRAPPER_RECEIPT,
+             lambda s, c, r, d: s["observation"].update(note="sample")),
+            ("result-fields", LOCAL_SHELL, INVALID_WRAPPER_RECEIPT, lambda s, c, r, d: r.update(note="sample")),
+            ("local-repeat", local_script, "missing or contradictory local observer details",
+             lambda s, c, r, d: d.update(raw_arguments=LOCAL_SHELL)),
+            ("plain-repeat", LOCAL_SHELL, INVALID_WRAPPER_RECEIPT,
+             lambda s, c, r, d: d.update(raw_arguments=local_script)),
+            ("plain-status", LOCAL_SHELL, INVALID_WRAPPER_RECEIPT, lambda s, c, r, d: d.update(status="failed")),
+            ("plain-option", LOCAL_SHELL.replace('"workdir":', 'other:false,"workdir":'),
+             "unknown or duplicate wrapper option", lambda s, c, r, d: None),
+            ("local-limit", LOCAL_SHELL + LOCAL_POLL.replace(str(TERMINAL_YIELD_MS), str(1 << 53)),
+             INVALID_WRAPPER_RECEIPT, lambda s, c, r, d: None),
+            ("terminal", TERMINAL_SOURCE, INVALID_WRAPPER_RECEIPT, lambda s, c, r, d: None),
+            ("outer-wait", LOCAL_SHELL, unsupported,
+             lambda s, c, r, d: c.update(function_name="wait", arguments={"cell_id": PAIR_SESSION})),
+        ):
+            with self.subTest(label=label):
+                step = atif_running_outer_step(call_id, script)
+                change(step, step["tool_calls"][0], step["observation"]["results"][0],
+                       step["extra"]["tool_call_details"][call_id])
+                trial = write_atif_trial(self.parent, [step], name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
+                                           f"call {call_id}: {reason}")
+
+        plan = atif_plan_before_shell_step("plan-shell", "output")
+        plan["observation"]["results"][0]["content"] = RUNNING_OUTER_RECEIPT
+        earlier = atif_terminal_step("earlier", 'text("sample");', "")
+        wrong_link = atif_running_outer_step(call_id, LOCAL_SHELL)
+        wrong_link["observation"]["results"][0]["source_call_id"] = "other"
+        for label, steps, reason in (
+            ("plan", [plan], f"call plan-shell: {INVALID_WRAPPER_RECEIPT}"),
+            ("wrong-link", [wrong_link], "call other: observation has no request"),
+            ("earlier-call", [earlier, atif_running_outer_step(call_id, local_script)],
+             f"call earlier: {unsupported}"),
+        ):
+            with self.subTest(label=label):
+                trial = write_atif_trial(self.parent, steps, name=label, agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assert_no_publication(converted, reason)
+                self.assertNotIn(RUNNING_OUTER_REASON, converted.stderr)
+
+    def test_running_outer_receipt_preserves_local_observer_version_error(self):
+        call_id = "local-shell"
+        for mode in ("--harbor-trial", "--harbor-run"):
+            with self.subTest(mode=mode):
+                root = self.parent / mode
+                step = atif_running_outer_step(call_id, LOCAL_SHELL + LOCAL_POLL)
+                trial = write_atif_trial(root, [step], agent_name=CODEX_AGENT,
+                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+                trajectory = trial / "agent/trajectory.json"
+                document = json.loads(trajectory.read_bytes())
+                document["agent"]["version"] = "synthetic-other"
+                write_json(trajectory, document)
+                write_atif_run_result(root, trial)
+                source = trial if mode == "--harbor-trial" else root
+                converted = self.invoke(mode, source, "--drop-response-check")
+                self.assert_no_publication(converted, f"call {call_id}: unsupported local observer agent version")
+                self.assertNotIn(RUNNING_OUTER_REASON, converted.stderr)
 
     def test_local_observer_preserves_one_shell_and_schedule(self):
         call_id = "local-shell"

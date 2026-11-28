@@ -367,6 +367,11 @@ The limits below describe current behavior, not the
   No new ID is added. Unproved control or overlap blocks publication.
   Two-item receipts and other local observer layouts remain unsupported.
   This form does not establish trial or job eligibility.
+- For Codex shell-output and local observer forms, an exact linked
+  running outer receipt still blocks export. The converter reports
+  `outer wrapper is still running; foreground completion is unproved`.
+  This receipt proves neither inner shell dispatch nor exit nor a live
+  background dependency. The diagnostic adds no replay support.
 - A recognized PID-file writer and later signal or probe involving a
   plan-before-shell or local observer projection can block conversion as
   `UNPROVEN_WAIT`.
