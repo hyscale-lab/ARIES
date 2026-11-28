@@ -334,11 +334,15 @@ def atif_calls(path, started, completed, response_check):
         require(call_id in requests, f"call {call_id}: observation has no request")
         require(requests[call_id] == index, f"call {call_id}: observation links to a different step")
 
+    # Use request order before any call is omitted.
+    final_request = next(reversed(requests), None)
     records = []
     for target, calls, context in groups:
         for call in calls:
             call_id = call["tool_call_id"]
-            require(call_id in results or (call.get("function_name") == "Read" and not response_check),
+            name = call.get("function_name")
+            require(call_id in results or (not response_check and (
+                name == "Read" or (name == "Bash" and call_id == final_request))),
                     f"call {call_id}: missing observation")
             _, result = results.get(call_id, (None, None))
             try:
@@ -438,7 +442,7 @@ def atif_record(call, result, context, response_check):
         if start:
             return wrapper_record(call["tool_call_id"], script, start.end(), result, context, response_check)
     if name == "Bash":
-        return bash_record(call, extra, metadata, context, response_check)
+        return bash_record(call, extra, metadata, context, response_check, request_only=result is None)
     if name == "Read":
         return read_record(call, result, extra, metadata, response_check)
     if name == "Edit" and "raw_tool_result" in metadata:
@@ -609,7 +613,7 @@ def check_bash_git_operation(operation):
                 and isinstance(push["branch"], str) and push["branch"], invalid)
 
 
-def bash_record(call, extra, metadata, context, response_check):
+def bash_record(call, extra, metadata, context, response_check, *, request_only):
     arguments = call["arguments"].copy()
     explicit_foreground = "run_in_background" in arguments
     require(arguments.pop("run_in_background", False) is False, "unsupported Bash run_in_background")
@@ -617,9 +621,12 @@ def bash_record(call, extra, metadata, context, response_check):
     workdir = context.get("cwd") if isinstance(context, dict) else None
     check_workdir(workdir)
     command = arguments["command"]
-    record = dict(operation_class="exec", status="completed", path=BASH,
+    record = dict(operation_class="exec", status="request_only" if request_only else "completed", path=BASH,
                   argv=argv, command=command, workdir=workdir, command_hash=digest(command.encode()),
                   stdin="", stdin_bytes=0)
+    if request_only:
+        require(not explicit_foreground, "Bash run_in_background requires foreground execution evidence")
+        return record
     raw = metadata.get("raw_tool_result")
     require(isinstance(raw, dict) and raw.get("tool_use_id") == call["tool_call_id"],
             "missing or unlinked Bash raw_tool_result")

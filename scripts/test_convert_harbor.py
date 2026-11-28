@@ -1156,6 +1156,83 @@ class ConvertATIFTest(unittest.TestCase):
         self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                    call_id, "raw_arguments contradict")
 
+    def test_unchecked_final_bash_without_result_keeps_only_request(self):
+        call_id = "bash-final"
+        for name, reported_timeout in (("no-timeout", False), ("timeout", True)):
+            with self.subTest(name=name):
+                call = atif_bash(call_id)
+                if reported_timeout:
+                    call["arguments"]["timeout"] = BASH_TIMEOUT_MS
+                call["extra"] = dict(raw_arguments=call["arguments"].copy(), tool_use_name="Bash")
+                final_step = atif_step([call], [], timestamp=LATER)
+                if not reported_timeout:
+                    del final_step["observation"]
+                trial = write_atif_trial(self.parent, [
+                    atif_step([atif_bash("earlier")], [atif_bash_result("earlier")], timestamp=START),
+                    final_step,
+                    {"timestamp": END},
+                ], name=name)
+                if reported_timeout:
+                    path = trial / "result.json"
+                    result = json.loads(path.read_bytes())
+                    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+                    write_json(path, result)
+                self.output = self.parent / f"source-{name}"
+                converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                bridge = self.output / trial.name / "bridge"
+                log = (bridge / "tool-calls.jsonl").read_bytes()
+                runtime = json.loads((bridge / "runtime.json").read_bytes())
+                self.assertIs(runtime["response_check"], False)
+                self.assertEqual(runtime["tool_calls_bytes"], len(log))
+                self.assertEqual(runtime["tool_calls_sha256"], hashlib.sha256(log).hexdigest())
+                earlier, final = (json.loads(line) for line in log.splitlines())
+                self.assertEqual(earlier["tool_call_id"], "earlier")
+                self.assertEqual(earlier["status"], "completed")
+                self.assertEqual(final, dict(
+                    sequence=earlier["sequence"] + 1, run_id=RUN, task_id=trial.name, sandbox_id=THREAD,
+                    tool_call_id=call_id, step_target_at=LATER, stdin_encoding="utf-8", status="request_only",
+                    operation_class="exec", path="/bin/bash", argv=["/bin/bash", "-c", SCRIPT], workdir=WORKDIR,
+                    command=SCRIPT, command_hash=hashlib.sha256(SCRIPT.encode()).hexdigest(), stdin="", stdin_bytes=0,
+                ))
+
+    def test_unmatched_bash_must_be_unchecked_and_last_before_omission(self):
+        call_id, later_id = "bash-unmatched", "later"
+        call = atif_bash(call_id)
+        missing = atif_step([call], [])
+        for name, steps, options in (
+            ("checked", [missing], ()),
+            ("same-step", [atif_step([call, atif_bash(later_id)], [atif_bash_result(later_id)])],
+             ("--drop-response-check",)),
+            ("later-step", [missing, atif_step([atif_edit(later_id)], [atif_refusal(later_id)])],
+             ("--drop-response-check",)),
+            ("later-omitted-in-step", [atif_step([call, atif_edit(later_id)], [atif_refusal(later_id)])],
+             ("--drop-response-check",)),
+        ):
+            with self.subTest(name=name):
+                trial = write_atif_trial(self.parent, steps, name=name)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
+                                           f"call {call_id}: missing observation")
+
+    def test_unmatched_final_bash_still_requires_valid_request(self):
+        call_id = "bash-invalid"
+        call = atif_bash(call_id)
+        arguments = call["arguments"]
+        for name, step in (
+            ("empty", atif_step([dict(call, arguments=dict(arguments, command=""))], [])),
+            ("nul", atif_step([dict(call, arguments=dict(arguments, command=SCRIPT + "\0"))], [])),
+            ("bad-timeout", atif_step([dict(call, arguments=dict(arguments, timeout=True))], [])),
+            ("bad-workdir", atif_step([call], [], extra={"cwd": "relative"})),
+            ("different-raw-arguments", atif_step([
+                dict(call, extra={"raw_arguments": dict(arguments, description="Different")}),
+            ], [])),
+            ("background", atif_step([dict(call, arguments=dict(arguments, run_in_background=True))], [])),
+            ("foreground-flag", atif_step([dict(call, arguments=dict(arguments, run_in_background=False))], [])),
+        ):
+            with self.subTest(name=name):
+                trial = write_atif_trial(self.parent, [step], name=name)
+                self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"), call_id)
+
     def test_unchecked_bash_keeps_request_order_and_only_observed_response_fields(self):
         root = self.parent / "harbor-job"
         first, second, untimed, late = ("call-z", "call-a", "call-untimed", "call-late")
@@ -1426,7 +1503,8 @@ class ConvertATIFTest(unittest.TestCase):
         outcome = metadata["tool_use_result"]
         outcome["returnCodeInterpretation"] = BASH_RETURN_DESCRIPTION
         for name, changes, reason in (
-            ("missing-result", {"observation": None}, "missing observation"),
+            ("incomplete-linked-result", {"observation": {"results": [{"source_call_id": call_id}]}},
+             "missing or unlinked Bash raw_tool_result"),
             ("bad-workdir", {"extra": {"cwd": "/app/../tmp"}}, "step.extra.cwd"),
             ("bad-options", {"tool_calls": [dict(atif_bash(call_id), arguments={
                 "command": SCRIPT, "timeout": True,

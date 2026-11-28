@@ -191,6 +191,8 @@ python3 scripts/convert_harbor.py --harbor-trial "$HARBOR_RUN/$TRIAL_ID" \
 Each destination must be new and its parent must exist. The converter rejects
 unsupported or incomplete evidence without publishing a partial source.
 The supported Bash results lack an exit code or captured process output.
+The final ATIF request can be Bash with no linked result. It needs the
+comparison opt-out but does not need a reported timeout.
 Supported `Read` requests need the comparison opt-out. A path-only `Read`
 reads the entire live file, even when the historical result is absent or
 partial. An explicit `limit` keeps the requested line window. An offset

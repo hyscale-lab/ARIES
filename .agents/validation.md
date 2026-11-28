@@ -34,6 +34,9 @@
   without an observation and rejection of linked errors or contradictions.
   Check that an offset-only `Read` requires linked EOF evidence and reads to
   the live end of the file, not the historical line count.
+  Check acceptance of an unchecked final Bash request with no result or
+  timeout. Check rejection if any call follows it in raw ATIF order, even
+  if the converter omits that call. Run Go preflight on the synthetic export.
 - Keep credentials, datasets, and run artifacts ignored. Report actual evidence
   and validation gaps.
 

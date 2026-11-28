@@ -357,8 +357,10 @@ name for trial identity, not to select an artifact format. It reads tool calls
 and observations only from ATIF at `agent/trajectory.json`. It joins each
 observation to its call by ID in the same step. Duplicate IDs, orphan
 observations, and conflicting evidence fail conversion. Only eligible
-unchecked `Read` requests can lack an observation. The converter omits only
-confirmed pre-dispatch refusals. An occurrence can have no retained calls.
+unchecked `Read` and final `Bash` requests can lack an observation.
+The converter determines the final request before it omits any calls.
+The converter omits only confirmed pre-dispatch refusals.
+An occurrence can have no retained calls.
 The supported benchmark source is Terminal-Bench 2.1. Each trial ID remains a
 separate source occurrence, even for repeated logical task IDs. The converted parent index and each
 occurrence's binding use the [ordinary replay layout](#92-source-occurrence-and-recorded-artifacts).
@@ -367,8 +369,10 @@ Use the target catalog for sandbox preparation and the
 [starting-state checks](#93-starting-state-checks-and-application-flow).
 
 **Replay direct Bash.** One supported Bash request becomes one `Exec` with
-the recorded script and workdir. The converter requires linked evidence of
-a dispatched outcome. It validates and omits historical timeout and sandbox
+the recorded script and workdir. When a linked result exists, it must prove
+a dispatched outcome or qualify as a confirmed pre-dispatch refusal.
+Without a linked result, only an eligible unchecked final request becomes
+an `Exec`. The converter validates and omits historical timeout and sandbox
 options. ARIES uses its own deadlines and isolation rules.
 See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
 
@@ -484,9 +488,11 @@ write response bytes for comparison. Add File requires the converter opt-out
 and an unchecked profile. Replay still requires a completed `Exec` with exit
 zero.
 
-The `--drop-response-check` flag allows missing comparison fields. Supported
-`Read` requests can also lack historical completion evidence. The flag marks
-the source as unchecked. Preflight requires the [replay profile](../configuration.md#sandbox-call-replay)
+The `--drop-response-check` flag allows missing comparison fields. Eligible
+`Read` requests can also lack historical completion evidence. An otherwise
+valid final `Bash` request can lack a linked result. Linked Bash results
+still require dispatch evidence or a verified refusal.
+The flag marks the source as unchecked. Preflight requires the [replay profile](../configuration.md#sandbox-call-replay)
 to set `replay.response_check: false` for that source. It still rejects an
 export that claims to be checked but lacks required evidence.
 
@@ -496,7 +502,9 @@ in a finalized Harbor v2 call log only when `bridge/runtime.json` has
 It accepts supported `ReadFile` and `ReadLines` requests. The converter emits
 these rows for supported reads without completion evidence. The loader also
 accepts a Bash request without outcome fields as the last row of that
-occurrence's finalized call log. The converter does not yet emit such Bash rows.
+occurrence's finalized call log. The converter emits this row only when
+the final ATIF request is an otherwise valid Bash request with no linked
+result. It does not require a reported timeout.
 Request-only rows prove neither historical dispatch nor completion.
 The loader keeps the normal source integrity, request, and timing checks.
 It stages ordinary replay calls without historical outcomes. It does not copy

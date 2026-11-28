@@ -402,7 +402,8 @@ evidence, even when replay comparisons are disabled.
 
 The loader accepts request-only Harbor v2 evidence only when both the
 export `response_check` and profile `replay.response_check` are `false`.
-The converter emits request-only rows for supported `Read` requests. See
+The converter emits request-only rows for eligible `Read` and final `Bash`
+requests. See
 [Harbor response comparison](design/replayer.md#harbor-response-comparison).
 
 An imported Codex shell wrapper requires unchecked Docker replay.

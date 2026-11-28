@@ -1402,6 +1402,8 @@ elif sys.argv[2] == "reads":
     eof["extra"]["tool_result_metadata"]["tool_use_result"]["file"]["totalLines"] = READ_OFFSET
     results.append(eof)
     trial = write_atif_trial(job, [atif_step(calls, results, timestamp=START)])
+elif sys.argv[2] == "final-bash":
+    trial = write_atif_trial(job, [atif_step([atif_bash("final")], [], timestamp=START)])
 else:
     trial = write_atif_trial(job, [
         atif_step([atif_bash("first"), atif_bash("second"), atif_read("read")],
@@ -1424,7 +1426,7 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "empty-old", "add", "wrapper", "unchecked", "reads"} {
+		for _, scenario := range []string{"checked", "edit", "empty-old", "add", "wrapper", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -1472,6 +1474,21 @@ if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:
 						plan.ATIF.PhaseEnd.Format(time.RFC3339Nano) != phaseEnd ||
 						plan.SkipResponseCheck == check || plan.Evaluation.Status != wantEvaluation {
 						t.Fatalf("wrong source binding, phase end, policy, or grade: %+v", plan)
+					}
+					if scenario == "final-bash" {
+						const onlyCall = 1
+						if len(plan.Calls) != onlyCall {
+							t.Fatalf("converted Bash count = %d, want %d", len(plan.Calls), onlyCall)
+						}
+						call := plan.Calls[0]
+						if call.Sequence != onlyCall || call.ToolCallID != "final" || call.Operation != "Exec" ||
+							call.Script != script || call.Workdir != "/app" || call.Login || len(call.Body) != 0 ||
+							call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
+							call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil ||
+							call.ResponseSHA256 != "" {
+							t.Fatalf("converted final Bash changed: %+v", call)
+						}
+						continue
 					}
 					if scenario == "reads" {
 						want := []replay.Call{

@@ -52,6 +52,10 @@ The limits below describe current behavior, not the
   These fields do not change ARIES deadlines or task isolation.
   An explicit `run_in_background: false` requires linked evidence of
   foreground execution.
+- Unchecked conversion can retain a Bash request with no linked result only
+  if it is the final ATIF request in the trial. A later request still counts
+  if the converter omits it. A reported timeout is not required.
+  This request provides no evidence of historical dispatch or completion.
 - Confirmed background Bash launches are unsupported. The converter does not
   skip them or convert them to foreground calls. If any trial contains an
   unsupported launch, full-job conversion fails and publishes no partial
@@ -82,8 +86,7 @@ The limits below describe current behavior, not the
   The converter validates descriptive Git metadata for a commit, a push,
   or both. This metadata does not supply an exit code or add a Git operation.
 - The supported Bash and Read results lack required comparison fields.
-  `--drop-response-check` permits unchecked export. Bash still requires
-  linked evidence of dispatch. The replay profile needs
+  `--drop-response-check` permits unchecked export. The replay profile needs
   `replay.response_check: false`. The flag does not waive conflicting
   evidence or unsupported operations.
   Only unchecked conversion accepts the Bash metadata hint
