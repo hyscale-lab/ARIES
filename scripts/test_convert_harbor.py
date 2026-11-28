@@ -2431,6 +2431,31 @@ class ConvertATIFTest(unittest.TestCase):
                     "tool_call_id": call_id, "stdin_encoding": "utf-8", "step_target_at": START,
                 })
 
+    def test_literal_update_exports_two_ordered_chunks(self):
+        root = self.parent / "job"
+        path = "/app/sample note.txt"
+        call_id = "call-two-chunks"
+        patch = (f"*** Begin Patch\n*** Update File: {path}\n@@\n"
+                 "-old café\n+new label\n+more\n@@\n keep  \n-old tail\n+new tail\n*** End Patch")
+        trial = write_atif_trial(root, [atif_update_step(call_id, patch)], agent_name=CODEX_AGENT,
+                                 agent_version=UPDATE_AGENT_VERSION)
+        write_atif_run_result(root, trial)
+        for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+            with self.subTest(mode=mode):
+                self.output = self.parent / mode.removeprefix("--")
+                self.assert_no_publication(self.invoke(mode, source), call_id,
+                                           "missing Update File response comparison evidence")
+                converted = self.invoke(mode, source, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+                self.assertEqual([json.loads(line) for line in log.read_bytes().splitlines()], [{
+                    "operation_class": "update", "status": "completed", "path": path,
+                    "update": {"before": "old café\n", "after": "new label\nmore\n",
+                               "second": {"before": "keep  \nold tail\n", "after": "keep  \nnew tail\n"}},
+                    "sequence": FIRST_STEP_ID, "run_id": RUN, "task_id": trial.name, "sandbox_id": THREAD,
+                    "tool_call_id": call_id, "stdin_encoding": "utf-8", "step_target_at": START,
+                }])
+
     def test_alternate_update_wrappers_export_the_same_single_operation(self):
         path = "/app/sample note.txt"
         before, after = 'old "label" \\ café\n', 'new "label" \\\\ café\n'
@@ -2510,7 +2535,14 @@ class ConvertATIFTest(unittest.TestCase):
             ("eof", header + chunk + "*** End of File\n" + end, None),
             ("named", header + chunk.replace("@@", "@@ context") + end, None),
             ("implicit", header + chunk.removeprefix("@@\n") + end, None),
-            ("second-chunk", header + chunk + chunk + end, None),
+            ("duplicate-preimage", header + chunk + chunk + end, None),
+            ("third-chunk", header + chunk + "@@\n-tail\n+end\n@@\n-leaf\n+page\n" + end, None),
+            ("named-second", header + chunk + "@@ tail\n-tail\n+end\n" + end, None),
+            ("empty-second", header + chunk + "@@\n" + end, None),
+            ("delete-second", header + chunk + "@@\n-tail\n" + end, None),
+            ("insert-second", header + chunk + "@@\n+tail\n" + end, None),
+            ("equal-second", header + chunk + "@@\n-tail\n+tail\n" + end, None),
+            ("equal-first", header + "@@\n-tail\n+tail\n" + chunk + end, None),
             ("second-file", header + chunk + "*** Delete File: /app/other\n" + end, None),
             ("pure-insert", header + "@@\n+new\n" + end, None),
             ("crlf", header + chunk.replace("\n", "\r\n") + end, None),

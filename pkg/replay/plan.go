@@ -96,10 +96,12 @@ type EditHunk struct {
 	After    string `json:"after"`
 }
 
-// UpdateChunk holds one Codex chunk as LF-terminated lines, without recorded coordinates.
+// UpdateChunk holds Codex LF-terminated lines without recorded coordinates.
+// An Update can have one optional second chunk. No further chunks are valid.
 type UpdateChunk struct {
-	Before string `json:"before"`
-	After  string `json:"after"`
+	Before string       `json:"before"`
+	After  string       `json:"after"`
+	Second *UpdateChunk `json:"second,omitempty"`
 }
 
 // StrictExitCode reads the expected exit in a preflighted plan.

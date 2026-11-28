@@ -1391,18 +1391,29 @@ def update_record(call, script, patch, result, step, response_check):
         _, header, marker, *lines, end = patch.removesuffix("\n").split("\n")
     except ValueError:
         raise Unsupported(invalid) from None
-    require(marker == "@@" and end == "*** End Patch"
-            and all(line and line[0] in " +-" for line in lines)
-            and any(line[0] in "+-" for line in lines), invalid)
+    require(marker == "@@" and end == "*** End Patch", invalid)
     path = header[len(UPDATE_HEADER):]
-    path_size = patch_path_size(path, "Update File")
-    before = "".join(line[1:] + "\n" for line in lines if line[0] != "+")
-    after = "".join(line[1:] + "\n" for line in lines if line[0] != "-")
-    require(before, invalid)
-    require(path_size + len(before.encode()) + len(after.encode()) + len(b"\0\0\0")
-            <= MAX_EXEC_INPUT_BYTES, "Update File input exceeds the bound")
+    size = patch_path_size(path, "Update File") + len(b"\0")
+    chunks = []
+    sections = (lines,)
+    if "@@" in lines:
+        split = lines.index("@@")
+        sections = (lines[:split], lines[split + 1:])
+    for section in sections:
+        require(all(line and line[0] in " +-" for line in section)
+                and any(line[0] in "+-" for line in section), invalid)
+        before = "".join(line[1:] + "\n" for line in section if line[0] != "+")
+        after = "".join(line[1:] + "\n" for line in section if line[0] != "-")
+        require(before and (len(sections) == 1 or (after and before != after)), invalid)
+        size += len(before.encode()) + len(after.encode()) + len(b"\0\0")
+        chunks.append(dict(before=before, after=after))
+    update, *second = chunks
+    if second:
+        require(update["before"] != second[0]["before"], invalid)
+        update["second"] = second[0]
+    require(size <= MAX_EXEC_INPUT_BYTES, "Update File input exceeds the bound")
     require(not response_check, "missing Update File response comparison evidence; use --drop-response-check")
-    return dict(operation_class="update", status="completed", path=path, update=dict(before=before, after=after))
+    return dict(operation_class="update", status="completed", path=path, update=update)
 
 
 def check_workdir(workdir):

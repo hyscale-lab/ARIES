@@ -1525,13 +1525,37 @@ func TestHarborAddPreflight(t *testing.T) {
 }
 
 func TestHarborUpdatePreflight(t *testing.T) {
-	const target, before, after = "/app/sample note.txt", "old café  \n", "new $HOME  \n"
+	target := filepath.Join(t.TempDir(), "absent sample note.txt")
+	const before, after = "old café  \n", "new $HOME  \n"
+	const tail, replacement = "old tail\n", "new tail\n"
+	const chunkCount = 2
+	const oneByteOver = 1
+	const separators = "\x00\x00\x00\x00\x00"
+	const lf = "\n"
+	// Each chunk fits alone. Together they exceed the wire limit by one byte.
+	firstOld := strings.Repeat("a", bridgekit.MaxRecordedInputBytes/chunkCount-len(lf)) + lf
+	secondOldSize := bridgekit.MaxRecordedInputBytes + oneByteOver -
+		len(target) - len(firstOld) - len(after) - len(replacement) - len(separators)
+	secondOld := strings.Repeat("b", secondOldSize-len(lf)) + lf
 	for _, tc := range []struct {
 		name   string
 		change map[string]any
 		want   string
+		second map[string]any
 	}{
 		{name: "valid"},
+		{name: "two chunks", second: map[string]any{"before": tail, "after": replacement}},
+		{name: "combined input exceeds bound", change: map[string]any{"update": map[string]any{
+			"before": firstOld, "after": after, "second": map[string]any{"before": secondOld, "after": replacement}}},
+			want: "Harbor Update File input exceeds the bound"},
+		{name: "null second", second: map[string]any{"before": nil, "after": replacement}, want: "chunk"},
+		{name: "extra chunk", second: map[string]any{"before": tail, "after": replacement,
+			"second": map[string]any{"before": "another\n", "after": "last\n"}}, want: "chunk"},
+		{name: "duplicate preimage", second: map[string]any{"before": before, "after": replacement}, want: "chunk"},
+		{name: "empty second replacement", second: map[string]any{"before": tail, "after": ""}, want: "chunk"},
+		{name: "unchanged second", second: map[string]any{"before": tail, "after": tail}, want: "chunk"},
+		{name: "unchanged first", change: map[string]any{"update": map[string]any{
+			"before": before, "after": before, "second": map[string]any{"before": tail, "after": replacement}}}, want: "chunk"},
 		{name: "relative", change: map[string]any{"path": "file"}, want: "path"},
 		{name: "null", change: map[string]any{"update": map[string]any{"before": before, "after": nil}}, want: "chunk"},
 		{name: "coordinates", change: map[string]any{"update": map[string]any{"before": before, "after": after, "old_start": "first"}}, want: "chunk"},
@@ -1547,7 +1571,11 @@ func TestHarborUpdatePreflight(t *testing.T) {
 				delete(fields, "stdin")
 				delete(fields, "stdin_bytes")
 				fields["operation_class"] = "update"
-				fields["update"] = map[string]any{"before": before, "after": after}
+				update := map[string]any{"before": before, "after": after}
+				if tc.second != nil {
+					update["second"] = tc.second
+				}
+				fields["update"] = update
 				maps.Copy(fields, tc.change)
 			})
 			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
@@ -1564,9 +1592,16 @@ func TestHarborUpdatePreflight(t *testing.T) {
 			plan, err := selected.Load(t.Context(), 0)
 			const onlyCall = 1
 			if err != nil || len(plan.Calls) != onlyCall || plan.Calls[0].Operation != "UpdateFile" ||
-				plan.Calls[0].Path != target || !plan.SkipResponseCheck || plan.Calls[0].Update == nil ||
-				*plan.Calls[0].Update != (replay.UpdateChunk{Before: before, After: after}) {
+				plan.Calls[0].Path != target || !plan.SkipResponseCheck || plan.Calls[0].Update == nil {
 				t.Fatalf("loaded Update File = %+v, %v", plan, err)
+			}
+			update := plan.Calls[0].Update
+			if update.Before != before || update.After != after {
+				t.Fatalf("first chunk = %+v", update)
+			}
+			if tc.second == nil && update.Second != nil || tc.second != nil &&
+				(update.Second == nil || *update.Second != (replay.UpdateChunk{Before: tail, After: replacement})) {
+				t.Fatalf("second chunk = %+v", update.Second)
 			}
 		})
 	}
@@ -1583,15 +1618,39 @@ func TestHarborUpdateReplay(t *testing.T) {
 	const after = "keep  \nnew $(printf literal)\\\t\n"
 	const initial = "keep  \nold café\n\nheader\n" + before + "suffix\n"
 	const updated = "keep  \nold café\n\nheader\n" + after + "suffix\n"
+	const tail = "old tail\nshorten\n"
+	const tailAfter = "new tail\n"
+	const gap = "\ngap  \n\n"
 	const mode = 0o640
 	const oneCall = 1
 	for _, tc := range []struct {
 		name, data, postimage string
 		chunk                 *replay.UpdateChunk
+		second                *replay.UpdateChunk
+		hardLink              bool
 	}{
 		{name: "ordinary", data: initial, postimage: updated},
-		{name: "hard-link", data: initial, postimage: updated},
-		{name: "hard-link trailing blank", data: initial + "\n"},
+		{name: "hard-link", data: initial, postimage: updated, hardLink: true},
+		{name: "hard-link trailing blank", data: initial + "\n", hardLink: true},
+		{name: "two chunks with gap", data: before + gap + tail + "suffix\n",
+			postimage: after + gap + tailAfter + "suffix\n", second: &replay.UpdateChunk{Before: tail, After: tailAfter},
+			hardLink: true},
+		{name: "two adjacent chunks", data: before + tail, postimage: after + tailAfter,
+			second: &replay.UpdateChunk{Before: tail, After: tailAfter}},
+		{name: "earlier second preimage outside remaining region", data: tail + before + tail,
+			postimage: tail + after + tailAfter, second: &replay.UpdateChunk{Before: tail, After: tailAfter}},
+		{name: "missing second", data: initial, second: &replay.UpdateChunk{Before: tail, After: tailAfter}},
+		{name: "ambiguous second", data: before + tail + gap + tail,
+			second: &replay.UpdateChunk{Before: tail, After: tailAfter}, hardLink: true},
+		{name: "overlapping second candidates", data: before + "row\nrow\nrow\n",
+			second: &replay.UpdateChunk{Before: "row\nrow\n", After: tailAfter}},
+		{name: "reversed chunks", data: tail + before, second: &replay.UpdateChunk{Before: tail, After: tailAfter}},
+		{name: "overlapping chunks", data: before + tail,
+			second: &replay.UpdateChunk{Before: "old café\t\n" + tail, After: tailAfter}},
+		{name: "second matches only inserted bytes", data: initial,
+			second: &replay.UpdateChunk{Before: after, After: tailAfter}},
+		{name: "two chunks with unrelated trailing blank", data: before + gap + tail + "\n",
+			second: &replay.UpdateChunk{Before: tail, After: tailAfter}, hardLink: true},
 		{name: "first line", data: before + "suffix\n", postimage: after + "suffix\n"},
 		{name: "last line", data: "header\n" + before, postimage: "header\n" + after},
 		{name: "end without LF", data: "header\n" + strings.TrimSuffix(before, "\n")},
@@ -1621,11 +1680,12 @@ func TestHarborUpdateReplay(t *testing.T) {
 				}
 			}
 			name := target
-			switch tc.name {
-			case "hard-link", "hard-link trailing blank":
+			if tc.hardLink {
 				if err := os.Link(target, link); err != nil {
 					t.Fatal(err)
 				}
+			}
+			switch tc.name {
 			case "symlink", "symlink parent":
 				referent := target
 				if tc.name == "symlink parent" {
@@ -1649,14 +1709,18 @@ func TestHarborUpdateReplay(t *testing.T) {
 			}
 			chunk := tc.chunk
 			if chunk == nil {
-				chunk = &replay.UpdateChunk{Before: before, After: after}
+				chunk = &replay.UpdateChunk{Before: before, After: after, Second: tc.second}
 			}
 			call := replay.Call{Operation: "UpdateFile", Path: name, Sequence: oneCall, Update: chunk}
+			input := name + "\x00" + chunk.Before + "\x00" + chunk.After + "\x00"
+			if tc.second != nil {
+				input += tc.second.Before + "\x00" + tc.second.After + "\x00"
+			}
 			calls := new(atomic.Int32)
 			server := &replayServer{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
 				calls.Add(1)
 				if request.GetLogin() || strings.Contains(request.GetScript(), name) ||
-					string(request.GetStdin()) != name+"\x00"+chunk.Before+"\x00"+chunk.After+"\x00" {
+					string(request.GetStdin()) != input {
 					return nil, status.Error(codes.InvalidArgument, "Update File did not keep data in stdin")
 				}
 				command := exec.CommandContext(ctx, bridgekit.RemoteShellPath, "-c", request.GetScript())
@@ -1700,7 +1764,7 @@ func TestHarborUpdateReplay(t *testing.T) {
 			if got, err := os.ReadFile(untouched); err != nil || string(got) != before {
 				t.Fatalf("unrelated file = %q, %v", got, err)
 			}
-			if tc.name == "hard-link" || tc.name == "hard-link trailing blank" {
+			if tc.hardLink {
 				if got, err := os.ReadFile(link); err != nil || string(got) != want {
 					t.Fatalf("hard link = %q, %v; want %q", got, err, want)
 				}
@@ -2292,6 +2356,11 @@ elif sys.argv[2] == "update":
         step.update(timestamp=LATER, step_id=len(steps) + FIRST_STEP_ID)
         steps.append(step)
     trial = write_atif_trial(job, steps, agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
+elif sys.argv[2] == "two-chunk-update":
+    patch = ("*** Begin Patch\n*** Update File: /app/update.txt\n@@\n-old\n+new\n+more\n"
+             "@@\n-tail\n+end\n*** End Patch")
+    trial = write_atif_trial(job, [atif_update_step("two-chunks", patch)], agent_name=CODEX_AGENT,
+                             agent_version=UPDATE_AGENT_VERSION)
 elif sys.argv[2] == "wrapper":
     trial = write_atif_trial(job, [
         atif_wrapper_step("no-wait", sys.argv[3], "output"),
@@ -2383,7 +2452,7 @@ text(JSON.stringify(r));
 `
 	wantIDs := []string{"first", "second"}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "plan-before-shell", "foreground-plain", "foreground-pair", "local-observer", "unchecked", "reads", "final-bash"} {
+		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "two-chunk-update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "plan-before-shell", "foreground-plain", "foreground-pair", "local-observer", "unchecked", "reads", "final-bash"} {
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
@@ -2518,6 +2587,21 @@ text(JSON.stringify(r));
 						if call.Operation != "AddFile" || call.Path != "/app/add.txt" || string(call.Body) != "café\n\n" ||
 							call.ExitCode != nil || call.HarborOutput != nil {
 							t.Fatalf("converted Add File changed: %+v", call)
+						}
+						continue
+					}
+					if scenario == "two-chunk-update" {
+						const onlyCall = 1
+						if len(plan.Calls) != onlyCall {
+							t.Fatalf("converted two-chunk Update File count = %d, want %d", len(plan.Calls), onlyCall)
+						}
+						call := plan.Calls[0]
+						wantSecond := replay.UpdateChunk{Before: "tail\n", After: "end\n"}
+						if call.Operation != "UpdateFile" || call.Path != "/app/update.txt" ||
+							call.ToolCallID != "two-chunks" || call.Sequence != onlyCall || call.Script != "" ||
+							call.Update == nil || call.Update.Before != "old\n" || call.Update.After != "new\nmore\n" ||
+							call.Update.Second == nil || *call.Update.Second != wantSecond {
+							t.Fatalf("converted two-chunk Update File changed: %+v", call)
 						}
 						continue
 					}

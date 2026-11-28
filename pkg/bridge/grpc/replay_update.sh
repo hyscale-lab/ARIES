@@ -35,15 +35,25 @@ fi
 [[ $data == *$'\n' && $data != *$'\r'* ]] || fail 'target is not LF text'
 printf '%s' "$data" | command iconv -f UTF-8 -t UTF-16LE >/dev/null 2>&1 || fail 'target is not UTF-8'
 
-# Use the Edit literal match with line boundaries. Include overlapping placements in the second search.
-context=$'\n'$data
-pattern=$'\n'$before
-[[ $context == *"$pattern"* ]] || fail 'chunk preimage is missing'
-prefix=${context%%"$pattern"*}
-position=${#prefix}
-[[ ${context:position+1} != *"$pattern"* ]] || fail 'chunk preimage is ambiguous'
-(( size - ${#before} + ${#after} <= limit )) || fail 'replacement exceeds size bound'
-result=${data:0:position}$after${data:position+${#before}}
+# Match only in the remaining original bytes. Check for ambiguity including overlapping placements.
+cursor=0
+result=
+for chunk in first second; do
+    context=$'\n'${data:cursor}
+    pattern=$'\n'$before
+    [[ $context == *"$pattern"* ]] || fail 'chunk preimage is missing'
+    prefix=${context%%"$pattern"*}
+    position=${#prefix}
+    [[ ${context:position+1} != *"$pattern"* ]] || fail 'chunk preimage is ambiguous'
+    (( ${#result} + position + ${#after} <= limit )) || fail 'replacement exceeds size bound'
+    result+=${data:cursor:position}$after
+    cursor=$((cursor + position + ${#before}))
+    [[ $chunk == first && $has_second == true ]] || break
+    IFS= read -r -d '' before || fail 'incomplete input'
+    IFS= read -r -d '' after || fail 'incomplete input'
+done
+(( ${#result} + size - cursor <= limit )) || fail 'replacement exceeds size bound'
+result+=${data:cursor}
 
 # Native LF reconstruction can use a final blank line as the terminator.
 [[ $result != $'\n' && $result != *$'\n\n' ]] || fail 'native LF reconstruction differs from exact replacement'

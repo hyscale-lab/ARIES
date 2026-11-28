@@ -248,28 +248,31 @@ The limits below describe current behavior, not the
   failure can leave new directories or a truncated file. Replay does not roll
   back or retry the write.
 - A Codex `Update File` import requires a supported literal `apply_patch`
-  wrapper with one Update and one bare `@@` chunk. The old lines cannot
-  be empty. Both recorded Codex versions must be `0.144.1`: ATIF
-  `agent.version` and Harbor result `agent_info.version`. The wrapper
+  wrapper with one Update and one or two bare `@@` chunks. The old lines
+  cannot be empty. With two chunks, the old sequences must differ, and
+  each replacement must be nonempty and differ from its old sequence.
+  A single chunk can still delete lines without a replacement. Both
+  recorded Codex versions must be `0.144.1`: ATIF `agent.version` and
+  Harbor result `agent_info.version`. The wrapper
   must be the sole request in its agent step and needs
   linked `Script completed` and `{}` success evidence, plus matching
   repeated source and `completed` status. Use `--drop-response-check`
   and `replay.response_check: false`. Relative paths, Move, named or EOF
-  anchors, multiple chunks, and batches are unsupported.
+  anchors, outer waits, other chunk forms, and batches are unsupported.
 - In addition to direct display with `const patch`, Update accepts the
   three exact capture-and-display layouts listed for Add above. It also
   accepts two Update-only layouts: bind the literal to `const p` and
   display the awaited result on the next line, or pass the literal directly
   to `apply_patch` and display the awaited result. Both require a final LF.
   All five alternate layouts produce the same single Update operation.
-  Replay does not reproduce the display. The live file checks are unchanged.
+  Replay does not reproduce the display.
 - Update requires a stable, existing regular file at an absolute sandbox
   path. Neither the target nor its parents can be symbolic links. The
   sandbox needs Bash, `stat`, `cmp`, and `iconv`. The input and resulting
   file must fit the size bounds. The live file must be UTF-8 text with a
   final LF and no CR or NUL. Missing or ambiguous exact matches fail
   before writing. Replay does not use fuzzy matching.
-- Replay writes only the exact chunk splice. If native Codex `0.144.1`
+- Replay writes only the exact chunk splices. If native Codex `0.144.1`
   LF reconstruction would produce different bytes, replay fails before
   writing. It does not trim trailing blank lines. The in-place write
   updates hard-link aliases. A write failure can leave partial contents.

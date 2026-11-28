@@ -14,7 +14,7 @@ import (
 )
 
 const kindHarborUpdate = "update"
-const updateFieldOverhead = len("\x00\x00\x00")
+const updateChunkOverhead = len("\x00\x00")
 
 //go:embed replay_update.sh
 var harborUpdateScript string
@@ -34,11 +34,29 @@ func parseHarborUpdate(fields map[string]json.RawMessage, name string, skipRespo
 	chunk, err := harborFields(fields["update"])
 	update := new(replay.UpdateChunk)
 	const chunkFields = 2
-	if err != nil || len(chunk) != chunkFields || string(fields["stdin_encoding"]) != `"utf-8"` ||
+	if err != nil || string(fields["stdin_encoding"]) != `"utf-8"` ||
 		!decodeEditString(chunk["before"], &update.Before) || !decodeEditString(chunk["after"], &update.After) {
 		return nil, errors.New("Harbor Update File chunk is incomplete")
 	}
+	if raw, ok := chunk["second"]; ok && len(chunk) == chunkFields+1 {
+		second, err := harborFields(raw)
+		update.Second = new(replay.UpdateChunk)
+		if err != nil || len(second) != chunkFields ||
+			!decodeEditString(second["before"], &update.Second.Before) ||
+			!decodeEditString(second["after"], &update.Second.After) {
+			return nil, errors.New("Harbor Update File second chunk is incomplete")
+		}
+	} else if len(chunk) != chunkFields {
+		return nil, errors.New("Harbor Update File chunk is incomplete")
+	}
 	return update, validateHarborUpdate(name, update)
+}
+
+func validUpdateChunk(chunk *replay.UpdateChunk) bool {
+	return chunk != nil && strings.HasSuffix(chunk.Before, "\n") &&
+		(chunk.After == "" || strings.HasSuffix(chunk.After, "\n")) &&
+		validEditText(chunk.Before) && validEditText(chunk.After) &&
+		!strings.ContainsRune(chunk.Before, '\r') && !strings.ContainsRune(chunk.After, '\r')
 }
 
 func validateHarborUpdate(name string, update *replay.UpdateChunk) error {
@@ -46,13 +64,18 @@ func validateHarborUpdate(name string, update *replay.UpdateChunk) error {
 		name != strings.TrimSpace(name) || strings.ContainsAny(name, "\r\n") {
 		return errors.New("Harbor Update File path is invalid")
 	}
-	if update == nil || update.Before == "" || !strings.HasSuffix(update.Before, "\n") ||
-		update.After != "" && !strings.HasSuffix(update.After, "\n") ||
-		!validEditText(update.Before) || !validEditText(update.After) ||
-		strings.ContainsRune(update.Before, '\r') || strings.ContainsRune(update.After, '\r') {
+	if !validUpdateChunk(update) {
 		return errors.New("Harbor Update File chunk is not LF text")
 	}
-	if len(name)+len(update.Before)+len(update.After)+updateFieldOverhead > bridgekit.MaxRecordedInputBytes {
+	size := len(name) + len("\x00") + len(update.Before) + len(update.After) + updateChunkOverhead
+	if second := update.Second; second != nil {
+		if second.Second != nil || !validUpdateChunk(second) || second.Before == update.Before ||
+			second.After == "" || update.After == "" || second.Before == second.After || update.Before == update.After {
+			return errors.New("Harbor Update File requires two distinct, nonempty changed chunks")
+		}
+		size += len(second.Before) + len(second.After) + updateChunkOverhead
+	}
+	if size > bridgekit.MaxRecordedInputBytes {
 		return errors.New("Harbor Update File input exceeds the bound")
 	}
 	return nil
@@ -63,7 +86,14 @@ func replayHarborUpdate(ctx context.Context, client sandboxv1.SandboxClient, cal
 		return fmt.Errorf("replay call %d: %w", call.Sequence, err)
 	}
 	input := []byte(call.Path + "\x00" + call.Update.Before + "\x00" + call.Update.After + "\x00")
-	script := fmt.Sprintf("limit=%d\n", bridgekit.MaxRecordedInputBytes) + harborUpdateScript
+	second := call.Update.Second
+	if second != nil {
+		input = append(input, second.Before...)
+		input = append(input, 0)
+		input = append(input, second.After...)
+		input = append(input, 0)
+	}
+	script := fmt.Sprintf("limit=%d\nhas_second=%t\n", bridgekit.MaxRecordedInputBytes, second != nil) + harborUpdateScript
 	response, err := client.Exec(ctx, &sandboxv1.ExecRequest{Script: script, Stdin: input})
 	if err := checkHarborExec(call, response, err, true); err != nil {
 		return err

@@ -522,17 +522,24 @@ and see the new bytes. It does not use the atomic `Edit` or `WriteFile` path.
 
 **Replay one literal Codex Update.** The converter exports one typed
 `update` row with the path and exact LF-terminated `before` and `after`
-chunk text. `before` cannot be empty. `after` can be empty. It does not
+text for each chunk. The single-chunk representation stays unchanged.
+Only a single chunk can have empty `after` text. Replay does not
 need a prior Add, a historical file snapshot, or recorded line numbers.
 A separately recorded Add remains a separate operation.
 
 Preflight shares path and text checks with Claude Edit. The caller uses
 one bounded foreground `Exec` and retains source identifiers and order.
-The script checks for one exact whole-line match, including overlapping
-candidates. It rechecks live file identity and bytes before writing.
-It writes the exact chunk splice only if native LF reconstruction gives
-the same bytes. Unlike Claude Edit, it truncates and writes the same
-inode instead of publishing by atomic rename. See the
+The script requires one exact whole-line match per chunk on the same
+live preimage. It checks chunks in order, starting each search after the
+previous match. It never searches the inserted bytes. Replay preserves
+the gaps and rejects missing, ambiguous, reversed, or overlapping
+placements before writing. It rechecks live identity and bytes and
+requires native LF reconstruction to give the same full result.
+
+Unlike Claude Edit, replay writes in place once, so live hard links see
+the update. The pinned Codex `0.144.1` direct backend also writes in place.
+The receipt does not establish historical backend or hard-link state.
+An I/O failure can leave partial contents. See the
 [Update limits](../replay-limitations.md#harbor-conversion-limits).
 
 **Use the ATIF step schedule.** The converter uses each trial's first
