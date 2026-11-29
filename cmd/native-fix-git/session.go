@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"sync"
 )
@@ -13,9 +15,17 @@ type session struct {
 	branch, caller     string
 	live, dirty, stock bool
 	pending            int
+	artifact           *snapshotArtifact
+	artifactPause      bool
 	failed             error
 	restore            func(context.Context, string) error
 	publish            func(context.Context, string, int) (string, error)
+}
+
+type snapshotArtifact struct {
+	key    viewKey
+	data   []byte
+	digest [32]byte
 }
 
 type boundaryReceipt struct {
@@ -33,6 +43,9 @@ func (s *session) begin(ctx context.Context, path string, view *immutableFile) (
 	if err := errors.Join(s.failed, ctx.Err()); err != nil {
 		return "", nil, err
 	}
+	if s.artifact != nil && s.pending != 0 {
+		return "", nil, errors.New("fixture owner busy")
+	}
 	if s.stock || s.dirty || s.live || view == nil || view.key != (viewKey{s.branch, s.latest, s.caller, path}) {
 		view = nil
 		if !s.live {
@@ -46,6 +59,27 @@ func (s *session) begin(ctx context.Context, path string, view *immutableFile) (
 	}
 	s.pending++
 	return s.latest, view, nil
+}
+
+// The request names a published generation. This host operation has no guest
+// fallback and takes no paths. Offset and length are exact byte counts.
+func (s *session) readArtifact(ctx context.Context, key viewKey, offset, length int) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := errors.Join(ctx.Err(), s.failed); err != nil {
+		return nil, err
+	}
+	if !s.artifactPause || s.pending != 0 || s.live || s.dirty || s.artifact == nil || key != (viewKey{s.branch, s.latest, s.caller, artifactName}) || key != s.artifact.key {
+		return nil, errors.New("snapshot artifact unavailable")
+	}
+	data := s.artifact.data
+	if sha256.Sum256(data) != s.artifact.digest {
+		return nil, errors.New("snapshot artifact digest differs")
+	}
+	if offset < 0 || length < 0 || offset > len(data) || length > len(data)-offset {
+		return nil, errors.New("invalid artifact range")
+	}
+	return bytes.Clone(data[offset : offset+length]), nil
 }
 func (s *session) end() {
 	s.mu.Lock()

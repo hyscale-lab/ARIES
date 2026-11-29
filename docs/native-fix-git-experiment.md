@@ -18,39 +18,52 @@ audit, runs the original fresh verifier, checks its reward and test results, and
 writes `verified-session.json`. Count a completed session only with this receipt.
 Raw boundary rows are admission evidence, not a successful task count.
 
-## Isolated positive control
+## Host snapshot artifact control
+
+Use `-artifact-control session-artifact-v1` with the original source, helper,
+service and receipt pins. Omit replay flags. The fixed sequencer has no bridge,
+listener or external request input. It must create a new private branch directory
+and hold its exclusive directory lock before starting any guest. A second
+invocation cannot join that branch. The trusted operator provides the dedicated
+stock service. The control grants pause between its four serial calls.
+
+`ReadSnapshotArtifact(branch, exact_generation, caller, object, offset, length)`
+returns immutable bytes. The only authorized object is `fixture-value`. It has
+no guest pathname semantics. The operation checks the explicit generation
+against the latest publication under the admission lock. It rejects a foreign
+key, dirty branch, pending operation, unknown pause permission, invalid byte
+range or digest mismatch. Rejection cannot dispatch to a guest.
+
+After each stock save and source exit, the sequencer restores a disposable
+validation VM from the exact committed snapshot. It checks the catalog, guest
+identity, fixed root-owned regular file, mode, size and expected bytes. It
+confirms validation VM exit before releasing the new generation and artifact
+under one admission lock. `view-<id>.json` records catalog and content digests,
+layer descriptors, clone identity and validation cost. The workload never opens
+the file on an artifact read. No Linux open, atime update or filesystem
+notification is part of this separate host operation.
+
+Preparation publishes S0. The four steps read `old` from S0, modify from S0
+and publish S2, read `new` from S2, then modify from S2 and publish S4. The
+final validation clone must read `end`. `control.jsonl` records reply bytes,
+starting generation, actual boundary, operation time and total step time.
+Keep all validation restores and preparation costs separate from workload
+restores. This is a mechanism control only. It contributes no benchmark skips.
+
+Use separate fresh attempts for `-artifact-failure before-s2` and
+`-artifact-failure after-save-s2`. The first must retain the dirty VM and
+refuse the old artifact; a recovery checkpoint and validation clone must
+return `new`. The second must exit unsuccessfully after the provider save.
+No workload restore or verifier release may follow that ambiguous publication.
+Keep the provider child for audit until the operator cleans up.
+
+## Ordinary guest file reads
 
 The stock worker rejects `-positive-control isolated-noatime-single-caller`
 before guest creation. No guard that enforces exclusive admission and observer
 exclusion for the full fixture lifetime has qualified. A command-line flag
-or a scan of open descriptors is not such a guard. The following protocol
-describes the blocked fixture, not a successful native result. It requires
-exclusive access to the guest and isolated peers. Only the fixed control program
-may use its private mount. No other clients, guest workloads, required deadlines,
-or observers may access it. Do not enable this contract on a benchmark run.
-
-The control creates a root-only file on a new noatime tmpfs. It publishes its
-initial state before step 1. For each generation, it restores a disposable VM
-from that exact snapshot. It verifies guest identity, pathname, mount options,
-owner, mode, size and expected bytes. It rejects relevant inotify marks and
-fanotify observers. It deletes the inspection VM and confirms VMM exit. Only
-then can a read use the retained immutable bytes. Each view has a separate
-`view-<snapshot>.json` receipt. Missing evidence fails the control.
-
-`control.jsonl` records each starting generation, the source of the read, the
-retained reply and the boundary action. Steps 1 and 3 must read `old` and `new`
-without restoring the workload. Steps 2 and 4 must restore their latest parent,
-return `old` and `new`, and publish S2 and S4 respectively. The stock helper
-records the two publishes, the preparation publish, and the distinct inspection
-restores. The final inspection must read `end`. These are correctness costs,
-not benchmark samples.
-
-In a separate fresh attempt, add `-control-fail-before-s2`. The control rejects
-publication before it calls the provider. The next read must return `new` from
-the retained live VM. The latest published snapshot remains S0. The operator
-must delete the retained guest. A stock helper error after publication starts
-has unknown recovery status and blocks all further admission. Keep lifecycle
-receipts and remove all control snapshots and guests after verification.
+or a scan of open descriptors is not such a guard. Ordinary fix-git reads
+continue through the guest. Never translate them into host artifact requests.
 
 ## Original replay modes
 

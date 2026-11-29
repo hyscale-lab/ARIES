@@ -31,6 +31,7 @@ type campaign struct {
 	groupOf   [18]int
 	receipts  [18]string
 	from      [18]string
+	ledger    []byte
 }
 
 func loadCampaign(path, arm string, plan replay.Plan, l *lifecycle) (*campaign, error) {
@@ -45,6 +46,7 @@ func loadCampaign(path, arm string, plan replay.Plan, l *lifecycle) (*campaign, 
 	if err = json.Unmarshal(data, &c); err != nil {
 		return nil, err
 	}
+	c.ledger = data
 	for i := range c.Groups {
 		g := &c.Groups[i]
 		if g.Progress != "unknown" || g.Handles != "unproven" {

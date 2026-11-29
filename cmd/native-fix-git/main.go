@@ -36,6 +36,7 @@ func run(ctx context.Context) error {
 	var checkpoint bool
 	var arm, ledger string
 	var control string
+	var artifact, failure string
 	var failBeforeS2 bool
 	var timeout time.Duration
 	flag.StringVar(&source, "source", "", "private source occurrence")
@@ -52,8 +53,13 @@ func run(ctx context.Context) error {
 	flag.StringVar(&arm, "session-arm", "", "whole-session comparator: stock or e1")
 	flag.StringVar(&ledger, "boundary-ledger", "", "frozen fix-git T1 ledger")
 	flag.StringVar(&control, "positive-control", "", "opt in to the isolated-noatime-single-caller fixture")
+	flag.StringVar(&artifact, "artifact-control", "", "separate session-artifact-v1 mechanism control")
+	flag.StringVar(&failure, "artifact-failure", "", "inject before-s2 or after-save-s2 in the artifact control")
 	flag.BoolVar(&failBeforeS2, "control-fail-before-s2", false, "inject a pre-publication failure in the separate control")
 	flag.Parse()
+	if artifact != "" && (artifact != "session-artifact-v1" || control != "" || failBeforeS2 || arm != "" || ledger != "" || checkpoint || evidence || dependency) || failure != "" && (artifact == "" || failure != "before-s2" && failure != "after-save-s2") {
+		return errors.New("mixed or invalid session artifact control")
+	}
 	if failBeforeS2 && control == "" {
 		return errors.New("failure injection requires a control")
 	}
@@ -98,6 +104,21 @@ func run(ctx context.Context) error {
 	if err := os.Mkdir(l.dir, 0700); err != nil {
 		return err
 	}
+	if campaign != nil {
+		if err := os.WriteFile(filepath.Join(l.dir, "boundary-ledger.json"), campaign.ledger, 0600); err != nil {
+			return err
+		}
+	}
+	if artifact != "" {
+		branch, err := os.Open(l.dir)
+		if err != nil {
+			return err
+		}
+		defer branch.Close()
+		if err = syscall.Flock(int(branch.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			return errors.New("fixture branch already has an owner")
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout+5*time.Minute)
 	defer cancel()
 	r, err := l.invoke(ctx, "initial")
@@ -106,6 +127,9 @@ func run(ctx context.Context) error {
 	}
 	if err := l.bind(ctx, r); err != nil {
 		return err
+	}
+	if artifact != "" {
+		return l.artifactControl(ctx, failure)
 	}
 	log := logrus.New()
 	log.SetOutput(io.Discard)

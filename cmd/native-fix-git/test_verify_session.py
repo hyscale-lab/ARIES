@@ -1,3 +1,6 @@
+"""Counter controls only. Native qualification uses the real frozen ledger and grader."""
+import copy
+import hashlib
 import json
 import pathlib
 import runpy
@@ -5,38 +8,68 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-verify = runpy.run_path(str(pathlib.Path(__file__).with_name("verify-session.py")))["verify"]
+module = runpy.run_path(str(pathlib.Path(__file__).with_name("verify-session.py")))
+verify, base, wait = (module[k] for k in ("verify", "BASE", "WAIT"))
 
 
-class VerifiedSession(unittest.TestCase):
-    def test_no_count_without_audit_and_grade(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            out = pathlib.Path(tmp)
-            receipt = out / "verified-session.json"
-            exit_file = out / "exit"
-            exit_file.write_text("0")
-            (out / "final-sandbox-id").write_text("guest")
-            rows = [dict(source_sequence=n, caller_sha256="a"*64, actual_sha256="a"*64) for n in range(1, 18)]
-            result = dict(session_arm="e1", eligible_for_native_verifier=True, quarantined=False,
-                          caller_succeeded=True, bridge_revoked=True, source_dependency_post_confirmed=True,
-                          checkpoint_status="disabled", responses=dict(status="available", calls=rows),
-                          groups=[dict(decision=dict(Action="stay-live")) for _ in range(9)])
-            rows[-1]["actual_sha256"] = "b"*64
-            (out / "result.json").write_text(json.dumps(result))
-            with patch("subprocess.run") as invoke, self.assertRaisesRegex(ValueError, "audit"):
-                verify(out, out, exit_file)
-            invoke.assert_not_called()
-            self.assertFalse(receipt.exists())
-            rows[-1]["actual_sha256"] = "a"*64
-            (out / "result.json").write_text(json.dumps(result))
-            with patch("subprocess.run"), self.assertRaises(FileNotFoundError):
-                verify(out, out, exit_file)
-            self.assertFalse(receipt.exists())
-            grade = out / "fresh-verifier"
-            grade.mkdir()
-            (grade / "exit.code").write_text("1")
-            (grade / "reward.txt").write_text("1")
-            (grade / "ctrf.json").write_text('{"results":{"summary":{"passed":1,"failed":0}}}')
-            with patch("subprocess.run"), self.assertRaisesRegex(ValueError, "verifier"):
-                verify(out, out, exit_file)
-            self.assertFalse(receipt.exists())
+class SessionCounter(unittest.TestCase):
+    def test_complete_session_and_refusals(self):
+        members = [[3, 4], [5], [6], [7, 8, 9], [10, 11, 12, 13], [14], [15], [16], [17]]
+        groups = [dict(group=i, source_sequences=seq, tool_id_sha256=hashlib.sha256(bytes([i])).hexdigest(),
+                       progress="unknown", outstanding_background_handles="unproven")
+                  for i, seq in enumerate(members, 1)]
+        ledger = json.dumps(dict(groups=groups, ungrouped=[1, 2])).encode()
+        pin = hashlib.sha256(ledger).hexdigest()
+        for case in ("valid", "duplicate", "members", "wrong-latest", "sandbox", "transition",
+                     "missing-wait", "wire", "skipped", "wrong-test", "wrong-tree"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                out = pathlib.Path(tmp)
+                for f in ("initial-sandbox-id", "cleanup-sandbox-id", "final-sandbox-id"):
+                    (out/f).write_text("guest")
+                (out/"exit").write_text("0")
+                (out/"bindings.json").write_text(json.dumps(dict(workload=dict(generation=1,sandbox_id="guest",allow_zero=False))))
+                (out/"boundary-ledger.json").write_bytes(ledger)
+                rows = copy.deepcopy(groups)
+                for r in rows:
+                    r.update(decision=dict(Step=r["group"], Parent=base, Latest=base, Action="stay-live", Pending=0),
+                             decision_unix_ns=100)
+                wire = [dict(source_sequence=n, caller_sha256=module["POST"], actual_sha256=module["POST"],
+                             actual_grpc_code="OK") for n in range(1, 18)]
+                result = dict(session_arm="stock", base_snapshot=base, last_snapshot=base, checkpoint=False,
+                              eligible_for_native_verifier=True, quarantined=False, caller_succeeded=True,
+                              bridge_revoked=True, source_dependency_post_confirmed=True, checkpoint_status="disabled",
+                              responses=dict(status="available", calls=wire), boundary_ledger_sha256=pin,
+                              groups=rows, ungrouped=[1, 2], dispatch_parent_by_sequence=[base]*17,
+                              start_unix_ns=1, caller_end_unix_ns=wait+100, final_wait_ns=wait,
+                              timing=[dict(Sequence=n, RequestUnixNS=n, DispatchUnixNS=n,
+                                           FirstReplyUnixNS=n+1, CompleteUnixNS=n+2) for n in range(1, 18)])
+                if case=="duplicate": rows[-1]=rows[0]
+                if case=="members": rows[3]["source_sequences"]=[8, 9]
+                if case=="wrong-latest": rows[2]["decision"]["Latest"]="S2"
+                if case=="sandbox": (out/"initial-sandbox-id").write_text("other")
+                if case=="transition": (out/"lifecycle.jsonl").write_text('{"event":"restore_created"}\n')
+                if case=="missing-wait": result["caller_end_unix_ns"]=19
+                if case=="wire": wire[0]["actual_sha256"]="b"*64
+                (out/"result.json").write_text(json.dumps(result))
+
+                def grade(*args, **kwargs):
+                    d=out/"fresh-verifier"
+                    d.mkdir()
+                    (d/"exit.code").write_text("0")
+                    (d/"reward.txt").write_text("1")
+                    (d/"tree-and-files.sha256").write_text("\n".join(module["TREE"]) if case!="wrong-tree" else "bad")
+                    tests=[dict(name=n, status="passed") for n in ("test_about_file", "test_layout_file")]
+                    summary=dict(tests=2, passed=2, failed=0, skipped=0, other=0, pending=0)
+                    if case=="wrong-test": tests[1]["name"]="another"
+                    if case=="skipped":
+                        tests[1]["status"]="skipped"
+                        summary.update(passed=1, skipped=1)
+                    (d/"ctrf.json").write_text(json.dumps(dict(results=dict(summary=summary, tests=tests))))
+
+                with patch.dict(verify.__globals__, LEDGER=pin), patch("subprocess.run", side_effect=grade):
+                    if case=="valid":
+                        verify(out, out, out/"exit")
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify(out, out, out/"exit")
+                self.assertEqual((out/"verified-session.json").exists(), case=="valid")
