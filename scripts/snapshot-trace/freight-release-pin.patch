@@ -1,6 +1,6 @@
 diff --git a/cmd/aries-agentenv-replay/freight_lifecycle.go b/cmd/aries-agentenv-replay/freight_lifecycle.go
 new file mode 100644
-index 0000000..ec48737
+index 0000000..5bc007a
 --- /dev/null
 +++ b/cmd/aries-agentenv-replay/freight_lifecycle.go
 @@ -0,0 +1,110 @@
@@ -24,10 +24,10 @@ index 0000000..ec48737
 +var freightPrefixOnly = flag.Bool("freight-prefix-only", false, "sacrificial Freight preflight: stop after call 3 and audit the prefix")
 +
 +func (l *stockLifecycle) configureFreight(arm string, r *harbor.Recording) error {
-+	if *freightPrefixOnly && arm != "release-pin-unsafe" {
-+		return errors.New("Freight prefix preflight requires the disposable release-pin arm")
-+	}
 +	if arm == "" {
++		if *freightPrefixOnly {
++			return errors.New("Freight prefix preflight requires a disposable arm")
++		}
 +		return nil
 +	}
 +	if arm != "stock" && arm != "release-pin-unsafe" {
@@ -75,8 +75,8 @@ index 0000000..ec48737
 +}
 +
 +func (l *stockLifecycle) finishFreightPrefix(ctx context.Context) error {
-+	if l.pending || l.freightArm != "release-pin-unsafe" {
-+		return errors.New("Freight prefix must stop on the live release-pin replacement VM")
++	if l.pending || l.freightArm == "" {
++		return errors.New("Freight prefix must stop on its live replacement VM")
 +	}
 +	done, err := l.exchange(ctx, "prefix-audit", 6, nil)
 +	if err != nil {
@@ -116,10 +116,10 @@ index 0000000..ec48737
 +}
 diff --git a/cmd/aries-agentenv-replay/freight_lifecycle_test.go b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
 new file mode 100644
-index 0000000..cd173a5
+index 0000000..ac51242
 --- /dev/null
 +++ b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,244 @@
 +package main
 +
 +import (
@@ -150,6 +150,8 @@ index 0000000..cd173a5
 +		{"release-pin-unsafe", "checkpoint", "consider:4 checkpoint:4", "seed-vm"},
 +		{"release-pin-unsafe", "running", "consider:4 checkpoint:4 restore:5 consider:5 consider:6 audit:0", "seed-vm vm-5 vm-5"},
 +		{"release-pin-unsafe", "progress", "consider:4 checkpoint:4 restore:5 consider:5 consider:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-5"},
++		{"stock", "prefix", "consider:4 checkpoint:4 restore:5 consider:5 checkpoint:5 restore:6 prefix-audit:6", "seed-vm vm-5 vm-6"},
++		{"stock", "prefix-running", "consider:4 checkpoint:4 restore:5 consider:5 checkpoint:5 restore:6", "seed-vm vm-5 vm-6"},
 +		{"release-pin-unsafe", "prefix", "consider:4 checkpoint:4 restore:5 consider:5 skip:5 restore:6 prefix-audit:6", "seed-vm vm-5 vm-6"},
 +		{"release-pin-unsafe", "prefix-running", "consider:4 checkpoint:4 restore:5 consider:5 skip:5 restore:6", "seed-vm vm-5 vm-6"},
 +	} {
@@ -186,7 +188,7 @@ index 0000000..cd173a5
 +    assert snapshot == parent, (step, vm, snapshot, parent)
 +    result = {'snapshot': snapshot, 'sandbox': 'vm-' + step, 'token': 'test-token'}
 +elif phase == 'prefix-audit':
-+    assert (vm, snapshot, step) == ('vm-6', 'child-4', '6')
++    assert (vm, snapshot, step) == ('vm-6', 'child-5' if options[-1] == 'stock' else 'child-4', '6')
 +    result = {'action': 'prefix_audited', 'snapshot': snapshot, 'sandbox': vm}
 +else:
 +    result = {}
@@ -341,6 +343,25 @@ index 0000000..cd173a5
 +	}
 +	if err := (&stockLifecycle{}).configureFreight("release-pin-unsafe", &harbor.Recording{}); err == nil {
 +		t.Fatal("unpinned plan admitted")
++	}
++}
++
++func TestFreightPrefixFlagAdmitsBothArmsBeforeSourceValidation(t *testing.T) {
++	old := *freightPrefixOnly
++	*freightPrefixOnly = true
++	t.Cleanup(func() { *freightPrefixOnly = old })
++	for _, arm := range []string{"stock", "release-pin-unsafe"} {
++		l := &stockLifecycle{
++			g:        &guest{url: "http://127.0.0.1:1", runtime: "runc", container: "zb-workload"},
++			snapshot: "01a22655-3ec1-79b1-bdff-6e8f54771b9b",
++		}
++		err := l.configureFreight(arm, &harbor.Recording{})
++		if err == nil || !strings.Contains(err.Error(), "immutable reviewed source pair") {
++			t.Fatalf("%s did not reach source validation: %v", arm, err)
++		}
++	}
++	if err := (&stockLifecycle{}).configureFreight("", &harbor.Recording{}); err == nil {
++		t.Fatal("prefix enabled without a disposable arm")
 +	}
 +}
 diff --git a/cmd/aries-agentenv-replay/lifecycle.go b/cmd/aries-agentenv-replay/lifecycle.go
@@ -530,7 +551,7 @@ index 3b6ba18..67f8ec0 100644
 +		return errors.New("bounded preflight did not reach its stop boundary")
 +	}
 diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/checkpoint.py
-index 90163a7..1bf195d 100644
+index 90163a7..47802df 100644
 --- a/scripts/zb-trace/stock/checkpoint.py
 +++ b/scripts/zb-trace/stock/checkpoint.py
 @@ -5,0 +6 @@ import hashlib
@@ -824,11 +845,12 @@ index 90163a7..1bf195d 100644
 +                           restore_step=e['step'], restore_phase=e['phase'], publication_step=b['step'],
 +                           source_sandbox_id=released['source_sandbox_id'], source_exit_phase=released['phase'],
 +                           elapsed_ns=ready[0]['time_ns'] - e['begin_ns'])
-@@ -304,0 +576,52 @@ class Pilot:
+@@ -304,0 +576,80 @@ class Pilot:
 +    def prefix_audit(self):
 +        a = self.a
-+        if a.freight_disposable_arm != 'release-pin-unsafe' or a.step != 6:
++        if a.freight_disposable_arm not in FREIGHT_ARMS or a.step != 6:
 +            raise ValueError('Freight prefix audit requires the disposable call-3 replacement')
++        stock = a.freight_disposable_arm == 'stock'
 +        events = [json.loads(line) for line in (a.output/'events.jsonl').read_text().splitlines()]
 +        tool_events = ('tool_request', 'tool_dispatch', 'tool_reply')
 +        tools = [r for r in events if r['event'] in tool_events]
@@ -848,44 +870,71 @@ index 90163a7..1bf195d 100644
 +        rows = [json.loads(line) for line in self.events.read_text().splitlines()]
 +        order = (
 +            ('published', 'checkpoint', 4), ('source_exit', 'checkpoint', 4), ('pack_built', 'checkpoint', 4),
-+            ('restore_created', 'restore', 5), ('restore_ready', 'restore', 5), ('source_exit', 'skip', 5),
-+            ('freight_skip_complete', 'skip', 5), ('restore_created', 'restore', 6), ('restore_ready', 'restore', 6),
++            ('restore_created', 'restore', 5), ('restore_ready', 'restore', 5),
 +        )
-+        names = {name for name, _, _ in order} | {'freight_prefix_audited', 'freight_oracle_begin'}
++        if stock:
++            order += (('published', 'checkpoint', 5), ('source_exit', 'checkpoint', 5), ('pack_built', 'checkpoint', 5))
++        else:
++            order += (('source_exit', 'skip', 5), ('freight_skip_complete', 'skip', 5))
++        order += (('restore_created', 'restore', 6), ('restore_ready', 'restore', 6))
++        names = {name for name, _, _ in order} | {'freight_skip_complete', 'freight_prefix_audited', 'freight_oracle_begin'}
 +        chain = [r for r in rows if r['event'] in names]
 +        if (tuple((r['event'], r.get('phase'), r.get('step')) for r in chain) != order
-+                or any(r.get('snapshot_id') != a.snapshot for r in chain)
 +                or any(x['time_ns'] >= y['time_ns'] for x, y in zip(chain, chain[1:]))):
-+            raise ValueError('Freight prefix did not complete the single-child native lineage')
-+        _, _, _, created, second, exited, skipped, replacement, third = chain
++            raise ValueError('Freight prefix did not complete the native lineage for its arm')
++        first, _, _, created, second, *tail = chain
++        child = first['snapshot_id']
++        operations = tail[:-2]
++        replacement, third = tail[-2:]
++        if (not child or child == FREIGHT_SEED or first['parent_snapshot_id'] != FREIGHT_SEED
++                or any(r.get('snapshot_id') != child for r in chain[:5])
++                or any(r.get('snapshot_id') != a.snapshot for r in tail)):
++            raise ValueError('Freight prefix used a snapshot outside its publication lineage')
++        if stock:
++            published, exited, built = operations
++            if (a.snapshot in (FREIGHT_SEED, child)
++                    or any(r['parent_snapshot_id'] != child for r in (published, built))
++                    or built['source_sandbox_id'] != second['sandbox_id']
++                    or built['source_generation'] != 2):
++                raise ValueError('stock prefix did not publish a distinct call-2 child')
++            source_evidence = (published, exited, built['census'])
++        else:
++            exited, skipped = operations
++            if (a.snapshot != child or skipped['parent_snapshot_id'] != child or skipped['snapshot_bytes'] != 0):
++                raise ValueError('release-pin prefix did not retain the call-1 child without publishing')
++            source_evidence = (exited, skipped)
 +        if (second['sandbox_id'] != created['sandbox_id'] or second['sandbox_id'] == a.sandbox
 +                or any(r['source_sandbox_id'] != second['sandbox_id'] or
 +                       (r['source_pid'], r['source_start_ticks']) != (second['pid'], second['start_ticks'])
-+                       for r in (exited, skipped))
-+                or skipped['parent_snapshot_id'] != a.snapshot or skipped['snapshot_bytes'] != 0
++                       for r in source_evidence)
 +                or (second['generation'], third['generation'], self.work['generation']) != (2, 3, 3)
 +                or (second['pid'], second['start_ticks']) == (third['pid'], third['start_ticks'])
 +                or any(r['sandbox_id'] != a.sandbox for r in (replacement, third, self.work))
 +                or third['socket'] != self.work['socket'] or self.work['allow_zero']
 +                or not tools[2]['monotonic_ns'] <= created['begin_ns'] <= second['time_ns'] <= tools[4]['monotonic_ns']
-+                or not tools[5]['monotonic_ns'] <= exited['time_ns'] <= replacement['begin_ns']
++                or not tools[5]['monotonic_ns'] <= operations[0]['time_ns'] <= operations[-1]['time_ns'] <= replacement['begin_ns']
 +                or not tools[6]['monotonic_ns'] <= replacement['begin_ns'] <= third['time_ns'] <= tools[7]['monotonic_ns']):
 +            raise ValueError('Freight prefix did not restore its own child before call 3')
++        catalog = self.store/'catalog/records'
++        if {p.stem for p in catalog.glob('*.json')} != {FREIGHT_SEED, child, a.snapshot}:
++            raise ValueError('Freight prefix catalog does not match its publication lineage')
 +        self.detail(a.sandbox, a.snapshot)
 +        self.audit()
 +        self.event('freight_prefix_audited', snapshot_id=a.snapshot, sandbox_id=a.sandbox,
++                   arm=a.freight_disposable_arm, call1_snapshot_id=child,
++                   call2_publication_id=a.snapshot if stock else None,
 +                   calls=3, full_session=False, artifact_oracle_run=False)
 +        return dict(action='prefix_audited', snapshot=a.snapshot, sandbox=a.sandbox)
 +
-@@ -308 +631 @@ if __name__ == '__main__':
+@@ -308 +659 @@ if __name__ == '__main__':
 -    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit'))
 +    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit', 'consider', 'skip', 'prefix-audit'))
-@@ -316,0 +640,4 @@ if __name__ == '__main__':
+@@ -316,0 +668,4 @@ if __name__ == '__main__':
 +    p.add_argument('--freight-disposable-arm', choices=FREIGHT_ARMS)
 +    p.add_argument('--progress', choices=('eligible', 'tool_progress', 'no_following_work'))
 +    p.add_argument('--proposed', choices=('checkpoint', 'skip', 'live'))
 +    p.add_argument('--nomination-block', choices=('', 'carried_live_progress', 'no_call_one_publication'), default='')
-@@ -317,0 +645,7 @@ if __name__ == '__main__':
+@@ -317,0 +673,7 @@ if __name__ == '__main__':
 +    if a.freight_disposable_arm:
 +        if not ipaddress.ip_address(urlsplit(a.url).hostname).is_loopback or a.pack_census or a.kvm_slot_log:
 +            p.error('disposable Freight requires the private loopback service and host-only observations')
@@ -893,7 +942,7 @@ index 90163a7..1bf195d 100644
 +        p.error('explicit disposable Freight arm required')
 +    if a.phase == 'consider' and (not a.progress or not a.proposed or a.step not in FREIGHT_STEPS):
 +        p.error('Freight boundary requires the frozen step and actual progress decision')
-@@ -319,2 +653,14 @@ if __name__ == '__main__':
+@@ -319,2 +681,14 @@ if __name__ == '__main__':
 -    action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore, 'audit': pilot.audit}
 -    print(json.dumps(action[a.phase]()), flush=True)
 +    action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,
@@ -911,7 +960,7 @@ index 90163a7..1bf195d 100644
 +            pilot.event('freight_operation_end', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start, ok=ok)
 +    print(json.dumps(result), flush=True)
 diff --git a/scripts/zb-trace/stock/run-pilot.py b/scripts/zb-trace/stock/run-pilot.py
-index a8a7486..2199ed3 100644
+index a8a7486..35e5fa0 100644
 --- a/scripts/zb-trace/stock/run-pilot.py
 +++ b/scripts/zb-trace/stock/run-pilot.py
 @@ -4,0 +5 @@ from contextlib import ExitStack, contextmanager
@@ -1061,21 +1110,21 @@ index a8a7486..2199ed3 100644
 @@ -173,0 +241,3 @@ if __name__ == '__main__':
 +    parser.add_argument('--freight-disposable-arm', choices=FREIGHT_ARMS)
 +    parser.add_argument('--freight-prefix-only', action='store_true',
-+                        help='sacrificial release-pin preflight, no fourth tool or full-session oracle')
++                        help='sacrificial Freight preflight, no fourth tool or full-session oracle')
 @@ -175 +245,6 @@ if __name__ == '__main__':
 -    run(parser.parse_args())
 +    args = parser.parse_args()
 +    if args.freight_disposable_arm and (not args.checkpoint or args.deep or not args.tb41_dir or args.socket):
 +        parser.error('disposable Freight requires stock checkpoints, the pinned source and host-only observations')
-+    if args.freight_prefix_only and args.freight_disposable_arm != 'release-pin-unsafe':
-+        parser.error('Freight prefix requires the disposable release-pin arm')
++    if args.freight_prefix_only and not args.freight_disposable_arm:
++        parser.error('Freight prefix requires a disposable arm')
 +    run(args)
 diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/stock/test_freight_release.py
 new file mode 100644
-index 0000000..d520ee5
+index 0000000..8235395
 --- /dev/null
 +++ b/scripts/zb-trace/stock/test_freight_release.py
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,418 @@
 +import argparse
 +from contextlib import contextmanager
 +import importlib.util
@@ -1084,6 +1133,7 @@ index 0000000..d520ee5
 +import os
 +from pathlib import Path
 +import subprocess
++import sys
 +import tempfile
 +import unittest
 +from unittest.mock import patch
@@ -1104,9 +1154,30 @@ index 0000000..d520ee5
 +
 +
 +class FreightReleaseTest(unittest.TestCase):
-+    def test_prefix_audit_requires_same_child_and_no_fourth_dispatch(self):
-+        for fault in ('', 'fourth-dispatch', 'no-skip', 'wrong-child'):
-+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as d:
++    def test_prefix_cli_accepts_both_arms_and_refuses_missing_arm(self):
++        launcher = Path(__file__).with_name('run-pilot.py')
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            cmd = [sys.executable, '-B', str(launcher), str(root), str(root/'out'), '--checkpoint',
++                   '--tb41-dir', str(root/'source'), '--freight-prefix-only']
++            for arm in ('stock', 'release-pin-unsafe'):
++                with self.subTest(arm=arm):
++                    run = subprocess.run([*cmd, '--freight-disposable-arm', arm], capture_output=True, text=True)
++                    self.assertIn('restored-id', run.stderr)
++            run = subprocess.run(cmd, capture_output=True, text=True)
++            self.assertEqual(run.returncode, 2)
++            self.assertIn('prefix requires', run.stderr)
++
++    def test_prefix_audit_requires_the_arm_lineage_and_no_fourth_dispatch(self):
++        cases = (
++            ('stock', ''), ('stock', 'wrong-child'), ('stock', 'no-publication'),
++            ('stock', 'same-child'), ('stock', 'wrong-parent'), ('stock', 'wrong-source'),
++            ('release-pin-unsafe', ''), ('release-pin-unsafe', 'fourth-dispatch'),
++            ('release-pin-unsafe', 'no-skip'), ('release-pin-unsafe', 'wrong-child'),
++            ('release-pin-unsafe', 'unexpected-publication'), ('release-pin-unsafe', 'unexpected-catalog'),
++        )
++        for arm, fault in cases:
++            with self.subTest(arm=arm, fault=fault), tempfile.TemporaryDirectory() as d:
 +                root = Path(d)
 +                service = root/'service'
 +                (service/'xdg/aenv').mkdir(parents=True)
@@ -1115,9 +1186,10 @@ index 0000000..d520ee5
 +                (root/'bindings.json').write_text(json.dumps({
 +                    'workload': dict(sandbox_id='third-vm', generation=3, allow_zero=False, socket='/third.socket'),
 +                }))
++                latest = 'call-2-child' if arm == 'stock' and fault != 'same-child' else 'child'
 +                pilot = Pilot(argparse.Namespace(
-+                    phase='prefix-audit', service=service, output=root, url=url, sandbox='third-vm', snapshot='child',
-+                    step=6, freight_disposable_arm='release-pin-unsafe',
++                    phase='prefix-audit', service=service, output=root, url=url, sandbox='third-vm', snapshot=latest,
++                    step=6, freight_disposable_arm=arm,
 +                ))
 +                events = [dict(event=event, sequence=n, step_id=n+3, source_call_id=f'call-{n}',
 +                               exit_code=0, monotonic_ns=(n-1)*100+offset)
@@ -1128,7 +1200,8 @@ index 0000000..d520ee5
 +                    events.append(dict(event='tool_dispatch', sequence=4, monotonic_ns=300))
 +                (root/'events.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in events))
 +                life = [
-+                    dict(event='published', step=4, phase='checkpoint', snapshot_id='child', time_ns=45),
++                    dict(event='published', step=4, phase='checkpoint', snapshot_id='child',
++                         parent_snapshot_id=FREIGHT_SEED, time_ns=45),
 +                    dict(event='source_exit', step=4, phase='checkpoint', snapshot_id='child', time_ns=50),
 +                    dict(event='pack_built', step=4, phase='checkpoint', snapshot_id='child', time_ns=60),
 +                    dict(event='restore_created', step=5, phase='restore', snapshot_id='child',
@@ -1140,14 +1213,38 @@ index 0000000..d520ee5
 +                    dict(event='freight_skip_complete', step=5, phase='skip', snapshot_id='child',
 +                         parent_snapshot_id='child', source_sandbox_id='second-vm', source_pid=88,
 +                         source_start_ticks=25, snapshot_bytes=0, time_ns=150),
-+                    dict(event='restore_created', step=6, phase='restore', snapshot_id='child',
++                    dict(event='restore_created', step=6, phase='restore', snapshot_id=latest,
 +                         sandbox_id='third-vm', begin_ns=211, time_ns=215),
-+                    dict(event='restore_ready', step=6, phase='restore', snapshot_id='foreign' if fault == 'wrong-child' else 'child',
++                    dict(event='restore_ready', step=6, phase='restore', snapshot_id='foreign' if fault == 'wrong-child' else latest,
 +                         sandbox_id='third-vm', pid=99, start_ticks=33, generation=3, socket='/third.socket', time_ns=220),
 +                ]
 +                if fault == 'no-skip':
 +                    del life[6]
++                if arm == 'stock' or fault == 'unexpected-publication':
++                    fields = dict(step=5, phase='checkpoint', snapshot_id=latest,
++                                  source_sandbox_id='second-vm', source_pid=88, source_start_ticks=25)
++                    third_publication = [
++                        dict(event='published', time_ns=143,
++                             parent_snapshot_id='foreign' if fault == 'wrong-parent' else 'child',
++                             **fields),
++                        dict(event='source_exit', time_ns=145, **fields),
++                        dict(event='pack_built', time_ns=150, parent_snapshot_id='child', source_generation=2,
++                             census=dict(source_sandbox_id='second-vm', source_pid=88, source_start_ticks=25),
++                             **fields),
++                    ]
++                    if fault == 'wrong-source':
++                        third_publication[0]['source_pid'] = 897
++                    if fault == 'no-publication':
++                        del third_publication[0]
++                    life[5:7] = third_publication
 +                pilot.events.write_text(''.join(json.dumps(row)+'\n' for row in life))
++                catalog = pilot.store/'catalog/records'
++                catalog.mkdir(parents=True)
++                deployed = {FREIGHT_SEED, 'child', latest}
++                if fault == 'unexpected-catalog':
++                    deployed.add('unreceipted-child')
++                for snapshot in deployed:
++                    (catalog/f'{snapshot}.json').write_text('{}\n')
 +                with patch.object(pilot, 'detail') as detail, patch.object(pilot, 'audit') as audit:
 +                    if fault:
 +                        with self.assertRaises(ValueError):
@@ -1155,13 +1252,16 @@ index 0000000..d520ee5
 +                        audit.assert_not_called()
 +                    else:
 +                        self.assertEqual(pilot.prefix_audit(), dict(
-+                            action='prefix_audited', snapshot='child', sandbox='third-vm',
++                            action='prefix_audited', snapshot=latest, sandbox='third-vm',
 +                        ))
-+                        detail.assert_called_once_with('third-vm', 'child')
++                        detail.assert_called_once_with('third-vm', latest)
 +                        audit.assert_called_once_with()
 +                        receipt = json.loads(pilot.events.read_text().splitlines()[-1])
 +                        self.assertEqual(receipt['event'], 'freight_prefix_audited')
 +                        self.assertFalse(receipt['full_session'])
++                        self.assertEqual(receipt['arm'], arm)
++                        self.assertEqual(receipt['call1_snapshot_id'], 'child')
++                        self.assertEqual(receipt['call2_publication_id'], latest if arm == 'stock' else None)
 +
 +    def test_live_boundary_refuses_active_descendant_or_separate_network_namespace(self):
 +        with tempfile.TemporaryDirectory() as d:
@@ -1255,7 +1355,8 @@ index 0000000..d520ee5
 +        spec.loader.exec_module(launcher)
 +        expected = 'c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363'
 +        for arm, digest, prefix in (('stock', expected, False), ('release-pin-unsafe', expected, False),
-+                                    ('release-pin-unsafe', '0'*64, False), ('release-pin-unsafe', None, True)):
++                                    ('release-pin-unsafe', '0'*64, False), ('stock', None, True),
++                                    ('release-pin-unsafe', None, True)):
 +            with self.subTest(arm=arm, match=digest == expected, prefix=prefix), tempfile.TemporaryDirectory() as d:
 +                root = Path(d)
 +                prep, source, service = (root/path for path in ('prep', 'source', 'service'))

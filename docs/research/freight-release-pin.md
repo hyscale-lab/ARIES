@@ -101,15 +101,18 @@ or from an older generation.
 
 ## Sacrificial three-call preflight
 
-Use a separate approved service and scope. Add `--freight-prefix-only` to
-the preceding command with `ARM=release-pin-unsafe`. There is no prefix mode
-for the stock reference. The source pair is unchanged.
+Use a separate approved service and scope for each arm. Add
+`--freight-prefix-only` to the preceding command with `ARM=stock` first.
+Get independent approval of the stock prefix before `ARM=release-pin-unsafe`.
+The source pair is unchanged. The memory gate is separate.
 
 The host stops after the actual terminal reply to call 3. It does not
 checkpoint that boundary or submit call 4. If call 3 does not return a terminal
 reply, the run fails. The helper audits exactly three requests, dispatches and
-replies, the one publication, the skip, and both fresh restores of the same
-child. Success requires `replay_prefix_end` in `events.jsonl`,
+replies, and two fresh restores. Stock must publish a distinct call-2 child
+and restore it before call 3. Treatment must release call 2 without publishing
+and restore its own call-1 child before call 3. Success requires
+`replay_prefix_end` in `events.jsonl`,
 `freight_prefix_audited` in `lifecycle.jsonl`, and `prefix-sandbox-id`. Use that
 ID for scoped cleanup. If the prefix fails, preserve its receipts and use
 the verified launch and `restore_created` IDs for cleanup.
