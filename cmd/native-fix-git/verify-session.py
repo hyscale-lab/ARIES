@@ -51,11 +51,13 @@ def verify(service, out, exit_file):
             and all(0<result["start_unix_ns"]<=t["RequestUnixNS"]<=t["DispatchUnixNS"]<=t["FirstReplyUnixNS"]<=t["CompleteUnixNS"] for t in timing)
             and result["final_wait_ns"]==WAIT and result["caller_end_unix_ns"]-max(t["CompleteUnixNS"] for t in timing)>=WAIT,
             "incomplete timing or final wait")
+    completed = {t["Sequence"]: t["CompleteUnixNS"] for t in timing}
     for i,(g,frozen) in enumerate(zip(groups,ledger["groups"]),1):
         d=g["decision"]
         require(all(g[k]==frozen[k] for k in ("group","source_sequences","tool_id_sha256","progress","outstanding_background_handles"))
                 and g["group"]==d["Step"]==i and d["Action"]=="stay-live" and d["Parent"]==d["Latest"]==BASE
-                and 0<=d["Pending"]<=17 and 0<g["decision_unix_ns"]<=result["caller_end_unix_ns"],
+                and 0<=d["Pending"]<=17
+                and max(completed[n] for n in frozen["source_sequences"]) <= g["decision_unix_ns"] <= result["caller_end_unix_ns"],
                 "wrong group identity, members, generation or decision")
     # The verifier creates a fresh output directory and rejects existing results.
     subprocess.run(["/local/benchmark-observer/fresh-verifier.sh", service, out, exit_file], check=True)

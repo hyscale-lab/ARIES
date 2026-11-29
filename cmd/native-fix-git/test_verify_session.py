@@ -21,7 +21,8 @@ class SessionCounter(unittest.TestCase):
         ledger = json.dumps(dict(groups=groups, ungrouped=[1, 2])).encode()
         pin = hashlib.sha256(ledger).hexdigest()
         for case in ("valid", "duplicate", "members", "wrong-latest", "sandbox", "transition",
-                     "missing-wait", "wire", "skipped", "wrong-test", "wrong-tree"):
+                     "missing-wait", "wire", "skipped", "wrong-test", "wrong-tree",
+                     "equal-completion", "early-completion"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 out = pathlib.Path(tmp)
                 for f in ("initial-sandbox-id", "cleanup-sandbox-id", "final-sandbox-id"):
@@ -50,6 +51,10 @@ class SessionCounter(unittest.TestCase):
                 if case=="transition": (out/"lifecycle.jsonl").write_text('{"event":"restore_created"}\n')
                 if case=="missing-wait": result["caller_end_unix_ns"]=19
                 if case=="wire": wire[0]["actual_sha256"]="b"*64
+                if case in ("equal-completion", "early-completion"):
+                    # RPC 10 finishes last in G5, despite its lower source sequence.
+                    result["timing"][9]["CompleteUnixNS"] = 50
+                    rows[4]["decision_unix_ns"] = 50 if case=="equal-completion" else 49
                 (out/"result.json").write_text(json.dumps(result))
 
                 def grade(*args, **kwargs):
@@ -67,9 +72,9 @@ class SessionCounter(unittest.TestCase):
                     (d/"ctrf.json").write_text(json.dumps(dict(results=dict(summary=summary, tests=tests))))
 
                 with patch.dict(verify.__globals__, LEDGER=pin), patch("subprocess.run", side_effect=grade):
-                    if case=="valid":
+                    if case in ("valid", "equal-completion"):
                         verify(out, out, out/"exit")
                     else:
                         with self.assertRaises(ValueError):
                             verify(out, out, out/"exit")
-                self.assertEqual((out/"verified-session.json").exists(), case=="valid")
+                self.assertEqual((out/"verified-session.json").exists(), case in ("valid", "equal-completion"))
