@@ -4350,11 +4350,69 @@ class ConvertATIFTest(unittest.TestCase):
 
     def test_completed_final_output_only_shell_plan_diagnostic(self):
         call_id = "mixed-plan"
-        source = LOCAL_SHELL + MIXED_PLAN + "\ntext(p);\n"
-        step = atif_terminal_step(call_id, source, OUTPUT, "{}")
+        shell, display = LOCAL_SHELL.splitlines()
+        deferred = "\n".join((shell, MIXED_PLAN, display + " text(p);"))
+        missing_terminal = "The receipt does not contain a typed terminal shell result."
+        old_detail = "The mixed shell and plan output-only layout is unsupported."
+        for label, source in (
+            ("shell-display-before-plan", LOCAL_SHELL + MIXED_PLAN + "\ntext(p);\n"),
+            ("shell-display-after-plan", deferred),
+            ("multi-digit-wall-time", deferred),
+            ("renamed-shell-and-plan", "\n".join((shell.replace("const r =", "const sample ="),
+                                                  MIXED_PLAN.replace("const p =", "const plan ="),
+                                                  "text(sample.output); text(plan);"))),
+        ):
+            step = atif_terminal_step(call_id, source, OUTPUT, "{}")
+            if label == "multi-digit-wall-time":
+                receipt = step["observation"]["results"][0]
+                receipt["content"] = receipt["content"].replace("Wall time 0.1 seconds", "Wall time 12.3 seconds", 1)
+            detail, other = (old_detail, missing_terminal) if label == "shell-display-before-plan" else (
+                missing_terminal, old_detail)
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {call_id}: {MIXED_SHELL_PLAN_REASON}: {detail}",
+                absent=("wrapper wait", other),
+            )
+
+        cross_linked = atif_terminal_step(call_id, deferred, OUTPUT, "{}")
+        cross_linked.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        earlier = atif_plan_step("earlier-plan", PLAN_INPUT)
+        earlier["observation"]["results"].append(cross_linked["observation"]["results"].pop())
         self.assert_receipt_rejects_both_modes(
-            "final-shell-plan", [step], f"call {call_id}: {MIXED_SHELL_PLAN_REASON}", absent=("wrapper wait",),
+            "cross-step-link", [earlier, cross_linked], f"call {call_id}: observation links to a different step",
+            absent=(MIXED_SHELL_PLAN_REASON,),
         )
+
+    def test_compound_local_observer_diagnostic(self):
+        call_id = "compound-observer"
+        reason = "inner_control_or_result_flow_not_bounded"
+        plan = FANOUT_PLAN_QUARTET.replace("{plan:", '{explanation:"Check sample",plan:')
+        running_source = plan + FINAL_SHELL_STATEMENT + "text(r.output);\n" + LOCAL_POLL
+        completed_source = plan + LOCAL_SHELL + LOCAL_POLL.rstrip("\n")
+        for label, step in (
+            ("running", atif_running_outer_step(call_id, running_source)),
+            ("completed", atif_terminal_step(call_id, completed_source, OUTPUT, "")),
+            ("renamed", atif_terminal_step(call_id, completed_source.replace("const p =", "const plan =")
+                                           .replace("const r =", "const sample =").replace("r.", "sample."),
+                                           OUTPUT, "")),
+        ):
+            self.assert_receipt_rejects_both_modes(label, [step], f"call {call_id}: {reason}")
+        generic = f"call {call_id}: {GENERIC_REASON}"
+        for label, step in (
+            ("running-with-completed-list", atif_terminal_step(call_id, running_source, OUTPUT, "")),
+            ("completed-with-running-text", atif_running_outer_step(call_id, completed_source)),
+            ("quoted-running-header", atif_terminal_step(call_id, running_source, RUNNING_OUTER_RECEIPT)),
+            ("missing-empty", atif_terminal_step(call_id, completed_source, OUTPUT)),
+            ("swapped-displays", atif_terminal_step(call_id, completed_source, "", OUTPUT)),
+            ("wrong-await", atif_terminal_step(call_id, completed_source.replace("})).output", "}).output)"),
+                                               OUTPUT, "")),
+            ("wrong-session", atif_terminal_step(call_id, completed_source.replace("session_id:r.", "session_id:p."),
+                                                 OUTPUT, "")),
+            ("extra-source", atif_running_outer_step(call_id, running_source + 'text("sample");\n')),
+            ("unsafe-observer-limit", atif_terminal_step(
+                call_id, completed_source.replace(f"chars:\"\",yield_time_ms:{TERMINAL_YIELD_MS}",
+                                                  f"chars:\"\",yield_time_ms:{1 << 53}"), OUTPUT, "")),
+        ):
+            self.assert_receipt_rejects_both_modes(label, [step], generic, absent=(reason,))
 
     def test_completed_mixed_diagnostics_distinguish_raw_surrogates_from_escaped_text(self):
         call_id = "mixed"
@@ -4377,6 +4435,114 @@ class ConvertATIFTest(unittest.TestCase):
                     f"{label}-{variant}", [step], f"call {call_id}: {reason}", absent=absent,
                 )
 
+    def test_compound_parallel_plan_shell_diagnostic(self):
+        call_id = "compound-parallel"
+        reason = "plan_shell_parallel_dispatch_unproved"
+        plan = FANOUT_PLAN_QUARTET.removeprefix("const p = await ").removesuffix(";\n")
+        member = FINAL_SHELL_STATEMENT.removeprefix("const r = await ").removesuffix(";\n")
+        source = (
+            "const group = await Promise.all([\n"
+            + "\n".join("  " + line for line in plan.splitlines()) + ",\n"
+            f"  {member}\n]);\n"
+            "for (const member of group) text(member.output ?? member);\n"
+        )
+        ack = "{}"
+        for label, script, chunks, matches in (
+            ("parallel", source, (ack, OUTPUT), True),
+            ("await-member", source.replace("  tools.update_plan", "  await tools.update_plan"), (ack, OUTPUT), False),
+            ("tool-name-as-data", source.replace(member, json.dumps(member)), (ack, OUTPUT), False),
+            ("wrong-loop-binding", source.replace("?? member", "?? group"), (ack, OUTPUT), False),
+            ("swapped-displays", source, (OUTPUT, ack), False),
+            ("extra-display", source, (ack, OUTPUT, ""), False),
+            ("empty-shell-display", source, (ack, ""), False),
+        ):
+            step = atif_terminal_step(call_id, script, *chunks)
+            del step["metrics"]["cached_tokens"]
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {call_id}: {reason if matches else GENERIC_REASON}",
+                absent=() if matches else (reason,),
+            )
+
+    def test_compound_plan_shell_projection_diagnostics(self):
+        call_id = "compound-projection"
+        live_reason = "plan_before_shell_typed_live_unresolved"
+        member_reason = "plan_before_shell_result_flow_unproved"
+        absent = (live_reason, member_reason)
+        generic = f"call {call_id}: {GENERIC_REASON}"
+        prefix = FANOUT_PLAN_QUARTET.replace("{plan:", '{explanation:"Check sample",plan:')
+        prefix += LOCAL_SHELL.removesuffix("text(r.output);\n")
+        typed = prefix + TERMINAL_PRINT
+        projected = prefix + "text(p.output);\ntext(r.output);\n"
+        live_fields = {("session_id" if key == "exit_code" else key): (
+            PAIR_SESSION if key == "exit_code" else value) for key, value in TERMINAL_DISPLAY.items()}
+        live = json.dumps(live_fields, separators=(",", ":"))
+        undefined = "undefined"
+        valid = atif_terminal_step(call_id, typed, live)
+        earlier_id = "previous-request"
+        earlier = atif_terminal_step(earlier_id, 'text("sample");', "")
+        self.assert_receipt_rejects_both_modes(
+            "earlier-blocker", [earlier, dict(valid, timestamp=LATER, step_id=FIRST_STEP_ID + 1)],
+            f"call {earlier_id}: {GENERIC_REASON}", absent=absent,
+        )
+        for label, change, reason in (
+            ("wrong-repeat", lambda step: step["extra"]["tool_call_details"][call_id].update(raw_arguments=typed + "\n"),
+             generic),
+            ("wrong-status", lambda step: step["extra"]["tool_call_details"][call_id].update(status="running"), generic),
+            ("wrong-link", lambda step: step["observation"]["results"][0].update(source_call_id=earlier_id),
+             f"call {earlier_id}: observation has no request"),
+            ("duplicate-link", lambda step: step["observation"]["results"].extend(step["observation"]["results"][:]),
+             f"call {call_id}: duplicate observation"),
+            ("contradictory-arguments", lambda step: step["tool_calls"][0].update(
+                extra={"raw_arguments": {"input": typed + "\n"}}), f"call {call_id}: tool raw_arguments contradict arguments"),
+            ("phase", lambda step: step.update(timestamp=AFTER_PHASE), "step timestamp is outside agent phase"),
+        ):
+            step = atif_terminal_step(call_id, typed, live)
+            change(step)
+            self.assert_receipt_rejects_both_modes(label, [step], reason, absent=absent)
+        for label, options in (
+            ("atif-version", {"change_source": lambda agent: agent.update(version="synthetic-other")}),
+            ("harbor-version", {"change_harbor": lambda agent: agent.update(version="synthetic-other")}),
+        ):
+            self.assert_receipt_rejects_both_modes(label, [valid], generic, absent=absent, **options)
+        for label, source, chunks, reason in (
+            ("typed-live", typed, (live,), live_reason),
+            ("typed-terminal", typed, (json.dumps(TERMINAL_DISPLAY, separators=(",", ":")),), None),
+            ("typed-live-newline", typed + "\n", (live,), None),
+            ("typed-live-extra-item", typed, ("{}", live), None),
+            ("typed-live-extra-field", typed, (live[:-1] + ',"sample":0}',), None),
+            ("typed-live-duplicate-field", typed, (live[:-1] + ',"output":"sample"}',), None),
+            ("typed-live-wrong-order", typed,
+             (json.dumps(dict(reversed(tuple(live_fields.items()))), separators=(",", ":")),), None),
+            ("typed-live-bad-session", typed,
+             (json.dumps(dict(live_fields, session_id=False), separators=(",", ":")),), None),
+            ("member", projected, (undefined, OUTPUT), member_reason),
+            ("member-with-ack", projected, ("{}", OUTPUT), None),
+            ("member-with-null", projected, ("null", OUTPUT), None),
+            ("member-without-item", projected, (OUTPUT,), None),
+            ("member-wrong-binding", projected.replace("text(p.output);", "text(r.output);"), (undefined, OUTPUT), None),
+            ("member-as-argument", projected.replace(f"cmd:{json.dumps(SCRIPT)}", "cmd:p.output"),
+             (undefined, OUTPUT), None),
+        ):
+            original = (f"call {call_id}: invalid plan before shell result" if label == "typed-live-newline" else generic)
+            self.assert_receipt_rejects_both_modes(
+                label, [atif_terminal_step(call_id, source, *chunks)],
+                f"call {call_id}: {reason}" if reason else original, absent=() if reason else absent,
+            )
+
+        for label, step in (
+            ("terminal", atif_final_shell_plan_step()),
+            ("opaque-output", atif_terminal_step(call_id, prefix + "text(r.output);", live)),
+            ("whole-plan", atif_terminal_step(call_id, projected.replace("p.output", "p"), "{}", OUTPUT)),
+        ):
+            root = self.parent / f"admitted-{label}"
+            trial = write_atif_trial(root, [step], agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+            write_atif_run_result(root, trial)
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                with self.subTest(label=label, mode=mode):
+                    self.output = root.with_name(f"{root.name}-export-{mode}")
+                    converted = self.invoke(mode, source, "--drop-response-check")
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+
     def test_completed_mixed_diagnostics_keep_existing_rejections_without_evidence(self):
         call_id = "mixed"
         ack = "{}"
@@ -4385,7 +4551,7 @@ class ConvertATIFTest(unittest.TestCase):
         shell_patch = LOCAL_SHELL + add + "\n" + MIXED_PATCH_DISPLAY + "\n"
         shell_plan = LOCAL_SHELL + MIXED_PLAN + "\ntext(p);\n"
         shell, shell_display = LOCAL_SHELL.splitlines()
-        generic_suffix = "\n".join((shell, MIXED_PLAN, shell_display + " text(p);"))
+        deferred_display = "\n".join((shell, MIXED_PLAN, shell_display + " text(p);"))
         generic = f"call {call_id}: unsupported tool request or outcome"
         wait = f"call {call_id}: unsupported wrapper wait"
         absent = (MIXED_PATCH_REASON, MIXED_SHELL_PLAN_REASON)
@@ -4408,7 +4574,9 @@ class ConvertATIFTest(unittest.TestCase):
             ("computed-patch", plan_patch.replace(add, 'const patch = "sample" + "note";'), (ack, ack), generic),
             ("shell-plan-missing-item", shell_plan, (OUTPUT,), wait),
             ("shell-plan-empty-item", shell_plan, ("", ack), wait),
-            ("generic-shell-plan", generic_suffix, (OUTPUT, ack), f"call {call_id}: unsupported wrapper\n"),
+            ("wrong-deferred-binding", deferred_display.replace("text(p);", "text(r);"), (OUTPUT, ack),
+             f"call {call_id}: unsupported wrapper\n"),
+            ("swapped-deferred-items", deferred_display, (ack, OUTPUT), f"call {call_id}: unsupported wrapper\n"),
         ):
             step = atif_terminal_step(call_id, source, *chunks)
             self.assert_receipt_rejects_both_modes(label, [step], reason, absent=absent)
@@ -4437,6 +4605,11 @@ class ConvertATIFTest(unittest.TestCase):
                      step_id=FIRST_STEP_ID + 1)
         final = atif_terminal_step(call_id, shell_plan, OUTPUT, ack)
         self.assert_receipt_rejects_both_modes("not-final", [final, later], wait, absent=absent)
+        deferred = atif_terminal_step(call_id, deferred_display, OUTPUT, ack)
+        omitted = dict(atif_plan_step("later-plan", PLAN_INPUT), timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        self.assert_receipt_rejects_both_modes(
+            "later-omitted-plan", [deferred, omitted], f"call {call_id}: unsupported wrapper\n", absent=absent,
+        )
 
         step = atif_terminal_step(call_id, plan_patch, ack, ack)
         step["tool_calls"][0]["extra"] = {"raw_arguments": {"input": plan_patch + "\n"}}

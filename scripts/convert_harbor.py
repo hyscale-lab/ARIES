@@ -432,11 +432,14 @@ STANDALONE_PLAN_COMPACT = re.compile(
 WEB_INLINE_QUERY_COUNTS = {1, 2}
 WEB_NEXT_LINE_QUERY_COUNTS = {1, 3}
 MIXED_PLAN_ENTRY_COUNT = 3
-MIXED_PLAN_STATEMENT = (
-    rf"const p = await tools\.update_plan\(\{{explanation:{PLAN_STRING},plan:\["
-    rf"\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}"
-    rf"(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}){{{MIXED_PLAN_ENTRY_COUNT - 1}}}\n\]\}}\);\n"
+MIXED_PLAN_START = (
+    rf"tools\.update_plan\(\{{explanation:{PLAN_STRING},plan:\[\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}"
 )
+MIXED_PLAN_CALL = (
+    rf"{MIXED_PLAN_START}"
+    rf"(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}){{{MIXED_PLAN_ENTRY_COUNT - 1}}}\n\]\}}\)"
+)
+MIXED_PLAN_STATEMENT = rf"const p = await {MIXED_PLAN_CALL};\n"
 MIXED_PATCH_DECLARATION = rf"{re.escape(ADD_INPUT_PREFIX)}(?P<patch>{PLAN_STRING});\n"
 MIXED_PATCH_DISPLAY = re.escape(ADD_INPUT_SUFFIX.removeprefix(";\n"))
 MIXED_PLAN_PATCH_INPUT = re.compile(
@@ -455,6 +458,46 @@ MIXED_RELATIVE_PATCH_INPUT = re.compile(
 MIXED_SHELL_PLAN_INPUT = re.compile(rf"{MIXED_SHELL_STATEMENT}{MIXED_PLAN_STATEMENT}text\(p\);\n")
 MIXED_PATCH_REJECTION = ("patch_effect_not_statically_bounded: "
                          "The mixed request has no supported bounded patch mapping.")
+MIXED_SHELL_PLAN_REASON = ("plan_or_mixed_plan_nonconsumption_not_reviewed: "
+                           "The mixed shell and plan output-only layout is unsupported.")
+
+COMPOUND_BINDING = (
+    r"(?!(?:await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|"
+    r"false|finally|for|function|if|implements|import|in|instanceof|interface|let|new|null|package|private|"
+    r"protected|public|return|static|super|switch|this|throw|true|try|typeof|var|void|while|with|yield|"
+    r"arguments|eval|JSON|Promise|text|tools) )" + JS_IDENTIFIER
+)
+COMPOUND_PLAN_PREFIX = (
+    rf"(?P<plan>const (?P<plan_binding>{COMPOUND_BINDING}) = await {MIXED_PLAN_START}"
+    rf"(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}){{{PLAN_BEFORE_SHELL_TYPED_STEPS - 1}}}\n\]\}}\);\n)"
+)
+COMPOUND_SHELL_MEMBER = rf"{LITERAL_SHELL_MEMBER}(?P=quote)max_output_tokens(?P=quote):(?P<tokens>{UNSIGNED})\}}\)"
+COMPOUND_SHELL_AWAIT = rf"const (?P<shell_binding>{COMPOUND_BINDING}) = await {COMPOUND_SHELL_MEMBER};\n"
+COMPOUND_SHELL_OUTPUT = r"text\((?P=shell_binding)\.output\);"
+DEFERRED_SHELL_PLAN_INPUT = re.compile(
+    rf"{COMPOUND_SHELL_AWAIT}(?P<plan>const (?P<plan_binding>{COMPOUND_BINDING}) = await {MIXED_PLAN_CALL};\n)"
+    rf"{COMPOUND_SHELL_OUTPUT} text\((?P=plan_binding)\);"
+)
+COMPOUND_OBSERVER_INPUT = re.compile(
+    rf"{COMPOUND_PLAN_PREFIX}{COMPOUND_SHELL_AWAIT}{COMPOUND_SHELL_OUTPUT}\n"
+    rf'if \((?P=shell_binding)\.session_id\) text\(\(await tools\.write_stdin\('
+    rf'\{{session_id:(?P=shell_binding)\.session_id,chars:"",yield_time_ms:(?P<observer_yield>{UNSIGNED}),'
+    rf'max_output_tokens:(?P<observer_tokens>{UNSIGNED})\}}\)\)\.output\);(?P<end>\n?)'
+)
+COMPOUND_OBSERVER_REASON = ("inner_control_or_result_flow_not_bounded: "
+                            "The receipt does not establish the local observer result or inner shell exit.")
+COMPOUND_PARALLEL_INPUT = re.compile(
+    rf"const (?P<group>{COMPOUND_BINDING}) = await Promise\.all\(\[\n"
+    rf"(?P<plan>  tools\.update_plan\(\{{plan:\[\n    {PLAN_BEFORE_SHELL_COMPACT_STEP}"
+    rf"(?:,\n    {PLAN_BEFORE_SHELL_COMPACT_STEP}){{{PLAN_BEFORE_SHELL_TYPED_STEPS - 1}}}\n  \]\}}\)),\n"
+    rf"  {COMPOUND_SHELL_MEMBER}\n\]\);\n"
+    rf"for \(const (?P<member>{COMPOUND_BINDING}) of (?P=group)\) text\((?P=member)\.output \?\? (?P=member)\);\n"
+)
+COMPOUND_PROJECTION_INPUT = re.compile(
+    rf"{COMPOUND_PLAN_PREFIX}{COMPOUND_SHELL_AWAIT}"
+    rf"(?:(?P<typed>text\(JSON\.stringify\((?P=shell_binding)\)\);)"
+    rf"|text\((?P=plan_binding)\.output\);\n{COMPOUND_SHELL_OUTPUT}\n)"
+)
 
 # ATIF renders text items as Python literals. Decode only the structured display.
 REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})"""
@@ -465,6 +508,9 @@ REPR_TEXT = "(?:" + "|".join(
 ) + ")"
 TEXT_ITEM = r"\{'type': 'input_text', 'text': "
 WRAPPER_HEADER = re.compile(rf"\[{TEXT_ITEM}'{COMPLETION_HEADER}'\}}, ")
+COMPLETED_COMPOUND_HEADER = re.compile(
+    rf"\[{TEXT_ITEM}'Script completed\\nWall time [0-9]\.[0-9] seconds\\nOutput:\\n'\}}, "
+)
 FAILED_WRAPPER_HEADER = re.compile(
     rf"\[{TEXT_ITEM}'Script failed\\nWall time [0-9]\.[0-9] seconds\\nOutput:\\n'\}}, "
 )
@@ -516,6 +562,10 @@ PLAN_BEFORE_SHELL_DISPLAY = re.compile(
 PLAN_BEFORE_SHELL_DIRECT_DISPLAY = re.compile(
     rf'\{{"chunk_id":{JSON_STRING},"wall_time_seconds":{TERMINAL_WALL_NUMBER},'
     rf'"exit_code":-?{UNSIGNED},"original_token_count":{UNSIGNED},"output":{JSON_STRING}\}}'
+)
+COMPOUND_LIVE_DISPLAY = re.compile(
+    rf'\{{"chunk_id":{JSON_STRING},"wall_time_seconds":{TERMINAL_WALL_NUMBER},'
+    rf'"session_id":{UNSIGNED},"original_token_count":{UNSIGNED},"output":{JSON_STRING}\}}'
 )
 PARALLEL_SHELL_ARRAY_DISPLAY = re.compile(
     rf"\[(?:{PLAN_BEFORE_SHELL_DIRECT_DISPLAY.pattern},){{1,{PARALLEL_SHELL_MAX_MEMBERS - 1}}}"
@@ -1113,8 +1163,10 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                         if completed_mixed_shell_patch(call, script, result, step):
                             raise Unsupported(MIXED_PATCH_REJECTION) from None
                         if final_shell_request and completed_mixed_shell_plan(call, script, result, step):
-                            raise Unsupported("plan_or_mixed_plan_nonconsumption_not_reviewed: "
-                                              "The mixed shell and plan output-only layout is unsupported.") from None
+                            raise Unsupported(MIXED_SHELL_PLAN_REASON) from None
+                    if (start and reason == "unsupported wrapper"
+                            and (diagnostic := compound_plan_diagnostic(call, script, result, step, final_shell_request))):
+                        raise Unsupported(diagnostic) from None
                 if (reason == "unsupported wrapper option: tty" and typed_live_pty_source_matches
                         and proved_typed_live_pty(call, script, result, step)):
                     raise Unsupported("typed_live_shell_requires_foreground_chain_proof: "
@@ -1146,6 +1198,9 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
         elif plan_before_shell_source_matches and failed_wrapper_receipt(
                 call, script, None, result, step, unresolved=True):
             raise Unsupported(FAILED_WRAPPER_REJECTION)
+        if plan_before_shell_source_matches and (
+                reason := compound_plan_diagnostic(call, script, result, step, final_shell_request)):
+            raise Unsupported(reason)
     if name == "Bash":
         return bash_record(call, result, extra, metadata, context, response_check)
     if name == "Read":
@@ -2088,6 +2143,60 @@ def completed_mixed_shell_plan(call, script, result, step):
         first, second = wrapper_receipt(result).group(1, "second")
         return edit_text(first) and first not in {"''", '""'} and second == "'{}'"
     return False
+
+
+def compound_plan_diagnostic(call, script, result, step, final_shell_request):
+    if not bounded_mixed_source(script):
+        return None
+    deferred = final_shell_request and DEFERRED_SHELL_PLAN_INPUT.fullmatch(script)
+    parallel = not deferred and COMPOUND_PARALLEL_INPUT.fullmatch(script)
+    projection = not (deferred or parallel) and COMPOUND_PROJECTION_INPUT.fullmatch(script)
+    observer = not (deferred or parallel or projection) and COMPOUND_OBSERVER_INPUT.fullmatch(script)
+    source = deferred or parallel or projection or observer
+    if not source:
+        return None
+    invalid = "unproved compound plan source or receipt"
+    with suppress(Unsupported, ValueError):
+        check_terminal_wrapper_evidence(call, script, step, "compound plan",
+                                        allow_missing_cached_tokens=bool(parallel))
+        check_literal_shell_member(source, invalid)
+        for literal in STANDALONE_LITERAL.finditer(source["plan"]):
+            json.loads(literal[0]).encode()
+        if not parallel:
+            require(source["plan_binding"] != source["shell_binding"], invalid)
+        if observer:
+            for token in source.group("observer_yield", "observer_tokens"):
+                wrapper_number(token)
+            if not source["quote"]:
+                require(source["end"] and running_wrapper_receipt(result, RUNNING_PARALLEL_RECEIPT), invalid)
+                return COMPOUND_OBSERVER_REASON
+        require(edit_text(result.get("content")), invalid)
+        header = WRAPPER_HEADER if deferred else COMPLETED_COMPOUND_HEADER
+        first, second = wrapper_receipt(result, header).group(1, "second")
+        if deferred:
+            require(source["quote"] and first not in {"''", '""'} and second == "'{}'", invalid)
+            return ("plan_or_mixed_plan_nonconsumption_not_reviewed: "
+                    "The receipt does not contain a typed terminal shell result.")
+        if parallel:
+            require(not source["quote"] and source["group"] != source["member"]
+                    and "cached_tokens" not in step["metrics"], invalid)
+            require(first == "'{}'" and second is not None and second not in {"''", '""'}, invalid)
+            return ("plan_shell_parallel_dispatch_unproved: "
+                    "The receipt does not establish serial plan-before-shell dispatch.")
+        if projection:
+            require(source["quote"], invalid)
+            if source["typed"]:
+                require(second is None, invalid)
+                shell = decode_wrapper_display(first, invalid, layout=COMPOUND_LIVE_DISPLAY)
+                check_terminal_result(shell, invalid, "session_id")
+                return ("plan_before_shell_typed_live_unresolved: "
+                        "The outer receipt reports completion. The shell result reports a live session, not an exit.")
+            require(first == "'undefined'" and second is not None and second not in {"''", '""'}, invalid)
+            return ("plan_before_shell_result_flow_unproved: "
+                    "The plan display reads a result member, not a plan acknowledgement.")
+        require(not source["end"] and first not in {"''", '""'} and second in {"''", '""'}, invalid)
+        return COMPOUND_OBSERVER_REASON
+    return None
 
 
 def failed_wrapper_receipt(call, script, source, result, step, *, unresolved=False):
