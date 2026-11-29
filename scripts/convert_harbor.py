@@ -2790,6 +2790,39 @@ def bash_spill(call, result, extra, metadata, raw, outcome, response_check):
     return dict(path=path, recorded_size=size)
 
 
+def proved_bash_background(call, result, extra, metadata, raw, outcome):
+    call_id = call["tool_call_id"]
+    if not (result.keys() == {"source_call_id", "content", "extra"}
+            and result["source_call_id"] == raw.get("tool_use_id") == call_id
+            and extra.keys() == {"tool_result_is_error", "tool_result_metadata"}
+            and metadata.keys() == {"raw_tool_result", "tool_use_result"}
+            and raw.keys() == {"type", "tool_use_id", "is_error", "content"}
+            and raw["type"] == "tool_result"
+            and extra["tool_result_is_error"] is raw["is_error"] is False):
+        return False
+    fields = {"stdout", "stderr", "interrupted", "isImage", "noOutputExpected",
+              "backgroundTaskId", "assistantAutoBackgrounded"}
+    hint = "dangerouslyDisableSandbox"
+    rendered = {"noOutputExpected": False, "backgroundTaskId": outcome.get("backgroundTaskId"),
+                "assistantAutoBackgrounded": False}
+    if hint in call["arguments"]:
+        if not (call["arguments"][hint] is outcome.get(hint) is True and outcome.keys() == fields | {hint}):
+            return False
+        rendered[hint] = True
+    elif outcome.keys() != fields:
+        return False
+    if not (all(outcome[key] is False for key in ("interrupted", "isImage", "noOutputExpected",
+                                                 "assistantAutoBackgrounded"))
+            and all(isinstance(outcome[key], str) for key in ("stdout", "stderr"))):
+        return False
+    receipt = re.fullmatch(
+        r"Command running in background with ID: (?P<handle>[^/\s\0]+)\. Output is being written to: "
+        r"/(?:[^/\s\0]+/)*(?P<stem>[^/\s\0]+)\.output\. You will be notified when it completes\. "
+        r"To check interim output, use Read on that file path\.", raw["content"])
+    return (bool(receipt) and receipt["handle"] == receipt["stem"] == outcome["backgroundTaskId"]
+            and result["content"] == f'{raw["content"]}\n\n[metadata] {json.dumps(rendered)}')
+
+
 def bash_record(call, result, extra, metadata, context, response_check):
     request_only = result is None
     arguments = call["arguments"].copy()
@@ -2839,9 +2872,11 @@ def bash_record(call, result, extra, metadata, context, response_check):
     else:
         require(isinstance(outcome, dict) and outcome.get("interrupted") is False,
                  "Bash result does not establish an uninterrupted exit")
-        require(outcome.keys() <= {"stdout", "stderr", "interrupted", "isImage", "noOutputExpected",
-                                   "dangerouslyDisableSandbox", "returnCodeInterpretation", "gitOperation"},
-                 "unrecognized Bash result fields")
+        if not outcome.keys() <= {"stdout", "stderr", "interrupted", "isImage", "noOutputExpected",
+                                  "dangerouslyDisableSandbox", "returnCodeInterpretation", "gitOperation"}:
+            if proved_bash_background(call, result, extra, metadata, raw, outcome):
+                raise Unsupported("unsupported Bash run_in_background")
+            raise Unsupported("unrecognized Bash result fields")
         if "gitOperation" in outcome:
             check_bash_git_operation(outcome["gitOperation"])
         if "returnCodeInterpretation" in outcome:

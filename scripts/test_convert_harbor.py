@@ -2758,24 +2758,88 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assertNotIn("exit_code", record)
 
     def test_bash_background_launch_is_rejected_even_without_true_request_flag(self):
-        for name, arguments in (("absent", {}), ("false", {"run_in_background": False})):
+        background = "unsupported Bash run_in_background"
+        generic = "unrecognized Bash result fields"
+        override = "dangerouslyDisableSandbox"
+        call_id = "bash-background"
+        handle = "job-7f3c"
+        path = f"/tmp/aries-fixture/{handle}.output"
+        content = (f"Command running in background with ID: {handle}. Output is being written to: {path}."
+                   " You will be notified when it completes. To check interim output, use Read on that file path.")
+        rendered = (f'\n\n[metadata] {{"noOutputExpected": false, "backgroundTaskId": "{handle}",'
+                    ' "assistantAutoBackgrounded": false')
+        for name, arguments, section, change, reason in (
+            ("absent", {}, "outcome", {}, background),
+            ("false", {"run_in_background": False}, "outcome", {}, background),
+            ("sandbox", {override: True, "description": "Print sample", "timeout": BASH_TIMEOUT_MS},
+             "outcome", {override: True}, background),
+            ("explicit-true", {"run_in_background": True}, "raw", {"content": "not a receipt"}, background),
+            ("wrong-source-link", {}, "result", {"source_call_id": "unrelated"}, "observation has no request"),
+            ("wrong-raw-link", {}, "raw", {"tool_use_id": "unrelated"}, "missing or unlinked Bash raw_tool_result"),
+            ("wrong-handle", {}, "outcome", {"backgroundTaskId": "other"}, generic),
+            ("wrong-receipt-handle", {}, "raw", {"content": content.replace(f"ID: {handle}.", "ID: other.")}, generic),
+            ("wrong-stem", {}, "raw", {"content": content.replace(path, "/tmp/other.output")}, generic),
+            ("incomplete", {}, "raw", {"content": content.partition(". You will")[0]}, generic),
+            ("extra-receipt-text", {}, "raw", {"content": content + "\nmore text"}, generic),
+            ("extra-path", {}, "raw", {"content": content.replace(path, "/tmp/other " + path)}, generic),
+            ("raw-only", {}, "result", {"content": content}, generic),
+            ("wrong-rendering", {}, "result", {"content": content + rendered.replace(handle, "other") + "}"}, generic),
+            ("error", {}, "raw", {"is_error": True}, "invalid or contradictory Bash error flags"),
+            ("auto", {}, "outcome", {"assistantAutoBackgrounded": True}, generic),
+            ("image", {}, "outcome", {"isImage": True}, generic),
+            ("no-output", {}, "outcome", {"noOutputExpected": True}, generic),
+            ("unknown-outcome", {}, "outcome", {"unknown": False}, generic),
+            ("unknown-metadata", {}, "metadata", {"unknown": False}, generic),
+            ("unknown-raw", {}, "raw", {"unknown": False}, generic),
+            ("unknown-result", {}, "result", {"unknown": False}, generic),
+            ("unknown-extra", {}, "extra", {"unknown": False}, generic),
+            ("sandbox-conflict", {override: False}, "outcome", {override: True}, generic),
+            ("missing-sandbox-hint", {}, "outcome", {override: True}, generic),
+            ("missing-sandbox-result", {override: True}, "outcome", {}, generic),
+            ("early-blocker", {}, "request", {"raw_arguments": {}}, "tool raw_arguments contradict arguments"),
+            ("earlier-call", {}, "outcome", {}, "invalid Bash timeout"),
+        ):
             with self.subTest(name=name):
-                handle = "fixture"
-                content = f"Background task {handle} is running. Output: /tmp/{handle}.output"
-                call = atif_bash(name)
+                call = atif_bash(call_id)
                 call["arguments"].update(arguments)
-                result = atif_bash_result(name, output=content)
-                metadata = result["extra"]["tool_result_metadata"]
+                call["extra"] = dict(raw_arguments=dict(call["arguments"]), tool_use_name="Bash")
+                result = atif_bash_result(call_id, output=content)
+                extra = result["extra"]
+                metadata = extra["tool_result_metadata"]
                 del metadata["is_error"]
-                metadata["raw_tool_result"]["type"] = "tool_result"
-                metadata["tool_use_result"].update(
+                raw, outcome = metadata["raw_tool_result"], metadata["tool_use_result"]
+                raw["type"] = "tool_result"
+                outcome.update(
                     stdout="", stderr="", isImage=False, noOutputExpected=False,
                     backgroundTaskId=handle, assistantAutoBackgrounded=False)
-                result["content"] = content
-                trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=name)
-                for options in ((), ("--drop-response-check",)):
-                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
-                                               name, "unrecognized Bash result fields")
+                suffix = rendered + (f', "{override}": true' if override in change else "") + "}"
+                result["content"] = content + suffix
+                sections = dict(request=call["extra"], result=result, extra=extra, metadata=metadata,
+                                raw=raw, outcome=outcome)
+                sections[section].update(change)
+                if "content" in change and section == "raw":
+                    result["content"] = raw["content"] + suffix
+                steps = [atif_step([call], [result])]
+                reported_id = result["source_call_id"]
+                if name == "earlier-call":
+                    reported_id = "earlier-bash"
+                    earlier = atif_bash(reported_id)
+                    earlier["arguments"]["timeout"] = False
+                    steps.insert(0, atif_step([earlier], [atif_bash_result(reported_id)]))
+                root = self.parent / name
+                trial = write_atif_trial(root, steps, name="z-blocked", agent_name="claude-code")
+                valid = write_atif_trial(root, [atif_step([], [])], name="a-valid", agent_name="claude-code")
+                write_atif_run_result(root, valid, trial)
+                for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                    for options in ((), ("--drop-response-check",)):
+                        with self.subTest(mode=mode, options=options):
+                            converted = self.invoke(mode, source, *options)
+                            self.assert_no_publication(converted)
+                            diagnostic = f"call {reported_id}: {reason}\n"
+                            if name == "earlier-call":
+                                self.assertEqual(converted.stderr, f"{source.name!r}: trial {trial.name!r}: {diagnostic}")
+                            else:
+                                self.assertIn(diagnostic, converted.stderr)
 
     def test_bash_git_metadata_does_not_change_exec_or_supply_exit_code(self):
         commit = {"kind": "committed", "sha": "abcdef0"}
