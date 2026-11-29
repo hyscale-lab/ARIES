@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -41,6 +42,7 @@ type lifecycle struct {
 	g                                   *guest
 	identity                            string
 	wake                                time.Time
+	step                                int
 }
 type reply struct {
 	Snapshot, Sandbox, Token string
@@ -51,6 +53,9 @@ var uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 
 func (l *lifecycle) invoke(ctx context.Context, phase string) (reply, error) {
 	args := []string{l.helper, phase, l.service, l.dir, l.url, l.g.sandbox, l.snapshot, "2"}
+	if l.step > 0 {
+		args[6] = strconv.Itoa(l.step)
+	}
 	if phase == "initial" {
 		args = []string{"-c", initial, l.helper, l.service, l.dir, l.url, l.snapshot}
 	}
@@ -91,17 +96,10 @@ func (l *lifecycle) bind(ctx context.Context, r reply) error {
 	return nil
 }
 func (l *lifecycle) cycle(ctx context.Context) error {
-	if l.g.quarantined.Load() {
-		return errors.New("guest quarantined before checkpoint")
-	}
-	r, err := l.invoke(ctx, "checkpoint")
+	_, err := l.publish(ctx, l.snapshot, 2)
 	if err != nil {
 		return err
 	}
-	if !uuid.MatchString(r.Snapshot) || r.Snapshot == l.snapshot {
-		return errors.New("invalid child snapshot")
-	}
-	l.snapshot = r.Snapshot
 	timer := time.NewTimer(time.Until(l.wake))
 	defer timer.Stop()
 	select {
@@ -109,7 +107,35 @@ func (l *lifecycle) cycle(ctx context.Context) error {
 		return ctx.Err()
 	case <-timer.C:
 	}
-	r, err = l.invoke(ctx, "restore")
+	return l.restore(ctx, l.snapshot)
+}
+
+func (l *lifecycle) publish(ctx context.Context, parent string, step int) (string, error) {
+	if l.g.quarantined.Load() {
+		return "", errors.New("guest quarantined before checkpoint")
+	}
+	if l.snapshot != parent {
+		return "", errors.New("checkpoint parent differs")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", errors.Join(errLivePreserved, err)
+	}
+	l.step = step
+	r, err := l.invoke(ctx, "checkpoint")
+	if err != nil {
+		return "", err
+	}
+	if !uuid.MatchString(r.Snapshot) || r.Snapshot == l.snapshot {
+		return "", errors.New("invalid child snapshot")
+	}
+	l.snapshot = r.Snapshot
+	return l.snapshot, nil
+}
+func (l *lifecycle) restore(ctx context.Context, id string) error {
+	if id != l.snapshot {
+		return errors.New("restore generation differs")
+	}
+	r, err := l.invoke(ctx, "restore")
 	if err != nil {
 		return err
 	}

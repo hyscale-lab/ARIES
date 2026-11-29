@@ -170,12 +170,13 @@ type timing struct {
 	RequestUnixNS, DispatchUnixNS, FirstReplyUnixNS, CompleteUnixNS int64
 }
 type observer struct {
-	write12 chan struct{}
-	writeOK bool
-	ctx     context.Context
-	g       *gate
-	mu      sync.Mutex
-	calls   [18]timing
+	campaign *campaign
+	write12  chan struct{}
+	writeOK  bool
+	ctx      context.Context
+	g        *gate
+	mu       sync.Mutex
+	calls    [18]timing
 }
 
 // This is the successful WriteFile response for the bound occurrence, including
@@ -233,6 +234,12 @@ func (o *observer) admit(ctx context.Context) error {
 		return err
 	}
 	o.mu.Lock()
+	if o.campaign != nil {
+		if err := o.campaign.admit(ctx, n); err != nil {
+			o.mu.Unlock()
+			return err
+		}
+	}
 	o.calls[n].DispatchUnixNS = time.Now().UnixNano()
 	o.mu.Unlock()
 	return nil

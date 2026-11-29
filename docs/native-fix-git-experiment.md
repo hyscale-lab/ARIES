@@ -1,5 +1,52 @@
 # Native fix-git replay
 
+## Whole-session comparison
+
+Use `-session-arm stock` or `-session-arm e1` with `-boundary-ledger FILE`,
+`-complete-evidence` and `-source-dependency`. Omit `-checkpoint`. Both arms
+use the same fixed source and stock provider. The worker checks the frozen
+ledger digest and verifies tool identities against the source. The ledger has
+two ungrouped bootstrap requests and nine tool groups. No group has permission
+to pause. No group has a qualified immutable file view. Both arms therefore
+keep the guest live. Zero publishes and zero skips are expected, not savings.
+The result includes all boundary decisions, pending admissions, and the latest
+published parent at each dispatch. A live dispatch can observe changes made
+since that parent. The `responses` audit retains caller and bridge reply hashes.
+Run the original native verifier after release.
+
+## Isolated positive control
+
+Use `-positive-control isolated-noatime-single-caller` with the same source and
+provider pins. Omit all replay mode flags. This separate experiment requires
+exclusive access to the guest and isolated peers. Only the fixed control program
+may use its private mount. No other clients, guest workloads, required deadlines,
+or observers may access it. Do not enable this contract on a benchmark run.
+
+The control creates a root-only file on a new noatime tmpfs. It publishes its
+initial state before step 1. For each generation, it restores a disposable VM
+from that exact snapshot. It verifies guest identity, pathname, mount options,
+owner, mode, size and expected bytes. It rejects relevant inotify marks and
+fanotify observers. It deletes the inspection VM and confirms VMM exit. Only
+then can a read use the retained immutable bytes. Each view has a separate
+`view-<snapshot>.json` receipt. Missing evidence fails the control.
+
+`control.jsonl` records each starting generation, the source of the read, the
+retained reply and the boundary action. Steps 1 and 3 must read `old` and `new`
+without restoring the workload. Steps 2 and 4 must restore their latest parent,
+return `old` and `new`, and publish S2 and S4 respectively. The stock helper
+records the two publishes, the preparation publish, and the distinct inspection
+restores. The final inspection must read `end`. These are correctness costs,
+not benchmark samples.
+
+In a separate fresh attempt, add `-control-fail-before-s2`. The control rejects
+publication before it calls the provider. The next read must return `new` from
+the retained live VM. The latest published snapshot remains S0. The operator
+must delete the retained guest. A stock helper error after publication starts
+has unknown recovery status and blocks all further admission. Keep lifecycle
+receipts and remove all control snapshots and guests after verification.
+
+## Original replay modes
+
 `cmd/native-fix-git` is a worker-side experiment for one recorded TerminalBench2 occurrence. It uses the source digest, run ID, occurrence ID and pristine snapshot specified in `main.go`. It does not register a new ARIES deployment backend.
 
 Run the command inside the stock service's private network and mount namespaces. Give `-source` the occurrence directory, `-helper` the stock `scripts/zb-trace/stock/checkpoint.py` from ARIES `185ebd8`, `-service` the service directory, `-url` its loopback API address, and `-out` a new directory. Set `-call-timeout` to the managed caller's effective timeout. For example, use `900s` for a 900-second task deadline. Use a distinct output directory for each attempt. The process and helper need access to the private store, service credentials, and VMM process information.

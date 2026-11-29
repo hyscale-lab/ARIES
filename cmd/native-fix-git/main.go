@@ -34,6 +34,9 @@ func run(ctx context.Context) error {
 	var evidence bool
 	var dependency bool
 	var checkpoint bool
+	var arm, ledger string
+	var control string
+	var failBeforeS2 bool
 	var timeout time.Duration
 	flag.StringVar(&source, "source", "", "private source occurrence")
 	flag.StringVar(&runtimePin, "runtime-sha256", "", "trusted recording runtime metadata SHA-256")
@@ -46,7 +49,20 @@ func run(ctx context.Context) error {
 	flag.StringVar(&l.dir, "out", "", "new private attempt directory")
 	flag.DurationVar(&timeout, "call-timeout", 20*time.Minute, "managed caller RPC deadline, including admission wait")
 	flag.BoolVar(&checkpoint, "checkpoint", false, "checkpoint after source sequence 2")
+	flag.StringVar(&arm, "session-arm", "", "whole-session comparator: stock or e1")
+	flag.StringVar(&ledger, "boundary-ledger", "", "frozen fix-git T1 ledger")
+	flag.StringVar(&control, "positive-control", "", "opt in to the isolated-noatime-single-caller fixture")
+	flag.BoolVar(&failBeforeS2, "control-fail-before-s2", false, "inject a pre-publication failure in the separate control")
 	flag.Parse()
+	if failBeforeS2 && control == "" {
+		return errors.New("failure injection requires a control")
+	}
+	if control != "" && (control != "isolated-noatime-single-caller" || arm != "" || checkpoint || ledger != "" || evidence || dependency) {
+		return errors.New("invalid or mixed fixture contract")
+	}
+	if arm != "" && (arm != "stock" && arm != "e1" || !evidence || !dependency || checkpoint || ledger == "") || arm == "" && ledger != "" {
+		return errors.New("session arms require stock or e1, frozen ledger, complete evidence, source dependency and no legacy checkpoint")
+	}
 	if dependency && !evidence {
 		return errors.New("-source-dependency requires -complete-evidence")
 	}
@@ -67,6 +83,13 @@ func run(ctx context.Context) error {
 	if plan.Calls[0].Sequence != 1 || plan.Calls[1].Sequence != 2 || plan.Calls[2].Sequence != 3 {
 		return errors.New("source checkpoint boundary differs")
 	}
+	var campaign *campaign
+	if arm != "" {
+		campaign, err = loadCampaign(ledger, arm, plan, &l)
+		if err != nil {
+			return err
+		}
+	}
 	if err := os.Mkdir(l.dir, 0700); err != nil {
 		return err
 	}
@@ -78,6 +101,9 @@ func run(ctx context.Context) error {
 	}
 	if err := l.bind(ctx, r); err != nil {
 		return err
+	}
+	if control != "" {
+		return l.control(ctx, failBeforeS2)
 	}
 	log := logrus.New()
 	log.SetOutput(io.Discard)
@@ -94,7 +120,7 @@ func run(ctx context.Context) error {
 	if checkpoint {
 		action = l.cycle
 	}
-	o := observer{ctx: ctx, g: newGate(action)}
+	o := observer{ctx: ctx, g: newGate(action), campaign: campaign}
 	if dependency {
 		o.write12 = make(chan struct{})
 	}
@@ -126,6 +152,9 @@ func run(ctx context.Context) error {
 			o.mu.Lock()
 			defer o.mu.Unlock()
 			wire[n] = h
+			if campaign != nil {
+				campaign.receipt(ctx, int(n), h)
+			}
 			if dependency && n == 12 {
 				o.writeReceipt(h)
 			}
@@ -171,6 +200,21 @@ func run(ctx context.Context) error {
 	o.mu.Unlock()
 	summary := map[string]any{"source_run": plan.SourceRunID, "source_occurrence": plan.SourceTaskID, "recording_sha256": digest, "base_snapshot": base, "last_snapshot": l.snapshot, "start_unix_ns": start.UnixNano(), "caller_end_unix_ns": end.UnixNano(), "final_wait_ns": plan.FinalWait, "checkpoint": checkpoint, "call_timeout_ns": timeout, "timing": calls[1:], "responses": responses, "native_verifier": "not_run", "source_evaluation": plan.Evaluation, "caller_succeeded": runErr == nil, "bridge_revoked": stopErr == nil}
 	summary["checkpoint_status"] = o.g.state
+	if campaign != nil {
+		o.mu.Lock()
+		summary["session_arm"] = arm
+		summary["boundary_ledger_sha256"] = ledgerDigest
+		summary["groups"] = campaign.Groups
+		summary["ungrouped"] = campaign.Ungrouped
+		summary["dispatch_parent_by_sequence"] = campaign.from[1:]
+		for _, row := range campaign.Groups {
+			if row.Decision.Action != "stay-live" {
+				runErr = errors.Join(runErr, errors.New("incomplete whole-session boundary evidence"))
+				break
+			}
+		}
+		o.mu.Unlock()
+	}
 	summary["runtime_sha256"] = plan.RuntimeSHA256
 	summary["parent_sha256"] = plan.ParentSHA256
 	summary["complete_evidence"] = evidence
