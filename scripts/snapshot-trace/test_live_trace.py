@@ -1,5 +1,4 @@
 """Local controls for the decision-time guest export."""
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -8,14 +7,58 @@ import subprocess
 import tempfile
 import time
 import unittest
-
-from live_export import inspect
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 NONCE = 'a'*64
 
 
 class LiveExportTest(unittest.TestCase):
+    def test_control_frame_is_bounded_and_visibility_refuses_host_guard(self):
+        from live_boundary import boundary, decode
+
+        frame = b'{"sizes":[2,-1,3,0]}\n{}abc'
+        self.assertEqual(decode(frame), ({'sizes': [2, -1, 3, 0]}, {
+            'observer.json': b'{}', 'diagnostics': b'abc', 'syscalls': b'',
+        }))
+        for invalid in (frame[:-1], frame+b'extra', b'{"sizes":[4097,0,0,0]}\n'):
+            with self.assertRaises(ValueError):
+                decode(invalid)
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            before = dict(nonce=NONCE, boot_id='boot', call_id='call', host_ns=10)
+            (out/'freight-trace-before-4.json').write_text(json.dumps(before))
+            pilot = Mock()
+            pilot.a.output, pilot.a.step = out, 4
+            dispatch = dict(source_call_id='call', monotonic_ns=11, sequence=1, step_id=4)
+            reply = dispatch | dict(monotonic_ns=12, exit_code=17)
+            for status in ('observer_active', 'observer_unverified'):
+                row = dict(nonce=NONCE, boot_id='boot', status=status, observer_drained=False, residue_removed=False)
+                with patch('live_boundary.export', return_value=(row, {}, 1)):
+                    with self.assertRaisesRegex(ValueError, 'drain'):
+                        boundary(pilot, None, dispatch, reply)
+                self.assertFalse((out/'freight-trace-boundary-4.json').exists())
+            self.assertEqual([event.args[0] for event in pilot.event.call_args_list],
+                             ['freight_trace_refused', 'freight_trace_refused'])
+
+    def test_native_fixture_rejects_mixed_cli_diagnostics(self):
+        from live_native_fixture import fixture_reply
+
+        command = ['unchanged']
+        for status, stdout, stderr in ((17, b'original', b'CLI: diagnostic'),
+                                        (17, b'original\n', b'diagnostic'), (1, b'original', b'diagnostic')):
+            with patch('live_native_fixture.subprocess.run', return_value=subprocess.CompletedProcess(
+                command, status, stdout, stderr,
+            )):
+                with self.assertRaisesRegex(ValueError, 'unavailable'):
+                    fixture_reply(command, {})
+        with patch('live_native_fixture.subprocess.run', return_value=subprocess.CompletedProcess(
+            command, 17, b'original', b'diagnostic',
+        )):
+            reply = fixture_reply(command, {})
+        self.assertEqual(reply['exit_code'], 17)
+        self.assertEqual(set(reply), {'exit_code', 'stdout_sha256', 'stderr_sha256'})
+
     def test_stale_envelope_is_unknown_but_never_authorizes_release(self):
         from live_boundary import assess, decode
 
@@ -33,37 +76,23 @@ class LiveExportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(invalid)
 
-    def test_terminal_receipt_does_not_override_live_witness(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root/'calls').mkdir()
-            (root/'activity').touch()
-            call = root/'calls'/NONCE
-            call.mkdir()
-            (call/'terminal.json').write_text('{}')
-            with (root/'activity').open('rb') as lock:
-                fcntl.flock(lock, fcntl.LOCK_SH)
-                self.assertEqual(inspect(root, NONCE, 17)['status'], 'observer_active')
-            self.assertEqual(inspect(root, NONCE, 17)['status'], 'trace_unknown')
-            self.assertEqual(inspect(root, 'b'*64, 17)['status'], 'trace_missing')
-
     def test_signal_receipt_is_not_a_clean_trace(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root/'calls').mkdir()
-            (root/'activity').touch()
-            call = root/'calls'/NONCE
-            call.mkdir()
-            (call/'terminal.json').write_text(json.dumps(dict(
+        from live_boundary import classify_frame
+
+        boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        row = dict(nonce=NONCE, boot_id=boot_id, status='trace_exported')
+        files = {
+            'terminal.json': json.dumps(dict(
                 binding=NONCE, supervisor_pid=88, supervisor_ticks=12, supervisor_exit=-1, supervisor_signal=9,
-            )))
-            (call/'observer.json').write_text(json.dumps(dict(
-                binding=NONCE, boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+            )).encode(),
+            'observer.json': json.dumps(dict(
+                binding=NONCE, boot_id=boot_id,
                 tracer_pid=55, verified_tracer_pid=55, tracer_ticks=10,
-            )))
-            row = inspect(root, NONCE, 17)
-            self.assertIn('unverified-terminal-observer', row['gaps'])
-            self.assertNotIn('terminal', row)
+            )).encode(),
+        }
+        classify_frame(row, files, 17)
+        self.assertIn('unverified-terminal-observer', row['gaps'])
+        self.assertNotIn('terminal', row)
 
     def test_launcher_retains_real_supervisor_status_and_original_reply(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -89,7 +118,9 @@ class LiveExportTest(unittest.TestCase):
             self.assertNotEqual(row['supervisor_pid'], os.getpid())
 
     @unittest.skipUnless(shutil.which('strace'), 'requires local strace')
-    def test_observed_tool_export_never_returns_raw_trace(self):
+    def test_real_trace_frame_uses_shared_parser_without_exposing_raw_trace(self):
+        from live_boundary import FILES, classify_frame, decode
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             launcher = root/'guest-trace'
@@ -105,16 +136,18 @@ class LiveExportTest(unittest.TestCase):
                                     capture_output=True, timeout=3)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (17, b'canary', b''))
             deadline = time.monotonic()+2
-            while True:
-                row = inspect(root, NONCE, 17, cleanup=True)
-                if row['status'] != 'observer_active' or time.monotonic() >= deadline:
-                    break
+            call = root/'calls'/NONCE
+            while not (call/'terminal.json').exists() and time.monotonic() < deadline:
                 time.sleep(.01)
+            blobs = [(call/name).read_bytes() for name in FILES]
+            boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+            header = dict(nonce=NONCE, boot_id=boot, status='trace_exported', sizes=list(map(len, blobs)))
+            row, files = decode(json.dumps(header).encode()+b'\n'+b''.join(blobs))
+            del row['sizes']
+            classify_frame(row, files, 17)
             self.assertIn(row['status'], ('trace_received', 'trace_unknown'))
             self.assertGreater(row['coverage']['trace_bytes'], 0)
             self.assertEqual(row['coverage']['exit_comparison'], 'match')
-            self.assertTrue(row['observer_drained'])
-            self.assertTrue(row['residue_removed'])
             self.assertNotIn(secret, json.dumps(row))
 
 

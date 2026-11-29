@@ -227,7 +227,7 @@ def parse_trace(raw, root, expected_exit):
     }
 
 
-def observe(root_fd, seq, binding, reply):
+def observe(root_fd, seq, binding, reply, *, read_file=None):
     gaps, effects = set(), Counter()
     coverage = {"trace_bytes": None, "diagnostic_bytes": None, "descendants": None,
                 "first_guest_event": None, "last_guest_event": None, "observer": None,
@@ -238,8 +238,11 @@ def observe(root_fd, seq, binding, reply):
                 "interior_event_completeness": "unverified"}
     call_fd = None
     try:
-        call_fd = os.open(str(seq), DIRECTORY_FLAGS, dir_fd=root_fd)
-        observer = json.loads(bounded_file("observer.json", 4096, call_fd))
+        if read_file is None:
+            call_fd = os.open(str(seq), DIRECTORY_FLAGS, dir_fd=root_fd)
+            def read_file(name, limit):
+                return bounded_file(name, limit, call_fd)
+        observer = json.loads(read_file("observer.json", 4096))
         if not isinstance(observer, dict) or observer.get("binding") != binding:
             return {"trace-binding-mismatch"}, effects, coverage
         fields = ("root_pid", "exit", "signal", "begin_ms", "armed_ms", "end_ms", "armed_unix_ns",
@@ -274,7 +277,7 @@ def observe(root_fd, seq, binding, reply):
             gaps.add("observer-lease-expired")
         if observer["exit"] != 0 or observer["signal"] != 0:
             gaps.add("observer-failure")
-        diagnostic_bytes = bounded_file("diagnostics", FILE_LIMIT, call_fd)
+        diagnostic_bytes = read_file("diagnostics", FILE_LIMIT)
         coverage["diagnostic_bytes"] = len(diagnostic_bytes)
         diagnostic = diagnostic_bytes.decode("ascii", "replace")
         root_attach = f"strace: Process {observer['root_pid']} attached"
@@ -283,7 +286,7 @@ def observe(root_fd, seq, binding, reply):
             gaps.add("root-attach-mismatch")
         if not re.fullmatch(r"(?:strace: Process [1-9]\d* attached\n)+", diagnostic):
             gaps.add("observer-diagnostics")
-        raw = bounded_file("syscalls", FILE_LIMIT, call_fd)
+        raw = read_file("syscalls", FILE_LIMIT)
         coverage["trace_bytes"] = len(raw)
         if FILE_LIMIT in (len(raw), len(diagnostic_bytes)) or observer["file_limit_bytes"] != FILE_LIMIT:
             gaps.add("trace-file-limit")

@@ -6,10 +6,13 @@ import secrets
 import subprocess
 import time
 
-from classify import BOOT_ID, SHA256, bounded_file
+from classify import BOOT_ID, FILE_LIMIT, SHA256, SCOPE_GAPS, bounded_file, observe
 
 ROOT = '/run/aries-freight-live'
 LIMIT = 16 * 1024
+FILES = ('observer.json', 'terminal.json', 'diagnostics', 'syscalls')
+LIMITS = (4096, 4096, FILE_LIMIT, FILE_LIMIT)
+FRAME_LIMIT = LIMIT + sum(LIMITS)
 HOST_TIMEOUT_S = 2
 RULE = 'freight-live-shadow-v1'
 
@@ -24,12 +27,23 @@ def unique(pairs):
 
 
 def decode(raw):
-    if len(raw) > LIMIT or not raw.endswith(b'\n') or raw.count(b'\n') != 1:
+    header, separator, payload = raw.partition(b'\n')
+    if not separator or len(header) >= LIMIT or len(raw) > FRAME_LIMIT:
         raise ValueError('invalid live trace envelope length')
-    value = json.loads(raw, object_pairs_hook=unique)
+    value = json.loads(header, object_pairs_hook=unique)
     if not isinstance(value, dict):
         raise ValueError('live trace envelope must be a record')
-    return value
+    sizes = value.get('sizes', [])
+    if (not isinstance(sizes, list) or len(sizes) not in (0, len(FILES))
+            or any(type(n) is not int or not -1 <= n <= maximum for n, maximum in zip(sizes, LIMITS))
+            or sum(max(0, n) for n in sizes) != len(payload)):
+        raise ValueError('invalid live trace evidence frame')
+    files, start = {}, 0
+    for name, length in zip(FILES, sizes):
+        if length >= 0:
+            files[name] = payload[start:start+length]
+            start += length
+    return value, files
 
 
 def assess(binding, row, *, scoped=False, carried=False):
@@ -59,7 +73,7 @@ def export(pilot, *args):
     a = pilot.a
     begin = time.monotonic_ns()
     cmd = [a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox,
-           '/usr/bin/python3', '-B', f'{ROOT}/live_export.py', ROOT, *map(str, args)]
+           f'{ROOT}/live-export', ROOT, *map(str, args)]
     env = {**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}
     # Native client stdout is a private pipe. Do not forward its stderr.
     with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
@@ -69,14 +83,15 @@ def export(pilot, *args):
             raw = bytearray()
             deadline = time.monotonic()+HOST_TIMEOUT_S
             try:
-                while ready.select(max(0, deadline-time.monotonic())):
-                    chunk = os.read(child.stdout.fileno(), LIMIT+1-len(raw))
+                while (remaining := deadline-time.monotonic()) > 0 and ready.select(remaining):
+                    chunk = os.read(child.stdout.fileno(), min(65536, FRAME_LIMIT+1-len(raw)))
                     if not chunk:
                         if child.wait(timeout=max(0, deadline-time.monotonic())) != 0:
                             raise ValueError('outer live exporter failed')
-                        return decode(bytes(raw)), time.monotonic_ns()-begin
+                        row, files = decode(bytes(raw))
+                        return row, files, time.monotonic_ns()-begin
                     raw.extend(chunk)
-                    if len(raw) > LIMIT:
+                    if len(raw) > FRAME_LIMIT or (b'\n' not in raw[:LIMIT] and len(raw) >= LIMIT):
                         raise ValueError('outer live exporter output exceeds the limit')
                 raise ValueError('outer live exporter timeout: guest closure unknown')
             finally:
@@ -92,9 +107,9 @@ def identity(pilot, bind):
         raise ValueError('trace requires the running bound sandbox')
     _, fd, pid, ticks = bind(Path(pilot.work['socket']))
     os.close(fd)
-    row, cost = export(pilot)
+    row, files, cost = export(pilot)
     pins = json.loads(bounded_file(a.output/'freight-live-pins.json', 4096), object_pairs_hook=unique)
-    if (set(pins) != {'guest-trace', 'strace', 'classify.py', 'live_export.py'}
+    if (files or set(pins) != {'guest-trace', 'strace', 'live-export'}
             or not all(isinstance(v, str) and SHA256.fullmatch(v) for v in pins.values())
             or row.get('pins') != pins or not BOOT_ID.fullmatch(row.get('boot_id', ''))):
         raise ValueError('live observer binary or boot identity mismatch')
@@ -155,6 +170,44 @@ def before(pilot, bind):
     return dict(nonce=row['nonce'])
 
 
+def classify_frame(row, files, exit_code):
+    def read_file(name, maximum):
+        if name not in files:
+            raise FileNotFoundError
+        data = files[name]
+        if len(data) > maximum:
+            raise ValueError('oversize evidence')
+        return data
+
+    nonce = row['nonce']
+    gaps, effects, coverage = observe(None, None, nonce, exit_code, read_file=read_file)
+    if row.get('evidence_limited') is True:
+        gaps.add('trace-file-limit')
+    if row['status'] == 'trace_missing' and not files:
+        status = 'trace_missing'
+    elif row['status'] == 'trace_exported':
+        status = 'trace_unknown'
+    else:
+        raise ValueError('invalid drain report')
+    try:
+        terminal = json.loads(read_file('terminal.json', 4096), object_pairs_hook=unique)
+        observer = json.loads(read_file('observer.json', 4096), object_pairs_hook=unique)
+        if (terminal['binding'] != nonce or observer['binding'] != nonce or observer['boot_id'] != row['boot_id']
+                or any(type(terminal.get(k)) is not int or terminal[k] <= 0
+                       for k in ('supervisor_pid', 'supervisor_ticks'))
+                or terminal['supervisor_exit'] != 0 or terminal['supervisor_signal'] != 0
+                or type(observer.get('tracer_pid')) is not int
+                or observer['tracer_pid'] != observer['verified_tracer_pid']
+                or type(observer.get('tracer_ticks')) is not int or observer['tracer_ticks'] <= 0):
+            raise ValueError('unverified terminal observer')
+        row['terminal'] = {k: terminal[k] for k in ('supervisor_pid', 'supervisor_ticks')}
+        row['terminal'].update({k: observer[k] for k in ('tracer_pid', 'tracer_ticks')})
+    except (OSError, ValueError, KeyError, TypeError):
+        gaps.add('unverified-terminal-observer')
+    row.update(status='trace_received' if not gaps else status,
+               effects=dict(effects), gaps=sorted(gaps.union(SCOPE_GAPS)), coverage=coverage)
+
+
 def boundary(pilot, bind, dispatch, reply, *, carried=False):
     a = pilot.a
     path = a.output/f'freight-trace-before-{a.step}.json'
@@ -165,13 +218,19 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False):
             or dispatch['sequence'] != reply['sequence'] or dispatch['step_id'] != a.step):
         raise ValueError('trace binding differs from current tool receipts')
     # The activity lock covers the current and all earlier observer processes.
-    row, cost = export(pilot, prior['nonce'], reply['exit_code'])
+    row, files, cost = export(pilot, prior['nonce'])
     if (row.get('nonce') != prior['nonce'] or row.get('boot_id') != prior['boot_id']
             or row.get('observer_drained') is not True or row.get('residue_removed') is not True):
+        status = row.get('status')
+        if status not in ('observer_active', 'observer_unverified'):
+            status = 'identity_or_cleanup_unverified'
+        pilot.event('freight_trace_refused', trace_status=status, sequence=reply['sequence'],
+                    sandbox_id=a.sandbox, export_ns=cost)
         raise ValueError('live observer did not establish current drain and cleanup')
     current = identity(pilot, bind)
     if any(value != current[key] for key, value in prior.items() if key in current and key != 'identity_duration_ns'):
         raise ValueError('live VM changed during trace collection')
+    classify_frame(row, files, reply['exit_code'])
     row.update({k: current[k] for k in ('sandbox_id', 'parent_snapshot_id', 'generation', 'vmm_pid', 'vmm_ticks')})
     result = assess(prior, row, carried=carried)
     result.update(rule=RULE, sequence=reply['sequence'], call_id=prior['call_id'],

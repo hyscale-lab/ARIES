@@ -73,30 +73,39 @@ index 5bc007a..dbd2dd7 100644
 +	}
 +	msg, err := l.exchange(ctx, "consider", step, nil, options...)
 diff --git a/cmd/aries-agentenv-replay/freight_lifecycle_test.go b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
-index ac51242..21d74ec 100644
+index ac51242..8934c9f 100644
 --- a/cmd/aries-agentenv-replay/freight_lifecycle_test.go
 +++ b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
-@@ -25,0 +26 @@ func TestFreightReplayRestoresItsOwnFirstPublicationAfterSkippingCallTwo(t *test
+@@ -25,0 +26,3 @@ func TestFreightReplayRestoresItsOwnFirstPublicationAfterSkippingCallTwo(t *test
 +		{"stock", "live-on", "consider:4 checkpoint:4 restore:5 consider:5 checkpoint:5 restore:6 consider:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-6"},
-@@ -45,0 +47 @@ fault = (root/'fault').read_text()
++		{"stock", "live-active", "consider:4", "seed-vm"},
++		{"stock", "live-unreadable", "consider:4", "seed-vm"},
+@@ -45,0 +49 @@ fault = (root/'fault').read_text()
 +arm = options[options.index('--freight-disposable-arm')+1] if options else ''
-@@ -49 +51,4 @@ if phase == 'consider':
+@@ -49 +53,6 @@ if phase == 'consider':
 -    _, reason, _, proposed = options[-4:]
 +    reason, proposed = (options[options.index(k)+1] for k in ('--progress', '--proposed'))
-+    if fault == 'live-on':
++    if fault.startswith('live-'):
 +        assert options[options.index('--freight-live-trace')+1] == 'on'
 +        assert proposed == 'checkpoint'
-@@ -63 +68 @@ elif phase in ('restore', 'inspection'):
++        if fault != 'live-on':
++            sys.exit(1)
+@@ -63 +72 @@ elif phase in ('restore', 'inspection'):
 -    parent = 'child-4' if step == '5' or step == '6' and options and options[-1] == 'release-pin-unsafe' else 'child-5'
 +    parent = 'child-4' if step == '5' or step == '6' and arm == 'release-pin-unsafe' else 'child-5'
-@@ -69 +74 @@ elif phase == 'prefix-audit':
+@@ -69 +78 @@ elif phase == 'prefix-audit':
 -    assert (vm, snapshot, step) == ('vm-6', 'child-5' if options[-1] == 'stock' else 'child-4', '6')
 +    assert (vm, snapshot, step) == ('vm-6', 'child-5' if arm == 'stock' else 'child-4', '6')
-@@ -91,0 +97,3 @@ print(json.dumps(result))
-+			if tc.fault == "live-on" {
+@@ -91,0 +101,3 @@ print(json.dumps(result))
++			if strings.HasPrefix(tc.fault, "live-") {
 +				l.liveTrace = "on"
 +			}
-@@ -244,0 +253,13 @@ func TestFreightPrefixFlagAdmitsBothArmsBeforeSourceValidation(t *testing.T) {
+@@ -155 +167,3 @@ print(json.dumps(result))
+-			if (err != nil) != (tc.fault == "skip" || tc.fault == "checkpoint" || tc.fault == "prefix-running") {
++			failed := tc.fault == "skip" || tc.fault == "checkpoint" || tc.fault == "prefix-running" ||
++				tc.fault == "live-active" || tc.fault == "live-unreadable"
++			if (err != nil) != failed {
+@@ -244,0 +259,13 @@ func TestFreightPrefixFlagAdmitsBothArmsBeforeSourceValidation(t *testing.T) {
 +
 +func TestLiveTraceWrapKeepsOriginalArgvAndRejectsWrongCall(t *testing.T) {
 +	g := guest{traceNonce: strings.Repeat("a", 64), traceCallID: "current"}
