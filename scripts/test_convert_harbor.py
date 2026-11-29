@@ -873,7 +873,8 @@ class ConvertATIFTest(unittest.TestCase):
             ("lines-pair", f"\n  {first},\n  {second}\n", " ", "\n"),
             ("lines-triple", f"\n  {first},\n  {second},\n  {third}\n", "\n", "\n"),
         )
-        web_reason = "unsupported standalone web__run contract"
+        web_reason = ("unsupported standalone web__run contract: "
+                      "The linked display does not establish a sandbox effect or show that omission is safe.")
         variants = [
             (label, standalone_source("web__run", f'{{search_query:[{entries}],response_length:"short"}}', join, end),
              "Synthetic 'return' with café.", web_reason, True)
@@ -901,10 +902,12 @@ class ConvertATIFTest(unittest.TestCase):
         )
         add = json.dumps(f"*** Begin Patch\n*** Add File: {READ_PATH}\n+Sample note\n*** End Patch")
         delete = json.dumps(f"*** Begin Patch\n*** Delete File: {READ_PATH}\n*** End Patch\n")
+        delete_reason = ("unsupported inline Delete File capture: The acknowledgement does not establish "
+                         "file removal effects or what changes could remain after failure.")
         variants.extend((
             ("add-inline", standalone_source("apply_patch", add, " "), "{}", "unsupported inline Add File capture", True),
             ("add-lines", standalone_source("apply_patch", add), "{}", "unsupported inline Add File capture", True),
-            ("delete", standalone_source("apply_patch", delete, end=""), "{}", "unsupported inline Delete File capture", True),
+            ("delete", standalone_source("apply_patch", delete, end=""), "{}", delete_reason, True),
         ))
         for name, script, display, reason, cached in variants:
             call_id = f"fixture-{name}"
@@ -5111,6 +5114,138 @@ class ConvertATIFTest(unittest.TestCase):
             del step["metrics"]["cached_tokens"]
             self.assert_receipt_rejects_both_modes(
                 label, [step], expected, absent=(MIXED_SHELL_PLAN_REASON,) if expected == fallback else ())
+
+    def test_completed_direct_group_template_displays(self):
+        inline = '\nfor (const r of results) { text(r.output); text(`mark:${r.exit_code ?? "unknown"}`); }\n'
+        wrapped = inline.replace("mark:", r"\nSample:").replace('}`', r'}End\n`')
+        indexed = r" r.forEach((x,i)=>{ text(`tag\n${i+1} / ${x.output}`); });" + "\n"
+        quartet = ("", "label", OUTPUT, "label") * PARALLEL_PAIR
+        trio = (OUTPUT, "", OUTPUT)
+        reason = ("shell_wrapper_dataflow_or_order_unproved: The parallel shell group has a template display. "
+                  "The receipt does not prove member outcomes or order.")
+        for label, count, group, tail, chunks, expected in (
+            ("inline", PARALLEL_QUARTET, "results", inline, quartet, reason),
+            ("wrapped", PARALLEL_QUARTET, "results", wrapped, quartet, reason),
+            ("indexed", PARALLEL_TRIO, "r", indexed, trio, reason),
+            ("tagged", PARALLEL_QUARTET, "results", inline.replace("text(`", "text(tag`"), quartet, GENERIC_REASON),
+            ("fallback", PARALLEL_QUARTET, "results", inline.replace('"unknown"', "other()"), quartet, GENERIC_REASON),
+            ("reassigned", PARALLEL_QUARTET, "results", "\nresults = [];" + inline, quartet, GENERIC_REASON),
+            ("wrong-group", PARALLEL_TRIO, "rs", indexed, trio, GENERIC_REASON),
+            ("wrong-item", PARALLEL_TRIO, "r", indexed.replace("x.output", "r.output"), trio, GENERIC_REASON),
+            ("method", PARALLEL_TRIO, "r", indexed.replace("x.output", "x.output.trim()"), trio, GENERIC_REASON),
+            ("arithmetic", PARALLEL_TRIO, "r", indexed.replace("x.output", "x.output+1"), trio, GENERIC_REASON),
+            ("extra", PARALLEL_TRIO, "r", indexed + 'text("extra");\n', trio, GENERIC_REASON),
+            ("short", PARALLEL_QUARTET, "results", inline, quartet[:-1], GENERIC_REASON),
+            ("excess", PARALLEL_TRIO, "r", indexed, (*trio, ""), GENERIC_REASON),
+        ):
+            script = residual_fanout_source(TERMINAL_SOURCE, count, tail, group=group)
+            step = atif_terminal_step(label, script, *chunks)
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {label}: {expected}", absent=(reason,) if expected != reason else ())
+
+    def test_completed_direct_group_short_receipt(self):
+        reason = ("Parallel shell wrapper; the linked receipt has fewer display positions than the source layout. "
+                  "Member outcomes and order are unproved.")
+        quoted = residual_fanout_source(
+            TERMINAL_QUOTED_SOURCE, PARALLEL_QUARTET, PARALLEL_END.removeprefix("\n]);").rstrip(), group="results")
+        bare = residual_fanout_source(
+            TERMINAL_SOURCE, PARALLEL_QUARTET, '\nfor (const r of results) { text(r.output); text("sample"); }\n',
+            group="results")
+        full = ("", "sample") * PARALLEL_QUARTET
+        for label, script, chunks, expected in (
+            ("quoted", quoted, (OUTPUT,), reason),
+            ("bare", bare, (OUTPUT,), reason),
+            ("notice", bare, ("Sample output was truncated.\nSample text.",), reason),
+            ("empty-position", quoted, ("",), reason),
+            ("full", bare, full, PARALLEL_REASON),
+            ("excess", bare, (*full, ""), GENERIC_REASON),
+            ("malformed", bare, (OUTPUT,), GENERIC_REASON),
+            ("running", bare, (OUTPUT,), GENERIC_REASON),
+            ("failed", bare, (OUTPUT,), f"{FAILED_OUTER_REASON}: The receipt does not prove effects or nondispatch."),
+            ("wrong-repeat", quoted, (OUTPUT,), GENERIC_REASON),
+            ("unrelated", bare.replace("of results", "of r"), (OUTPUT,), GENERIC_REASON),
+            ("different-count", bare.replace(",\n" + bare.splitlines()[2], "", 1), (OUTPUT,), GENERIC_REASON),
+            ("earlier", bare, (OUTPUT,), GENERIC_REASON),
+        ):
+            step = atif_terminal_step(label, script, *chunks)
+            receipt = step["observation"]["results"][0]
+            if label == "running":
+                receipt["content"] = RUNNING_OUTER_RECEIPT
+            elif label == "failed":
+                receipt["content"] = receipt["content"].replace("Script completed", "Script failed")
+            elif label == "malformed":
+                receipt["content"] = receipt["content"].removesuffix("]")
+            elif label == "wrong-repeat":
+                step["extra"]["tool_call_details"][label]["raw_arguments"] += "\n"
+            steps = [step]
+            call_id = label
+            if label == "earlier":
+                call_id = "first-blocker"
+                steps.insert(0, atif_terminal_step(call_id, 'text("sample");', ""))
+            self.assert_receipt_rejects_both_modes(
+                label, steps, f"call {call_id}: {expected}", absent=(reason,) if expected != reason else ())
+
+    def test_completed_direct_group_mixed_receipt(self):
+        shell = parallel_shell_source().splitlines()[1].removesuffix(",")
+        web = '  tools.web__run({search_query:[{q:"sample"}],response_length:"short"})'
+        tail = "\n]);\ntext(JSON.stringify(results));\n"
+        script = PARALLEL_START + ",\n".join((shell, web)) + tail
+        typed = json.dumps(TERMINAL_DISPLAY, separators=(",", ":"))
+        opaque = json.dumps('opaque {sample}\n"quoted"')
+        display = f"[{typed},{opaque}]"
+        reason = ("Mixed parallel shell/web group; the linked display does not establish a replay mapping "
+                  "for the second tool or a serial operation order.")
+        for label, request, chunks, expected in (
+            ("mixed", script, (display,), reason),
+            ("reversed-tools", PARALLEL_START + ",\n".join((web, shell)) + tail, (display,), GENERIC_REASON),
+            ("reversed-results", script, (f"[{opaque},{typed}]",), GENERIC_REASON),
+            ("quoted-web", PARALLEL_START + ",\n".join((shell, shell.replace(
+                json.dumps(SCRIPT), json.dumps(web.strip())))) + tail, (display,), GENERIC_REASON),
+            ("selector", script.replace('q:"sample"', 'q:"sample",selector:"extra"'), (display,), GENERIC_REASON),
+            ("extra-member", script.replace(tail, ",\n" + shell + tail), (display,), GENERIC_REASON),
+            ("fake-array", script, (json.dumps(display),), GENERIC_REASON),
+            ("separate-displays", script, (typed, opaque), GENERIC_REASON),
+            ("missing-field", script, (display.replace('"chunk_id":"abc123",', ""),), GENERIC_REASON),
+            ("duplicate-field", script, (display.replace('"exit_code":', '"exit_code":0,"exit_code":'),),
+             GENERIC_REASON),
+            ("live-field", script, (display.replace('"exit_code"', '"session_id"'),), GENERIC_REASON),
+            ("wrong-type", script, (display.replace('"exit_code":0', '"exit_code":"0"'),), GENERIC_REASON),
+            ("wrong-version", script, (display,), GENERIC_REASON),
+        ):
+            step = atif_terminal_step(label, request, *chunks)
+            del step["metrics"]["cached_tokens"]
+            change = (lambda source: source.update(version="synthetic-other")) if label == "wrong-version" else None
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {label}: {expected}", absent=(reason,) if expected != reason else (),
+                change_source=change)
+
+    def test_completed_direct_group_computed_member(self):
+        literal = parallel_shell_source().splitlines()[1].removesuffix(",")
+        template = r"`printf ${git} ${git} ${git} ${git}\n`"
+        computed = literal.replace(json.dumps(SCRIPT), template)
+        prefix = 'const git = "sample";\n' + PARALLEL_START.replace("results", "[bundles, examples]")
+        tail = '\n]);\ntext("first:"+bundles.output+" next:"+examples.output);\n'
+        script = prefix + ",\n".join((computed, literal)) + tail
+        reason = ("Parallel shell group with a computed command; the linked display does not establish command "
+                  "bytes, member outcomes, or order.")
+        for label, request, chunks, expected in (
+            ("computed", script, (OUTPUT,), reason),
+            ("opaque", script, ("",), reason),
+            ("wrong-binding", script.replace("${git}", "${other}", 1), (OUTPUT,), GENERIC_REASON),
+            ("nested-call", script.replace("${git}", "${String(git)}", 1), (OUTPUT,), GENERIC_REASON),
+            ("tagged", script.replace("cmd:`", "cmd:tag`"), (OUTPUT,), GENERIC_REASON),
+            ("extra-reference", script.replace("${git}", "${git}${git}", 1), (OUTPUT,), GENERIC_REASON),
+            ("literal-member", script.replace(template, json.dumps(SCRIPT)), (OUTPUT,), GENERIC_REASON),
+            ("spacing", script.replace("[bundles, examples]", "[bundles,examples]"), (OUTPUT,), GENERIC_REASON),
+            ("wrong-order", script.replace('bundles.output+" next:"+examples.output',
+                                           'examples.output+" next:"+bundles.output'), (OUTPUT,), GENERIC_REASON),
+            ("extra-statement", script + 'text("extra");\n', (OUTPUT,), GENERIC_REASON),
+            ("workdir", script.replace(json.dumps(WORKDIR), '"/app/../app"', 1), (OUTPUT,), GENERIC_REASON),
+            ("extra-item", script, (OUTPUT, ""), GENERIC_REASON),
+        ):
+            step = atif_terminal_step(label, request, *chunks)
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {label}: {expected}", absent=(reason,) if expected != reason else ())
 
     def test_parallel_display_diagnostic_checks_bindings_and_boundaries(self):
         initializer = parallel_shell_source().removesuffix(PARALLEL_END) + "\n]);"

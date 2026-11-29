@@ -255,25 +255,47 @@ PLAN_BEFORE_SHELL_MULTILINE_PLAN = re.compile(
     rf"\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP})*\n"
 )
 PARALLEL_SHELL_START = re.compile(r"const (results|rs|r) = await Promise\.all\(\[\n")
+PARALLEL_SHELL_COMPUTED_START = re.compile(
+    rf"const git = {PLAN_STRING};\nconst (\[bundles, examples\]) = await Promise\.all\(\[\n"
+)
 PARALLEL_SHELL_END = "\n]);"
 PARALLEL_SHELL_DIRECT = "\nfor (const r of results) text(r.output);\n"
+PARALLEL_SHELL_DIRECT_EOF = PARALLEL_SHELL_DIRECT.removesuffix("\n")
 PARALLEL_SHELL_SHORT_LOOP = "\nfor (const x of r) text(x.output);\n"
 PARALLEL_SHELL_SPACE_LOOP = " " + PARALLEL_SHELL_DIRECT[1:]
 PARALLEL_SHELL_TEXT_LITERAL = rf"text\({JSON_STRING}\);"
 PARALLEL_SHELL_TWO_DISPLAYS = re.compile(
     rf"\nfor \(const r of results\) \{{ text\(r\.output\); {PARALLEL_SHELL_TEXT_LITERAL} \}}\n"
 )
-PARALLEL_SHELL_TEMPLATE_PREFIX = (
-    r"""(?:[^`\\$\x00-\x1f\u2028\u2029]|\$(?!\{)|\\(?:[`$"\\/bfnrt]|u[0-9a-fA-F]{4}))*"""
+PARALLEL_SHELL_TEMPLATE_CHAR = (
+    r"""(?:[^`\\$\x00-\x1f\u2028\u2029]|\$(?!\{)|\\(?:[`$"\\/bfnrt]|u[0-9a-fA-F]{4}))"""
 )
+PARALLEL_SHELL_TEMPLATE_PREFIX = PARALLEL_SHELL_TEMPLATE_CHAR + "*"
 PARALLEL_SHELL_TEMPLATE = re.compile(
     rf"\nfor \(const r of results\) \{{\n  text\(`{PARALLEL_SHELL_TEMPLATE_PREFIX}\$\{{r\.output\}}`\);\n\}}\n"
+)
+PARALLEL_SHELL_EXIT_DISPLAY = re.compile(
+    rf"\nfor \(const r of results\) \{{ text\(r\.output\); text\(`{PARALLEL_SHELL_TEMPLATE_CHAR}+"
+    rf"\$\{{r\.exit_code \?\? {PLAN_STRING}\}}{PARALLEL_SHELL_TEMPLATE_PREFIX}`\); \}}\n"
+)
+PARALLEL_SHELL_INDEX_DISPLAY = re.compile(
+    rf" r\.forEach\(\(x,i\)=>\{{ text\(`{PARALLEL_SHELL_TEMPLATE_CHAR}+\$\{{i\+1\}}"
+    rf"{PARALLEL_SHELL_TEMPLATE_CHAR}+\$\{{x\.output\}}`\); \}}\);\n"
+)
+PARALLEL_SHELL_TEMPLATE_REASON = (
+    "shell_wrapper_dataflow_or_order_unproved: The parallel shell group has a template display. "
+    "The receipt does not prove member outcomes or order."
+)
+PARALLEL_SHELL_SHORT_REASON = (
+    "Parallel shell wrapper; the linked receipt has fewer display positions than the source layout. "
+    "Member outcomes and order are unproved."
 )
 PARALLEL_SHELL_SEPARATOR = ",\n"
 PARALLEL_SHELL_MIN_MEMBERS = 2
 PARALLEL_SHELL_TRIO = 3
 PARALLEL_SHELL_MAX_MEMBERS = 5
 PARALLEL_SHELL_DISPLAY_MAX_MEMBERS = 4
+PARALLEL_SHELL_COMPUTED_REFERENCES = 4
 RUNNING_PARALLEL_QUOTED_MEMBERS = 4
 RUNNING_PARALLEL_BARE_MIN_MEMBERS = 3
 PARALLEL_SHELL_PLAN = re.compile(
@@ -281,12 +303,25 @@ PARALLEL_SHELL_PLAN = re.compile(
     rf"(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP})"
     rf"{{{PLAN_BEFORE_SHELL_MIN_STEPS - 1},{PLAN_BEFORE_SHELL_MAX_STEPS - 1}}}\n\]\}}\);\n"
 )
-LITERAL_SHELL_MEMBER = (
-    rf'tools\.exec_command\(\{{cmd:(?P<command>{JSON_STRING}),(?P<quote>"?)workdir(?P=quote):'
+SHELL_MEMBER_OPTIONS = (
+    rf'(?P<quote>"?)workdir(?P=quote):'
     rf'(?P<directory>{JSON_STRING}),(?P=quote)yield_time_ms(?P=quote):(?P<yield_time>{UNSIGNED}),'
 )
+LITERAL_SHELL_MEMBER = rf'tools\.exec_command\(\{{cmd:(?P<command>{JSON_STRING}),{SHELL_MEMBER_OPTIONS}'
 PARALLEL_SHELL_MEMBER = re.compile(
     rf'  {LITERAL_SHELL_MEMBER}(?P<max_quote>"?)max_output_tokens(?P=max_quote):(?P<tokens>{UNSIGNED})\}}\)'
+)
+PARALLEL_SHELL_COMPUTED_MEMBER = re.compile(
+    rf"  tools\.exec_command\(\{{cmd:`(?:{PARALLEL_SHELL_TEMPLATE_PREFIX}\$\{{git\}})"
+    rf"{{{PARALLEL_SHELL_COMPUTED_REFERENCES}}}{PARALLEL_SHELL_TEMPLATE_PREFIX}`,"
+    rf"{SHELL_MEMBER_OPTIONS}max_output_tokens:(?P<tokens>{UNSIGNED})\}}\)"
+)
+PARALLEL_SHELL_COMPUTED_TAIL = re.compile(
+    rf"\ntext\({PLAN_STRING}\+bundles\.output\+{PLAN_STRING}\+examples\.output\);\n"
+)
+PARALLEL_SHELL_COMPUTED_REASON = (
+    "Parallel shell group with a computed command; the linked display does not establish command bytes, "
+    "member outcomes, or order."
 )
 PATCH_THEN_SHELL_INPUT = re.compile(
     rf"{re.escape(ADD_INPUT_PREFIX)}(?P<patch>{JSON_STRING}){re.escape(ADD_INPUT_SUFFIX)}\n"
@@ -372,6 +407,14 @@ STANDALONE_CAPTURE = re.compile(
 )
 STANDALONE_LITERAL = re.compile(PLAN_STRING)
 STANDALONE_WEB_QUERY = rf"\{{q:{PLAN_STRING}\}}"
+PARALLEL_SHELL_WEB_MEMBER = re.compile(
+    rf"  tools\.web__run\(\{{search_query:\[{STANDALONE_WEB_QUERY}\],response_length:{PLAN_STRING}\}}\)"
+)
+PARALLEL_SHELL_WEB_TAIL = "\ntext(JSON.stringify(results));\n"
+PARALLEL_SHELL_WEB_REASON = (
+    "Mixed parallel shell/web group; the linked display does not establish a replay mapping "
+    "for the second tool or a serial operation order."
+)
 STANDALONE_WEB_QUOTED_QUERY = rf'\{{"q":{PLAN_STRING}\}}'
 STANDALONE_WEB_SEARCH = re.compile(
     rf"\{{search_query:\[(?P<entries>[\s\S]*)\],response_length:{PLAN_STRING}\}}"
@@ -445,7 +488,7 @@ RUNNING_FANOUT_REASON = (
 WRAPPER_RESULT = re.compile(
     rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}(?P<second>{REPR_TEXT})\}})?\]"
 )
-PARALLEL_SHELL_RECEIPT_ITEM = re.compile(rf"{TEXT_ITEM}{REPR_TEXT}\}}(, |\])")
+PARALLEL_SHELL_RECEIPT_ITEM = re.compile(rf"{TEXT_ITEM}(?P<text>{REPR_TEXT})\}}(?P<end>, |\])")
 INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
 INVALID_WRAPPER_OPTION = "unknown or duplicate wrapper option"
 FINAL_SHELL_PLAN_HEADER = re.compile(
@@ -478,6 +521,7 @@ PARALLEL_SHELL_ARRAY_DISPLAY = re.compile(
     rf"\[(?:{PLAN_BEFORE_SHELL_DIRECT_DISPLAY.pattern},){{1,{PARALLEL_SHELL_MAX_MEMBERS - 1}}}"
     rf"{PLAN_BEFORE_SHELL_DIRECT_DISPLAY.pattern}\]"
 )
+PARALLEL_SHELL_WEB_DISPLAY = re.compile(rf"\[({PLAN_BEFORE_SHELL_DIRECT_DISPLAY.pattern}),{JSON_STRING}\]")
 # Allow up to four rendered characters per captured byte plus the envelope.
 MAX_WRAPPER_RECEIPT_CHARS = MAX_WRAPPER_REQUEST_BYTES * len(r"\x00") + MAX_COMPLETION_RECEIPT_CHARS
 
@@ -1562,11 +1606,17 @@ def check_wrapper_workdir(workdir):
 
 
 def check_literal_shell_member(member, invalid):
+    check_shell_member_options(member, invalid)
+    cmd = json.loads(member["command"])
+    require(cmd and edit_text(cmd), invalid)
+
+
+def check_shell_member_options(member, invalid):
     for token in member.group("yield_time", "tokens"):
         wrapper_number(token)
-    cmd, workdir = map(json.loads, member.group("command", "directory"))
-    check_wrapper_paths(cmd, workdir)
-    require(cmd and workdir == posixpath.normpath(workdir), invalid)
+    workdir = json.loads(member["directory"])
+    check_wrapper_workdir(workdir)
+    require(workdir == posixpath.normpath(workdir), invalid)
 
 
 def proved_running_patch_shell(call, script, result, step):
@@ -1596,6 +1646,8 @@ def proved_parallel_shell(call, script, result, step, *, running=False):
         return None
     plan = PARALLEL_SHELL_PLAN.match(script)
     start = PARALLEL_SHELL_START.match(script, plan.end() if plan else 0)
+    computed = None if start or running or plan else PARALLEL_SHELL_COMPUTED_START.match(script)
+    start = start or computed
     if not start:
         return None
     group = start[1]
@@ -1605,7 +1657,13 @@ def proved_parallel_shell(call, script, result, step, *, running=False):
     if not end or (not running and plan and not (direct or plan_fanout)):
         return None
     items_per_member = parallel_shell_display(group, display) if not (running or plan_fanout) else 0
-    if not (items_per_member or running or plan_fanout):
+    template = not (running or plan) and (
+        group == "results" and PARALLEL_SHELL_EXIT_DISPLAY.fullmatch(display)
+        or group == "r" and PARALLEL_SHELL_INDEX_DISPLAY.fullmatch(display))
+    shell_web = not (running or plan) and group == "results" and display == PARALLEL_SHELL_WEB_TAIL
+    if computed and not PARALLEL_SHELL_COMPUTED_TAIL.fullmatch(display):
+        return None
+    if not (items_per_member or template or shell_web or computed or running or plan_fanout):
         return None
     max_members = (PARALLEL_SHELL_MAX_MEMBERS if direct or running or plan_fanout
                    else PARALLEL_SHELL_DISPLAY_MAX_MEMBERS)
@@ -1614,6 +1672,25 @@ def proved_parallel_shell(call, script, result, step, *, running=False):
         return None
     invalid = "invalid parallel shell evidence"
     with suppress(Unsupported):
+        if shell_web or computed:
+            require(len(members) == PARALLEL_SHELL_MIN_MEMBERS, invalid)
+            shell = PARALLEL_SHELL_MEMBER.fullmatch(members[1 if computed else 0])
+            require(shell and not (shell["quote"] or shell["max_quote"]), invalid)
+            check_literal_shell_member(shell, invalid)
+            if computed:
+                member = PARALLEL_SHELL_COMPUTED_MEMBER.fullmatch(members[0])
+                require(member and not member["quote"], invalid)
+                check_shell_member_options(member, invalid)
+            else:
+                require(PARALLEL_SHELL_WEB_MEMBER.fullmatch(members[1]), invalid)
+            check_terminal_wrapper_evidence(call, script, step, "parallel shell", exact_llm_count=False,
+                                            allow_missing_cached_tokens=shell_web)
+            receipt = parallel_shell_receipt(result, 1, strict=True)
+            require(receipt, invalid)
+            if computed:
+                return PARALLEL_SHELL_COMPUTED_REASON
+            check_parallel_shell_web_display(receipt[0]["text"], invalid)
+            return PARALLEL_SHELL_WEB_REASON
         spellings = []
         for line in members:
             member = PARALLEL_SHELL_MEMBER.fullmatch(line)
@@ -1622,7 +1699,8 @@ def proved_parallel_shell(call, script, result, step, *, running=False):
             check_literal_shell_member(member, invalid)
         homogeneous = len(set(spellings)) == 1 and spellings[0][0] == spellings[0][1]
         require(homogeneous or not plan and tuple(spellings) == PARALLEL_SHELL_MIXED_KEYS, invalid)
-        check_terminal_wrapper_evidence(call, script, step, "parallel shell", exact_llm_count=False)
+        check_terminal_wrapper_evidence(call, script, step, "parallel shell", exact_llm_count=False,
+                                        allow_missing_cached_tokens=not template)
         plan_layout = (plan[1], plan[0].count(PARALLEL_SHELL_SEPARATOR) + 1) if plan else None
         quote = spellings[0][0]
         if running:
@@ -1632,7 +1710,8 @@ def proved_parallel_shell(call, script, result, step, *, running=False):
             layout = plan_layout, len(members), quote
             if display == PARALLEL_SHELL_SHORT_LOOP:
                 require(layout == (("plan", PLAN_BEFORE_SHELL_MIN_STEPS), PARALLEL_SHELL_TRIO, ""), invalid)
-                require(parallel_shell_receipt(result, len(members), legacy=False), invalid)
+                receipt = parallel_shell_receipt(result, len(members))
+                require(receipt and len(receipt) == len(members), invalid)
             else:
                 require(layout in {
                     (("plan", PLAN_BEFORE_SHELL_TYPED_STEPS), PARALLEL_SHELL_MAX_MEMBERS, '"'),
@@ -1642,7 +1721,24 @@ def proved_parallel_shell(call, script, result, step, *, running=False):
             return ("plan_or_mixed_plan_nonconsumption_not_reviewed: "
                     "The literal plan before a parallel shell group has no plan display. "
                     "This source layout is unsupported.")
-        if parallel_shell_receipt(result, len(members) * items_per_member, legacy=direct and homogeneous):
+        if template:
+            count, displays = ((PARALLEL_SHELL_DISPLAY_MAX_MEMBERS, 2) if group == "results"
+                               else (PARALLEL_SHELL_TRIO, 1))
+            require(homogeneous and not quote and len(members) == count, invalid)
+            receipt = parallel_shell_receipt(result, count * displays, strict=True)
+            if receipt and len(receipt) == count * displays:
+                return PARALLEL_SHELL_TEMPLATE_REASON
+            return None
+        expected_items = len(members) * items_per_member
+        receipt = parallel_shell_receipt(result, expected_items)
+        if (receipt and len(receipt) == 1 and not plan and group == "results" and homogeneous
+                and len(members) == PARALLEL_SHELL_DISPLAY_MAX_MEMBERS and "cached_tokens" in step["metrics"]
+                and (display == PARALLEL_SHELL_DIRECT_EOF if quote
+                     else PARALLEL_SHELL_TWO_DISPLAYS.fullmatch(display))
+                and parallel_shell_receipt(result, 1, strict=True)):
+            return PARALLEL_SHELL_SHORT_REASON
+        # Keep the original rejection for the legacy direct display, even with fewer items.
+        if receipt and (len(receipt) == expected_items or direct and homogeneous):
             return "unsupported parallel shell dispatch"
     return None
 
@@ -1710,22 +1806,25 @@ def parallel_shell_display(group, display):
     return 0
 
 
-def parallel_shell_receipt(result, expected_items, *, legacy):
+def parallel_shell_receipt(result, max_items, *, strict=False):
     content = result.get("content")
+    pattern = FINAL_SHELL_PLAN_HEADER if strict else WRAPPER_HEADER
     if (result.keys() != {"source_call_id", "content"} or not isinstance(content, str)
             or len(content) > MAX_WRAPPER_RECEIPT_CHARS or not edit_text(content)
-            or not (header := WRAPPER_HEADER.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS))):
-        return False
+            or strict and len(content.encode()) > MAX_WRAPPER_RECEIPT_CHARS
+            or not (header := pattern.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS))):
+        return None
     offset = header.end()
-    for count in range(1, expected_items + 1):
+    items = []
+    for _ in range(max_items):
         item = PARALLEL_SHELL_RECEIPT_ITEM.match(content, offset)
         if not item:
-            return False
+            return None
+        items.append(item)
         offset = item.end()
-        if item[1] == "]":
-            # A clipped list does not identify which members produced the items.
-            return offset == len(content) and (count == expected_items or legacy)
-    return False
+        if item["end"] == "]":
+            return items if offset == len(content) else None
+    return None
 
 
 def check_parallel_shell_array_receipt(result, expected_members, invalid):
@@ -1738,6 +1837,15 @@ def check_parallel_shell_array_receipt(result, expected_members, invalid):
         require(len(members) == expected_members, invalid)
         for member in members:
             check_terminal_result(member, invalid)
+    except (ValueError, SyntaxError, RecursionError, InvalidOperation):
+        raise Unsupported(invalid) from None
+
+
+def check_parallel_shell_web_display(text, invalid):
+    try:
+        display = PARALLEL_SHELL_WEB_DISPLAY.fullmatch(literal_eval(text))
+        require(display, invalid)
+        check_terminal_result(json_object(display[1], TERMINAL_RESULT_DECODER), invalid)
     except (ValueError, SyntaxError, RecursionError, InvalidOperation):
         raise Unsupported(invalid) from None
 
@@ -1785,7 +1893,9 @@ def fixed_map_diagnostic(call, script, result, step):
                     check_fixed_map_literals(source, invalid)
                 check_terminal_wrapper_evidence(call, script, step, "fixed map", exact_llm_count=False,
                                                 allow_missing_cached_tokens=False)
-                if parallel_shell_receipt(result, 1 if joined else count, legacy=False):
+                expected_items = 1 if joined else count
+                receipt = parallel_shell_receipt(result, expected_items)
+                if receipt and len(receipt) == expected_items:
                     reason = ("one joined display; member results are unproved" if joined
                               else "one display item per array position")
                     return f"unsupported parallel shell dispatch: fixed map has {reason}"
@@ -1855,7 +1965,8 @@ def standalone_patch_diagnostic(argument, join, end, invalid):
     path, body = patch_lines(patch, DELETE_HEADER, "Delete File")
     require(not body, invalid)
     patch_path_size(path, "Delete File")
-    return "unsupported inline Delete File capture"
+    return ("unsupported inline Delete File capture: The acknowledgement does not establish "
+            "file removal effects or what changes could remain after failure.")
 
 
 def standalone_diagnostic(call, script, source, result, step):
@@ -1871,7 +1982,8 @@ def standalone_diagnostic(call, script, source, result, step):
                     and len(content.encode()) <= MAX_WRAPPER_RECEIPT_CHARS, invalid)
             receipt = wrapper_receipt(result)
             require(receipt[2] is None and literal_eval(receipt[1]).encode(), invalid)
-            reason = "unsupported standalone web__run contract"
+            reason = ("unsupported standalone web__run contract: "
+                      "The linked display does not establish a sandbox effect or show that omission is safe.")
         else:
             require(completed_code_mode(result), invalid)
             if tool == "apply_patch":
