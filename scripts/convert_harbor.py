@@ -217,6 +217,7 @@ PLAN_BEFORE_SHELL_STEP = (
 PLAN_BEFORE_SHELL_MIN_STEPS = 3
 PLAN_BEFORE_SHELL_MAX_STEPS = 5
 PLAN_BEFORE_SHELL_TYPED_STEPS = 4
+PLAN_BEFORE_SHELL_RUNNING_EOF_STEPS = 4
 PLAN_BEFORE_SHELL_TAIL = rf"(?:{JS_SPACE}*,{JS_SPACE}*{PLAN_BEFORE_SHELL_STEP})"
 PLAN_BEFORE_SHELL_INPUT = re.compile(
     rf"const (?P<binding>p|plan) = await tools\.update_plan\(\{{"
@@ -1041,7 +1042,7 @@ def plan_before_shell_source(script):
     return None
 
 
-def plan_before_shell_request(source):
+def plan_before_shell_request(source, *, running_receipt=False):
     invalid = "unsupported plan before shell layout"
     combined, direct, explanation = source.group("combined", "direct", "explanation")
     binding, plan_key, quoted_shell = source.group("binding", "plan_key", "quote")
@@ -1062,8 +1063,11 @@ def plan_before_shell_request(source):
         require(not direct and plan_key == "plan", invalid)
         if (before or after) and not end:
             entries = source["entries"]
-            require(before and quoted_shell and PLAN_BEFORE_SHELL_MULTILINE_PLAN.fullmatch(entries)
-                    and entries.count("\n  ") == PLAN_BEFORE_SHELL_MIN_STEPS, invalid)
+            count = entries.count("\n  ")
+            require(quoted_shell and PLAN_BEFORE_SHELL_MULTILINE_PLAN.fullmatch(entries)
+                    and (before and count == PLAN_BEFORE_SHELL_MIN_STEPS
+                         or running_receipt and after and binding == "p"
+                         and count == PLAN_BEFORE_SHELL_RUNNING_EOF_STEPS), invalid)
     typed = combined or direct
     projected = source["shell"] + (TERMINAL_PRINT if typed else PLAIN_PRINT)
     wrapper, _, _, command = parse_wrapper_request(projected, WRAPPER_START.match(projected).end())
@@ -1364,7 +1368,7 @@ def running_plan_receipt(source, result):
         return False
     # The plan route checks the source bound and repeated evidence before it checks the receipt.
     with suppress(Unsupported):
-        check_wrapper_size(plan_before_shell_request(source), foreground=True)
+        check_wrapper_size(plan_before_shell_request(source, running_receipt=True), foreground=True)
         return True
     return False
 

@@ -3911,6 +3911,54 @@ class ConvertATIFTest(unittest.TestCase):
         self.assert_receipt_rejects_both_modes("layout", [step], f"call {call_id}: {PLAN_LAYOUT_REASON}",
                                               absent=(RUNNING_OUTER_REASON, FAILED_OUTER_REASON))
 
+    def test_running_plan_before_shell_eof_conflicts_with_display_layout(self):
+        call_id = "plan-shell"
+        step, _ = atif_extra_plan_before_shell_step(
+            call_id, "after", explanation=False, quoted_shell=True, final_lf=False, cached=False)
+        step["observation"]["results"][0]["content"] = RUNNING_OUTER_RECEIPT
+        self.assert_receipt_rejects_both_modes("layout-eof", [step], f"call {call_id}: {PLAN_LAYOUT_REASON}",
+                                              absent=(RUNNING_OUTER_REASON, FAILED_OUTER_REASON))
+
+    def test_running_plan_before_shell_eof_keeps_other_rejections(self):
+        call_id = "plan-shell"
+        invalid = f"call {call_id}: {INVALID_WRAPPER_RECEIPT}"
+        absent = (PLAN_LAYOUT_REASON, RUNNING_OUTER_REASON, FAILED_OUTER_REASON)
+        for label, reason, receipt, change_input in (
+            ("completed", f"call {call_id}: unsupported plan before shell layout", None, None),
+            ("payload", invalid, RUNNING_OUTER_RECEIPT + OUTPUT, None),
+            ("quoted", invalid, repr([dict(type="input_text", text=RUNNING_OUTER_RECEIPT)]), None),
+            ("binding", invalid, RUNNING_OUTER_RECEIPT,
+             lambda script: script.replace("const p =", "const plan =").replace("text(p);", "text(plan);")),
+            ("three-entries", invalid, RUNNING_OUTER_RECEIPT,
+             lambda script: script.replace('  {step:"Write sample",status:"completed"},\n', "")),
+            ("workdir", invalid, RUNNING_OUTER_RECEIPT,
+             lambda script: script.replace(json.dumps(WORKDIR), json.dumps(WORKDIR + "/"))),
+            ("unquoted-options", invalid, RUNNING_OUTER_RECEIPT, None),
+            ("repeat", f"call {call_id}: missing or contradictory plan before shell details",
+             RUNNING_OUTER_RECEIPT, None),
+            ("link", "call other: observation has no request", RUNNING_OUTER_RECEIPT, None),
+            ("earlier", "call earlier: unsupported tool request or outcome", RUNNING_OUTER_RECEIPT, None),
+        ):
+            step, _ = atif_extra_plan_before_shell_step(
+                call_id, "after", explanation=False, quoted_shell=label != "unquoted-options",
+                final_lf=False, cached=False)
+            result = step["observation"]["results"][0]
+            detail = step["extra"]["tool_call_details"][call_id]
+            if receipt is not None:
+                result["content"] = receipt
+            if change_input is not None:
+                script = change_input(detail["raw_arguments"])
+                detail["raw_arguments"] = step["tool_calls"][0]["arguments"]["input"] = script
+            steps = [step]
+            if label == "repeat":
+                detail["raw_arguments"] += "\n"
+            elif label == "link":
+                result["source_call_id"] = "other"
+            elif label == "earlier":
+                step.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+                steps.insert(0, atif_terminal_step("earlier", 'text("sample");', ""))
+            self.assert_receipt_rejects_both_modes(label, steps, reason, absent=absent)
+
     def test_running_plan_before_shell_requires_verified_layout_and_receipt(self):
         call_id = "plan-shell"
         invalid = f"call {call_id}: {INVALID_WRAPPER_RECEIPT}"
