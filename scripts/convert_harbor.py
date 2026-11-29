@@ -298,6 +298,74 @@ PARALLEL_SHELL_DISPLAY_WS = r"[ \t\n]*"
 PARALLEL_SHELL_FOREACH = re.compile(r"rs\.forEach\((?:r|\(r\))[ \t]*=>[ \t]*(.+)\);", re.DOTALL)
 PARALLEL_SHELL_PROJECTION = re.compile(r"text\(JSON\.stringify\(\{([^{}]+)\}\)\)")
 PARALLEL_SHELL_FIELDS = ("output", "exit_code", "wall_time_seconds", "session_id")
+FIXED_MAP_TRIPLE = 3
+FIXED_MAP_QUAD = 4
+FIXED_MAP_STRING = rf"(?P<label>{JSON_STRING})"
+FIXED_MAP_COMMAND = rf"(?P<cmd>{JSON_STRING})"
+FIXED_MAP_WORKDIR = rf"(?P<workdir>{JSON_STRING})"
+FIXED_MAP_YIELD = rf"yield_time_ms:(?P<yield_time>{UNSIGNED})"
+FIXED_MAP_TOKENS = rf"max_output_tokens:(?P<tokens>{UNSIGNED})"
+FIXED_MAP_LIMITS = rf"{FIXED_MAP_YIELD},{FIXED_MAP_TOKENS}"
+FIXED_MAP_DIRECTORY = rf"workdir:{FIXED_MAP_WORKDIR}"
+FIXED_MAP_OPTIONS = rf"{FIXED_MAP_DIRECTORY},{FIXED_MAP_LIMITS}"
+FIXED_MAP_SPACE = r"[ \t\n]*"
+FIXED_MAP_TEMPLATE_TEXT = r"""(?:[^`\\$]|\$(?!\{)|\\(?:["'\\/bfnrtv`$]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}))*"""
+
+
+def fixed_map_template(*bindings):
+    substitution = [re.escape("${" + binding + "}") for binding in bindings]
+    return "`" + FIXED_MAP_TEMPLATE_TEXT.join(("", *substitution, "")) + "`"
+
+
+def fixed_map_tail(array, result, callback, display):
+    return re.compile(rf";\nconst {result} = await Promise\.all\({array}\.map\({callback}\)\);\n{display}\n")
+
+
+def fixed_map_return(parameters, options, label, output):
+    space = FIXED_MAP_SPACE
+    return (rf"async \({re.escape(parameters)}\) => \{{{space}const r = await tools\.exec_command\("
+            rf"\{{{options}\}}\);{space}return {fixed_map_template(label, output)};{space}\}}")
+
+
+# Each form fixes the array size and all bindings. Only template text is opaque.
+FIXED_MAP_FORMS = tuple((prefix, re.compile(row), count, tail, joined)
+                        for prefix, row, count, tail, joined in (
+    ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, \{{cmd:{FIXED_MAP_COMMAND},{FIXED_MAP_OPTIONS}\}}\]",
+     FIXED_MAP_TRIPLE, fixed_map_tail(
+         "cmds", "rs", r"async \(\[_, args\]\) => await tools\.exec_command\(args\)",
+         rf"for \(let i=0;i<rs\.length;i\+\+\) \{{{FIXED_MAP_SPACE}"
+         rf"text\({fixed_map_template('i+1', 'rs[i].output')}\);{FIXED_MAP_SPACE}\}}"),
+     False),
+    ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}\]",
+     FIXED_MAP_TRIPLE, fixed_map_tail(
+         "cmds", "results", fixed_map_return("[label,cmd]", f"cmd,{FIXED_MAP_OPTIONS}", "label", "r.output"),
+         r"results\.forEach\(text\);"),
+     False),
+    ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}, {FIXED_MAP_WORKDIR}\]",
+     FIXED_MAP_QUAD, fixed_map_tail(
+         "cmds", "rs", fixed_map_return("[name,cmd,workdir]", f"cmd,workdir,{FIXED_MAP_LIMITS}", "name", "r.output"),
+         r"rs\.forEach\(text\);"),
+     False),
+    ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}\]",
+     FIXED_MAP_QUAD, fixed_map_tail(
+         "cmds", "rs", rf"async \(\[name, cmd\]\) => \[name, await tools\.exec_command\("
+         rf"\{{cmd, {FIXED_MAP_DIRECTORY}, {FIXED_MAP_YIELD}, {FIXED_MAP_TOKENS}\}}\)\]",
+         rf"for \(const \[name, r\] of rs\) \{{{FIXED_MAP_SPACE}"
+         rf"text\({fixed_map_template('name', 'r.output')}\);{FIXED_MAP_SPACE}\}}"),
+     False),
+    ("const files = [", FIXED_MAP_STRING, PARALLEL_SHELL_MAX_MEMBERS, fixed_map_tail(
+        "files", "rs", rf"name => tools\.exec_command\(\{{\n[ \t]+cmd: {fixed_map_template('name')},"
+        rf"\n[ \t]+workdir: {FIXED_MAP_WORKDIR},\n[ \t]+yield_time_ms: (?P<yield_time>{UNSIGNED}),"
+        rf"\n[ \t]+max_output_tokens: (?P<tokens>{UNSIGNED})\n\}}\)",
+        rf"rs\.forEach\(\(r,i\) => \{{{FIXED_MAP_SPACE}"
+        rf"text\({fixed_map_template('files[i]', 'r.output')}\);{FIXED_MAP_SPACE}\}}\);"),
+     False),
+    ("const names=[", FIXED_MAP_STRING, PARALLEL_SHELL_MAX_MEMBERS, fixed_map_tail(
+        "names", "results", fixed_map_return("n", f"cmd:{fixed_map_template('n')},{FIXED_MAP_OPTIONS}",
+                                            "n", "r.output.trim()"),
+        rf"text\(results\.join\((?P<separator>{JSON_STRING})\)\);"),
+     True),
+))
 STANDALONE_DIAGNOSTIC_AGENT_VERSION = "0.144.1"
 STANDALONE_CAPTURE = re.compile(
     r"const r = await tools\.(web__run|update_plan|apply_patch)\(([\s\S]*)\);([ \n])text\(r\);(\n?)"
@@ -357,6 +425,8 @@ WRAPPER_HEADER = re.compile(rf"\[{TEXT_ITEM}'{COMPLETION_HEADER}'\}}, ")
 FAILED_WRAPPER_HEADER = re.compile(
     rf"\[{TEXT_ITEM}'Script failed\\nWall time [0-9]\.[0-9] seconds\\nOutput:\\n'\}}, "
 )
+FAILED_WRAPPER_REJECTION = ("receipt_does_not_establish_effect_or_nondispatch: "
+                            "The receipt does not prove effects or nondispatch.")
 RUNNING_WRAPPER_HEADER = r"Script running with cell ID {cell}\nWall time [1-9][0-9]\.[0-9] seconds\nOutput:\n"
 RUNNING_WRAPPER_RECEIPT = re.compile(RUNNING_WRAPPER_HEADER.format(cell="[1-9][0-9]?"))
 RUNNING_COMPOUND_HEADER = RUNNING_WRAPPER_HEADER.format(cell="[1-9]")
@@ -453,6 +523,35 @@ SHELL_IMAGE_LAYOUTS = {
 SHELL_IMAGE_RESULT = re.compile(
     rf"(?:{TEXT_ITEM}(?P<text>{REPR_TEXT})\}}, )?"
     rf"\{{'type': 'input_image', 'image_url': {REPR_TEXT}, 'detail': 'high'\}}\]"
+)
+MAPPED_IMAGE_EXPANDED_PATHS = 8
+MAPPED_IMAGE_COMPACT_PATHS = 4
+MAPPED_IMAGE_EACH_NAMES = 11
+MAPPED_IMAGE_AFFIXED_FILES = 5
+MAPPED_IMAGE_INPUTS = tuple(re.compile(re.escape(prefix) + array + suffix) for prefix, array, suffix in (
+    ("const paths = ", rf"(\[\n  {PLAN_STRING}(?:,\n  {PLAN_STRING}){{{MAPPED_IMAGE_EXPANDED_PATHS - 1}}}\n\])",
+     re.escape(';\nconst rs = await Promise.all(paths.map(path => tools.view_image({path, detail:"high"})));\n'
+               'for (let i=0;i<rs.length;i++) {\n  text(paths[i]);\n  image(rs[i].image_url);\n}')),
+    ("const paths=", rf"(\[\n  {PLAN_STRING}(?:,\n  {PLAN_STRING}){{{MAPPED_IMAGE_COMPACT_PATHS - 1}}}\n\])",
+     re.escape(';\nconst rs=await Promise.all(paths.map(p=>tools.view_image({path:p,detail:"high"})));\n'
+               'for(let i=0;i<rs.length;i++){text(paths[i]); image(rs[i].image_url);}\n')),
+    ("const names = ", rf"(\[{PLAN_STRING}(?:,{PLAN_STRING}){{{MAPPED_IMAGE_EACH_NAMES - 1}}}\])",
+     re.escape(';\nconst rs = await Promise.all(names.map(name => tools.view_image({path:')
+     + rf"(?P<base>{PLAN_STRING})"
+     + re.escape('+name,detail:"high"})));\nrs.forEach((r,i)=>{ text(names[i]); image(r.image_url); });\n')),
+    ("const files = ", rf"(\[{PLAN_STRING}(?:,{PLAN_STRING}){{{MAPPED_IMAGE_AFFIXED_FILES - 1}}}\])",
+     re.escape(';\nconst rs = await Promise.all(files.map(path => tools.view_image({path:')
+     + rf"(?P<base>{PLAN_STRING})"
+     + re.escape('+path,detail:"high"})));\nfor (let i=0;i<rs.length;i++) { text(')
+     + rf"(?P<prefix>{PLAN_STRING})\+files\[i\]\+(?P<suffix>{PLAN_STRING})"
+     + re.escape('); image(rs[i].image_url); }\n')),
+))
+MAPPED_IMAGE_HEADER = re.compile(
+    rf"\[{TEXT_ITEM}'Script completed\\nWall time [0-9]\.[0-9] seconds\\nOutput:\\n'\}}, "
+)
+MAPPED_IMAGE_PAIR = re.compile(
+    rf"{TEXT_ITEM}(?P<label>{REPR_TEXT})\}}, "
+    rf"\{{'type': 'input_image', 'image_url': (?P<image>{REPR_TEXT}), 'detail': 'high'\}}(?P<end>, |\])"
 )
 
 
@@ -990,8 +1089,19 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                 completed_mixed_plan_patch(call, script, result, step)
                 or completed_mixed_shell_patch(call, script, result, step)):
             raise Unsupported(MIXED_PATCH_REJECTION)
-        if standalone_source_matches and (reason := standalone_diagnostic(call, script, result, step)):
+        if standalone_source_matches and bounded_mixed_source(script) and (source := STANDALONE_CAPTURE.fullmatch(script)):
+            if reason := standalone_diagnostic(call, script, source, result, step):
+                raise Unsupported(reason)
+        elif image_version_matches and atif_agent_matches and agent_name == "codex" and proved_mapped_image(
+                call, script, result, step):
+            raise Unsupported("image_literal_wrapper_unproved: "
+                              "The source describes a mapped image wrapper, not one direct literal read. "
+                              "The receipt confirms the display layout only.")
+        elif parallel_shell_source_matches and (reason := fixed_map_diagnostic(call, script, result, step)):
             raise Unsupported(reason)
+        elif plan_before_shell_source_matches and failed_wrapper_receipt(
+                call, script, None, result, step, unresolved=True):
+            raise Unsupported(FAILED_WRAPPER_REJECTION)
     if name == "Bash":
         return bash_record(call, result, extra, metadata, context, response_check)
     if name == "Read":
@@ -1293,6 +1403,45 @@ def check_image_path(path):
         for part in encoded_path[1:].split(b"/")), invalid)
 
 
+def proved_mapped_image(call, script, result, step):
+    if not script.startswith(("const paths", "const names = ", "const files = ")) or not bounded_mixed_source(script):
+        return False
+    source = next((match for pattern in MAPPED_IMAGE_INPUTS if (match := pattern.fullmatch(script))), None)
+    if source is None:
+        return False
+    with suppress(Unsupported, ValueError, SyntaxError):
+        invalid = "unproved mapped image capture"
+        labels = json.loads(source[1])
+        if "base" in source.re.groupindex:
+            base = json.loads(source["base"])
+            require(base.startswith("/") and base.endswith("/"), invalid)
+            for name in labels:
+                require("/" not in name, invalid)
+                check_image_path(base + name)
+            if "prefix" in source.re.groupindex:
+                prefix, suffix = (json.loads(source[key]) for key in ("prefix", "suffix"))
+                require(prefix and suffix and edit_text(prefix) and edit_text(suffix), invalid)
+                labels = [prefix + name + suffix for name in labels]
+        else:
+            for path in labels:
+                check_image_path(path)
+        check_terminal_wrapper_evidence(call, script, step, "mapped image", allow_missing_cached_tokens=False)
+        content = result.get("content")
+        require(result.keys() == {"source_call_id", "content"} and isinstance(content, str)
+                and len(content) <= MAX_METADATA_BYTES and edit_text(content) and edit_text(step["message"]), invalid)
+        header = MAPPED_IMAGE_HEADER.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS)
+        require(header, invalid)
+        offset = header.end()
+        for index, label in enumerate(labels, start=1):
+            pair = MAPPED_IMAGE_PAIR.match(content, offset)
+            require(pair and literal_eval(pair["label"]) == label
+                    and pair.end("image") - pair.start("image") > len("''")
+                    and pair["end"] == ("]" if index == len(labels) else ", "), invalid)
+            offset = pair.end()
+        return offset == len(content)
+    return False
+
+
 def proved_shell_image(call, script, offset, result, step):
     if not (source := SHELL_IMAGE_INPUT.fullmatch(script)):
         return False
@@ -1402,6 +1551,10 @@ def wrapper_record(call, script, offset, result, step, response_check, codex, at
 
 def check_wrapper_paths(command, workdir):
     require(edit_text(command), "missing or invalid wrapper command")
+    check_wrapper_workdir(workdir)
+
+
+def check_wrapper_workdir(workdir):
     require(edit_text(workdir) and workdir.startswith("/") and len(workdir.encode()) < LINUX_PATH_MAX,
             "missing or invalid wrapper workdir")
     clean = posixpath.normpath("/" + workdir.lstrip("/"))
@@ -1589,6 +1742,56 @@ def check_parallel_shell_array_receipt(result, expected_members, invalid):
         raise Unsupported(invalid) from None
 
 
+def check_fixed_map_literals(source, invalid):
+    for key, token in source.groupdict().items():
+        if key in {"yield_time", "tokens"}:
+            wrapper_number(token)
+            continue
+        value = json.loads(token)
+        require(edit_text(value), invalid)
+        if key == "cmd":
+            require(value, invalid)
+        if key == "workdir":
+            check_wrapper_workdir(value)
+            require(value == posixpath.normpath(value), invalid)
+
+
+def fixed_map_diagnostic(call, script, result, step):
+    if (not script.startswith(("const cmds = [", "const files = [", "const names=["))
+            or len(script) > MAX_WRAPPER_REQUEST_BYTES or not edit_text(script)
+            or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
+        return None
+    invalid = "invalid fixed map evidence"
+    for prefix, row, count, tail, joined in FIXED_MAP_FORMS:
+        if not script.startswith(prefix):
+            continue
+        lines = prefix.endswith("\n  ")
+        separator = ",\n  " if lines else ","
+        closing = "\n]" if lines else "]"
+        offset = len(prefix)
+        members = []
+        for index in range(count):
+            end = closing if index == count - 1 else separator
+            member = row.match(script, offset)
+            if not member or not script.startswith(end, member.end()):
+                break
+            members.append(member)
+            offset = member.end() + len(end)
+        else:
+            if not (statements := tail.fullmatch(script, offset)):
+                continue
+            with suppress(Unsupported):
+                for source in (*members, statements):
+                    check_fixed_map_literals(source, invalid)
+                check_terminal_wrapper_evidence(call, script, step, "fixed map", exact_llm_count=False,
+                                                allow_missing_cached_tokens=False)
+                if parallel_shell_receipt(result, 1 if joined else count, legacy=False):
+                    reason = ("one joined display; member results are unproved" if joined
+                              else "one display item per array position")
+                    return f"unsupported parallel shell dispatch: fixed map has {reason}"
+    return None
+
+
 def wrapper_request(script, login, workdir):
     wrapper = dict(script=script, login=login, workdir=workdir)
     check_wrapper_size(wrapper)
@@ -1655,13 +1858,9 @@ def standalone_patch_diagnostic(argument, join, end, invalid):
     return "unsupported inline Delete File capture"
 
 
-def standalone_diagnostic(call, script, result, step):
+def standalone_diagnostic(call, script, source, result, step):
     invalid = "unproved standalone capture"
     with suppress(Unsupported, ValueError, SyntaxError, RecursionError):
-        if not (len(script) <= MAX_WRAPPER_REQUEST_BYTES and edit_text(script)
-                and len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES
-                and (source := STANDALONE_CAPTURE.fullmatch(script))):
-            return None
         tool, argument, join, end = source.groups()
         check_terminal_wrapper_evidence(call, script, step, "standalone capture", exact_llm_count=False,
                                         allow_missing_cached_tokens=tool == "update_plan")
@@ -1779,15 +1978,16 @@ def completed_mixed_shell_plan(call, script, result, step):
     return False
 
 
-def failed_wrapper_receipt(call, script, source, result, step):
+def failed_wrapper_receipt(call, script, source, result, step, *, unresolved=False):
     with suppress(Unsupported):
         receipt = wrapper_receipt(result, FAILED_WRAPPER_HEADER)
         if receipt[2] is not None or receipt[1] in {"''", '""'}:
             return False
-        if (not edit_text(result["content"]) or not edit_text(script)
-                or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
+        if not edit_text(result["content"]) or not bounded_mixed_source(script):
             return False
-        check_terminal_wrapper_evidence(call, script, step, "failed wrapper", exact_llm_count=source is not None)
+        check_terminal_wrapper_evidence(call, script, step, "failed wrapper",
+                                        exact_llm_count=unresolved or source is not None,
+                                        allow_missing_cached_tokens=not unresolved)
         if source:
             if any(source.group("before", "after", "combined", "direct")):
                 return False

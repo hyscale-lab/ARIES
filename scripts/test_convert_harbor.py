@@ -132,6 +132,8 @@ PARALLEL_TRIO = 3
 PARALLEL_QUARTET = 4
 PARALLEL_QUINTET = 5
 PARALLEL_REASON = "unsupported parallel shell dispatch"
+FIXED_MAP_REASON = PARALLEL_REASON + ": fixed map has one display item per array position"
+JOINED_MAP_REASON = PARALLEL_REASON + ": fixed map has one joined display; member results are unproved"
 GENERIC_REASON = "unsupported tool request or outcome"
 LOCAL_SHELL = TERMINAL_QUOTED_SOURCE.replace(TERMINAL_PRINT, "text(r.output);")
 LOCAL_POLL = (
@@ -448,6 +450,59 @@ def parallel_shell_source(single=TERMINAL_SOURCE, *, count=PARALLEL_PAIR):
     other = member.replace(json.dumps(SCRIPT), json.dumps("printf sample"))
     members = [member] + [other] * (count - 1)
     return PARALLEL_START + ",\n".join(f"  {line}" for line in members) + PARALLEL_END
+
+
+def fixed_map_sources():
+    labels = ('"one"', '"two"', '"three"', '"four"', '"five"')
+    cmd = json.dumps(SCRIPT)
+    workdir = json.dumps(WORKDIR)
+    limits = f"yield_time_ms:{TERMINAL_YIELD_MS},max_output_tokens:{TERMINAL_MAX_TOKENS}"
+    options = f"workdir:{workdir},{limits}"
+    first, second, third, fourth, fifth = labels
+    three = first, second, third
+    four = *three, fourth
+    five = *four, fifth
+
+    def tuples(names, *fields):
+        return "\n  " + ",\n  ".join("[" + ", ".join((name, *fields)) + "]" for name in names) + "\n"
+
+    def group(array, rows, callback, result, display):
+        return (f"const {array}[{rows}];\n"
+                f"const {result} = await Promise.all({array.split()[0].rstrip('=')}.map({callback}));\n"
+                + display + "\n")
+
+    yield "pass-through", group(
+        "cmds = ", tuples(three, f"{{cmd:{cmd},{options}}}"),
+        "async ([_, args]) => await tools.exec_command(args)", "rs",
+        'for (let i=0;i<rs.length;i++) { text(`Sample ${i+1}: ${rs[i].output}`); }',
+    ), three
+    yield "returned-label", group(
+        "cmds = ", tuples(three, cmd),
+        f"async ([label,cmd]) => {{\n  const r = await tools.exec_command({{cmd,{options}}});\n"
+        "  return `${label}: ${r.output}`;\n}", "results", "results.forEach(text);",
+    ), three
+    yield "returned-name", group(
+        "cmds = ", tuples(four, cmd, workdir),
+        f"async ([name,cmd,workdir]) => {{\n  const r = await tools.exec_command({{cmd,workdir,{limits}}});\n"
+        "  return `${name}: ${r.output}`;\n}", "rs", "rs.forEach(text);",
+    ), four
+    yield "returned-pair", group(
+        "cmds = ", tuples(four, cmd),
+        f"async ([name, cmd]) => [name, await tools.exec_command({{cmd, workdir:{workdir}, "
+        f"yield_time_ms:{TERMINAL_YIELD_MS}, max_output_tokens:{TERMINAL_MAX_TOKENS}}})]", "rs",
+        "for (const [name, r] of rs) { text(`${name}: ${r.output}`); }",
+    ), four
+    yield "indexed-template", group(
+        "files = ", ",".join(five),
+        f"name => tools.exec_command({{\n  cmd: `printf %s '${{name}}'`,\n  workdir: {workdir},\n"
+        f"  yield_time_ms: {TERMINAL_YIELD_MS},\n  max_output_tokens: {TERMINAL_MAX_TOKENS}\n}})", "rs",
+        "rs.forEach((r,i) => { text(`${files[i]}: ${r.output}`); });",
+    ), five
+    yield "joined-template", group(
+        "names=", ",".join(five),
+        f"async (n) => {{\n  const r = await tools.exec_command({{cmd:`printf %s '${{n}}'`,{options}}});\n"
+        "  return `${n}: ${r.output.trim()}`;\n}", "results", r'text(results.join("\n"));',
+    ), ("one\nsample\njoined display",)
 
 
 def atif_final_shell_plan_step(script=FINAL_SHELL_PLAN_SOURCE, *, display=None):
@@ -989,6 +1044,65 @@ class ConvertATIFTest(unittest.TestCase):
             self.output = self.parent / f"wrong-version-{mode}"
             self.assert_no_publication(self.invoke(mode, source, "--drop-response-check"),
                                        f"call {call_id}: unsupported tool request or outcome")
+
+    def test_codex_mapped_image_receipt_explains_unproved_wrapper(self):
+        expanded_count, compact_count, each_count = 8, 4, 11
+        absolute_expanded = [f"/fixture/page-{index}.png" for index in range(expanded_count)]
+        absolute_compact = absolute_expanded[:compact_count]
+        relative_each = [f"page-{index}.png" for index in range(each_count)]
+        relative_affixed = ["cover.png", "blue.png", "green.png", "red.png", "back.png"]
+        for label, script, paths in (
+            ("expanded", "const paths = [\n  " + ",\n  ".join(map(json.dumps, absolute_expanded)) + '\n];\n'
+             'const rs = await Promise.all(paths.map(path => tools.view_image({path, detail:"high"})));\n'
+             'for (let i=0;i<rs.length;i++) {\n  text(paths[i]);\n  image(rs[i].image_url);\n}',
+             absolute_expanded),
+            ("compact", "const paths=[\n  " + ",\n  ".join(map(json.dumps, absolute_compact)) + '\n];\n'
+             'const rs=await Promise.all(paths.map(p=>tools.view_image({path:p,detail:"high"})));\n'
+             'for(let i=0;i<rs.length;i++){text(paths[i]); image(rs[i].image_url);}\n',
+             absolute_compact),
+            ("each", "const names = [" + ",".join(map(json.dumps, relative_each)) + '];\n'
+             'const rs = await Promise.all(names.map(name => tools.view_image({path:"/fixture/"+name,detail:"high"})));\n'
+             'rs.forEach((r,i)=>{ text(names[i]); image(r.image_url); });\n', relative_each),
+            ("affixed", "const files = [" + ",".join(map(json.dumps, relative_affixed)) + '];\n'
+             'const rs = await Promise.all(files.map(path => tools.view_image({path:"/fixture/"+path,detail:"high"})));\n'
+             'for (let i=0;i<rs.length;i++) { text("Fixture ("+files[i]+")"); image(rs[i].image_url); }\n',
+             [f"Fixture ({path})" for path in relative_affixed]),
+        ):
+            call_id = "mapped-image"
+            reason = "image_literal_wrapper_unproved"
+            header = dict(type="input_text", text=FAILED_OUTER_HEADER.replace("failed", "completed"))
+            image = dict(type="input_image", image_url="opaque fixture", detail="high")
+            pair_width = len(("label", "image"))
+            pairs = [item for path in paths for item in (dict(type="input_text", text=path), image)]
+            first_pair = pairs[:pair_width]
+            step = atif_running_outer_step(call_id, script, repr([header, *pairs]))
+            self.assert_receipt_rejects_both_modes(label, [step], f"call {call_id}: {reason}:")
+            step["extra"]["tool_call_details"][call_id]["raw_arguments"] += "\n"
+            self.assert_receipt_rejects_both_modes(
+                f"{label}-repeat", [step], f"call {call_id}: unsupported tool request or outcome", absent=(reason,),
+            )
+
+            for variant, source, items in (
+                ("clipped", script, pairs[:-pair_width]),
+                ("image-first", script, [*reversed(first_pair), *pairs[pair_width:]]),
+                ("wrong-label", script, [dict(first_pair[0], text="wrong label"), image, *pairs[pair_width:]]),
+                ("extra-pair", script, [*pairs, *first_pair]),
+                ("image-in-text", script,
+                 [first_pair[0], dict(type="input_text", text=repr(image)), *pairs[pair_width:]]),
+                ("computed-array", script.replace("[", '["fixture" + ', 1), pairs),
+                ("wrong-result-binding", script.replace("image(rs[", "image(other[").replace("image(r.", "image(other."),
+                 pairs),
+                ("wrong-map-binding", script.replace("{path,", "{other,").replace("path:p,", "path:other,")
+                 .replace('"/fixture/"+name', '"/fixture/"+other').replace('"/fixture/"+path', '"/fixture/"+other'),
+                 pairs),
+                ("wrong-eof", script.removesuffix("\n") if script.endswith("\n") else script + "\n", pairs),
+                ("extra-call", script + '\ntext("fixture");', pairs),
+            ):
+                step = atif_running_outer_step(call_id, source, repr([header, *items]))
+                self.assert_receipt_rejects_both_modes(
+                    f"{label}-{variant}", [step], f"call {call_id}: unsupported tool request or outcome",
+                    absent=(reason,),
+                )
 
     def test_codex_image_read_exports_only_live_read_requests(self):
         layouts = (
@@ -4622,6 +4736,70 @@ class ConvertATIFTest(unittest.TestCase):
             "earlier", [earlier, step], "call earlier: unsupported tool request or outcome",
             absent=(FAILED_OUTER_REASON,))
 
+    def test_linked_failed_receipt_on_unresolved_exec(self):
+        parallel_member = LOCAL_SHELL.splitlines()[0].removeprefix("const r = await ").removesuffix(";")
+        parallel = (f"const parts = await Promise.all([{parallel_member}, {parallel_member}]);\n"
+                    "const body = parts.map(part => part.output).join('');\n"
+                    "const patch = await tools.apply_patch(body);\ntext(patch);\n")
+        branch = (LOCAL_SHELL.splitlines()[0].replace("const r ", "const sample ") + "\n"
+                  "if (sample.exit_code === 0) { await tools.apply_patch(sample.output); }\n")
+        call_id = "linked-failed"
+        header = dict(type="input_text", text=FAILED_OUTER_HEADER)
+        body = dict(type="input_text", text="Sample diagnostic")
+        for label, script, text in (
+            ("syntax", "const = ;", "Sample's diagnostic"),
+            ("parallel", parallel, body["text"]),
+            ("branch", branch, "Another sample's diagnostic"),
+        ):
+            step = atif_running_outer_step(call_id, script, repr([header, dict(body, text=text)]))
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {call_id}: {FAILED_OUTER_REASON}: The receipt does not prove effects or nondispatch.",
+            )
+
+        script = "const = ;"
+        generic = f"call {call_id}: unsupported tool request or outcome"
+        failed = repr([header, body])
+        for label, content in (
+            ("plain-failed", FAILED_OUTER_HEADER),
+            ("running-list", repr([dict(header, text=RUNNING_OUTER_RECEIPT), body])),
+            ("missing-item", repr([header])),
+            ("extra-item", repr([header, body, body])),
+            ("empty-item", repr([header, dict(body, text="")])),
+            ("wrong-item", repr([header, dict(body, type="output_text")])),
+            ("decoy-header", repr([dict(header, text=FAILED_OUTER_HEADER.replace("failed", "completed")),
+                                   dict(body, text=FAILED_OUTER_HEADER)])),
+        ):
+            step = atif_running_outer_step(call_id, script, content)
+            self.assert_receipt_rejects_both_modes(label, [step], generic, absent=(FAILED_OUTER_REASON,))
+
+        for label, reason, change in (
+            ("unlinked", "observation has no request",
+             lambda s, r, d: r.update(source_call_id="other")),
+            ("duplicate-observation", "duplicate observation",
+             lambda s, r, d: s["observation"]["results"].append(dict(r))),
+            ("repeat", generic, lambda s, r, d: d.update(raw_arguments=script + "\n")),
+            ("status", generic, lambda s, r, d: d.update(status="failed")),
+            ("metrics", generic, lambda s, r, d: s["metrics"].pop("cached_tokens")),
+            ("phase", "step timestamp is outside agent phase",
+             lambda s, r, d: s.update(timestamp=AFTER_PHASE)),
+        ):
+            step = atif_running_outer_step(call_id, script, failed)
+            change(step, step["observation"]["results"][0], step["extra"]["tool_call_details"][call_id])
+            self.assert_receipt_rejects_both_modes(label, [step], reason, absent=(FAILED_OUTER_REASON,))
+
+        earlier = atif_terminal_step("earlier", 'text("sample");', "")
+        later = dict(atif_running_outer_step(call_id, script, failed),
+                     timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        self.assert_receipt_rejects_both_modes(
+            "earlier", [earlier, later], "call earlier: unsupported tool request or outcome",
+            absent=(FAILED_OUTER_REASON,),
+        )
+        singleton = atif_running_outer_step(call_id, image_source(IMAGE_PATH), failed)
+        self.assert_receipt_rejects_both_modes(
+            "singleton", [singleton], f"call {call_id}: invalid image read completion envelope",
+            absent=(FAILED_OUTER_REASON,),
+        )
+
     def test_failed_outer_receipt_keeps_duplicate_option_as_first_blocker(self):
         call_id = "duplicate-workdir"
         content = repr([dict(type="input_text", text=text) for text in (FAILED_OUTER_HEADER, "sample diagnostic")])
@@ -4750,6 +4928,112 @@ class ConvertATIFTest(unittest.TestCase):
                         with self.subTest(mode=mode, options=options):
                             result = self.invoke(mode, source, *options)
                             self.assert_no_publication(result, f"call {call_id}: {PARALLEL_REASON}")
+
+    def assert_fixed_map_rejection(self, label, steps, call_id, reason):
+        root = self.parent / label
+        trial = write_atif_trial(root, steps, name="z-blocked", agent_name=CODEX_AGENT,
+                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        valid = write_atif_trial(root, [atif_terminal_step("valid", PLAN_INPUT, "{}")],
+                                 name="a-valid", agent_name=CODEX_AGENT,
+                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        write_atif_run_result(root, valid, trial)
+        blocker = f"trial {trial.name!r}: call {call_id}: {reason}\n"
+        for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+            for options in ((), ("--drop-response-check",)):
+                with self.subTest(label=label, mode=mode, options=options):
+                    converted = self.invoke(mode, source, *options)
+                    self.assert_no_publication(converted)
+                    self.assertEqual(converted.stderr, f"{source.name!r}: {blocker}")
+
+    def test_fixed_map_diagnostic_in_trial_and_run(self):
+        for label, script, displays in fixed_map_sources():
+            reason = JOINED_MAP_REASON if label == "joined-template" else FIXED_MAP_REASON
+            step = atif_terminal_step(label, script, *displays)
+            self.assert_fixed_map_rejection(label, [step], label, reason)
+
+    def test_fixed_map_requires_complete_statements_and_exact_bindings(self):
+        forms = {name: (source, items) for name, source, items in fixed_map_sources()}
+        script, displays = forms["pass-through"]
+        indexed, indexed_displays = forms["indexed-template"]
+        joined, joined_display = forms["joined-template"]
+        returned, returned_displays = forms["returned-name"]
+        for label, source, items in (
+            ("array-binding", script.replace("cmds.map", "other.map"), displays),
+            ("result-binding", script.replace("rs.length", "other.length"), displays),
+            ("callback-binding", script.replace("exec_command(args)", "exec_command(other)"), displays),
+            ("wrong-label", returned.replace("${name}", "${other}"), returned_displays),
+            ("wrong-workdir", returned.replace(",cmd,workdir])", ",cmd,other])"), returned_displays),
+            ("wrong-output", indexed.replace("${r.output}", "${rs.output}"), indexed_displays),
+            ("wrong-template-binding", indexed.replace("${name}", "${other}"), indexed_displays),
+            ("extra-substitution", indexed.replace("${name}", "${name}${name}"), indexed_displays),
+            ("extra-dispatch", returned.replace("return `", "tools.exec_command({});\n  return `"), returned_displays),
+            ("extra-statement", script + 'text("sample");\n', displays),
+            ("spread", script.replace("{cmd:", "{...args,cmd:"), displays),
+            ("sparse-array", indexed.replace('"one",', ","), indexed_displays),
+            ("computed-member", indexed.replace('"one",', "labels[0],"), indexed_displays),
+            ("short-array", indexed.replace('"one",', ""), indexed_displays),
+            ("long-array", indexed.replace('"one",', '"zero","one",'), indexed_displays),
+            ("directory", script.replace(json.dumps(WORKDIR), '"/app/../app"'), displays),
+            ("unsafe-integer", script.replace(str(TERMINAL_YIELD_MS), str(1 << 53)), displays),
+            ("decoy", f"text({json.dumps(script)});\n", displays),
+            ("invalid-separator", joined.replace(r'"\n"', r'"\ud800"'), joined_display),
+        ):
+            step = atif_terminal_step(label, source, *items)
+            self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+    def test_fixed_map_requires_exact_linked_receipt_count(self):
+        _, script, displays = next(fixed_map_sources())
+        _, joined, joined_display = list(fixed_map_sources())[-1]
+        first, *rest = displays
+        for label, source, items, reason in (
+            ("empty-item", script, ("", *rest), FIXED_MAP_REASON),
+            ("short-list", script, tuple(rest), GENERIC_REASON),
+            ("notice-like-short-list", script, ("Output truncated…",), GENERIC_REASON),
+            ("notice-like-item", script, ("Output truncated…", *rest), FIXED_MAP_REASON),
+            ("extra-item", script, (*displays, first), GENERIC_REASON),
+            ("header-only", script, (), GENERIC_REASON),
+            ("joined-extra-item", joined, (*joined_display, first), GENERIC_REASON),
+        ):
+            step = atif_terminal_step(label, source, *items)
+            self.assert_fixed_map_rejection(label, [step], label, reason)
+
+        for label, reason, change in (
+            ("repeat", GENERIC_REASON, lambda s, r, d: d.update(raw_arguments=script + "\n")),
+            ("detail-status", GENERIC_REASON, lambda s, r, d: d.update(status="running")),
+            ("running", GENERIC_REASON, lambda s, r, d: r.update(content=RUNNING_OUTER_RECEIPT)),
+            ("failed", GENERIC_REASON, lambda s, r, d: r.update(
+                content=r["content"].replace("Script completed", "Script failed"))),
+            ("extra-item-field", GENERIC_REASON, lambda s, r, d: r.update(
+                content=r["content"].removesuffix("}]") + ", 'extra': True}]")),
+            ("no-cache-counter", GENERIC_REASON, lambda s, r, d: s["metrics"].pop("cached_tokens")),
+            ("duplicate", "duplicate observation", lambda s, r, d: s["observation"]["results"].append(r)),
+            ("unlinked", "observation has no request", lambda s, r, d: r.update(source_call_id="other")),
+        ):
+            step = atif_terminal_step(label, script, *displays)
+            change(step, step["observation"]["results"][0], step["extra"]["tool_call_details"][label])
+            self.assert_fixed_map_rejection(label, [step], "other" if label == "unlinked" else label, reason)
+
+    def test_fixed_map_keeps_generic_short_maps_and_earlier_blockers(self):
+        _, script, displays = next(fixed_map_sources())
+        object_literal = TERMINAL_QUOTED_SOURCE.split("tools.exec_command(", 1)[1].split(");", 1)[0]
+        f1 = ("const cmds = [\n  " + ",\n  ".join((object_literal, object_literal)) + "\n];\n"
+              "const results = await Promise.all(cmds.map(c => tools.exec_command(c)));\n"
+              "for (const r of results) text(r.output);\n")
+        pairs = ",\n  ".join(f"[{json.dumps(SCRIPT)}, {json.dumps(WORKDIR)}]"
+                             for _ in list(fixed_map_sources())[-2][2])
+        f5 = (f"const cmds = [\n  {pairs}\n];\n"
+              "const rs = await Promise.all(cmds.map(([cmd, workdir]) => tools.exec_command({"
+              f"cmd, workdir, yield_time_ms: {TERMINAL_YIELD_MS}, max_output_tokens: {TERMINAL_MAX_TOKENS}"
+              "})));\nfor (let i = 0; i < rs.length; i++) {\n  text(`${cmds[i][0]}: ${rs[i].output}`);\n}")
+        for label, source in (("short-pass-through", f1), ("short-command-pairs", f5)):
+            step = atif_terminal_step(label, source, "Sample notice inside display text")
+            if source == f5:
+                del step["metrics"]["cached_tokens"]
+            self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+        first = atif_terminal_step("first-blocker", 'text("unproved");', OUTPUT)
+        step = atif_terminal_step("fixed-map", script, *displays)
+        self.assert_fixed_map_rejection("earlier-blocker", [first, step], "first-blocker", GENERIC_REASON)
 
     def test_parallel_shell_diagnostic_after_literal_plan(self):
         call_id = "parallel-after-plan"

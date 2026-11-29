@@ -387,6 +387,12 @@ The limits below describe current behavior, not the
   `outer wrapper is still running; foreground completion is unproved`.
   This receipt proves neither inner shell dispatch nor exit nor a live
   background dependency. The diagnostic adds no replay support.
+- Some Codex `0.144.1` fixed-array shell maps get a more specific rejection.
+  The converter checks the complete source layout and the linked completion
+  receipt. The receipt must have one text item per array position, or one text
+  item for the joined display form. The joined display does not establish
+  separate member results. The converter does not expand command templates.
+  The diagnostic does not establish dispatch, execution order, or exit status.
 - A recognized PID-file writer and later signal or probe involving a
   plan-before-shell or local observer projection can block conversion as
   `UNPROVEN_WAIT`.
