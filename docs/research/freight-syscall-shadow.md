@@ -8,6 +8,8 @@ outside the process tree are not bounded.
 
 The separate [disposable release-pin comparison](freight-release-pin.md) uses
 one retrospective nomination. Do not combine its release control with this tracer.
+The [live checkpoint comparison](freight-live-boundary.md) is a separate
+stock-only overlay. It cannot select release without a save.
 
 ## Build and stage on a disposable clone
 

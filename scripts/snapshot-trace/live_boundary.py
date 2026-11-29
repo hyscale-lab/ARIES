@@ -1,0 +1,203 @@
+"""Host-side adapter for the live Freight checkpoint guard."""
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import time
+
+from classify import BOOT_ID, SHA256, bounded_file
+
+ROOT = '/run/aries-freight-live'
+LIMIT = 16 * 1024
+HOST_TIMEOUT_S = 2
+RULE = 'freight-live-shadow-v1'
+
+
+def unique(pairs):
+    result = {}
+    for k, v in pairs:
+        if k in result:
+            raise ValueError('duplicate live trace field')
+        result[k] = v
+    return result
+
+
+def decode(raw):
+    if len(raw) > LIMIT or not raw.endswith(b'\n') or raw.count(b'\n') != 1:
+        raise ValueError('invalid live trace envelope length')
+    value = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(value, dict):
+        raise ValueError('live trace envelope must be a record')
+    return value
+
+
+def assess(binding, row, *, scoped=False, carried=False):
+    result = dict(status='trace_unknown', effect_status='unknown', effects={}, gaps=[],
+                  candidate=False, reuse_authorized=False)
+    if any(row.get(key) != binding[key] for key in (
+            'nonce', 'boot_id', 'sandbox_id', 'parent_snapshot_id', 'generation', 'vmm_pid', 'vmm_ticks',
+    ) if key in binding):
+        return result | dict(gaps=['current-trace-identity-mismatch'])
+    status, effects, gaps = row.get('status'), row.get('effects'), row.get('gaps')
+    if (status not in ('trace_received', 'trace_missing', 'trace_unknown')
+            or not isinstance(effects, dict) or not isinstance(gaps, list)
+            or not all(isinstance(k, str) and len(k) < 80 and k.replace('-', '').isalpha()
+                       and type(v) is int and v > 0 for k, v in effects.items())
+            or not all(isinstance(k, str) and len(k) < 80 and k.replace('-', '').isalpha() for k in gaps)):
+        return result | dict(gaps=['invalid-current-trace-envelope'])
+    if not scoped:
+        gaps = [*gaps, 'independent-effect-scope-unverified']
+    if carried:
+        gaps = [*gaps, 'carried-live-effects']
+    return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
+                         effects=effects, gaps=gaps,
+                         candidate=status == 'trace_received' and not effects and not gaps)
+
+
+def export(pilot, *args):
+    a = pilot.a
+    begin = time.monotonic_ns()
+    cmd = [a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox,
+           '/usr/bin/python3', '-B', f'{ROOT}/live_export.py', ROOT, *map(str, args)]
+    env = {**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}
+    # Native client stdout is a private pipe. Do not forward its stderr.
+    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        import selectors
+        with selectors.DefaultSelector() as ready:
+            ready.register(child.stdout, selectors.EVENT_READ)
+            raw = bytearray()
+            deadline = time.monotonic()+HOST_TIMEOUT_S
+            try:
+                while ready.select(max(0, deadline-time.monotonic())):
+                    chunk = os.read(child.stdout.fileno(), LIMIT+1-len(raw))
+                    if not chunk:
+                        if child.wait(timeout=max(0, deadline-time.monotonic())) != 0:
+                            raise ValueError('outer live exporter failed')
+                        return decode(bytes(raw)), time.monotonic_ns()-begin
+                    raw.extend(chunk)
+                    if len(raw) > LIMIT:
+                        raise ValueError('outer live exporter output exceeds the limit')
+                raise ValueError('outer live exporter timeout: guest closure unknown')
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+
+def identity(pilot, bind):
+    a = pilot.a
+    pilot.detail(a.sandbox, a.snapshot)
+    pilot.record(a.snapshot)
+    if pilot.work.get('sandbox_id') != a.sandbox or pilot.work['allow_zero']:
+        raise ValueError('trace requires the running bound sandbox')
+    _, fd, pid, ticks = bind(Path(pilot.work['socket']))
+    os.close(fd)
+    row, cost = export(pilot)
+    pins = json.loads(bounded_file(a.output/'freight-live-pins.json', 4096), object_pairs_hook=unique)
+    if (set(pins) != {'guest-trace', 'strace', 'classify.py', 'live_export.py'}
+            or not all(isinstance(v, str) and SHA256.fullmatch(v) for v in pins.values())
+            or row.get('pins') != pins or not BOOT_ID.fullmatch(row.get('boot_id', ''))):
+        raise ValueError('live observer binary or boot identity mismatch')
+    return dict(sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot, boot_id=row['boot_id'],
+                generation=pilot.work['generation'], vmm_pid=pid, vmm_ticks=ticks,
+                identity_duration_ns=cost)
+
+
+def write_receipt(path, row):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as out:
+        json.dump(row, out)
+        out.write('\n')
+
+
+def probe(pilot, bind, phase):
+    """Call the operator's synchronous observer. No result reaches the rule."""
+    a = pilot.a
+    observer = Path(os.environ['FREIGHT_LIVE_PROBE'])
+    if not observer.is_absolute():
+        raise ValueError('memory observer path must be absolute')
+    pilot.detail(a.sandbox, a.snapshot)
+    if pilot.work.get('sandbox_id') != a.sandbox or pilot.work['allow_zero']:
+        raise ValueError('memory observer requires the known-live VM')
+    from host_sample import process_status
+    proc, fd, pid, ticks = bind(Path(pilot.work['socket']))
+    nonce = secrets.token_hex(32)
+    begin = time.monotonic_ns()
+    ok = False
+    try:
+        # The operator callback retains its own samples. Exit 0 is only valid
+        # after the native probe has returned and collector exit is verified.
+        ack = a.output/f'freight-probe-{nonce}.ack'
+        completed = subprocess.run([observer, phase, str(a.step), a.sandbox, a.snapshot,
+                                    str(pilot.work['generation']), str(pid), str(ticks), nonce, ack],
+                                    timeout=HOST_TIMEOUT_S, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if (completed.returncode != 0 or bounded_file(ack, 128) != (nonce+'\n').encode()
+                or process_status(proc)[1] != ticks):
+            raise ValueError('memory observer completion or VM identity unverified')
+        pilot.detail(a.sandbox, a.snapshot)
+        ok = True
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('memory observer completion unknown') from None
+    finally:
+        os.close(fd)
+        pilot.event('freight_known_live_probe', probe_phase=phase, nonce=nonce, begin_ns=begin,
+                    sandbox_id=a.sandbox, snapshot_id=a.snapshot, generation=pilot.work['generation'],
+                    vmm_pid=pid, vmm_ticks=ticks, completion_confirmed=ok)
+
+
+def before(pilot, bind):
+    a = pilot.a
+    row = identity(pilot, bind)
+    row.update(nonce=secrets.token_hex(32), call_id=a.trace_call_id, argv_sha256=a.trace_argv_sha256,
+               host_ns=time.monotonic_ns())
+    write_receipt(a.output/f'freight-trace-before-{a.step}.json', row)
+    pilot.event('freight_trace_bound', **row)
+    return dict(nonce=row['nonce'])
+
+
+def boundary(pilot, bind, dispatch, reply, *, carried=False):
+    a = pilot.a
+    path = a.output/f'freight-trace-before-{a.step}.json'
+    prior = json.loads(bounded_file(path, LIMIT), object_pairs_hook=unique)
+    if (not prior.get('call_id') or prior['call_id'] != dispatch.get('source_call_id')
+            or prior['call_id'] != reply.get('source_call_id')
+            or not prior['host_ns'] <= dispatch['monotonic_ns'] <= reply['monotonic_ns']
+            or dispatch['sequence'] != reply['sequence'] or dispatch['step_id'] != a.step):
+        raise ValueError('trace binding differs from current tool receipts')
+    # The activity lock covers the current and all earlier observer processes.
+    row, cost = export(pilot, prior['nonce'], reply['exit_code'])
+    if (row.get('nonce') != prior['nonce'] or row.get('boot_id') != prior['boot_id']
+            or row.get('observer_drained') is not True or row.get('residue_removed') is not True):
+        raise ValueError('live observer did not establish current drain and cleanup')
+    current = identity(pilot, bind)
+    if any(value != current[key] for key, value in prior.items() if key in current and key != 'identity_duration_ns'):
+        raise ValueError('live VM changed during trace collection')
+    row.update({k: current[k] for k in ('sandbox_id', 'parent_snapshot_id', 'generation', 'vmm_pid', 'vmm_ticks')})
+    result = assess(prior, row, carried=carried)
+    result.update(rule=RULE, sequence=reply['sequence'], call_id=prior['call_id'],
+                  argv_sha256=prior['argv_sha256'], nonce=prior['nonce'],
+                  dispatch_ns=dispatch['monotonic_ns'], first_reply_ns=reply['monotonic_ns'],
+                  observer_drained=True, residue_removed=True, export_ns=cost, **current)
+    coverage = row.get('coverage')
+    if isinstance(coverage, dict):
+        result['coverage'] = {k: coverage[k] for k in (
+            'trace_bytes', 'diagnostic_bytes', 'descendants', 'root_exec_to_exit_us', 'tracee_reports_after_root_exit',
+        ) if type(coverage.get(k)) is int and coverage[k] >= 0}
+        comparison = coverage.get('exit_comparison')
+        if comparison in ('match', 'mismatch', 'unknown'):
+            result['coverage']['exit_comparison'] = comparison
+        counters = coverage.get('observer')
+        if isinstance(counters, dict):
+            result['coverage']['observer'] = {k: counters[k] for k in (
+                'cpu_us', 'max_rss_kib', 'supervisor_cpu_us', 'supervisor_max_rss_kib', 'begin_ms', 'armed_ms', 'end_ms',
+            ) if type(counters.get(k)) is int and counters[k] >= 0}
+    terminal = row.get('terminal')
+    terminal_fields = ('supervisor_pid', 'supervisor_ticks', 'tracer_pid', 'tracer_ticks')
+    if isinstance(terminal, dict) and all(type(terminal.get(k)) is int and terminal[k] > 0 for k in terminal_fields):
+        result['terminal'] = {k: terminal[k] for k in terminal_fields}
+    for k in ('guest_elapsed_ns', 'carried_removed'):
+        if type(row.get(k)) is int and row[k] >= 0:
+            result[k] = row[k]
+    write_receipt(a.output/f'freight-trace-boundary-{a.step}.json', result)
+    pilot.event('freight_trace_decision', **result)
+    return result

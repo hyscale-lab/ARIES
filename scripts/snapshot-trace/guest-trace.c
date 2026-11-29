@@ -7,10 +7,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -83,8 +85,27 @@ static bool kernel_attach_matches(pid_t root, pid_t tracer)
     return current == tracer;
 }
 
+static long long start_ticks(pid_t pid)
+{
+    char path[64], line[4096];
+    snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+    FILE *stat = fopen(path, "re");
+    if (!stat)
+        return 0;
+    bool read = fgets(line, sizeof(line), stat) != NULL;
+    fclose(stat);
+    char *end = read ? strrchr(line, ')') : NULL;
+    if (!end)
+        return 0;
+    char *save;
+    char *field = strtok_r(end + 1, " ", &save);
+    for (int i = 3; field && i < 22; i++)
+        field = strtok_r(NULL, " ", &save);
+    return field ? strtoll(field, NULL, 10) : 0;
+}
+
 static void observe(int fd, pid_t root, const char *strace, const char *dir,
-                    const char *binding, long long until)
+                    const char *binding, long long until, bool live)
 {
     long long begin = now_ms(), armed_ms = -1, armed_unix_ns = -1;
     char pid[32], attached[80], message[512];
@@ -95,7 +116,7 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
         _exit(1);
 
     umask(077); /* Observer only. Do not change the command's umask or CWD. */
-    if (mkdir(dir, 0700) < 0 || chdir(dir) < 0)
+    if (!live && (mkdir(dir, 0700) < 0 || chdir(dir) < 0))
         _exit(1);
     char boot[37] = {0};
     read_boot_id(boot);
@@ -119,6 +140,8 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
               (char *)NULL);
         _exit(1);
     }
+    int tracer_fd = live && tracer > 0 ? syscall(SYS_pidfd_open, tracer, 0) : -1;
+    long long tracer_ticks = tracer_fd >= 0 ? start_ticks(tracer) : 0;
     int status = -1;
     struct rusage usage = {0};
     bool expired = false;
@@ -126,8 +149,11 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
         long long stop_at = 0;
         for (;;) {
             pid_t ended = wait4(tracer, &status, WNOHANG, &usage);
-            if (ended != 0 && !(ended < 0 && errno == EINTR))
+            if (ended != 0 && !(ended < 0 && errno == EINTR)) {
+                if (ended != tracer)
+                    status = -1;
                 break;
+            }
             long long t = now_ms();
             if (fd >= 0 && t < until) {
                 ssize_t n = pread(log, message, sizeof(message) - 1, 0);
@@ -185,21 +211,54 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
                 "\"ptracer_errno\":%d,\"attach_outcome\":\"%s\",\"verified_tracer_pid\":%d,"
                 "\"signal\":%d,\"begin_ms\":%lld,\"armed_ms\":%lld,\"end_ms\":%lld,\"armed_unix_ns\":%lld,"
                 "\"cpu_us\":%lld,\"max_rss_kib\":%ld,\"supervisor_cpu_us\":%lld,"
-                "\"supervisor_max_rss_kib\":%ld,\"file_limit_bytes\":%d}\n",
+                 "\"supervisor_max_rss_kib\":%ld,\"file_limit_bytes\":%d,"
+                 "\"tracer_pid\":%d,\"tracer_ticks\":%lld}\n",
                 binding, boot, root, armed_ms >= 0 ? "true" : "false", expired ? "true" : "false",
                 status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1,
                 ptracer_errno, outcome, verified_tracer,
                 status >= 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0,
                 begin, armed_ms, now_ms(), armed_unix_ns, us(usage.ru_utime) + us(usage.ru_stime),
-                usage.ru_maxrss, us(supervisor.ru_utime) + us(supervisor.ru_stime),
-                supervisor.ru_maxrss, max_bytes);
+                 usage.ru_maxrss, us(supervisor.ru_utime) + us(supervisor.ru_stime),
+                 supervisor.ru_maxrss, max_bytes, tracer, tracer_ticks);
         if (fclose(out) == 0)
             rename("observer.pending", "observer.json");
     }
     _exit(0);
 }
 
-static void start_observer(const char *strace, const char *dir, const char *binding)
+/* This waiter is the supervisor's real parent. It never owns tool descriptors. */
+static void witness(pid_t root, const char *strace, const char *dir,
+                    const char *binding, long long until)
+{
+    umask(077);
+    if (mkdir(dir, 0700) < 0 || chdir(dir) < 0)
+        _exit(1);
+    pid_t actor = fork();
+    if (actor == 0)
+        observe(3, root, strace, dir, binding, until, true);
+    close(3);
+    if (actor < 0)
+        _exit(1);
+    int pidfd = syscall(SYS_pidfd_open, actor, 0);
+    long long ticks = pidfd >= 0 ? start_ticks(actor) : 0;
+    int status;
+    pid_t ended;
+    do {
+        ended = waitpid(actor, &status, 0);
+    } while (ended < 0 && errno == EINTR);
+    FILE *out = ended == actor && ticks > 0 ? fopen("terminal.pending", "wx") : NULL;
+    if (out) {
+        fprintf(out, "{\"binding\":\"%s\",\"supervisor_pid\":%d,\"supervisor_ticks\":%lld,"
+                     "\"supervisor_exit\":%d,\"supervisor_signal\":%d}\n",
+                binding, actor, ticks, WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+        if (fclose(out) == 0)
+            rename("terminal.pending", "terminal.json");
+    }
+    _exit(0);
+}
+
+static void start_observer(const char *strace, const char *dir, const char *binding, int activity)
 {
     int socks[2];
     if (fcntl(0, F_GETFD) < 0 || fcntl(1, F_GETFD) < 0 || fcntl(2, F_GETFD) < 0 ||
@@ -211,14 +270,18 @@ static void start_observer(const char *strace, const char *dir, const char *bind
     if (child == 0) {
         close(socks[0]);
         if ((socks[1] != 3 && dup3(socks[1], 3, O_CLOEXEC) < 0) ||
-            close_range(4, ~0U, 0) < 0)
+            (activity >= 0 && dup3(activity, 4, 0) < 0) ||
+            close_range(activity >= 0 ? 5 : 4, ~0U, 0) < 0)
             _exit(1);
         int null = open("/dev/null", O_RDWR | O_CLOEXEC);
         if (null < 0 || dup2(null, 0) < 0 || dup2(null, 1) < 0 || dup2(null, 2) < 0)
             _exit(1);
         close(null);
-        if (fork() == 0)
-            observe(3, root, strace, dir, binding, until);
+        if (fork() == 0) {
+            if (activity >= 0)
+                witness(root, strace, dir, binding, until);
+            observe(3, root, strace, dir, binding, until, false);
+        }
         _exit(0);
     }
     close(socks[1]);
@@ -247,10 +310,27 @@ static void start_observer(const char *strace, const char *dir, const char *bind
 
 int main(int argc, char **argv)
 {
-    if (argc < 5 || argv[1][0] != '/' || argv[2][0] != '/' || !argv[3][0] ||
+    if (argc < 5 || (argv[1][0] != '/' && strcmp(argv[1], "--live") != 0) || argv[2][0] != '/' || !argv[3][0] ||
         strlen(argv[3]) > 86 || strspn(argv[3], "0123456789abcdef:") != strlen(argv[3]))
         return 2;
-    start_observer(argv[1], argv[2], argv[3]);
+    if (strcmp(argv[1], "--live") == 0) {
+        char lock[4096], tracer[4096], dir[4096];
+        if (argv[2][0] != '/' || strlen(argv[2]) > 3900 || strlen(argv[3]) != 64 ||
+            strspn(argv[3], "0123456789abcdef") != 64)
+            return 2;
+        snprintf(lock, sizeof(lock), "%s/activity", argv[2]);
+        snprintf(tracer, sizeof(tracer), "%s/strace", argv[2]);
+        snprintf(dir, sizeof(dir), "%s/calls/%s", argv[2], argv[3]);
+        int file = open(lock, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        int activity = file >= 0 ? fcntl(file, F_DUPFD_CLOEXEC, 5) : -1;
+        if (file >= 0)
+            close(file);
+        if (activity < 0 || flock(activity, LOCK_SH | LOCK_NB) < 0)
+            return 125;
+        start_observer(tracer, dir, argv[3], activity);
+        close(activity);
+    } else
+        start_observer(argv[1], argv[2], argv[3], -1);
     execvp(argv[4], &argv[4]);
     int error = errno;
     perror(argv[4]);

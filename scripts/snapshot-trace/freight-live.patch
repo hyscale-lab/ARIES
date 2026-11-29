@@ -1,0 +1,301 @@
+diff --git a/cmd/aries-agentenv-replay/freight_lifecycle.go b/cmd/aries-agentenv-replay/freight_lifecycle.go
+index 5bc007a..dbd2dd7 100644
+--- a/cmd/aries-agentenv-replay/freight_lifecycle.go
++++ b/cmd/aries-agentenv-replay/freight_lifecycle.go
+@@ -5,0 +6,2 @@ import (
++	"encoding/hex"
++	"encoding/json"
+@@ -12,0 +15 @@ import (
++	"strconv"
+@@ -13,0 +17 @@ import (
++	"github.com/hyscale-lab/aries/pkg/replay"
+@@ -18,0 +23,12 @@ var freightPrefixOnly = flag.Bool("freight-prefix-only", false, "sacrificial Fre
++var freightLiveTrace = flag.String("freight-live-trace", "", "Freight stock checkpoint comparison: off or on")
++
++const freightTraceRoot = "/run/aries-freight-live"
++
++func (g *guest) traceProcess(p processConfig, c replay.Call) (processConfig, error) {
++	if c.ToolCallID != g.traceCallID {
++		return processConfig{}, errors.New("live trace nonce is bound to a different call")
++	}
++	p.Args = append([]string{"--live", freightTraceRoot, g.traceNonce, p.Command}, p.Args...)
++	p.Command = freightTraceRoot + "/guest-trace"
++	return p, nil
++}
+@@ -20,0 +37,4 @@ func (l *stockLifecycle) configureFreight(arm string, r *harbor.Recording) error
++	if *freightLiveTrace != "" &&
++		((*freightLiveTrace != "off" && *freightLiveTrace != "on") || arm != "stock" || *freightPrefixOnly) {
++		return errors.New("live trace comparison requires full stock checkpoint replay")
++	}
+@@ -67,0 +88 @@ func (l *stockLifecycle) configureFreight(arm string, r *harbor.Recording) error
++	l.liveTrace = *freightLiveTrace
+@@ -70,0 +92,29 @@ func (l *stockLifecycle) configureFreight(arm string, r *harbor.Recording) error
++func (l *stockLifecycle) traceBefore(ctx context.Context, r *harbor.Recording, step int) error {
++	for _, event := range r.Events {
++		if event.Step != step || event.Sequence == 0 || event.Kind == "function_call_output" {
++			continue
++		}
++		call := r.Plan.Calls[event.Sequence-1]
++		p, err := l.g.process(call)
++		if err != nil {
++			return err
++		}
++		raw, err := json.Marshal(p)
++		if err != nil {
++			return err
++		}
++		reply, err := l.exchange(ctx, "trace-before", step, nil, "--trace-call-id", call.ToolCallID,
++			"--trace-argv-sha256", fmt.Sprintf("%x", sha256.Sum256(raw)))
++		if err != nil {
++			return err
++		}
++		nonce, err := hex.DecodeString(reply.Nonce)
++		if err != nil || len(nonce) != 32 {
++			return errors.New("missing fresh live trace nonce")
++		}
++		l.g.traceNonce, l.g.traceCallID = reply.Nonce, call.ToolCallID
++		return nil
++	}
++	return errors.New("no live trace call at the pre-tool boundary")
++}
++
+@@ -85 +135 @@ func (l *stockLifecycle) finishFreightPrefix(ctx context.Context) error {
+-func (l *stockLifecycle) consider(ctx context.Context, step int, reason string) (bool, error) {
++func (l *stockLifecycle) consider(ctx context.Context, step int, reason string, deadline int64) (bool, error) {
+@@ -101 +151,8 @@ func (l *stockLifecycle) consider(ctx context.Context, step int, reason string)
+-	msg, err := l.exchange(ctx, "consider", step, nil, "--nomination-block", block, "--progress", reason, "--proposed", action)
++	options := []string{"--nomination-block", block, "--progress", reason, "--proposed", action}
++	if l.liveTrace != "" {
++		options = append(options, "--next-request-ns", strconv.FormatInt(deadline, 10))
++		if l.carried {
++			options = append(options, "--carried-trace")
++		}
++	}
++	msg, err := l.exchange(ctx, "consider", step, nil, options...)
+diff --git a/cmd/aries-agentenv-replay/freight_lifecycle_test.go b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
+index ac51242..21d74ec 100644
+--- a/cmd/aries-agentenv-replay/freight_lifecycle_test.go
++++ b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
+@@ -25,0 +26 @@ func TestFreightReplayRestoresItsOwnFirstPublicationAfterSkippingCallTwo(t *test
++		{"stock", "live-on", "consider:4 checkpoint:4 restore:5 consider:5 checkpoint:5 restore:6 consider:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-6"},
+@@ -45,0 +47 @@ fault = (root/'fault').read_text()
++arm = options[options.index('--freight-disposable-arm')+1] if options else ''
+@@ -49 +51,4 @@ if phase == 'consider':
+-    _, reason, _, proposed = options[-4:]
++    reason, proposed = (options[options.index(k)+1] for k in ('--progress', '--proposed'))
++    if fault == 'live-on':
++        assert options[options.index('--freight-live-trace')+1] == 'on'
++        assert proposed == 'checkpoint'
+@@ -63 +68 @@ elif phase in ('restore', 'inspection'):
+-    parent = 'child-4' if step == '5' or step == '6' and options and options[-1] == 'release-pin-unsafe' else 'child-5'
++    parent = 'child-4' if step == '5' or step == '6' and arm == 'release-pin-unsafe' else 'child-5'
+@@ -69 +74 @@ elif phase == 'prefix-audit':
+-    assert (vm, snapshot, step) == ('vm-6', 'child-5' if options[-1] == 'stock' else 'child-4', '6')
++    assert (vm, snapshot, step) == ('vm-6', 'child-5' if arm == 'stock' else 'child-4', '6')
+@@ -91,0 +97,3 @@ print(json.dumps(result))
++			if tc.fault == "live-on" {
++				l.liveTrace = "on"
++			}
+@@ -244,0 +253,13 @@ func TestFreightPrefixFlagAdmitsBothArmsBeforeSourceValidation(t *testing.T) {
++
++func TestLiveTraceWrapKeepsOriginalArgvAndRejectsWrongCall(t *testing.T) {
++	g := guest{traceNonce: strings.Repeat("a", 64), traceCallID: "current"}
++	p := processConfig{"runc", []string{"exec", "zb-workload", "/bin/bash", "-c", "echo canary"}, ""}
++	wrapped, err := g.traceProcess(p, replay.Call{ToolCallID: "current"})
++	if err != nil || wrapped.Command != "/run/aries-freight-live/guest-trace" ||
++		strings.Join(wrapped.Args[3:], "\x00") != strings.Join(append([]string{p.Command}, p.Args...), "\x00") {
++		t.Fatalf("launch changed original argv: %v (%v)", wrapped, err)
++	}
++	if _, err := g.traceProcess(p, replay.Call{ToolCallID: "old"}); err == nil {
++		t.Fatal("stale binding wrapped a different tool")
++	}
++}
+diff --git a/cmd/aries-agentenv-replay/guest.go b/cmd/aries-agentenv-replay/guest.go
+index 770812a..990dc3e 100644
+--- a/cmd/aries-agentenv-replay/guest.go
++++ b/cmd/aries-agentenv-replay/guest.go
+@@ -25,0 +26 @@ type guest struct {
++	traceNonce, traceCallID                 string
+@@ -139,0 +141,3 @@ func (g *guest) streamMode(ctx context.Context, c replay.Call, stdout, stderr io
++	if err == nil && g.traceNonce != "" {
++		p, err = g.traceProcess(p, c)
++	}
+diff --git a/cmd/aries-agentenv-replay/lifecycle.go b/cmd/aries-agentenv-replay/lifecycle.go
+index d4323cc..7719d50 100644
+--- a/cmd/aries-agentenv-replay/lifecycle.go
++++ b/cmd/aries-agentenv-replay/lifecycle.go
+@@ -31,0 +32 @@ type stockLifecycle struct {
++	liveTrace  string
+@@ -67,0 +69,3 @@ func (l *stockLifecycle) exchange(ctx context.Context, phase string, step int, s
++	if l.liveTrace != "" {
++		cmd.Args = append(cmd.Args, "--freight-live-trace", l.liveTrace)
++	}
+@@ -105 +109 @@ func (l *stockLifecycle) exchange(ctx context.Context, phase string, step int, s
+-type lifecycleReply struct{ Snapshot, Sandbox, Token, Action string }
++type lifecycleReply struct{ Snapshot, Sandbox, Token, Action, Nonce string }
+diff --git a/cmd/aries-agentenv-replay/main.go b/cmd/aries-agentenv-replay/main.go
+index 3bad37c..142fe7c 100644
+--- a/cmd/aries-agentenv-replay/main.go
++++ b/cmd/aries-agentenv-replay/main.go
+@@ -131 +131 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Write
+-			"production_release_authorized": false, "live_tracing_enabled": false, "prefix_only": *freightPrefixOnly,
++			"production_release_authorized": false, "live_tracing_enabled": *freightLiveTrace == "on", "prefix_only": *freightPrefixOnly,
+@@ -162,4 +162,14 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Write
+-		Lifecycle:             lifecycle.hooks(),
+-		StopAfterReply:        stopAfter,
+-		RecordToolRequests:    true,
+-		Boundary:              func(context.Context, string, int) error { return nil },
++		Lifecycle:          lifecycle.hooks(),
++		StopAfterReply:     stopAfter,
++		RecordToolRequests: true,
++		Boundary: func(ctx context.Context, phase string, step int) error {
++			if *freightLiveTrace != "" && phase == "pre-tool" {
++				if _, err := lifecycle.exchange(ctx, "trace-probe", step, nil); err != nil {
++					return err
++				}
++				if *freightLiveTrace == "on" {
++					return lifecycle.traceBefore(ctx, r, step)
++				}
++			}
++			return nil
++		},
+diff --git a/pkg/replay/harbor/checkpoint.go b/pkg/replay/harbor/checkpoint.go
+index f012069..6f2408a 100644
+--- a/pkg/replay/harbor/checkpoint.go
++++ b/pkg/replay/harbor/checkpoint.go
+@@ -17 +17 @@ type CheckpointLifecycle struct {
+-	Consider   func(ctx context.Context, step int, reason string) (bool, error)
++	Consider   func(ctx context.Context, step int, reason string, nextRequestNS int64) (bool, error)
+@@ -56 +56 @@ func (h Hooks) startCheckpoint(ctx context.Context, step int, following []Event)
+-	var consider func(context.Context, int, string) (bool, error)
++	var consider func(context.Context, int, string, int64) (bool, error)
+@@ -83 +83,11 @@ func (h Hooks) startCheckpoint(ctx context.Context, step int, following []Event)
+-		allowed, err := consider(ctx, step, reason)
++		var deadline, waits int64
++		if h.clock != nil {
++			for _, e := range following {
++				waits += int64(e.Wait)
++				if e.Sequence != 0 && !e.isToolReply() {
++					deadline = h.clock.wallDeadline(h.clock.cursor + waits)
++					break
++				}
++			}
++		}
++		allowed, err := consider(ctx, step, reason, deadline)
+diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/checkpoint.py
+index 47802df..3566e20 100644
+--- a/scripts/zb-trace/stock/checkpoint.py
++++ b/scripts/zb-trace/stock/checkpoint.py
+@@ -268,0 +269 @@ class Pilot:
++        live_trace = getattr(a, 'freight_live_trace', None)
+@@ -271 +272 @@ class Pilot:
+-        nominated = (sequence, a.step) == (2, 5)
++        nominated = not live_trace and (sequence, a.step) == (2, 5)
+@@ -273,0 +275 @@ class Pilot:
++        trace_status = 'off' if live_trace == 'off' else None
+@@ -282 +284,3 @@ class Pilot:
+-            if a.progress == 'eligible':
++            if live_trace:
++                self.live_probe('first-reply')
++            if a.progress == 'eligible' or (live_trace == 'on' and a.progress == 'no_following_work'):
+@@ -284 +288 @@ class Pilot:
+-                        a.proposed == 'skip' and (not nominated or a.freight_disposable_arm != 'release-pin-unsafe')):
++                        a.proposed == 'skip' and (not nominated or a.freight_disposable_arm != 'release-pin-unsafe')) and a.progress == 'eligible':
+@@ -286,3 +290,6 @@ class Pilot:
+-                current = subprocess.check_output([
+-                    a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox, 'sh', '-ec', FREIGHT_CENSUS,
+-                ], timeout=15, env={**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}).decode().splitlines()
++                def census():
++                    return subprocess.check_output([
++                        a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox, 'sh', '-ec', FREIGHT_CENSUS,
++                    ], timeout=15, env={**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}).decode().splitlines()
++
++                current = census()
+@@ -294,2 +301,18 @@ class Pilot:
+-                    action = a.proposed
+-                    reason = 'retrospective_schedule' if action == 'skip' else 'stock_checkpoint'
++                    if live_trace == 'on':
++                        from live_boundary import boundary
++                        dispatch, = [r for r in rows if r['event'] == 'tool_dispatch' and r['sequence'] == sequence]
++                        trace_status = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace)['status']
++                        current = census()
++                        allowed = progress_allows_pause(current, expected)
++                    if live_trace and allowed and a.progress == 'eligible':
++                        self.live_probe('pre-publish')
++                        if os.environ.get('FREIGHT_LIVE_PROBE'):
++                            current = census()
++                            allowed = progress_allows_pause(current, expected)
++                    if live_trace and a.next_request_ns and now() >= a.next_request_ns:
++                        reason = 'next_request_already_due'
++                    elif allowed and a.progress == 'eligible':
++                        action = a.proposed
++                        reason = 'retrospective_schedule' if action == 'skip' else 'stock_checkpoint'
++                    elif not allowed:
++                        reason = 'workload_or_feed_progress'
+@@ -306,2 +329,4 @@ class Pilot:
+-                       nominated=nominated, nomination_kind='retrospective_trace_schedule', lookup_ns=lookup_ns,
+-                       lookup_scope='python_step_membership_only',
++                       nominated=nominated, nomination_kind='live_shadow' if live_trace else 'retrospective_trace_schedule',
++                       lookup_ns=None if live_trace else lookup_ns,
++                       lookup_scope=None if live_trace else 'python_step_membership_only',
++                       trace_status=trace_status if trace_status or live_trace != 'on' else 'not_acquired',
+@@ -309,0 +335,13 @@ class Pilot:
++    def live_probe(self, phase):
++        if self.a.freight_live_trace and os.environ.get('FREIGHT_LIVE_PROBE'):
++            from live_boundary import probe
++            probe(self, bind, phase)
++
++    def trace_before(self):
++        from live_boundary import before
++        return before(self, bind)
++
++    def trace_probe(self):
++        self.live_probe('pre-tool')
++        return {}
++
+@@ -528,0 +567,6 @@ class Pilot:
++        if getattr(a, 'freight_live_trace', None):
++            from copy import copy
++            probe_pilot = copy(self)
++            probe_pilot.a = copy(a)
++            probe_pilot.a.sandbox = sandbox
++            probe_pilot.live_probe('restore-ready')
+@@ -659 +703,2 @@ if __name__ == '__main__':
+-    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit', 'consider', 'skip', 'prefix-audit'))
++    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit', 'consider', 'skip', 'prefix-audit',
++                                    'trace-before', 'trace-probe'))
+@@ -671,0 +717,5 @@ if __name__ == '__main__':
++    p.add_argument('--freight-live-trace', choices=('off', 'on'))
++    p.add_argument('--trace-call-id')
++    p.add_argument('--trace-argv-sha256')
++    p.add_argument('--next-request-ns', type=int, default=0)
++    p.add_argument('--carried-trace', action='store_true')
+@@ -679,0 +730,8 @@ if __name__ == '__main__':
++    if a.freight_live_trace and (a.freight_disposable_arm != 'stock' or a.phase in ('skip', 'prefix-audit')):
++        p.error('live trace must use the stock checkpoint path and cannot skip')
++    if a.phase in ('trace-before', 'trace-probe') and not a.freight_live_trace:
++        p.error('live trace boundary phase requires an explicit comparison arm')
++    if a.phase == 'trace-before' and (a.freight_live_trace != 'on' or a.step not in FREIGHT_STEPS
++            or not re.fullmatch(r'call_[A-Za-z0-9]{1,128}', a.trace_call_id or '')
++            or not re.fullmatch(r'[0-9a-f]{64}', a.trace_argv_sha256 or '')):
++        p.error('invalid current trace call binding')
+@@ -682 +740,2 @@ if __name__ == '__main__':
+-              'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip, 'prefix-audit': pilot.prefix_audit}
++              'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip, 'prefix-audit': pilot.prefix_audit,
++              'trace-before': pilot.trace_before, 'trace-probe': pilot.trace_probe}
+diff --git a/scripts/zb-trace/stock/run-pilot.py b/scripts/zb-trace/stock/run-pilot.py
+index 35e5fa0..5ef67e6 100644
+--- a/scripts/zb-trace/stock/run-pilot.py
++++ b/scripts/zb-trace/stock/run-pilot.py
+@@ -106,0 +107,6 @@ def run(a):
++        if getattr(a, 'freight_live_trace', None):
++            pins = (prep/'freight-live-pins.json').read_bytes()
++            if len(pins) > 4096:
++                raise ValueError('live observer pin document too large')
++            (a.output/'freight-live-pins.json').write_bytes(pins)
++            cmd += ['-freight-live-trace', a.freight_live_trace]
+@@ -243,0 +250 @@ if __name__ == '__main__':
++    parser.add_argument('--freight-live-trace', choices=('off', 'on'))
+@@ -249,0 +257,2 @@ if __name__ == '__main__':
++    if args.freight_live_trace and (args.freight_disposable_arm != 'stock' or args.freight_prefix_only):
++        parser.error('live trace comparison requires full stock checkpoint replay')
