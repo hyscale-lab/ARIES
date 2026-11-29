@@ -1,0 +1,1164 @@
+diff --git a/cmd/aries-agentenv-replay/freight_lifecycle.go b/cmd/aries-agentenv-replay/freight_lifecycle.go
+new file mode 100644
+index 0000000..120c25e
+--- /dev/null
++++ b/cmd/aries-agentenv-replay/freight_lifecycle.go
+@@ -0,0 +1,90 @@
++package main
++
++import (
++	"context"
++	"crypto/sha256"
++	"errors"
++	"flag"
++	"fmt"
++	"net"
++	"net/url"
++
++	"github.com/hyscale-lab/aries/pkg/replay/harbor"
++)
++
++var freightArm = flag.String("freight-disposable-arm", "", "isolated Freight replay only: stock or release-pin-unsafe")
++
++func (l *stockLifecycle) configureFreight(arm string, r *harbor.Recording) error {
++	if arm == "" {
++		return nil
++	}
++	if arm != "stock" && arm != "release-pin-unsafe" {
++		return errors.New("unknown disposable Freight arm")
++	}
++	if l == nil || l.g == nil || l.g.container != "zb-workload" || l.g.runtime != "runc" ||
++		l.snapshot != "01a22655-3ec1-79b1-bdff-6e8f54771b9b" ||
++		*boundarySocket != "" || *packCensus || *kvmSlotLog != "" {
++		return errors.New("disposable Freight arm requires the pinned seed, stock checkpoint helper and host-only observations")
++	}
++	u, err := url.Parse(l.g.url)
++	if err != nil || !net.ParseIP(u.Hostname()).IsLoopback() {
++		return errors.New("disposable Freight arm requires the private loopback service")
++	}
++	if r.Task != "freight-dispatch-shift" || r.Trial != "fa1d8385-d7d0-4701-b73e-024703e6b34a" ||
++		r.TrajectoryHash != "9608586b29c936f380fcf5fe0c794e9c3d50065b81ef3af58ad922414ff16cc5" ||
++		r.RolloutHash != "4d7eceddbb8536243ea37d17d60fb4feb0c69039f07cca1c608c97b157b82d84" ||
++		r.SourcePlayback || r.OpenClawTrace != nil || len(r.Plan.Calls) != 15 {
++		return errors.New("disposable Freight arm requires the immutable reviewed source pair")
++	}
++	mapping := sha256.New()
++	var count uint64
++	for _, e := range r.Events {
++		if e.ParallelSize > 1 {
++			return errors.New("disposable Freight arm requires serial calls")
++		}
++		if e.Sequence == 0 || e.Kind == "function_call_output" {
++			continue
++		}
++		count++
++		if e.Sequence != count || count > uint64(len(r.Plan.Calls)) {
++			return errors.New("unexpected disposable Freight call order")
++		}
++		c := r.Plan.Calls[count-1]
++		if c.Sequence != count || c.Operation != "Exec" || c.SessionID != 0 || c.PipeInterrupt {
++			return errors.New("disposable Freight arm requires original foreground Exec calls")
++		}
++		_, _ = fmt.Fprintf(mapping, "%d\t%d\t%s\n", count, e.Step, c.ToolCallID)
++	}
++	if count != 15 || fmt.Sprintf("%x", mapping.Sum(nil)) != "e964f6f302221ea3e501ef2c1e0185b546d75c56465b0b4839fb91aea07105d8" {
++		return errors.New("disposable Freight call map differs from the frozen schedule")
++	}
++	l.freightArm = arm
++	return nil
++}
++
++func (l *stockLifecycle) consider(ctx context.Context, step int, reason string) (bool, error) {
++	action := "live"
++	block := ""
++	if reason == "eligible" {
++		action = "checkpoint"
++		if l.freightArm == "release-pin-unsafe" && step == 5 {
++			switch {
++			case l.carried:
++				block = "carried_live_progress"
++			case l.snapshot == *initialSnapshot:
++				block = "no_call_one_publication"
++			default:
++				action = "skip"
++			}
++		}
++	}
++	msg, err := l.exchange(ctx, "consider", step, nil, "--nomination-block", block, "--progress", reason, "--proposed", action)
++	if err != nil {
++		return false, err
++	}
++	if msg.Action != action && msg.Action != "live" {
++		return false, errors.New("provider returned an unexpected boundary action")
++	}
++	l.action, l.carried = msg.Action, msg.Action == "live"
++	return msg.Action != "live", nil
++}
+diff --git a/cmd/aries-agentenv-replay/freight_lifecycle_test.go b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
+new file mode 100644
+index 0000000..0c9a9ff
+--- /dev/null
++++ b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
+@@ -0,0 +1,197 @@
++package main
++
++import (
++	"context"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/hyscale-lab/aries/pkg/core"
++	"github.com/hyscale-lab/aries/pkg/replay"
++	"github.com/hyscale-lab/aries/pkg/replay/harbor"
++)
++
++func TestFreightReplayRestoresItsOwnFirstPublicationAfterSkippingCallTwo(t *testing.T) {
++	for _, tc := range []struct {
++		arm    string
++		fault  string
++		phases string
++		guests string
++	}{
++		{"", "", "checkpoint:4 restore:5 checkpoint:5 restore:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-6"},
++		{"stock", "", "consider:4 checkpoint:4 restore:5 consider:5 checkpoint:5 restore:6 consider:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-6"},
++		{"release-pin-unsafe", "", "consider:4 checkpoint:4 restore:5 consider:5 skip:5 restore:6 consider:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-6"},
++		{"release-pin-unsafe", "skip", "consider:4 checkpoint:4 restore:5 consider:5 skip:5", "seed-vm vm-5"},
++		{"release-pin-unsafe", "checkpoint", "consider:4 checkpoint:4", "seed-vm"},
++		{"release-pin-unsafe", "running", "consider:4 checkpoint:4 restore:5 consider:5 consider:6 audit:0", "seed-vm vm-5 vm-5"},
++		{"release-pin-unsafe", "progress", "consider:4 checkpoint:4 restore:5 consider:5 consider:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-5"},
++	} {
++		t.Run(tc.arm+"/"+tc.fault, func(t *testing.T) {
++			dir := t.TempDir()
++			helper := filepath.Join(dir, "provider.py")
++			const provider = `
++import json, pathlib, sys, time
++phase, _, out, _, vm, snapshot, step, *options = sys.argv[1:]
++root = pathlib.Path(out)
++with (root/'phases').open('a') as f:
++    print(f'{phase}:{step}', file=f)
++fault = (root/'fault').read_text()
++if phase == 'consider':
++    with (root/'guard-times').open('a') as f:
++        print(time.monotonic_ns(), file=f)
++    _, reason, _, proposed = options[-4:]
++    if step == '5' and fault == 'running':
++        assert reason == 'tool_progress'
++    result = {'action': 'live' if reason != 'eligible' or step == '5' and fault == 'progress' else proposed}
++elif phase in ('checkpoint', 'skip'):
++    if phase == 'skip':
++        assert (vm, snapshot, step) == ('vm-5', 'child-4', '5')
++    if fault == 'skip' and phase == 'skip':
++        sys.exit(1)
++    print('{"suspended":true}', flush=True)
++    if fault == 'checkpoint' and phase == 'checkpoint':
++        sys.exit(1)
++    result = {'snapshot': snapshot if phase == 'skip' else 'child-' + step}
++elif phase in ('restore', 'inspection'):
++    parent = 'child-4' if step == '5' or step == '6' and options and options[-1] == 'release-pin-unsafe' else 'child-5'
++    if step == '0':
++        parent = 'child-6'
++    assert snapshot == parent, (step, vm, snapshot, parent)
++    result = {'snapshot': snapshot, 'sandbox': 'vm-' + step, 'token': 'test-token'}
++else:
++    result = {}
++if not fault:
++    if phase == 'checkpoint':
++        (root/result['snapshot']).write_bytes((root/'live').read_bytes())
++    if phase in ('checkpoint', 'skip'):
++        (root/'live').unlink()
++    if phase in ('restore', 'inspection'):
++        (root/'live').write_bytes((root/snapshot).read_bytes())
++print(json.dumps(result))
++`
++			for name, data := range map[string]string{"provider.py": provider, "fault": tc.fault} {
++				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0400); err != nil {
++					t.Fatal(err)
++				}
++			}
++			oldHelper, oldDir, oldParent := *checkpointHelper, *checkpointDir, *initialSnapshot
++			*checkpointHelper, *checkpointDir, *initialSnapshot = helper, dir, "seed"
++			t.Cleanup(func() { *checkpointHelper, *checkpointDir, *initialSnapshot = oldHelper, oldDir, oldParent })
++			g := guest{url: "http://127.0.0.1:1", sandbox: "seed-vm"}
++			l := stockLifecycle{g: &g, snapshot: "seed", freightArm: tc.arm}
++			r := &harbor.Recording{}
++			for i := range 3 {
++				r.Plan.Calls = append(r.Plan.Calls, replay.Call{
++					Sequence: uint64(i + 1), Operation: "Exec", ToolCallID: fmt.Sprint(i + 1),
++				})
++				r.Events = append(r.Events, harbor.Event{Step: i + 4, Sequence: uint64(i + 1)})
++			}
++			r.Events = append(r.Events, harbor.Event{Step: 7, Wait: time.Millisecond})
++			var guests []string
++			var timing []harbor.Receipt
++			err := harbor.Run(t.Context(), r, harbor.Hooks{
++				Lifecycle: l.hooks(),
++				Boundary:  func(context.Context, string, int) error { return nil },
++				Record: func(r harbor.Receipt) error {
++					if strings.HasPrefix(r.Event, "checkpoint_consider_") {
++						timing = append(timing, r)
++					}
++					return nil
++				},
++				Exec: func(_ context.Context, c replay.Call) (core.CommandResult, error) {
++					guests = append(guests, g.sandbox)
++					if tc.fault == "" {
++						path := filepath.Join(dir, "live")
++						state := []byte(fmt.Sprint(c.Sequence))
++						if c.Sequence == 3 {
++							data, err := os.ReadFile(path)
++							if err != nil {
++								return core.CommandResult{}, err
++							}
++							state = append(data, '3')
++						}
++						if err := os.WriteFile(path, state, 0600); err != nil {
++							return core.CommandResult{}, err
++						}
++					}
++					if c.Sequence == 2 && tc.fault == "running" {
++						return core.CommandResult{ExitCode: harbor.ProcessRunning}, nil
++					}
++					return core.CommandResult{}, nil
++				},
++				RelaxedMeasuredStatus: true,
++			})
++			if err == nil {
++				err = l.finish(t.Context(), nil)
++			}
++			if (err != nil) != (tc.fault == "skip" || tc.fault == "checkpoint") {
++				t.Fatalf("unexpected replay outcome: %v", err)
++			}
++			if got := strings.Join(guests, " "); got != tc.guests {
++				t.Fatalf("dispatch: %s, want %s", got, tc.guests)
++			}
++			// Matching tool exits do not imply identical restored state.
++			if tc.fault == "" {
++				want := "23"
++				if tc.arm == "release-pin-unsafe" {
++					want = "13"
++				}
++				final, err := os.ReadFile(filepath.Join(dir, "live"))
++				if err != nil || string(final) != want {
++					t.Fatalf("continuation: %q, want %q (%v)", final, want, err)
++				}
++			}
++			phases, err := os.ReadFile(filepath.Join(dir, "phases"))
++			if err != nil || strings.Join(strings.Fields(string(phases)), " ") != tc.phases {
++				t.Fatalf("lifecycle: %s, want %s (%v)", phases, tc.phases, err)
++			}
++			if tc.arm != "" {
++				f, err := os.Open(filepath.Join(dir, "guard-times"))
++				if err != nil {
++					t.Fatal(err)
++				}
++				defer f.Close()
++				want := strings.Count(tc.phases, "consider:")
++				if len(timing) != 2*want {
++					t.Fatalf("got %d host guard fences, want %d", len(timing), 2*want)
++				}
++				for i := range want {
++					start, end := timing[2*i], timing[2*i+1]
++					var python int64
++					_, err := fmt.Fscan(f, &python)
++					if err != nil || start.Event != "checkpoint_consider_begin" || end.Event != "checkpoint_consider_end" ||
++						start.Step != 4+i || end.Step != start.Step || start.Time > python || end.Time < python {
++						t.Fatalf("guard %d not bracketed by host: %v <= %d <= %v (%v)", i, start, python, end, err)
++					}
++				}
++			} else if len(timing) != 0 {
++				t.Fatal("default replay emitted experimental guard fences")
++			}
++		})
++	}
++}
++
++func TestFreightExperimentRejectsUnpinnedSourceWithoutChangingIt(t *testing.T) {
++	dir := t.TempDir()
++	atif, rollout := filepath.Join(dir, "trajectory"), filepath.Join(dir, "rollout")
++	for _, path := range []string{atif, rollout} {
++		if err := os.WriteFile(path, []byte(path), 0400); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if _, err := recording(atif, rollout, "", ""); err == nil {
++		t.Fatal("unreviewed recording loaded")
++	}
++	for _, path := range []string{atif, rollout} {
++		data, err := os.ReadFile(path)
++		if err != nil || string(data) != path {
++			t.Fatalf("source changed: %q (%v)", data, err)
++		}
++	}
++	if err := (&stockLifecycle{}).configureFreight("release-pin-unsafe", &harbor.Recording{}); err == nil {
++		t.Fatal("unpinned plan admitted")
++	}
++}
+diff --git a/cmd/aries-agentenv-replay/lifecycle.go b/cmd/aries-agentenv-replay/lifecycle.go
+index 5ee4ae5..d4323cc 100644
+--- a/cmd/aries-agentenv-replay/lifecycle.go
++++ b/cmd/aries-agentenv-replay/lifecycle.go
+@@ -28,3 +28,6 @@ type stockLifecycle struct {
+-	g        *guest
+-	snapshot string
+-	pending  bool
++	g          *guest
++	snapshot   string
++	pending    bool
++	freightArm string
++	action     string
++	carried    bool
+@@ -48 +51,2 @@ func newLifecycle(g *guest) (*stockLifecycle, error) {
+-func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, suspended func() error) error {
++func (l *stockLifecycle) exchange(ctx context.Context, phase string, step int, suspended func() error, options ...string) (lifecycleReply, error) {
++	var msg lifecycleReply
+@@ -58,0 +63,5 @@ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, sus
++	if l.freightArm != "" {
++		cmd.Args = append(cmd.Args, "--freight-disposable-arm", l.freightArm)
++		cmd.Args = append(cmd.Args, options...)
++		cmd.Env = append(cmd.Environ(), "ENVD_ACCESS_TOKEN=")
++	}
+@@ -62 +71 @@ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, sus
+-		return err
++		return msg, err
+@@ -65 +74 @@ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, sus
+-		return err
++		return msg, err
+@@ -68 +77 @@ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, sus
+-	if phase == "checkpoint" {
++	if phase == "checkpoint" || phase == "skip" {
+@@ -78 +86,0 @@ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, sus
+-	var done struct{ Snapshot, Sandbox, Token string }
+@@ -80 +88 @@ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, sus
+-		err = dec.Decode(&done)
++		err = dec.Decode(&msg)
+@@ -92 +100,11 @@ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, sus
+-		return fmt.Errorf("stock %s: %w", phase, err)
++		return msg, fmt.Errorf("stock %s: %w", phase, err)
++	}
++	return msg, nil
++}
++
++type lifecycleReply struct{ Snapshot, Sandbox, Token, Action string }
++
++func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, suspended func() error) error {
++	done, err := l.exchange(ctx, phase, step, suspended)
++	if err != nil {
++		return err
+@@ -99,0 +118,5 @@ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, sus
++	case "skip":
++		if done.Snapshot != l.snapshot {
++			return errors.New("skip did not retain the latest published snapshot")
++		}
++		l.pending = true
+@@ -113 +136 @@ func (l *stockLifecycle) hooks() *harbor.CheckpointLifecycle {
+-	return &harbor.CheckpointLifecycle{
++	h := &harbor.CheckpointLifecycle{
+@@ -114,0 +138,3 @@ func (l *stockLifecycle) hooks() *harbor.CheckpointLifecycle {
++			if l.action == "skip" {
++				return l.invoke(ctx, "skip", step, suspended)
++			}
+@@ -118,0 +145,4 @@ func (l *stockLifecycle) hooks() *harbor.CheckpointLifecycle {
++	if l.freightArm != "" {
++		h.Consider = l.consider
++	}
++	return h
+diff --git a/cmd/aries-agentenv-replay/main.go b/cmd/aries-agentenv-replay/main.go
+index c5c6339..c857cc9 100644
+--- a/cmd/aries-agentenv-replay/main.go
++++ b/cmd/aries-agentenv-replay/main.go
+@@ -112,0 +113,7 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Write
++	lifecycle, err := newLifecycle(&g)
++	if err != nil {
++		return err
++	}
++	if err := lifecycle.configureFreight(*freightArm, r); err != nil {
++		return err
++	}
+@@ -120,3 +127,8 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Write
+-	lifecycle, err := newLifecycle(&g)
+-	if err != nil {
+-		return err
++	if *freightArm != "" {
++		if err := enc.Encode(map[string]any{
++			"event": "freight_experiment_configuration", "arm": *freightArm,
++			"selection": "retrospective_trace_schedule", "nominated_sequence": 2, "nominated_step": 5,
++			"production_release_authorized": false, "live_tracing_enabled": false,
++		}); err != nil {
++			return err
++		}
+diff --git a/pkg/replay/harbor/checkpoint.go b/pkg/replay/harbor/checkpoint.go
+index a12846d..f012069 100644
+--- a/pkg/replay/harbor/checkpoint.go
++++ b/pkg/replay/harbor/checkpoint.go
+@@ -15,0 +16,2 @@ type CheckpointLifecycle struct {
++	// Consider is optional. It cannot override the live handle or schedule checks.
++	Consider   func(ctx context.Context, step int, reason string) (bool, error)
+@@ -53,0 +56,9 @@ func (h Hooks) startCheckpoint(ctx context.Context, step int, following []Event)
++	var consider func(context.Context, int, string) (bool, error)
++	if h.Lifecycle != nil {
++		consider = h.Lifecycle.Consider
++	}
++	if consider != nil {
++		if err := emit(h, Receipt{Event: "checkpoint_consider_begin", Step: step}); err != nil {
++			return err
++		}
++	}
+@@ -58,0 +70 @@ func (h Hooks) startCheckpoint(ctx context.Context, step int, following []Event)
++	reason := "no_following_work"
+@@ -60 +72,9 @@ func (h Hooks) startCheckpoint(ctx context.Context, step int, following []Event)
+-		return nil
++		reason = "tool_progress"
++	} else {
++		// No transition to thinking remains after the last reply in some recordings.
++		for _, e := range following {
++			if e.Wait > 0 || (e.Sequence != 0 && !e.isToolReply()) {
++				reason = "eligible"
++				break
++			}
++		}
+@@ -62,4 +82,9 @@ func (h Hooks) startCheckpoint(ctx context.Context, step int, following []Event)
+-	// No transition to thinking remains after the last reply in some recordings.
+-	for _, e := range following {
+-		if e.Wait > 0 || (e.Sequence != 0 && !e.isToolReply()) {
+-			return h.checkpoint(ctx, step)
++	if consider != nil {
++		allowed, err := consider(ctx, step, reason)
++		receipt := Receipt{Event: "checkpoint_consider_end", Step: step, Basis: reason}
++		if err != nil {
++			receipt.NativeError = err.Error()
++		}
++		err = errors.Join(err, emit(h, receipt))
++		if err != nil || !allowed {
++			return err
+@@ -68 +93,4 @@ func (h Hooks) startCheckpoint(ctx context.Context, step int, following []Event)
+-	return nil
++	if reason != "eligible" {
++		return nil
++	}
++	return h.checkpoint(ctx, step)
+diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/checkpoint.py
+index 90163a7..4515c76 100644
+--- a/scripts/zb-trace/stock/checkpoint.py
++++ b/scripts/zb-trace/stock/checkpoint.py
+@@ -5,0 +6 @@ import hashlib
++import ipaddress
+@@ -10,0 +12 @@ import select
++import subprocess
+@@ -12,0 +15,2 @@ import tomllib
++from urllib.error import HTTPError
++from urllib.parse import urlsplit
+@@ -19,0 +24,26 @@ now = time.monotonic_ns
++FREIGHT_STEPS = (4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 20)
++FREIGHT_SEED = '01a22655-3ec1-79b1-bdff-6e8f54771b9b'
++FREIGHT_ARMS = ('stock', 'release-pin-unsafe')
++FREIGHT_CENSUS = r'''set -eu
++work_net=
++for n in zb-workload zb-event-feed;do
++    state=$(runc state "$n")
++    id=$(printf '%s\n' "$state"|sed -n 's/.*"pid": *\([0-9]*\).*/\1/p')
++    test -n "$id"
++    cg=$(awk -F: '$1==0{print $3}' /proc/$id/cgroup)
++    test "${cg#/}" != "$cg"
++    root="/sys/fs/cgroup$cg"
++    children=$(find "$root" -mindepth 1 -maxdepth 1 -type d -print)
++    shape=leaf
++    if [ -n "$children" ]; then shape=nonleaf; fi
++    ns=$(readlink "/proc/$id/ns/net")
++    procs=$(wc -l <"$root/cgroup.procs")
++    threads=$(wc -l <"$root/cgroup.threads")
++    echo "$n $id $cg $procs $threads $shape $ns"
++    if [ "$n" = zb-workload ]; then work_net=$ns; fi
++done
++if [ "$work_net" = "$ns" ]; then
++    awk '$4 ~ /^(01|02|03|04|05|08|09|0B)$/ {n++} END{print "inflight",n+0}' /proc/$id/net/tcp /proc/$id/net/tcp6
++else
++    echo 'inflight unchecked'
++fi'''
+@@ -33,0 +64,29 @@ def atomic(path, obj):
++def progress_allows_pause(current, expected):
++    def parse(roster):
++        if len(roster) != 3:
++            raise ValueError('expected both Freight roles and the TCP census')
++        identities, counts, shapes, namespaces = [], [], [], []
++        for row, role in zip(roster[:2], ('zb-workload', 'zb-event-feed')):
++            name, pid, cgroup, processes, threads, shape, namespace = row.split()
++            if (name != role or int(pid) < 1 or not cgroup.startswith('/')
++                    or int(processes) < 1 or int(threads) < int(processes)
++                    or shape not in ('leaf', 'nonleaf') or not re.fullmatch(r'net:\[[1-9][0-9]*\]', namespace)):
++                raise ValueError('invalid Freight process roster')
++            identities.append((name, pid, cgroup))
++            counts.extend((int(processes), int(threads)))
++            shapes.append(shape)
++            namespaces.append(namespace)
++        marker, count = roster[2].split()
++        shared = namespaces[0] == namespaces[1]
++        if marker != 'inflight' or (int(count) < 0 if shared else count != 'unchecked'):
++            raise ValueError('invalid Freight TCP census')
++        idle = shared and shapes == ['leaf', 'leaf'] and counts == [1, 1, 1, 1] and int(count) == 0
++        return identities, idle
++
++    baseline = parse(expected)
++    actual = parse(current)
++    if baseline[0] != actual[0] or not baseline[1]:
++        raise ValueError('Freight role identity or baseline is unverified')
++    return actual[1]
++
++
+@@ -138,3 +197,14 @@ class Pilot:
+-        with urllib.request.urlopen(request, timeout=240) as response:
+-            raw = response.read()
+-            return json.loads(raw) if raw else {}
++        metered = getattr(self.a, 'freight_disposable_arm', None) and method != 'GET'
++        if metered:
++            start = now()
++            self.event('freight_api_begin', method=method, path=path, begin_ns=start)
++        ok = False
++        try:
++            with urllib.request.urlopen(request, timeout=240) as response:
++                raw = response.read()
++                result = json.loads(raw) if raw else {}
++                ok = True
++                return result
++        finally:
++            if metered:
++                self.event('freight_api_end', method=method, path=path, begin_ns=start, ok=ok)
+@@ -154,0 +225,140 @@ class Pilot:
++    def require_absent(self, target):
++        try:
++            self.api('GET', target)
++        except HTTPError as exc:
++            if exc.code == 404:
++                return
++            raise
++        raise ValueError('source sandbox still exists after release')
++
++    def consider(self):
++        a = self.a
++        start = now()
++        sequence = FREIGHT_STEPS.index(a.step) + 1
++        nominated = (sequence, a.step) == (2, 5)
++        lookup_ns = now() - start
++        action, current, reason = 'live', None, a.progress
++        ok = False
++        try:
++            rows = [json.loads(line) for line in (a.output/'events.jsonl').read_text().splitlines()]
++            replies = [r for r in rows if r['event'] == 'tool_reply']
++            if (len(replies) != sequence or [r['sequence'] for r in replies] != list(range(1, sequence + 1))
++                    or replies[-1]['step_id'] != a.step or any(r.get('native_error') or 'exit_code' not in r for r in replies)
++                    or self.work.get('sandbox_id') != a.sandbox or self.work['allow_zero']):
++                raise ValueError('Freight boundary is not bound to the actual reply and running VM')
++            if a.progress == 'eligible':
++                if (a.proposed not in ('checkpoint', 'skip') or
++                        a.proposed == 'skip' and (not nominated or a.freight_disposable_arm != 'release-pin-unsafe')):
++                    raise ValueError('invalid Freight boundary action')
++                current = subprocess.check_output([
++                    a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox, 'sh', '-ec', FREIGHT_CENSUS,
++                ], timeout=15, env={**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}).decode().splitlines()
++                expected = json.loads((a.output/'freight-roster.json').read_text())
++                allowed = progress_allows_pause(current, expected)
++                if replies[-1]['exit_code'] < 0:
++                    reason = 'first_reply_running'
++                elif allowed:
++                    action = a.proposed
++                    reason = 'retrospective_schedule' if action == 'skip' else 'stock_checkpoint'
++                else:
++                    reason = 'workload_or_feed_progress'
++            elif a.proposed != 'live':
++                raise ValueError('Freight progress refusal cannot release a guest')
++            ok = True
++            return dict(action=action)
++        finally:
++            self.event('freight_boundary', sequence=sequence, action=action if ok else 'stop',
++                       reason=reason if ok else 'unverified_guard', proposed=a.proposed, roster=current,
++                       nomination_block=a.nomination_block,
++                       nominated=nominated, nomination_kind='retrospective_trace_schedule', lookup_ns=lookup_ns,
++                       lookup_scope='python_step_membership_only',
++                       begin_ns=start, source_sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot)
++
++    def freight_skip_source(self):
++        a = self.a
++        if a.freight_disposable_arm != 'release-pin-unsafe' or a.step != 5:
++            raise ValueError('skip is only available at Freight call 2 in the disposable release arm')
++        rows = [json.loads(line) for line in self.events.read_text().splitlines()]
++        order = (
++            ('freight_boundary', 'consider', 4), ('published', 'checkpoint', 4),
++            ('source_exit', 'checkpoint', 4), ('pack_built', 'checkpoint', 4),
++            ('restore_created', 'restore', 5), ('restore_ready', 'restore', 5),
++            ('freight_boundary', 'consider', 5),
++        )
++        names = {name for name, _, _ in order} | {'freight_skip_begin'}
++        chain = [r for r in rows if r['event'] in names]
++        if tuple((r['event'], r.get('phase'), r.get('step')) for r in chain) != order:
++            raise ValueError('missing, repeated or unordered Freight publication and restore evidence')
++        times = [r.get('time_ns') for r in chain]
++        if any(type(t) is not int or t <= 0 for t in times) or any(x >= y for x, y in zip(times, times[1:])):
++            raise ValueError('Freight publication and restore timestamps are not ordered')
++        first, published, released, built, created, ready, boundary = chain
++        publish_begin, restore_begin = published.get('begin_ns'), created.get('begin_ns')
++        if (type(publish_begin) is not int or type(restore_begin) is not int
++                or not times[0] <= publish_begin <= times[1] or not times[3] <= restore_begin <= times[4]):
++            raise ValueError('Freight publication and restore operation intervals are not ordered')
++        source = published.get('source_sandbox_id')
++        pid, ticks = published.get('source_pid'), published.get('source_start_ticks')
++        census = built.get('census', {})
++        if (not source or source == a.sandbox
++                or type(pid) is not int or pid <= 0 or type(ticks) is not int or ticks <= 0
++                or first.get('action') != 'checkpoint' or first.get('sequence') != 1
++                or any(r.get('source_sandbox_id') != source for r in (first, released, built, census))
++                or any(r.get('source_pid') != pid or r.get('source_start_ticks') != ticks for r in (released, census))
++                or any(r.get('parent_snapshot_id') != FREIGHT_SEED for r in (first, published, built))
++                or a.snapshot == FREIGHT_SEED
++                or any(r.get('snapshot_id') != a.snapshot for r in (published, released, built, created, ready))
++                or built.get('source_generation') != 1 or census.get('source_generation') != 1
++                or (ready.get('pid'), ready.get('start_ticks')) == (pid, ticks)
++                or ready.get('generation') != 2 or self.work['generation'] != 2
++                or not ready.get('socket') or ready['socket'] != self.work.get('socket')
++                or any(r.get('sandbox_id') != a.sandbox for r in (created, ready, self.work))
++                or self.work['allow_zero']
++                or boundary.get('action') != 'skip' or boundary.get('sequence') != 2
++                or boundary.get('source_sandbox_id') != a.sandbox or boundary.get('parent_snapshot_id') != a.snapshot):
++            raise ValueError("skip requires the fresh call-2 VM restored from this arm's latest call-1 publication")
++        catalog = self.store/'catalog/records'
++        if {p.stem for p in catalog.glob('*.json')} != {FREIGHT_SEED, a.snapshot}:
++            raise ValueError('unexpected publication in the Freight arm catalog')
++        self.record(FREIGHT_SEED)
++        if self.record(a.snapshot)['source']['Sandbox']['source_sandbox_id'] != source:
++            raise ValueError('Freight publication catalog source does not match the released VM')
++        return ready
++
++    def skip(self):
++        a = self.a
++        ready = self.freight_skip_source()
++        target = '/sandboxes/' + a.sandbox
++        self.detail(a.sandbox, a.snapshot)
++        catalog = self.store/'catalog/records'
++        record_path = catalog/f'{a.snapshot}.json'
++        parent = record_path.read_bytes()
++        self.record(a.snapshot)
++        before = set(catalog.iterdir())
++        proc, fd, pid, ticks = bind(Path(self.work['socket']))
++        try:
++            with os.fdopen(os.pidfd_open(pid), 'rb') as pidfd:
++                if process_status(proc)[1] != ticks:
++                    raise ValueError('source process changed before release')
++                if (ready['pid'], ready['start_ticks']) != (pid, ticks):
++                    raise ValueError('source process differs from the restored workload binding')
++                start = now()
++                self.event('freight_skip_begin', source_sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot,
++                           source_pid=pid, source_start_ticks=ticks)
++                self.api('DELETE', target)
++                if not select.select([pidfd], [], [], 15)[0]:
++                    raise ValueError('source VMM still alive after skip release')
++                self.event('source_exit', snapshot_id=a.snapshot, source_sandbox_id=a.sandbox,
++                           source_pid=pid, source_start_ticks=ticks)
++        finally:
++            os.close(fd)
++        self.require_absent(target)
++        if set(catalog.iterdir()) != before or record_path.read_bytes() != parent:
++            raise ValueError('snapshot catalog changed during skip release')
++        self.work['allow_zero'] = True
++        atomic(self.bindings, self.roles)
++        self.event('freight_skip_complete', source_sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot,
++                   snapshot_id=a.snapshot, source_pid=pid, source_start_ticks=ticks, snapshot_bytes=0, begin_ns=start)
++        print(json.dumps({'suspended': True}), flush=True)
++        return dict(snapshot=a.snapshot)
++
+@@ -200 +410,2 @@ class Pilot:
+-                self.api('DELETE', '/sandboxes/' + a.sandbox)
++                target = '/sandboxes/' + a.sandbox
++                self.api('DELETE', target)
+@@ -202,0 +414,2 @@ class Pilot:
++                if a.freight_disposable_arm:
++                    self.require_absent(target)
+@@ -255,0 +469,4 @@ class Pilot:
++        if a.freight_disposable_arm:
++            self.record(a.snapshot)
++            if self.work.get('sandbox_id') != a.sandbox or not self.work['allow_zero']:
++                raise ValueError('restore requires the confirmed release of the current Freight VM')
+@@ -266,0 +484,8 @@ class Pilot:
++        if a.freight_disposable_arm:
++            rows = [json.loads(line) for line in self.events.read_text().splitlines()]
++            exits = [r for r in rows if r['event'] == 'source_exit']
++            prior_ids = {r['sandbox_id'] for r in rows if r['event'] == 'restore_ready'}
++            if (not exits or exits[-1]['source_sandbox_id'] != a.sandbox or exits[-1]['snapshot_id'] != a.snapshot
++                    or (exits[-1]['source_pid'], exits[-1]['source_start_ticks']) == (pid, ticks)
++                    or sandbox in prior_ids or sandbox in {r['source_sandbox_id'] for r in exits}):
++                raise ValueError('restore is not a fresh VM on the released Freight generation')
+@@ -281,0 +507,13 @@ class Pilot:
++            if self.a.freight_disposable_arm:
++                through = events[:events.index(e)]
++                released = next(r for r in reversed(through) if r['event'] == 'source_exit')
++                ready = [r for r in events if r['event'] == 'restore_ready' and r['sandbox_id'] == e['sandbox_id']]
++                if (len(ready) != 1 or ready[0]['snapshot_id'] != e['snapshot_id']
++                        or released['snapshot_id'] != e['snapshot_id'] or released['source_sandbox_id'] == e['sandbox_id']
++                        or not b['time_ns'] < e['begin_ns'] <= ready[0]['time_ns']
++                        or released['time_ns'] >= e['begin_ns']):
++                    raise ValueError('Freight publication, source exit and fresh restore receipts do not join')
++                self.event('freight_restore_audited', snapshot_id=e['snapshot_id'], sandbox_id=e['sandbox_id'],
++                           restore_step=e['step'], restore_phase=e['phase'], publication_step=b['step'],
++                           source_sandbox_id=released['source_sandbox_id'], source_exit_phase=released['phase'],
++                           elapsed_ns=ready[0]['time_ns'] - e['begin_ns'])
+@@ -308 +546 @@ if __name__ == '__main__':
+-    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit'))
++    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit', 'consider', 'skip'))
+@@ -316,0 +555,4 @@ if __name__ == '__main__':
++    p.add_argument('--freight-disposable-arm', choices=FREIGHT_ARMS)
++    p.add_argument('--progress', choices=('eligible', 'tool_progress', 'no_following_work'))
++    p.add_argument('--proposed', choices=('checkpoint', 'skip', 'live'))
++    p.add_argument('--nomination-block', choices=('', 'carried_live_progress', 'no_call_one_publication'), default='')
+@@ -317,0 +560,7 @@ if __name__ == '__main__':
++    if a.freight_disposable_arm:
++        if not ipaddress.ip_address(urlsplit(a.url).hostname).is_loopback or a.pack_census or a.kvm_slot_log:
++            p.error('disposable Freight requires the private loopback service and host-only observations')
++    if a.phase in ('consider', 'skip') and not a.freight_disposable_arm:
++        p.error('explicit disposable Freight arm required')
++    if a.phase == 'consider' and (not a.progress or not a.proposed or a.step not in FREIGHT_STEPS):
++        p.error('Freight boundary requires the frozen step and actual progress decision')
+@@ -319,2 +568,14 @@ if __name__ == '__main__':
+-    action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore, 'audit': pilot.audit}
+-    print(json.dumps(action[a.phase]()), flush=True)
++    action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,
++              'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip}
++    meter = a.freight_disposable_arm and a.phase != 'consider'
++    start = now()
++    if meter:
++        pilot.event('freight_operation_begin', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start)
++    ok = False
++    try:
++        result = action[a.phase]()
++        ok = True
++    finally:
++        if meter:
++            pilot.event('freight_operation_end', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start, ok=ok)
++    print(json.dumps(result), flush=True)
+diff --git a/scripts/zb-trace/stock/run-pilot.py b/scripts/zb-trace/stock/run-pilot.py
+index a8a7486..00f22c4 100644
+--- a/scripts/zb-trace/stock/run-pilot.py
++++ b/scripts/zb-trace/stock/run-pilot.py
+@@ -4,0 +5 @@ from contextlib import ExitStack, contextmanager
++import ipaddress
+@@ -7,0 +9 @@ from pathlib import Path
++import re
+@@ -12,0 +15 @@ import tomllib
++from urllib.parse import urlsplit
+@@ -14,0 +18,5 @@ import urllib.request
++from checkpoint import FREIGHT_ARMS, FREIGHT_SEED, managed_layers, progress_allows_pause
++
++FREIGHT_OUTPUT = '/workspace/dispatch'
++FREIGHT_SHA256 = 'c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363'
++
+@@ -53,0 +62,4 @@ def run(a):
++    if a.freight_disposable_arm and not a.output.resolve().is_relative_to(prep.resolve()):
++        raise ValueError('disposable Freight requires a fresh output directory under the private prepared arm')
++    if a.freight_disposable_arm and a.output.resolve().is_relative_to(a.tb41_dir.resolve()):
++        raise ValueError('disposable Freight output must not be inside the immutable source')
+@@ -55,0 +68,2 @@ def run(a):
++    if a.freight_disposable_arm and not ipaddress.ip_address(urlsplit(url).hostname).is_loopback:
++        raise ValueError('disposable Freight requires the private loopback service')
+@@ -66,4 +80,9 @@ def run(a):
+-    init = json.loads((prep/'restored-workload-state.json').read_text())['pid']
+-    # The observer runs outside the measured container, in the guest's top-level namespace.
+-    subprocess.run([cli,'upload',sandbox,str(b/'zb-guest'),'/usr/local/bin/zb-guest'],env=cli_env,check=True)
+-    subprocess.run([cli,'exec',sandbox,'chmod','755','/usr/local/bin/zb-guest'],env=cli_env,check=True)
++    if a.freight_disposable_arm:
++        roster = json.loads((prep/'roster.json').read_text())
++        progress_allows_pause(roster, roster)
++        (a.output/'freight-roster.json').write_text(json.dumps(roster))
++    else:
++        init = json.loads((prep/'restored-workload-state.json').read_text())['pid']
++        # The observer runs outside the measured container, in the guest's top-level namespace.
++        subprocess.run([cli,'upload',sandbox,str(b/'zb-guest'),'/usr/local/bin/zb-guest'],env=cli_env,check=True)
++        subprocess.run([cli,'exec',sandbox,'chmod','755','/usr/local/bin/zb-guest'],env=cli_env,check=True)
+@@ -83,0 +103,4 @@ def run(a):
++    if a.freight_disposable_arm:
++        if snapshot_id != FREIGHT_SEED or detail.get('sandboxID') != sandbox:
++            raise ValueError('disposable Freight must start from its own restore of the pinned seed')
++        cmd += ['-freight-disposable-arm', a.freight_disposable_arm]
+@@ -87 +110,10 @@ def run(a):
+-    cache_root=service/'home/snapshot-store/repository/snapshots'/snapshot_id
++    store = service/'home/snapshot-store/repository'
++    cache_root = store/'snapshots'/snapshot_id
++    if a.freight_disposable_arm:
++        records = list((store/'catalog/records').glob('*.json'))
++        if records != [store/'catalog/records'/f'{snapshot_id}.json']:
++            raise ValueError('disposable Freight requires a fresh repository with only the pinned seed')
++        digests = managed_layers(json.loads(records[0].read_bytes()))
++        (a.output/'checkpoint-cache-paths.json').write_text(json.dumps([
++            str(store/'managed-layers'/(digest.replace(':', '_')+'.overlaybd.commit')) for digest in digests
++        ]))
+@@ -91,18 +123,20 @@ def run(a):
+-        guest_log = s.enter_context((a.output/'guest.jsonl').open('x'))
+-        if a.checkpoint:
+-            # A one-shot native read cannot leave a streaming probe in the captured VM.
+-            guest = s.enter_context(process([sys.executable,str(here/'guest-ticks.py'),cli,
+-                    str(service/'xdg'),str(a.output/'bindings.json'),str(init)], guest_log))
+-        else:
+-            guest = s.enter_context(subprocess.Popen([cli,'exec',sandbox,'/usr/local/bin/zb-guest','counters','--workload-pid',str(init)],
+-                    env=cli_env,stdout=subprocess.PIPE))
+-            def receive():
+-                for line in guest.stdout:
+-                    arrival = time.monotonic_ns()
+-                    row = json.loads(line)
+-                    row['host_receive_ns'] = arrival
+-                    print(json.dumps(row,separators=(',',':')),file=guest_log,flush=True)
+-            receiver = threading.Thread(target=receive,daemon=True)
+-            receiver.start()
+-            s.callback(receiver.join,5)
+-            s.callback(guest.terminate)
++        guest = None
++        if not a.freight_disposable_arm:
++            guest_log = s.enter_context((a.output/'guest.jsonl').open('x'))
++            if a.checkpoint:
++                # A one-shot native read cannot leave a streaming probe in the captured VM.
++                guest = s.enter_context(process([sys.executable,str(here/'guest-ticks.py'),cli,
++                        str(service/'xdg'),str(a.output/'bindings.json'),str(init)], guest_log))
++            else:
++                guest = s.enter_context(subprocess.Popen([cli,'exec',sandbox,'/usr/local/bin/zb-guest','counters','--workload-pid',str(init)],
++                        env=cli_env,stdout=subprocess.PIPE))
++                def receive():
++                    for line in guest.stdout:
++                        arrival = time.monotonic_ns()
++                        row = json.loads(line)
++                        row['host_receive_ns'] = arrival
++                        print(json.dumps(row,separators=(',',':')),file=guest_log,flush=True)
++                receiver = threading.Thread(target=receive,daemon=True)
++                receiver.start()
++                s.callback(receiver.join,5)
++                s.callback(guest.terminate)
+@@ -117,0 +152 @@ def run(a):
++        logs = [a.output/'host.jsonl'] if guest is None else [a.output/'host.jsonl', a.output/'guest.jsonl']
+@@ -119,2 +154,2 @@ def run(a):
+-            if (a.output/'host.jsonl').stat().st_size and (a.output/'guest.jsonl').stat().st_size:break
+-            if guest.poll() is not None or host.poll() is not None:raise ValueError('counter stream stopped')
++            if all(path.stat().st_size for path in logs):break
++            if (guest is not None and guest.poll() is not None) or host.poll() is not None:raise ValueError('counter stream stopped')
+@@ -122 +157 @@ def run(a):
+-        if not (a.output/'guest.jsonl').stat().st_size:raise ValueError('guest counters did not stream')
++        if not all(path.stat().st_size for path in logs):raise ValueError('counters did not stream')
+@@ -125 +160 @@ def run(a):
+-        if guest.poll() is not None or host.poll() is not None:raise ValueError('counter stream stopped during replay')
++        if (guest is not None and guest.poll() is not None) or host.poll() is not None:raise ValueError('counter stream stopped during replay')
+@@ -130 +165,4 @@ def run(a):
+-    if a.tb41_dir:
++    if a.freight_disposable_arm:
++        cwd_args = ['--cwd', '/workspace']
++        hash_command = ['sha256sum', FREIGHT_OUTPUT]
++    elif a.tb41_dir:
+@@ -158,2 +196,25 @@ def run(a):
+-    with (a.output/'output.sha256').open('x') as f:
+-        subprocess.run([cli,'exec',sandbox,'runc','exec',*cwd_args,'zb-workload',*hash_command],env=cli_env,stdout=f,check=True)
++    start = time.monotonic_ns()
++    def oracle_event(event, **fields):
++        if a.freight_disposable_arm:
++            with (a.output/'lifecycle.jsonl').open('a') as log:
++                print(json.dumps(dict(event=event, phase='oracle', step=0, time_ns=time.monotonic_ns(),
++                                      begin_ns=start, sandbox_id=sandbox, **fields)), file=log)
++    oracle_event('freight_oracle_begin')
++    execution_ok = artifact_matches = False
++    observed = None
++    try:
++        artifact = a.output/'output.sha256'
++        with artifact.open('x') as f:
++            subprocess.run([cli,'exec',sandbox,'runc','exec',*cwd_args,'zb-workload',*hash_command],env=cli_env,stdout=f,check=True)
++        execution_ok = True
++        if a.freight_disposable_arm:
++            result = re.fullmatch(rb'([0-9a-f]{64}) [ *]' + re.escape(FREIGHT_OUTPUT.encode()) + rb'\n',
++                                  artifact.read_bytes())
++            observed = result[1].decode() if result else None
++            artifact_matches = observed == FREIGHT_SHA256
++            if not artifact_matches:
++                raise ValueError('inspection does not match the pinned Freight artifact')
++    finally:
++        oracle_event('freight_oracle_end', ok=execution_ok and artifact_matches, execution_ok=execution_ok,
++                     artifact_matches=artifact_matches, expected_sha256=FREIGHT_SHA256,
++                     observed_sha256=observed, expected_path=FREIGHT_OUTPUT)
+@@ -173,0 +235 @@ if __name__ == '__main__':
++    parser.add_argument('--freight-disposable-arm', choices=FREIGHT_ARMS)
+@@ -175 +237,4 @@ if __name__ == '__main__':
+-    run(parser.parse_args())
++    args = parser.parse_args()
++    if args.freight_disposable_arm and (not args.checkpoint or args.deep or not args.tb41_dir or args.socket):
++        parser.error('disposable Freight requires stock checkpoints, the pinned source and host-only observations')
++    run(args)
+diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/stock/test_freight_release.py
+new file mode 100644
+index 0000000..47271c5
+--- /dev/null
++++ b/scripts/zb-trace/stock/test_freight_release.py
+@@ -0,0 +1,272 @@
++import argparse
++from contextlib import contextmanager
++import importlib.util
++import io
++import json
++import os
++from pathlib import Path
++import subprocess
++import tempfile
++import unittest
++from unittest.mock import patch
++from urllib.error import HTTPError
++
++from checkpoint import FREIGHT_SEED, Pilot
++from host_sample import process_status
++
++IDLE_ROSTER = [
++    'zb-workload 614 /zb-workload 1 1 leaf net:[1234]',
++    'zb-event-feed 636 /zb-event-feed 1 1 leaf net:[1234]',
++    'inflight 0',
++]
++
++
++class FreightReleaseTest(unittest.TestCase):
++    def test_live_boundary_refuses_active_descendant_or_separate_network_namespace(self):
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            service = root/'service'
++            (service/'xdg/aenv').mkdir(parents=True)
++            url = 'http://127.0.0.1:1'
++            (service/'xdg/aenv/credentials').write_text(f'url = "{url}"\napi_key = "test"\n')
++            (root/'bindings.json').write_text(json.dumps({
++                'workload': dict(sandbox_id='vm', generation=2, allow_zero=False),
++            }))
++            (root/'events.jsonl').write_text(''.join(json.dumps(dict(
++                event='tool_reply', step_id=step, sequence=n, exit_code=0,
++            ))+'\n' for n, step in ((1, 4), (2, 5))))
++            runc = root/'runc'
++            runc.write_text('#!/bin/sh\ncase "$2" in zb-workload) pid=614;; zb-event-feed) pid=636;; esac\n'
++                            'echo \'{\"pid\": \'\"$pid\"\'}\'\n')
++            runc.chmod(0o700)
++            work, feed = (root/'proc'/str(pid) for pid in (614, 636))
++            for proc, role in ((work, 'zb-workload'), (feed, 'zb-event-feed')):
++                (proc/'ns').mkdir(parents=True)
++                (proc/'ns/net').symlink_to('net:[1234]')
++                (proc/'net').mkdir()
++                for name in ('tcp', 'tcp6'):
++                    (proc/'net'/name).write_text('')
++                (proc/'cgroup').write_text(f'0::/{role}\n')
++                cg = root/'sys/fs/cgroup'/role
++                cg.mkdir(parents=True)
++                for name in ('cgroup.procs', 'cgroup.threads'):
++                    (cg/name).write_text(proc.name+'\n')
++
++            local_check_output = subprocess.check_output
++
++            def census(argv, **kwargs):
++                script = argv[-1].replace('/proc/', f'{root}/proc/').replace(
++                    '/sys/fs/cgroup', f'{root}/sys/fs/cgroup',
++                )
++                return local_check_output(['sh', '-ec', script], env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}'})
++
++            from checkpoint import FREIGHT_CENSUS
++
++            (root/'freight-roster.json').write_text(json.dumps(census([FREIGHT_CENSUS]).decode().splitlines()))
++            pilot = Pilot(argparse.Namespace(
++                phase='consider', service=service, output=root, url=url, sandbox='vm', snapshot='child', step=5,
++                freight_disposable_arm='release-pin-unsafe', proposed='skip', progress='eligible', nomination_block='',
++            ))
++            with patch('checkpoint.subprocess.check_output', side_effect=census):
++                self.assertEqual(pilot.consider(), {'action': 'skip'})
++                descendant = root/'sys/fs/cgroup/zb-workload/child'
++                descendant.mkdir()
++                (descendant/'cgroup.procs').write_text('777\n')
++                (descendant/'cgroup.threads').write_text('777\n')
++                with self.subTest('active descendant'):
++                    self.assertEqual(pilot.consider(), {'action': 'live'})
++                (descendant/'cgroup.procs').unlink()
++                (descendant/'cgroup.threads').unlink()
++                descendant.rmdir()
++                (work/'ns/net').unlink()
++                (work/'ns/net').symlink_to('net:[4321]')
++                (work/'net/tcp').write_text('0: 0100007F:0080 0200007F:4444 01\n')
++                with self.subTest('separate network namespace'):
++                    self.assertEqual(pilot.consider(), {'action': 'live'})
++
++    def test_both_arms_leave_source_unchanged_and_start_only_host_sampling(self):
++        spec = importlib.util.spec_from_file_location('stock_run_pilot', Path(__file__).with_name('run-pilot.py'))
++        launcher = importlib.util.module_from_spec(spec)
++        spec.loader.exec_module(launcher)
++        expected = 'c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363'
++        for arm, digest in (('stock', expected), ('release-pin-unsafe', expected), ('release-pin-unsafe', '0'*64)):
++            with self.subTest(arm=arm, match=digest == expected), tempfile.TemporaryDirectory() as d:
++                root = Path(d)
++                prep, source, service = (root/path for path in ('prep', 'source', 'service'))
++                for p in (prep, source, service/'xdg/aenv', service/'home/snapshot-store/repository/catalog/records'):
++                    p.mkdir(parents=True)
++                (prep/'restored-id').write_text('seed-vm')
++                (prep/'snapshot.txt').write_text('Created snapshot '+FREIGHT_SEED)
++                (prep/'roster.json').write_text(json.dumps(IDLE_ROSTER))
++                (service/'xdg/aenv/credentials').write_text('url = "http://127.0.0.1:1"\napi_key = "test"\n')
++                (service/'home/snapshot-store/repository/catalog/records'/f'{FREIGHT_SEED}.json').write_text(json.dumps({
++                    'committed': {'rootfs_layers': [], 'attached_drives': [], 'volume_snapshots': [], 'memory_layers': []},
++                }))
++                for name in ('trajectory', 'rollout'):
++                    (source/name).write_text(name)
++                sandbox = dict(state='running', sandboxID='seed-vm', templateID=FREIGHT_SEED, envdAccessToken='test')
++                args = argparse.Namespace(prepared=prep, base=root, service='service', output=prep/'run', socket=None,
++                                          tb41_dir=source, calendar=None, wildclaw=None, checkpoint=True, deep=False,
++                                          freight_disposable_arm=arm)
++                commands = []
++
++                @contextmanager
++                def observer(argv, output):
++                    commands.append([Path(argv[1]).name])
++                    output.write('{}\n')
++                    output.flush()
++                    yield argparse.Namespace(poll=lambda: None)
++
++                def command(argv, **kwargs):
++                    if '-freight-disposable-arm' in argv:
++                        self.assertEqual(argv[argv.index('-freight-disposable-arm')+1], arm)
++                        self.assertEqual(Path(argv[argv.index('-atif')+1]).read_text(), 'trajectory')
++                        self.assertEqual(Path(argv[argv.index('-rollout')+1]).read_text(), 'rollout')
++                        (args.output/'final-sandbox-id').write_text('inspection-vm')
++                        commands.append(['replay'])
++                    else:
++                        commands.append(argv[1:])
++                        print(f'{digest}  /workspace/dispatch', file=kwargs['stdout'])
++
++                with patch.object(launcher, 'binding', return_value='/fixture/socket'), patch.object(
++                    launcher.urllib.request, 'urlopen', return_value=io.StringIO(json.dumps(sandbox)),
++                ), patch.object(launcher, 'process', side_effect=observer), patch.object(
++                    launcher.subprocess, 'run', side_effect=command,
++                ), patch.object(launcher.time, 'sleep'):
++                    if digest == expected:
++                        launcher.run(args)
++                    else:
++                        with self.assertRaisesRegex(ValueError, 'pinned Freight artifact'):
++                            launcher.run(args)
++                _, oracle = map(json.loads, (args.output/'lifecycle.jsonl').read_text().splitlines())
++                self.assertEqual(oracle['event'], 'freight_oracle_end')
++                self.assertTrue(oracle['execution_ok'])
++                self.assertEqual(oracle['artifact_matches'], digest == expected)
++                self.assertEqual(oracle['ok'], digest == expected)
++                self.assertEqual(oracle['observed_sha256'], digest)
++                self.assertEqual(commands, [['host_sample.py'], ['replay'], [
++                    'exec', 'inspection-vm', 'runc', 'exec', '--cwd', '/workspace', 'zb-workload',
++                    'sha256sum', '/workspace/dispatch',
++                ]])
++                self.assertEqual({p.name: p.read_text() for p in source.iterdir()},
++                                 {'trajectory': 'trajectory', 'rollout': 'rollout'})
++                self.assertFalse((args.output/'guest.jsonl').exists())
++
++    def test_progress_guard_does_not_treat_an_active_or_unknown_feed_as_idle(self):
++        from checkpoint import progress_allows_pause
++
++        expected = IDLE_ROSTER
++        self.assertTrue(progress_allows_pause(expected, expected))
++        active_thread = [expected[0], expected[1].replace('1 1 leaf', '1 2 leaf'), expected[2]]
++        active_tcp = [*expected[:2], 'inflight 1']
++        for known_progress in (active_thread, active_tcp):
++            self.assertFalse(progress_allows_pause(known_progress, expected))
++        for unknown in (expected[:2], [expected[0], expected[1].replace('636', '637'), expected[2]]):
++            with self.assertRaises(ValueError):
++                progress_allows_pause(unknown, expected)
++
++    def test_skip_deletes_only_bound_vm_and_preserves_existing_publications(self):
++        for fault in ('', 'wrong-arm', 'foreign-restore', 'missing-publish', 'missing-source-exit',
++                      'duplicate-publish', 'reversed-exit', 'mismatched-exit', 'wrong-seed', 'foreign-catalog',
++                      'reused-vm', 'wrong-restore-generation', 'delete-denied', 'publish-during-delete'):
++            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as d:
++                root = Path(d)
++                service = root/'service'
++                config = service/'xdg/aenv'
++                records = service/'home/snapshot-store/repository/catalog/records'
++                config.mkdir(parents=True)
++                records.mkdir(parents=True)
++                url, vm, seed, child = 'http://127.0.0.1:1', 'disposable-vm', FREIGHT_SEED, 'own-child'
++                source_vm = vm if fault == 'reused-vm' else 'seed-vm'
++                (config/'credentials').write_text(f'url = "{url}"\napi_key = "test"\n')
++                for snapshot in (seed, child):
++                    owner = 'foreign' if fault == 'foreign-catalog' else source_vm
++                    (records/f'{snapshot}.json').write_text(json.dumps(dict(
++                        id=snapshot, committed={'test': 1}, source={'Sandbox': {'source_sandbox_id': owner}},
++                    )))
++                old_records = {p.name: p.read_bytes() for p in records.iterdir()}
++                (root/'bindings.json').write_text(json.dumps({'workload': {
++                    'sandbox_id': vm, 'generation': 2, 'socket': '/fixture/socket', 'allow_zero': False,
++                }}))
++                args = argparse.Namespace(
++                    phase='skip', service=service, output=root, url=url, sandbox=vm, snapshot=child, step=5,
++                    freight_disposable_arm='stock' if fault == 'wrong-arm' else 'release-pin-unsafe',
++                )
++                pilot = Pilot(args)
++                generation = 9 if fault == 'wrong-restore-generation' else 2
++                parent = 'foreign' if fault == 'wrong-seed' else seed
++                rows = [
++                    dict(event='freight_boundary', phase='consider', step=4, sequence=1, action='checkpoint',
++                         source_sandbox_id=source_vm, parent_snapshot_id=parent, time_ns=10),
++                    dict(event='published', phase='checkpoint', step=4, snapshot_id=child, source_sandbox_id=source_vm,
++                         parent_snapshot_id=parent, source_pid=111, source_start_ticks=17, begin_ns=20, time_ns=30),
++                    dict(event='source_exit', phase='checkpoint', step=4, snapshot_id=child, source_sandbox_id=source_vm,
++                         source_pid=222 if fault == 'mismatched-exit' else 111, source_start_ticks=17, time_ns=40),
++                    dict(event='pack_built', phase='checkpoint', step=4, snapshot_id=child, source_sandbox_id=source_vm,
++                         parent_snapshot_id=parent, source_generation=1, time_ns=50,
++                         census=dict(source_sandbox_id=source_vm, source_pid=111, source_start_ticks=17, source_generation=1)),
++                    dict(event='restore_created', phase='restore', step=5, snapshot_id=child, begin_ns=55, time_ns=60,
++                         sandbox_id='foreign' if fault == 'foreign-restore' else vm),
++                    dict(event='restore_ready', phase='restore', step=5, snapshot_id=child, time_ns=70,
++                         sandbox_id='foreign' if fault == 'foreign-restore' else vm, generation=generation,
++                         socket='/fixture/socket'),
++                    dict(event='freight_boundary', phase='consider', step=5, sequence=2, action='skip', time_ns=90,
++                         source_sandbox_id=vm, parent_snapshot_id=child),
++                ]
++                calls = []
++                child_proc = subprocess.Popen(['sleep', '60'])
++                self.addCleanup(child_proc.wait)
++                self.addCleanup(child_proc.terminate)
++                proc = Path('/proc')/str(child_proc.pid)
++                ticks = process_status(proc)[1]
++                rows[5].update(pid=child_proc.pid, start_ticks=ticks)
++                if fault == 'missing-publish':
++                    del rows[1]
++                elif fault == 'missing-source-exit':
++                    del rows[2]
++                elif fault == 'duplicate-publish':
++                    rows.insert(2, dict(rows[1]))
++                elif fault == 'reversed-exit':
++                    rows[1], rows[2] = rows[2], rows[1]
++                pilot.events.write_text(''.join(json.dumps(row)+'\n' for row in rows))
++
++                def api(method, path):
++                    calls.append((method, path))
++                    self.assertEqual(path, f'/sandboxes/{vm}')
++                    if method == 'DELETE':
++                        if fault == 'delete-denied':
++                            raise HTTPError(url, 500, 'denied', None, None)
++                        child_proc.terminate()
++                        child_proc.wait(timeout=5)
++                        if fault == 'publish-during-delete':
++                            (records/'not-allowed.json').write_text('{}')
++                    elif child_proc.poll() is not None:
++                        raise HTTPError(url, 404, 'absent', None, None)
++                    return dict(sandboxID=vm, templateID=child, state='running', envdAccessToken='test')
++
++                with patch.object(pilot, 'api', side_effect=api), patch(
++                    'checkpoint.bind', return_value=(proc, os.open(proc, os.O_RDONLY), child_proc.pid, ticks),
++                ) as binding, patch('builtins.print') as output:
++                    try:
++                        if fault:
++                            with self.assertRaises((ValueError, HTTPError)):
++                                pilot.skip()
++                            output.assert_not_called()
++                        else:
++                            self.assertEqual(pilot.skip(), {'snapshot': child})
++                            self.assertEqual(json.loads(output.call_args.args[0]), {'suspended': True})
++                    finally:
++                        if not binding.called:
++                            os.close(binding.return_value[1])
++                mutations = [path for method, path in calls if method != 'GET']
++                self.assertEqual(mutations, [f'/sandboxes/{vm}'] if fault in (
++                    '', 'delete-denied', 'publish-during-delete',
++                ) else [])
++                rows = list(map(json.loads, pilot.events.read_text().splitlines()))
++                skips = [r for r in rows if r['event'] == 'freight_skip_complete']
++                self.assertEqual(len(skips), int(not fault))
++                if not fault:
++                    self.assertEqual(skips[0]['snapshot_bytes'], 0)
++                    self.assertEqual(skips[0]['snapshot_id'], child)
++                    self.assertEqual(skips[0]['source_start_ticks'], ticks)
++                self.assertEqual({p.name: p.read_bytes() for p in records.iterdir() if p.name in old_records}, old_records)

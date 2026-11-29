@@ -6,6 +6,9 @@ stock writer. The receipts cannot authorize reuse. The first version
 has no positive candidate class. Background progress and observers
 outside the process tree are not bounded.
 
+The separate [disposable release-pin comparison](freight-release-pin.md) uses
+one retrospective nomination. Do not combine its release control with this tracer.
+
 ## Build and stage on a disposable clone
 
 Use ARIES `e4b4a5c9362cfdcceb04fc000df314df2b947e0c` for the stock replay
