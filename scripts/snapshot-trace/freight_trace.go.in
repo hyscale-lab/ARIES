@@ -35,16 +35,19 @@ func (g *guest) configureShadow(r *harbor.Recording) (map[string]any, error) {
 		!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(*shadowBinding) {
 		return nil, errors.New("shadow trace requires the isolated stock Freight replay, private guest root and verified generation binding")
 	}
+	ids := make([]string, len(r.Plan.Calls))
 	for i, c := range r.Plan.Calls {
-		if c.Sequence != uint64(i+1) || c.Operation != "Exec" || c.NativeTool != "" || c.PipeInterrupt || c.SessionID != 0 {
+		if c.Sequence != uint64(i+1) || c.Operation != "Exec" || c.NativeTool != "" || c.PipeInterrupt ||
+			c.SessionID != 0 || !regexp.MustCompile(`^call_[a-zA-Z0-9]+$`).MatchString(c.ToolCallID) {
 			return nil, errors.New("shadow trace supports only Freight's original foreground Exec calls")
 		}
+		ids[i] = c.ToolCallID
 	}
 	g.shadow = &shadowTrace{root: *shadowRoot, binding: *shadowBinding}
 	return map[string]any{
-		"event": "shadow_trace_configuration", "sandbox_id": g.sandbox,
+		"event": "shadow_trace_configuration", "attempt_kind": "freight", "sandbox_id": g.sandbox,
 		"trial_id": r.Trial, "generation": *shadowGeneration, "binding": *shadowBinding,
-		"calls": len(r.Plan.Calls),
+		"calls": len(r.Plan.Calls), "source_call_ids": ids,
 	}, nil
 }
 

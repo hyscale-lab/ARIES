@@ -2,13 +2,29 @@
 
 import argparse
 from collections import Counter
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import stat
 
 
-RULES = "e2.1-strace-6.8-v1"
+RULES = "e2.1-strace-6.8-v2"
+FREIGHT_TRIAL = "fa1d8385-d7d0-4701-b73e-024703e6b34a"
+FREIGHT_STEPS = (4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 20)
+FREIGHT_MAP_SHA256 = "e964f6f302221ea3e501ef2c1e0185b546d75c56465b0b4839fb91aea07105d8"
+FREIGHT_SOURCE = (
+    "9608586b29c936f380fcf5fe0c794e9c3d50065b81ef3af58ad922414ff16cc5",
+    "4d7eceddbb8536243ea37d17d60fb4feb0c69039f07cca1c608c97b157b82d84",
+)
 FILE_LIMIT = 8 * 1024 * 1024
+EVENT_LOG_LIMIT = 64 * 1024 * 1024
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+BOOT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+LABEL = re.compile(r"[a-zA-Z0-9_-]{1,128}")
+CALL_ID = re.compile(r"call_[a-zA-Z0-9]{1,128}")
 SCOPE_GAPS = [
     "event-feed-outside-lineage",
     "independent-writers-and-observers-unverified",
@@ -16,11 +32,12 @@ SCOPE_GAPS = [
     "async-and-shared-memory-effects-unverified",
     "inherited-descriptors-not-enumerated",
     "no-kernel-loss-counter",
+    "interior-event-completeness-unverified",
 ]
 LINE = re.compile(r"([1-9]\d*)\s+(\d+\.\d{6})\s+(.+)")
 CALL = re.compile(r"([a-z_][a-z_0-9]*)\((.*)", re.ASCII)
 RESUME = re.compile(r"<\.\.\. ([a-z_][a-z_0-9]*) resumed>(.*)", re.ASCII)
-TERMINAL = re.compile(r"\+\+\+ (?:exited with (\d+)|killed by SIG[A-Z0-9]+(?: \(core dumped\))?) \+\+\+")
+TERMINAL = re.compile(r"\+\+\+ (?:exited with (\d+)|killed by (SIG[A-Z0-9]+)(?: \(core dumped\))?) \+\+\+")
 FORKS = {"clone", "clone3", "fork", "vfork"}
 IO = {
     "read", "readv", "pread64", "preadv", "preadv2",
@@ -52,8 +69,20 @@ SIMPLE = {
 FD = re.compile(r"^-?\d+(?:<(.+?)>(?=,|\Z))?")
 
 
-def bounded_file(path, limit):
-    with path.open("rb") as stream:
+def open_regular(path, limit, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("unsupported input file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def bounded_file(path, limit, dir_fd=None):
+    with open_regular(path, limit, dir_fd) as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
         raise ValueError("file limit exceeded")
@@ -128,7 +157,8 @@ def parse_trace(raw, root, expected_exit):
             gaps.add("ambiguous-pid-lifetime")
         ended = TERMINAL.fullmatch(record)
         if ended:
-            terminals[pid] = int(ended[1]) if ended[1] else None
+            terminals[pid] = ({"kind": "exit", "code": int(ended[1])} if ended[1]
+                              else {"kind": "signal", "signal": ended[2]})
             if pid == root:
                 root_end = timestamp
             continue
@@ -181,22 +211,34 @@ def parse_trace(raw, root, expected_exit):
         gaps.add("missing-descendant-exit")
     if after_root:
         gaps.add("descendant-observed-after-root-exit")
-    if root not in terminals or terminals[root] != expected_exit:
+    outcome = terminals.get(root)
+    comparison = "unknown"
+    if outcome and type(expected_exit) is int and outcome["kind"] == "exit" and "ambiguous-pid-lifetime" not in gaps:
+        comparison = "match" if outcome["code"] == expected_exit else "mismatch"
+    if outcome is None or comparison == "mismatch":
         gaps.add("missing-or-mismatched-root-exit")
+    if comparison == "unknown":
+        gaps.add("root-exit-comparison-unknown")
     return gaps, effects, {
         "descendants": len(children), "tracee_reports_after_root_exit": len(after_root),
-        "initial_exec_unix": exec_time, "root_exit_unix": root_end,
+        "initial_exec_unix": exec_time, "root_exit_unix": root_end, "root_exit": outcome,
+        "exit_comparison": comparison,
     }
 
 
-def observe(path, binding, reply):
+def observe(root_fd, seq, binding, reply):
     gaps, effects = set(), Counter()
     coverage = {"trace_bytes": None, "diagnostic_bytes": None, "descendants": None,
                 "first_guest_event": None, "last_guest_event": None, "observer": None,
-                "initial_exec_unix": None, "root_exit_unix": None,
-                "tracee_reports_after_root_exit": None}
+                "initial_exec_unix": None, "root_exit_unix": None, "root_exit": None,
+                "exit_comparison": "unknown",
+                "tracee_reports_after_root_exit": None, "trace_boot_id": None,
+                "trace_log_receipt": "unconfirmed", "collector_profile_matches": False,
+                "interior_event_completeness": "unverified"}
+    call_fd = None
     try:
-        observer = json.loads(bounded_file(path / "observer.json", 4096))
+        call_fd = os.open(str(seq), DIRECTORY_FLAGS, dir_fd=root_fd)
+        observer = json.loads(bounded_file("observer.json", 4096, call_fd))
         if not isinstance(observer, dict) or observer.get("binding") != binding:
             return {"trace-binding-mismatch"}, effects, coverage
         fields = ("root_pid", "exit", "signal", "begin_ms", "armed_ms", "end_ms", "armed_unix_ns",
@@ -205,6 +247,12 @@ def observe(path, binding, reply):
         if any(type(observer.get(label)) is not int for label in fields) or observer["root_pid"] <= 0:
             return {"invalid-observer-receipt"}, effects, coverage
         coverage["observer"] = {label: observer[label] for label in fields}
+        if observer.get("collector_profile") == RULES:
+            coverage["collector_profile_matches"] = True
+        else:
+            gaps.add("unexpected-collector-profile")
+        if isinstance(observer.get("boot_id"), str) and BOOT_ID.fullmatch(observer["boot_id"]):
+            coverage["trace_boot_id"] = observer["boot_id"]
         if observer.get("armed") is not True:
             gaps.add("observer-not-armed")
         elif not (0 <= observer["begin_ms"] <= observer["armed_ms"] <= observer["end_ms"]
@@ -214,12 +262,16 @@ def observe(path, binding, reply):
             gaps.add("observer-lease-expired")
         if observer["exit"] != 0 or observer["signal"] != 0:
             gaps.add("observer-failure")
-        diagnostic_bytes = bounded_file(path / "diagnostics", FILE_LIMIT)
+        diagnostic_bytes = bounded_file("diagnostics", FILE_LIMIT, call_fd)
         coverage["diagnostic_bytes"] = len(diagnostic_bytes)
         diagnostic = diagnostic_bytes.decode("ascii", "replace")
+        root_attach = f"strace: Process {observer['root_pid']} attached"
+        attach_lines = diagnostic.splitlines()
+        if not attach_lines or attach_lines[0] != root_attach or attach_lines.count(root_attach) != 1:
+            gaps.add("root-attach-mismatch")
         if not re.fullmatch(r"(?:strace: Process [1-9]\d* attached\n)+", diagnostic):
             gaps.add("observer-diagnostics")
-        raw = bounded_file(path / "syscalls", FILE_LIMIT)
+        raw = bounded_file("syscalls", FILE_LIMIT, call_fd)
         coverage["trace_bytes"] = len(raw)
         if FILE_LIMIT in (len(raw), len(diagnostic_bytes)) or observer["file_limit_bytes"] != FILE_LIMIT:
             gaps.add("trace-file-limit")
@@ -231,23 +283,114 @@ def observe(path, binding, reply):
                 coverage[key] = match[2]
         parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply)
         coverage.update(lineage)
+        exec_at = lineage["initial_exec_unix"]
+        if exec_at is not None and observer.get("armed") is True:
+            exec_us = int(exec_at.replace(".", ""))
+            # strace displays microseconds. Do not compare guest and host clocks.
+            if exec_us * 1000 + 1000 < observer["armed_unix_ns"]:
+                gaps.add("exec-before-observer-arm")
+        if not gaps:
+            coverage["trace_log_receipt"] = "received"
+        if gaps.intersection({"root-attach-mismatch", "exec-before-observer-arm",
+                              "observer-not-armed", "invalid-observer-clock", "unexpected-collector-profile"}):
+            coverage["exit_comparison"] = "unknown"
+            effects.clear()
         gaps.update(parsed)
     except FileNotFoundError:
         gaps.add("missing-trace")
     except (OSError, ValueError):
         gaps.add("unreadable-or-oversize-trace")
+    finally:
+        if call_fd is not None:
+            os.close(call_fd)
     return gaps, effects, coverage
 
 
-def receipts(events, root, sandbox, generation, binding):
-    config, rows = None, {}
+def read_identity(path):
+    if path is None:
+        return None
+    try:
+        value = json.loads(bounded_file(path, 4096))
+        if isinstance(value, dict) and all(isinstance(value.get(key), dict) for key in ("before", "after")):
+            return value
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def identity_status(identity, boot, sandbox, generation, binding, start, end):
+    if identity is None or boot is None or type(start) is not int or type(end) is not int or end < start:
+        return "unavailable"
+    if identity.get("binding") != binding:
+        return "mismatch"
+    before, after = identity["before"], identity["after"]
+    for row in (before, after):
+        if (type(row.get("host_ns")) is not int or not isinstance(row.get("boot_id"), str)
+                or not BOOT_ID.fullmatch(row["boot_id"])
+                or not row.get("sandbox_id") or not row.get("template_id")):
+            return "unavailable"
+        if (row["sandbox_id"], row["template_id"], row["boot_id"]) != (sandbox, generation, boot):
+            return "mismatch"
+    if not 0 < before["host_ns"] <= start <= end <= after["host_ns"]:
+        return "mismatch"
+    return "matched-independent-observations"
+
+
+def collector_status(identity, coverage, identity_result):
+    if identity_result == "mismatch":
+        return "mismatch"
+    if identity_result != "matched-independent-observations":
+        return "unavailable"
+    pins = identity.get("expected_binaries")
+    for name in ("strace_sha256", "launcher_sha256"):
+        pin = pins.get(name) if isinstance(pins, dict) else None
+        if not isinstance(pin, str) or not SHA256.fullmatch(pin):
+            return "unavailable"
+        for row in (identity["before"], identity["after"]):
+            if not isinstance(row.get(name), str) or not SHA256.fullmatch(row[name]):
+                return "unavailable"
+            if row[name] != pin:
+                return "mismatch"
+    return "matched-staged-pins" if coverage["collector_profile_matches"] else "mismatch"
+
+
+def event_lines(stream):
+    total = 0
+    while raw := stream.readline(FILE_LIMIT + 1):
+        total += len(raw)
+        if len(raw) > FILE_LIMIT or total > EVENT_LOG_LIMIT:
+            raise ValueError("event log exceeds bound")
+        yield raw
+
+
+def numeric(value):
+    return value if type(value) is int else None
+
+
+def matches_freight_map(ids):
+    if (not isinstance(ids, list) or len(ids) != len(FREIGHT_STEPS)
+            or not all(isinstance(item, str) and CALL_ID.fullmatch(item) for item in ids)):
+        return False
+    mapping = "".join(f"{seq}\t{step}\t{item}\n"
+                      for seq, (step, item) in enumerate(zip(FREIGHT_STEPS, ids), 1))
+    return hashlib.sha256(mapping.encode("ascii")).hexdigest() == FREIGHT_MAP_SHA256
+
+
+def receipts(events, root_fd, sandbox, generation, binding, fixture, identity):
+    config, source, rows = None, None, {}
     for line in events:
         row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("invalid event")
         kind = row.get("event")
         if kind == "shadow_trace_configuration":
             if config is not None:
                 raise ValueError("duplicate trace configuration")
             config = row
+        if kind == "replay_configuration":
+            if source is not None:
+                raise ValueError("duplicate replay configuration")
+            source = row
         if kind in {"tool_dispatch", "tool_reply", "passive_process_completion"}:
             seq = row["sequence"]
             if type(seq) is not int or not 1 <= seq <= 15:
@@ -260,8 +403,19 @@ def receipts(events, root, sandbox, generation, binding):
             sandbox, generation, binding):
         raise ValueError("events do not match the operator's sandbox and generation binding")
     count = config.get("calls")
+    source_ids = config.get("source_call_ids")
     if type(count) is not int or not 1 <= count <= 15 or any(seq > count for seq in rows):
         raise ValueError("unexpected call count")
+    if fixture:
+        if config.get("attempt_kind") != "fixture" or config.get("trial_id") is not None or source is not None:
+            raise ValueError("fixture mode requires fixture-only inputs")
+    elif (config.get("attempt_kind") != "freight" or config.get("trial_id") != FREIGHT_TRIAL
+          or count != len(FREIGHT_STEPS)
+          or not matches_freight_map(source_ids)
+          or source is None or source.get("task") != "freight-dispatch-shift"
+          or source.get("trial_id") != FREIGHT_TRIAL or source.get("sandbox_id") != sandbox
+          or (source.get("trajectory_sha256"), source.get("rollout_sha256")) != FREIGHT_SOURCE):
+        raise ValueError("expected exact pinned Freight replay with 15 calls")
     first_unresolved, previous_group, outstanding = None, 0, {}
     for seq in range(1, count + 1):
         call = rows.get(seq, {})
@@ -271,61 +425,86 @@ def receipts(events, root, sandbox, generation, binding):
         late = call.get("passive_process_completion")
         late_ns = late.get("monotonic_ns") if late else None
         late_exit = late.get("exit_code") if late else None
+        call_id = start.get("source_call_id")
+        group_bound = (type(group) is int and group > previous_group and group == end.get("step_id")
+                       and (fixture or (group == FREIGHT_STEPS[seq - 1] and call_id == source_ids[seq - 1]))
+                       and isinstance(call_id, str) and bool(call_id.strip())
+                       and call_id == end.get("source_call_id"))
+        interval_bound = type(start_ns) is int and type(reply_ns) is int and reply_ns >= start_ns > 0
         completed = (
-            exit_code == -1 and late and late.get("status_basis") == "guest_stream_returned"
-            and late.get("source_call_id") == end.get("source_call_id")
-            and type(reply_ns) is int and type(late_ns) is int and late_ns > reply_ns
+            group_bound and interval_bound and end.get("native_error") is None
+            and type(exit_code) is int and exit_code == -1 and late
+            and late.get("status_basis") == "guest_stream_returned"
+            and late.get("source_call_id") == call_id
+            and type(late_ns) is int and late_ns > reply_ns
             and type(late_exit) is int and late_exit >= 0
         )
-        terminal_exit = late_exit if completed else exit_code
-        gaps, effects, coverage = observe(root / str(seq), f"{binding}:{seq}", terminal_exit)
-        if (type(group) is not int or group <= previous_group or group != end.get("step_id")
-                or start.get("source_call_id") != end.get("source_call_id")):
+        terminal_exit = late_exit if completed else (
+            exit_code if group_bound and interval_bound and end.get("native_error") is None
+            and type(exit_code) is int and exit_code >= 0 else None
+        )
+        gaps, effects, coverage = observe(root_fd, seq, f"{binding}:{seq}", terminal_exit)
+        if not group_bound:
             gaps.add("unconfirmed-tool-group")
         else:
             previous_group = group
         elapsed = None
-        if type(start_ns) is int and type(reply_ns) is int and reply_ns >= start_ns > 0:
+        if interval_bound:
             elapsed = reply_ns - start_ns
         pending_at_dispatch = [pid for pid, until in outstanding.items()
                                if until is None or type(start_ns) is not int or until > start_ns]
-        if (elapsed is None or type(exit_code) is not int or exit_code < -1
-                or end.get("native_error") is not None):
-            gaps.add("unconfirmed-terminal-tool-reply")
-            if start:
-                outstanding[seq] = None
-        elif exit_code == -1:
+        if type(exit_code) is int and exit_code == -1:
             gaps.add("running-at-first-reply")
             outstanding[seq] = late_ns if completed else None
             if not completed:
                 gaps.add("unconfirmed-passive-completion")
+        elif terminal_exit is None:
+            gaps.add("unconfirmed-terminal-tool-reply")
+            if start:
+                outstanding[seq] = None
         elif late:
             gaps.add("unexpected-passive-completion")
+        identity_result = identity_status(
+            identity, coverage["trace_boot_id"], sandbox, generation, binding, start_ns,
+            late_ns if completed else reply_ns if terminal_exit is not None else None,
+        )
+        if identity_result != "matched-independent-observations":
+            gaps.add("identity-evidence-" + identity_result)
+        collector_result = collector_status(identity, coverage, identity_result)
+        if collector_result != "matched-staged-pins":
+            gaps.add("collector-pins-" + collector_result)
         pending_at_reply = [pid for pid, until in outstanding.items()
                             if until is None or type(reply_ns) is not int or until > reply_ns]
         if pending_at_dispatch or any(pid != seq for pid in pending_at_reply):
             gaps.add("previous-tool-still-active")
         reason = ("missing-trace" if "missing-trace" in gaps else
-                  sorted(gaps)[0] if gaps else SCOPE_GAPS[0])
+                  sorted(gaps)[0] if gaps else "interior-event-completeness-unverified")
         if first_unresolved is None:
             first_unresolved = {"sequence": seq, "reason": reason}
         yield {
-            "rules": RULES, "sandbox_id": sandbox, "generation": generation,
+            "rules": RULES, "requested_identity": {"sandbox_id": sandbox, "generation": generation},
+            "identity": {"status": identity_result, "collector_binaries": collector_result},
             "trial_id": config.get("trial_id"), "binding": binding,
-            "sequence": seq, "group": group, "scope": "runc-and-descendants",
+            "attempt_kind": config["attempt_kind"], "sequence": seq, "group": numeric(group),
+            "scope": "fixture-process-and-descendants" if fixture else "runc-and-descendants",
             "candidate": False, "reuse_authorized": False, "pause_permission": "unknown",
             "call_effect": "possible-effect" if effects else "unknown",
             "first_unresolved": first_unresolved, "call_reason": reason,
-            "coverage_gaps": sorted(gaps.union(SCOPE_GAPS)), "possible_effects": dict(effects),
-            "dispatch_host_ns": start_ns, "dispatch_to_reply_ns": elapsed, "coverage": coverage,
-            "first_reply": {"host_ns": reply_ns, "exit_code": exit_code},
+            "coverage_gaps": sorted(gaps.union(SCOPE_GAPS if not fixture else SCOPE_GAPS[1:])),
+            "possible_effects": dict(effects),
+            "dispatch_host_ns": numeric(start_ns), "dispatch_to_reply_ns": elapsed, "coverage": coverage,
+            "first_reply": {"host_ns": numeric(reply_ns), "exit_code": numeric(exit_code)},
             "passive_completion": {
-                "host_ns": late_ns, "exit_code": late_exit, "status": late.get("status_basis"),
+                "host_ns": numeric(late_ns), "exit_code": numeric(late_exit),
+                "status": late["status_basis"] if late.get("status_basis") in (
+                    "guest_stream_returned", "still_running_at_session_end", "completion_unverified") else "unknown",
                 "after_first_reply_ns": late_ns - reply_ns if completed else None,
             } if late else None,
             "pending_at_dispatch": pending_at_dispatch, "pending_at_first_reply": pending_at_reply,
-            "source_exit_code": end.get("expected_exit_code"),
-            "source_output_comparison": end.get("output_comparison"),
+            "source_exit_code": numeric(end.get("expected_exit_code")),
+            "source_output_comparison": end["output_comparison"] if end.get("output_comparison") in (
+                "source_truncated", "matched_ignoring_trailing_newlines", "differed", "interleaving_unavailable",
+            ) else None,
         }
 
 
@@ -336,12 +515,24 @@ def main():
     parser.add_argument("sandbox")
     parser.add_argument("generation")
     parser.add_argument("binding")
+    parser.add_argument("--fixture", action="store_true")
+    parser.add_argument("--identity-evidence", type=Path)
     args = parser.parse_args()
-    if not re.fullmatch("[0-9a-f]{64}", args.binding):
-        parser.error("expected a 64-digit hexadecimal binding")
-    with args.events.open() as stream:
-        for receipt in receipts(stream, args.recovered_trace_root, args.sandbox, args.generation, args.binding):
-            print(json.dumps(receipt, sort_keys=True))
+    if not SHA256.fullmatch(args.binding) or not LABEL.fullmatch(args.sandbox) or not LABEL.fullmatch(args.generation):
+        parser.error("invalid sandbox, generation or attempt binding format")
+    root_fd = None
+    try:
+        root_fd = os.open(args.recovered_trace_root, DIRECTORY_FLAGS)
+        with open_regular(args.events, EVENT_LOG_LIMIT) as stream:
+            for receipt in receipts(event_lines(stream), root_fd, args.sandbox,
+                                    args.generation, args.binding, args.fixture,
+                                    read_identity(args.identity_evidence)):
+                print(json.dumps(receipt, sort_keys=True))
+    except (OSError, ValueError, TypeError, KeyError):
+        parser.exit(2, "Invalid shadow input; no qualified Freight observation.\n")
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,16 @@ static long long now_realtime_ns(void)
     return 1000000000LL * t.tv_sec + t.tv_nsec;
 }
 
+static void read_boot_id(char boot[37])
+{
+    int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        if (read(fd, boot, 36) != 36 || strspn(boot, "0123456789abcdef-") != 36)
+            boot[0] = '\0';
+        close(fd);
+    }
+}
+
 static bool send_exact(int fd, const void *data, size_t size)
 {
     return send(fd, data, size, MSG_NOSIGNAL) == (ssize_t)size;
@@ -66,6 +76,8 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
     umask(077); /* Observer only. Do not change the command's umask or CWD. */
     if (mkdir(dir, 0700) < 0 || chdir(dir) < 0)
         _exit(1);
+    char boot[37] = {0};
+    read_boot_id(boot);
     int log = open("diagnostics", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (log < 0)
         _exit(1);
@@ -128,11 +140,12 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
     getrusage(RUSAGE_SELF, &supervisor);
     FILE *out = fopen("observer.pending", "wx");
     if (out != NULL) {
-        fprintf(out, "{\"binding\":\"%s\",\"root_pid\":%d,\"armed\":%s,\"expired\":%s,\"exit\":%d,"
+        fprintf(out, "{\"collector_profile\":\"e2.1-strace-6.8-v2\","
+                "\"binding\":\"%s\",\"boot_id\":\"%s\",\"root_pid\":%d,\"armed\":%s,\"expired\":%s,\"exit\":%d,"
                 "\"signal\":%d,\"begin_ms\":%lld,\"armed_ms\":%lld,\"end_ms\":%lld,\"armed_unix_ns\":%lld,"
                 "\"cpu_us\":%lld,\"max_rss_kib\":%ld,\"supervisor_cpu_us\":%lld,"
                 "\"supervisor_max_rss_kib\":%ld,\"file_limit_bytes\":%d}\n",
-                binding, root, armed_ms >= 0 ? "true" : "false", expired ? "true" : "false",
+                binding, boot, root, armed_ms >= 0 ? "true" : "false", expired ? "true" : "false",
                 status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1,
                 status >= 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0,
                 begin, armed_ms, now_ms(), armed_unix_ns, us(usage.ru_utime) + us(usage.ru_stime),

@@ -51,6 +51,9 @@ Verify that `strace -V` reports 6.8. Use enough space for the two files
 per call, each capped at 8 MiB, plus binaries and receipts. Do not
 change ptrace policy or raise the workload's privileges to make the
 trace work. Record unsupported placement as unavailable.
+The collector profile fixes `-f -I 2 -ttt -yy -s 0 -e trace=all`,
+the syscall limit and a single root attach. Do not substitute tracer
+flags or treat a matching version string as a binary pin.
 
 ## Operator command
 
@@ -91,8 +94,37 @@ directory. It reads files and writes receipts to stdout:
 ```sh
 umask 077
 python3 -B "$KIT/classify.py" "$RUN/events.jsonl" "$RECOVERED_CALLS" \
-  "$E2_SANDBOX" "$E2_GENERATION" "$E2_BINDING" >"$RUN/shadow-receipts.jsonl"
+  "$E2_SANDBOX" "$E2_GENERATION" "$E2_BINDING" \
+  --identity-evidence "$RUN/identity.json" >"$RUN/shadow-receipts.jsonl"
 ```
+
+The default classifier checks the pinned source hashes and the exact 15
+Freight call IDs and group assignments. `--fixture` is a separate mode; it
+requires a `fixture` event configuration and no Freight source receipt.
+Do not use a fixture result as a Freight run.
+
+Make `identity.json` independently of the runner flags. Before the first
+dispatch and after trace recovery, collect the actual provider sandbox
+and template IDs, the boot ID from that live guest, and the SHA-256 of
+both staged guest executables. Use one host `CLOCK_MONOTONIC` for the
+brackets and the replay. Record `before.host_ns` after all preflight
+checks. Record `after.host_ns` before the final identity probes.
+Keep both receipts on the worker. Use this shape:
+
+```text
+binding: this attempt's nonce
+expected_binaries: {strace_sha256, launcher_sha256} from the build pins
+before: {host_ns, sandbox_id, template_id, boot_id, strace_sha256, launcher_sha256}
+after:  {host_ns, sandbox_id, template_id, boot_id, strace_sha256, launcher_sha256}
+```
+
+Do not copy the supplied IDs into these fields. Compare the independent
+observations with the boot ID read by the observer and the requested
+identity. Omit `--identity-evidence` if receipts are missing; the result
+reports `unavailable`. Matching receipts establish only the observed
+binding and staged binary pins. They do not attest a whole guest or
+prove that every syscall was traced. Do not put credentials or tool
+output in this file.
 
 ## Trace scope and limits
 
@@ -108,6 +140,12 @@ ptrace stops on tracer death; review diagnostic and native lifetime
 receipts before counting a run. Inconclusive startup, clipping, detach,
 unavailable syscall return, unsupported trace format, PID ambiguity or
 lost descendant exit is a coverage gap, not a clean trace.
+The first diagnostic attach must identify the reported root PID.
+The initial exec must not precede the arm timestamp on the same guest
+clock, apart from the trace's one-microsecond resolution. A clock
+conflict stays unknown. A received log with exec and exit cannot prove
+that there are no gaps or filters between those events. A signal is
+not a numeric exit match. A missing result cannot match a signal.
 
 Record the first and last guest trace timestamps, initial exec, root
 exit and post-root descendant observations. The trace includes runc
@@ -133,6 +171,8 @@ live event-feed always precludes a release.
 
 Measure tool dispatch to **first reply** and passive guest stream
 completion separately. Pending work comes from live host receipts.
+Dispatch, reply and passive completion must have the same nonempty
+call ID. Leave missing or mismatched completions pending.
 For example, untraced Freight stock02 call 12 at step 17 returned
 running. Its stream returned exit 0 another 1.730231111 s later,
 before dispatch 13. Do not replace the first reply with the final
@@ -159,6 +199,12 @@ working directory, binary output and exit on the matched fixtures.
 Confirm that the detector records each unresolved path without changing
 command deadlines or stopping survivors. Run local fixtures with
 `STRACE_FIXTURE=/absolute/path/to/strace python3 -B "$KIT/test_trace.py"`.
+Set `E2_TEST_FULL_LEASE=1` to run the 30-second detach control too.
+Offline inputs must be regular files. The classifier does not follow
+symlinks in recovered call directories. It limits raw trace and
+diagnostic files to 8 MiB each, each host event to 8 MiB, the host
+event log to 64 MiB, and each identity or observer receipt to 4 KiB.
+Classification output does not contain raw paths, payloads or diagnostics.
 These controls do not score E2.2.
 
 [strace]: https://github.com/strace/strace/releases/tag/v6.8
