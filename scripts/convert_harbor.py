@@ -151,6 +151,7 @@ TYPED_LIVE_PTY_AGENT_VERSION = "0.144.1"
 PLAN_BEFORE_SHELL_AGENT_VERSION = "0.144.1"
 LOCAL_OBSERVER_AGENT_VERSION = "0.144.1"
 PARALLEL_SHELL_AGENT_VERSION = "0.144.1"
+RUNNING_COMPOUND_AGENT_VERSION = "0.144.1"
 MAX_WRAPPER_TIMEOUT_MS = (1 << 31) - 1
 MAX_JS_SAFE_INTEGER = (1 << 53) - 1
 JS_SPACE = r"[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
@@ -253,20 +254,37 @@ PLAN_BEFORE_SHELL_TERMINAL_PLAN = re.compile(
 PLAN_BEFORE_SHELL_MULTILINE_PLAN = re.compile(
     rf"\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP})*\n"
 )
-PARALLEL_SHELL_START = "const results = await Promise.all([\n"
-PARALLEL_SHELL_END = "\n]);\nfor (const r of results) text(r.output);\n"
+PARALLEL_SHELL_START = re.compile(r"const (results|rs|r) = await Promise\.all\(\[\n")
+PARALLEL_SHELL_END = "\n]);"
+PARALLEL_SHELL_DIRECT = "\nfor (const r of results) text(r.output);\n"
 PARALLEL_SHELL_SEPARATOR = ",\n"
 PARALLEL_SHELL_MIN_MEMBERS = 2
 PARALLEL_SHELL_MAX_MEMBERS = 5
+PARALLEL_SHELL_DISPLAY_MAX_MEMBERS = 4
+RUNNING_PARALLEL_QUOTED_MEMBERS = 4
+RUNNING_PARALLEL_BARE_MIN_MEMBERS = 3
 PARALLEL_SHELL_PLAN = re.compile(
     rf"const (?:p|plan) = await tools\.update_plan\(\{{plan:\[\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}"
     rf"(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP})"
     rf"{{{PLAN_BEFORE_SHELL_MIN_STEPS - 1},{PLAN_BEFORE_SHELL_MAX_STEPS - 1}}}\n\]\}}\);\n"
 )
-PARALLEL_SHELL_MEMBER = re.compile(
-    rf'  tools\.exec_command\(\{{cmd:({JSON_STRING}),(?P<quote>"?)workdir(?P=quote):({JSON_STRING}),'
-    rf'(?P=quote)yield_time_ms(?P=quote):({UNSIGNED}),(?P=quote)max_output_tokens(?P=quote):({UNSIGNED})\}}\)'
+LITERAL_SHELL_MEMBER = (
+    rf'tools\.exec_command\(\{{cmd:(?P<command>{JSON_STRING}),(?P<quote>"?)workdir(?P=quote):'
+    rf'(?P<directory>{JSON_STRING}),(?P=quote)yield_time_ms(?P=quote):(?P<yield_time>{UNSIGNED}),'
 )
+PARALLEL_SHELL_MEMBER = re.compile(
+    rf'  {LITERAL_SHELL_MEMBER}(?P<max_quote>"?)max_output_tokens(?P=max_quote):(?P<tokens>{UNSIGNED})\}}\)'
+)
+PATCH_THEN_SHELL_INPUT = re.compile(
+    rf"{re.escape(ADD_INPUT_PREFIX)}(?P<patch>{JSON_STRING}){re.escape(ADD_INPUT_SUFFIX)}\n"
+    rf"const r = await {LITERAL_SHELL_MEMBER}(?P=quote)max_output_tokens(?P=quote):(?P<tokens>{UNSIGNED})\}}\);"
+    rf"\n{re.escape(PLAIN_PRINT.rstrip())}(?P<end>\n?)"
+)
+PARALLEL_SHELL_MIXED_KEYS = (("", ""), ('"', ""), ('"', ""))
+PARALLEL_SHELL_DISPLAY_WS = r"[ \t\n]*"
+PARALLEL_SHELL_FOREACH = re.compile(r"rs\.forEach\((?:r|\(r\))[ \t]*=>[ \t]*(.+)\);", re.DOTALL)
+PARALLEL_SHELL_PROJECTION = re.compile(r"text\(JSON\.stringify\(\{([^{}]+)\}\)\)")
+PARALLEL_SHELL_FIELDS = ("output", "exit_code", "wall_time_seconds", "session_id")
 STANDALONE_DIAGNOSTIC_AGENT_VERSION = "0.144.1"
 STANDALONE_CAPTURE = re.compile(
     r"const r = await tools\.(web__run|update_plan|apply_patch)\(([\s\S]*)\);([ \n])text\(r\);(\n?)"
@@ -326,8 +344,16 @@ WRAPPER_HEADER = re.compile(rf"\[{TEXT_ITEM}'{COMPLETION_HEADER}'\}}, ")
 FAILED_WRAPPER_HEADER = re.compile(
     rf"\[{TEXT_ITEM}'Script failed\\nWall time [0-9]\.[0-9] seconds\\nOutput:\\n'\}}, "
 )
-RUNNING_WRAPPER_RECEIPT = re.compile(
-    r"Script running with cell ID [1-9][0-9]?\nWall time [1-9][0-9]\.[0-9] seconds\nOutput:\n"
+RUNNING_WRAPPER_HEADER = r"Script running with cell ID {cell}\nWall time [1-9][0-9]\.[0-9] seconds\nOutput:\n"
+RUNNING_WRAPPER_RECEIPT = re.compile(RUNNING_WRAPPER_HEADER.format(cell="[1-9][0-9]?"))
+RUNNING_COMPOUND_HEADER = RUNNING_WRAPPER_HEADER.format(cell="[1-9]")
+RUNNING_PARALLEL_RECEIPT = re.compile(RUNNING_COMPOUND_HEADER)
+RUNNING_PATCH_SHELL_HEADER = RUNNING_COMPOUND_HEADER.replace(r"\n", r"\\n")
+RUNNING_PATCH_SHELL_RECEIPT = re.compile(
+    rf"\[{TEXT_ITEM}'{RUNNING_PATCH_SHELL_HEADER}'\}}, {TEXT_ITEM}'\{{\}}'\}}\]"
+)
+RUNNING_COMPOUND_REASON = (
+    "foreground_chain_semantics_unproved: The outer cell is still running. The foreground chain is not proved."
 )
 WRAPPER_RESULT = re.compile(
     rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}(?P<second>{REPR_TEXT})\}})?\]"
@@ -626,6 +652,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     typed_live_pty_source_matches = (
         agent_name == "codex" and atif_version == TYPED_LIVE_PTY_AGENT_VERSION == harbor_version
         and atif_agent.get("name") == agent_name)
+    running_compound_source_matches = (
+        agent_name == "codex" and atif_version == RUNNING_COMPOUND_AGENT_VERSION == harbor_version
+        and atif_agent_matches)
     prelude = agent_name == "codex"
     for index, step in enumerate(steps):
         require(isinstance(step, dict), "trajectory.json: invalid step")
@@ -739,7 +768,7 @@ def atif_calls(path, started, completed, response_check, agent_info):
                                          call_id == final_shell_request, update_source_matches, checked_step,
                                          plan_before_shell_source_matches, atif_agent_matches,
                                          parallel_shell_source_matches, standalone_source_matches,
-                                         typed_live_pty_source_matches)
+                                         typed_live_pty_source_matches, running_compound_source_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -826,7 +855,7 @@ def verified_bash_refusal(arguments, content):
 def atif_record(call, result, step, response_check, agent_name, image_version_matches,
                 final_shell_request, update_source_matches, after_foreground, plan_before_shell_source_matches,
                 atif_agent_matches, parallel_shell_source_matches, standalone_source_matches,
-                typed_live_pty_source_matches):
+                typed_live_pty_source_matches, running_compound_source_matches):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -878,6 +907,9 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
         prefix = ADD_INPUT_PREFIX if script.startswith(ADD_INPUT_PREFIX) else next(
             (p for p in UPDATE_ONLY_WRAPPERS if script.startswith(p + '"')), None)
         if prefix:
+            if (prefix == ADD_INPUT_PREFIX and running_compound_source_matches
+                    and proved_running_patch_shell(call, script, result, step)):
+                raise Unsupported(RUNNING_COMPOUND_REASON)
             return literal_patch_record(call, script, prefix, result, step, response_check, update_source_matches)
         start = WRAPPER_START.match(script)
         if start and agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (
@@ -928,6 +960,9 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
             return image_record(call, script, image, result, step, response_check)
+        if (running_compound_source_matches and running_wrapper_receipt(result, RUNNING_PARALLEL_RECEIPT)
+                and proved_parallel_shell(call, script, result, step, running=True)):
+            raise Unsupported(RUNNING_COMPOUND_REASON)
         if parallel_shell_source_matches and proved_parallel_shell(call, script, result, step):
             raise Unsupported("unsupported parallel shell dispatch")
         if plan_before_shell_source_matches and (
@@ -1352,52 +1387,131 @@ def check_wrapper_paths(command, workdir):
     require(workdir == clean or clean != "/" and workdir == clean + "/", "invalid wrapper workdir")
 
 
-def proved_parallel_shell(call, script, result, step):
-    if len(script) > MAX_WRAPPER_REQUEST_BYTES or not script.endswith(PARALLEL_SHELL_END):
+def check_literal_shell_member(member, invalid):
+    for token in member.group("yield_time", "tokens"):
+        wrapper_number(token)
+    cmd, workdir = map(json.loads, member.group("command", "directory"))
+    check_wrapper_paths(cmd, workdir)
+    require(cmd and workdir == posixpath.normpath(workdir), invalid)
+
+
+def proved_running_patch_shell(call, script, result, step):
+    if not (running_wrapper_receipt(result, RUNNING_PATCH_SHELL_RECEIPT)
+            and len(script) <= MAX_WRAPPER_REQUEST_BYTES and edit_text(script)
+            and len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES
+            and (source := PATCH_THEN_SHELL_INPUT.fullmatch(script))
+            and bool(source["quote"]) != bool(source["end"])):
         return False
-    plan = PARALLEL_SHELL_PLAN.match(script)
-    start = plan.end() if plan else 0
-    if (not script.startswith(PARALLEL_SHELL_START, start) or not edit_text(script)
-            or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
-        return False
-    members = script[start + len(PARALLEL_SHELL_START):-len(PARALLEL_SHELL_END)].split(
-        PARALLEL_SHELL_SEPARATOR, PARALLEL_SHELL_MAX_MEMBERS)
-    if not PARALLEL_SHELL_MIN_MEMBERS <= len(members) <= PARALLEL_SHELL_MAX_MEMBERS:
-        return False
-    invalid = "invalid parallel shell evidence"
+    invalid = "invalid running patch and shell evidence"
     with suppress(Unsupported):
-        spellings = set()
-        for line in members:
-            member = PARALLEL_SHELL_MEMBER.fullmatch(line)
-            require(member, invalid)
-            command, quote, directory, yield_time, tokens = member.groups()
-            spellings.add(quote)
-            wrapper_number(yield_time)
-            wrapper_number(tokens)
-            cmd, workdir = json.loads(command), json.loads(directory)
-            check_wrapper_paths(cmd, workdir)
-            require(cmd and workdir == posixpath.normpath(workdir), invalid)
-        require(len(spellings) == 1, invalid)
-        check_terminal_wrapper_evidence(call, script, step, "parallel shell", exact_llm_count=False)
-        return parallel_shell_receipt(result, len(members))
+        literal = source["patch"]
+        require(not re.search(r"[\u2028\u2029]", literal), invalid)
+        patch = json.loads(literal)
+        require(not patch.endswith("\n"), invalid)
+        _, body, _ = check_add_patch(patch)
+        require(body, invalid)
+        check_literal_shell_member(source, invalid)
+        check_terminal_wrapper_evidence(call, script, step, "running patch and shell", exact_llm_count=False)
+        return True
     return False
 
 
-def parallel_shell_receipt(result, member_count):
+def proved_parallel_shell(call, script, result, step, *, running=False):
+    if (len(script) > MAX_WRAPPER_REQUEST_BYTES or not edit_text(script)
+            or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
+        return False
+    plan = PARALLEL_SHELL_PLAN.match(script)
+    start = PARALLEL_SHELL_START.match(script, plan.end() if plan else 0)
+    if not start:
+        return False
+    group = start[1]
+    array, end, display = script[start.end():].partition(PARALLEL_SHELL_END)
+    direct = group == "results" and display == PARALLEL_SHELL_DIRECT
+    if not end or (plan and not direct) or (running and (plan or not direct)):
+        return False
+    items_per_member = parallel_shell_display(group, display)
+    if not items_per_member:
+        return False
+    max_members = PARALLEL_SHELL_MAX_MEMBERS if direct else PARALLEL_SHELL_DISPLAY_MAX_MEMBERS
+    members = array.split(PARALLEL_SHELL_SEPARATOR, max_members)
+    if not PARALLEL_SHELL_MIN_MEMBERS <= len(members) <= max_members:
+        return False
+    invalid = "invalid parallel shell evidence"
+    with suppress(Unsupported):
+        spellings = []
+        for line in members:
+            member = PARALLEL_SHELL_MEMBER.fullmatch(line)
+            require(member, invalid)
+            spellings.append(member.group("quote", "max_quote"))
+            check_literal_shell_member(member, invalid)
+        homogeneous = len(set(spellings)) == 1 and spellings[0][0] == spellings[0][1]
+        require(homogeneous or not plan and tuple(spellings) == PARALLEL_SHELL_MIXED_KEYS, invalid)
+        check_terminal_wrapper_evidence(call, script, step, "parallel shell", exact_llm_count=False)
+        if running:
+            require(homogeneous, invalid)
+            if spellings[0][0] == '"':
+                return len(members) == RUNNING_PARALLEL_QUOTED_MEMBERS
+            return len(members) >= RUNNING_PARALLEL_BARE_MIN_MEMBERS
+        return parallel_shell_receipt(result, len(members) * items_per_member, legacy=direct and homogeneous)
+    return False
+
+
+def parallel_shell_display(group, display):
+    if display.startswith("\n"):
+        display = display[1:].removesuffix("\n")
+    elif display.startswith(" ") and display.endswith("\n"):
+        display = display[1:-1]
+    else:
+        return 0
+    item = "x" if group == "r" else "r"
+    loop = f"for (const {item} of {group}) "
+    output_call = f"text({item}.output)"
+    if display.startswith(loop):
+        body = display[len(loop):]
+        if body.startswith("{") and body.endswith("}"):
+            body = body[1:-1].strip(" \t\n")
+            ws = PARALLEL_SHELL_DISPLAY_WS
+            if re.fullmatch(rf"{re.escape(output_call)};{ws}text\({JSON_STRING}\);", body):
+                return 2
+        if not body.endswith(";"):
+            return 0
+        operand = body[:-1]
+    elif group == "rs" and (each := PARALLEL_SHELL_FOREACH.fullmatch(display)):
+        operand = each[1]
+    else:
+        return 0
+    if operand == output_call or re.fullmatch(rf"text\({item}\.output[ \t]*\+[ \t]*{JSON_STRING}\)", operand):
+        return 1
+    if projection := PARALLEL_SHELL_PROJECTION.fullmatch(operand):
+        fields = PARALLEL_SHELL_FIELDS
+        pairs = projection[1].split(",", len(fields))
+        ws = PARALLEL_SHELL_DISPLAY_WS
+        field = "|".join(fields)
+        keys = set()
+        for pair in pairs:
+            match = re.fullmatch(rf"{ws}({field}){ws}:{ws}{item}\.(?:{field}){ws}", pair)
+            if not match or match[1] in keys:
+                return 0
+            keys.add(match[1])
+        return 1
+    return 0
+
+
+def parallel_shell_receipt(result, expected_items, *, legacy):
     content = result.get("content")
     if (result.keys() != {"source_call_id", "content"} or not isinstance(content, str)
             or len(content) > MAX_WRAPPER_RECEIPT_CHARS or not edit_text(content)
             or not (header := WRAPPER_HEADER.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS))):
         return False
     offset = header.end()
-    for _ in range(member_count):
+    for count in range(1, expected_items + 1):
         item = PARALLEL_SHELL_RECEIPT_ITEM.match(content, offset)
         if not item:
             return False
         offset = item.end()
         if item[1] == "]":
             # A clipped list does not identify which members produced the items.
-            return offset == len(content)
+            return offset == len(content) and (count == expected_items or legacy)
     return False
 
 
@@ -1407,13 +1521,18 @@ def wrapper_request(script, login, workdir):
     return dict(operation_class="wrapper", status="completed", wrapper=wrapper)
 
 
+def running_wrapper_receipt(result, pattern=RUNNING_WRAPPER_RECEIPT):
+    content = result.get("content")
+    return (result.keys() == {"source_call_id", "content"} and isinstance(content, str)
+            and len(content) <= MAX_COMPLETION_RECEIPT_CHARS and pattern.fullmatch(content))
+
+
 def wrapper_receipt(result, header_pattern=WRAPPER_HEADER, *, check_running=None):
     content = result.get("content") if result is not None else None
     invalid_receipt = INVALID_WRAPPER_RECEIPT
     require(isinstance(content, str) and result.keys() == {"source_call_id", "content"}
             and len(content) <= MAX_WRAPPER_RECEIPT_CHARS, invalid_receipt)
-    if (check_running is not None and len(content) <= MAX_COMPLETION_RECEIPT_CHARS
-            and RUNNING_WRAPPER_RECEIPT.fullmatch(content)):
+    if check_running is not None and running_wrapper_receipt(result):
         # Unproved running evidence keeps the original rejection.
         try:
             check_running()
@@ -1626,9 +1745,7 @@ def proved_typed_live_pty(call, script, result, step):
 
 
 def running_plan_receipt(source, result):
-    content = result.get("content")
-    if not (result.keys() == {"source_call_id", "content"} and isinstance(content, str)
-            and len(content) <= MAX_COMPLETION_RECEIPT_CHARS and RUNNING_WRAPPER_RECEIPT.fullmatch(content)):
+    if not running_wrapper_receipt(result):
         return False
     # The plan route checks the source bound and repeated evidence before it checks the receipt.
     with suppress(Unsupported):

@@ -127,6 +127,10 @@ for option in ("workdir", "yield_time_ms", "max_output_tokens"):
 TERMINAL_TTY_FALSE_SOURCE = TERMINAL_QUOTED_SOURCE.replace("});\n", ',"tty":false});\n')
 PARALLEL_START = "const results = await Promise.all([\n"
 PARALLEL_END = "\n]);\nfor (const r of results) text(r.output);\n"
+PARALLEL_PAIR = 2
+PARALLEL_TRIO = 3
+PARALLEL_QUARTET = 4
+PARALLEL_QUINTET = 5
 PARALLEL_REASON = "unsupported parallel shell dispatch"
 GENERIC_REASON = "unsupported tool request or outcome"
 LOCAL_SHELL = TERMINAL_QUOTED_SOURCE.replace(TERMINAL_PRINT, "text(r.output);")
@@ -136,6 +140,9 @@ LOCAL_POLL = (
 )
 RUNNING_OUTER_RECEIPT = "Script running with cell ID 8\nWall time 47.6 seconds\nOutput:\n"
 RUNNING_OUTER_REASON = "outer wrapper is still running; foreground completion is unproved"
+RUNNING_COMPOUND_REASON = (
+    "foreground_chain_semantics_unproved: The outer cell is still running. The foreground chain is not proved."
+)
 INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
 FAILED_OUTER_HEADER = "Script failed\nWall time 0.1 seconds\nOutput:\n"
 FAILED_OUTER_REASON = "receipt_does_not_establish_effect_or_nondispatch"
@@ -425,10 +432,18 @@ def atif_running_outer_step(call_id, script, content=RUNNING_OUTER_RECEIPT):
     return step
 
 
-def parallel_shell_source(single=TERMINAL_SOURCE):
+def patch_then_shell_source(single=TERMINAL_QUOTED_SOURCE, *, final_lf=False):
+    patch = f"*** Begin Patch\n*** Add File: {READ_PATH}\n+sample\n*** End Patch"
+    shell = single.replace(TERMINAL_PRINT, "text(r.output);")
+    return f"const patch = {json.dumps(patch)};\ntext(await tools.apply_patch(patch));\n" + (
+        shell if final_lf else shell.removesuffix("\n"))
+
+
+def parallel_shell_source(single=TERMINAL_SOURCE, *, count=PARALLEL_PAIR):
     member = single.removeprefix("const r = await ").removesuffix(f";\n{TERMINAL_PRINT}\n")
     other = member.replace(json.dumps(SCRIPT), json.dumps("printf sample"))
-    return PARALLEL_START + f"  {member},\n  {other}" + PARALLEL_END
+    members = [member] + [other] * (count - 1)
+    return PARALLEL_START + ",\n".join(f"  {line}" for line in members) + PARALLEL_END
 
 
 def atif_final_shell_plan_step(script=FINAL_SHELL_PLAN_SOURCE, *, display=None):
@@ -4336,6 +4351,137 @@ class ConvertATIFTest(unittest.TestCase):
                                          [(prefix_id, "foreground_wrapper", START), (patch_id, "add", LATER)])
                     self.assertEqual(trajectory.read_bytes(), original)
 
+    def test_running_patch_then_shell_requires_encoded_acknowledgement(self):
+        call_id = "running-patch-shell"
+        header = dict(type="input_text", text=RUNNING_OUTER_RECEIPT)
+        ack = dict(type="input_text", text="{}")
+        encoded = repr([header, ack])
+        invalid = f"call {call_id}: unsupported tool request: invalid Add File wrapper"
+        for label, script, content, reason in (
+            ("quoted", patch_then_shell_source(), encoded, f"call {call_id}: {RUNNING_COMPOUND_REASON}"),
+            ("bare", patch_then_shell_source(TERMINAL_SOURCE, final_lf=True), encoded,
+             f"call {call_id}: {RUNNING_COMPOUND_REASON}"),
+            ("plain", patch_then_shell_source(), RUNNING_OUTER_RECEIPT, invalid),
+            ("array", patch_then_shell_source(), [header, ack], invalid),
+            ("missing-item", patch_then_shell_source(), repr([header]), invalid),
+            ("extra-item", patch_then_shell_source(), repr([header, ack, dict(ack, text="")]), invalid),
+            ("empty-item", patch_then_shell_source(), repr([header, dict(ack, text="")]), invalid),
+            ("wrong-type", patch_then_shell_source(), repr([header, dict(ack, type="output_text")]), invalid),
+            ("failed-header", patch_then_shell_source(), encoded.replace("running", "failed"), invalid),
+            ("quoted-header", patch_then_shell_source(),
+             atif_terminal_step(call_id, patch_then_shell_source(), RUNNING_OUTER_RECEIPT, "{}")
+             ["observation"]["results"][0]["content"], invalid),
+            ("quoted-final-lf", patch_then_shell_source(final_lf=True), encoded, invalid),
+            ("bare-no-final-lf", patch_then_shell_source(TERMINAL_SOURCE), encoded, invalid),
+            ("computed-patch", patch_then_shell_source().replace("apply_patch(patch)", "apply_patch(patch.trim())"),
+             encoded, invalid),
+            ("multiple-files", patch_then_shell_source().replace("+sample", r"+sample\n*** Add File: /app/other"),
+             encoded, invalid),
+            ("patch-final-lf", patch_then_shell_source().replace('End Patch"', r'End Patch\n"'), encoded, invalid),
+        ):
+            self.assert_receipt_rejects_both_modes(
+                label, [atif_running_outer_step(call_id, script, content)], reason,
+                absent=(RUNNING_COMPOUND_REASON,) if reason == invalid else ())
+
+    def test_running_parallel_shell_requires_plain_header_and_exact_layout(self):
+        call_id = "running-parallel-shell"
+        reason = f"call {call_id}: {RUNNING_COMPOUND_REASON}"
+        for label, single, count in (
+            ("bare-three", TERMINAL_SOURCE, PARALLEL_TRIO),
+            ("bare-four", TERMINAL_SOURCE, PARALLEL_QUARTET),
+            ("bare-five", TERMINAL_SOURCE, PARALLEL_QUINTET),
+            ("quoted-four", TERMINAL_QUOTED_SOURCE, PARALLEL_QUARTET),
+        ):
+            producer = atif_running_outer_step(call_id, parallel_shell_source(single, count=count))
+            self.assert_receipt_rejects_both_modes(label, [producer], reason)
+
+        script = parallel_shell_source(count=PARALLEL_QUARTET)
+        quoted = parallel_shell_source(TERMINAL_QUOTED_SOURCE, count=PARALLEL_QUARTET)
+        plan = PLAN_BEFORE_SHELL_MULTILINE.removesuffix("text(p);\n")
+        encoded = repr([dict(type="input_text", text=text) for text in (RUNNING_OUTER_RECEIPT, "{}")])
+        for label, source, content in (
+            ("encoded", script, encoded),
+            ("payload", script, RUNNING_OUTER_RECEIPT + OUTPUT),
+            ("two-digit-cell", script, RUNNING_OUTER_RECEIPT.replace("ID 8", "ID 82")),
+            ("crlf", script, RUNNING_OUTER_RECEIPT.replace("\n", "\r\n")),
+            ("terminated", script, RUNNING_OUTER_RECEIPT.replace("running", "terminated")),
+            ("pair", parallel_shell_source(), RUNNING_OUTER_RECEIPT),
+            ("quoted-five", parallel_shell_source(TERMINAL_QUOTED_SOURCE, count=PARALLEL_QUINTET),
+             RUNNING_OUTER_RECEIPT),
+            ("renamed", script.replace("const results =", "const x =").replace("of results", "of x"),
+             RUNNING_OUTER_RECEIPT),
+            ("space-before-loop", parallel_shell_source(TERMINAL_QUOTED_SOURCE, count=PARALLEL_TRIO)
+             .replace("]);\nfor", "]); for"), RUNNING_OUTER_RECEIPT),
+            ("template-loop", quoted.replace("text(r.output);", "{ text(`${r.output}`); }"), RUNNING_OUTER_RECEIPT),
+            ("two-displays", quoted.replace("text(r.output);", '{ text(r.output); text("sample"); }'),
+             RUNNING_OUTER_RECEIPT),
+            ("plan-prefix", plan + parallel_shell_source(count=PARALLEL_QUINTET), RUNNING_OUTER_RECEIPT),
+            ("map", 'const commands = ["printf sample"];\n'
+             'const results = await Promise.all(commands.map(cmd => tools.exec_command({cmd})));\n'
+             'for (const r of results) text(r.output);\n', RUNNING_OUTER_RECEIPT),
+            ("plan-conditional", plan + LOCAL_SHELL + LOCAL_POLL.replace(
+                "(await tools.write_stdin", "await tools.write_stdin").replace("})).output", "}).output"),
+             RUNNING_OUTER_RECEIPT),
+            ("computed-command", script.replace(json.dumps(SCRIPT), "settings.command"), RUNNING_OUTER_RECEIPT),
+            ("non-normal-workdir", script.replace(json.dumps(WORKDIR), json.dumps(WORKDIR + "/")),
+             RUNNING_OUTER_RECEIPT),
+            ("unsafe-number", script.replace(str(TERMINAL_YIELD_MS), str((1 << 53))), RUNNING_OUTER_RECEIPT),
+        ):
+            self.assert_receipt_rejects_both_modes(
+                label, [atif_running_outer_step(call_id, source, content)], f"call {call_id}: {GENERIC_REASON}",
+                absent=(RUNNING_COMPOUND_REASON,))
+
+        completed = atif_terminal_step(call_id, script, RUNNING_OUTER_RECEIPT)
+        self.assert_receipt_rejects_both_modes(
+            "completed-display", [completed], f"call {call_id}: {PARALLEL_REASON}",
+            absent=(RUNNING_COMPOUND_REASON,))
+
+    def test_running_compound_keeps_integrity_and_request_order(self):
+        call_id, earlier_id, wait_id = "producer", "earlier", "outer-wait"
+        encoded = repr([dict(type="input_text", text=text) for text in (RUNNING_OUTER_RECEIPT, "{}")])
+        for route, source, receipt, fallback in (
+            ("patch", patch_then_shell_source(), encoded, "unsupported tool request: invalid Add File wrapper"),
+            ("parallel", parallel_shell_source(count=PARALLEL_QUARTET), RUNNING_OUTER_RECEIPT, GENERIC_REASON),
+        ):
+            for label, change, reason in (
+                ("repeat", lambda s, c, r, d: d.update(raw_arguments=source + "\n"), f"call {call_id}: {fallback}"),
+                ("failed", lambda s, c, r, d: d.update(status="failed"), f"call {call_id}: {fallback}"),
+                ("terminated", lambda s, c, r, d: d.update(status="terminated"), f"call {call_id}: {fallback}"),
+                ("step-extra", lambda s, c, r, d: s["extra"].update(note="sample"), f"call {call_id}: {fallback}"),
+                ("result-extra", lambda s, c, r, d: r.update(extra={"tool_result_is_error": True}),
+                 f"call {call_id}: {fallback}"),
+                ("link", lambda s, c, r, d: r.update(source_call_id="unlinked"),
+                 "call unlinked: observation has no request"),
+                ("duplicate", lambda s, c, r, d: s["observation"]["results"].append(dict(r)),
+                 f"call {call_id}: duplicate observation"),
+                ("request-contradiction", lambda s, c, r, d: c.update(extra={"raw_arguments": {"input": ""}}),
+                 f"call {call_id}: tool raw_arguments contradict arguments"),
+            ):
+                step = atif_running_outer_step(call_id, source, receipt)
+                change(step, step["tool_calls"][0], step["observation"]["results"][0],
+                       step["extra"]["tool_call_details"][call_id])
+                self.assert_receipt_rejects_both_modes(f"{route}-{label}", [step], reason,
+                                                      absent=(RUNNING_COMPOUND_REASON,))
+
+            step = atif_running_outer_step(call_id, source, receipt)
+            self.assert_receipt_rejects_both_modes(
+                f"{route}-atif-version", [step], f"call {call_id}: {fallback}",
+                absent=(RUNNING_COMPOUND_REASON,), change_source=lambda agent: agent.update(version="synthetic-other"))
+            self.assert_receipt_rejects_both_modes(
+                f"{route}-harbor-version", [step], f"call {call_id}: {fallback}",
+                absent=(RUNNING_COMPOUND_REASON,), change_harbor=lambda agent: agent.update(version="synthetic-other"))
+            earlier = atif_terminal_step(earlier_id, 'text("sample");', "")
+            later_step_number = FIRST_STEP_ID + 1
+            self.assert_receipt_rejects_both_modes(
+                f"{route}-earlier", [earlier, dict(step, timestamp=LATER, step_id=later_step_number)],
+                f"call {earlier_id}: {GENERIC_REASON}", absent=(RUNNING_COMPOUND_REASON,))
+
+            wait = dict(atif_terminal_step(wait_id, "", "{}"), timestamp=LATER, step_id=later_step_number)
+            wait["tool_calls"][0].update(function_name="wait", arguments={"cell_id": PAIR_SESSION})
+            self.assert_receipt_rejects_both_modes(
+                f"{route}-later-wait", [step, wait], f"call {call_id}: {RUNNING_COMPOUND_REASON}",
+                absent=(f"call {wait_id}:",))
+
     def test_failed_outer_receipt_explains_unproved_effects(self):
         call_id = "failed"
         for label, script in (
@@ -4552,6 +4698,111 @@ class ConvertATIFTest(unittest.TestCase):
         for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
             self.assert_no_publication(self.invoke(mode, source), f"call {call_id}: {PARALLEL_REASON}")
 
+    def test_parallel_display_diagnostic_checks_bindings_and_boundaries(self):
+        initializer = parallel_shell_source().removesuffix(PARALLEL_END) + "\n]);"
+        for label, source, reason in (
+            ("lf-eof", initializer + "\nfor (const r of results) text(r.output);", PARALLEL_REASON),
+            ("space-lf", initializer.replace("const results", "const rs")
+             + " for (const r of rs) text(r.output);\n", PARALLEL_REASON),
+            ("short-binding", initializer.replace("const results", "const r")
+             + "\nfor (const x of r) text(x.output);\n", PARALLEL_REASON),
+            ("wrong-group", initializer + "\nfor (const r of rs) text(r.output);\n", GENERIC_REASON),
+            ("wrong-item", initializer + "\nfor (const x of results) text(x.output);\n", GENERIC_REASON),
+            ("wrong-read", initializer + "\nfor (const r of results) text(x.output);\n", GENERIC_REASON),
+            ("space-eof", initializer + " for (const r of results) text(r.output);", GENERIC_REASON),
+            ("extra-operation", initializer + '\nfor (const r of results) text(r.output);\ntext("extra");\n',
+             GENERIC_REASON),
+        ):
+            step = atif_terminal_step(label, source, "", OUTPUT)
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {label}: {reason}",
+                absent=(PARALLEL_REASON,) if reason == GENERIC_REASON else ())
+
+    def test_parallel_display_diagnostic_checks_complete_display_shapes(self):
+        initializer = parallel_shell_source().removesuffix(PARALLEL_END) + "\n]);\n"
+        loop = "for (const r of results) "
+        for label, start, tail, displays, reason in (
+            ("for-each", initializer.replace("const results", "const rs"),
+             "rs.forEach(r => text(r.output));\n", ("", OUTPUT), PARALLEL_REASON),
+            ("block", initializer, loop + "{\n  text(r.output);\n}\n", ("", OUTPUT), PARALLEL_REASON),
+            ("literal-suffix", initializer, loop + 'text(r.output + "sample");\n',
+             ("sample", OUTPUT), PARALLEL_REASON),
+            ("two-displays", initializer, loop + '{\n  text(r.output);\n  text("sample");\n}\n',
+             ("", "sample", OUTPUT, "sample"), PARALLEL_REASON),
+            ("projection", initializer, loop
+             + "text(JSON.stringify({ exit_code: r.exit_code, output: r.output, "
+             "wall_time_seconds: r.wall_time_seconds, session_id: r.session_id }));\n",
+             ("{}", "{}"), PARALLEL_REASON),
+            ("duplicate-key", initializer, loop + "text(JSON.stringify({output:r.output,output:r.exit_code}));\n",
+             ("{}", "{}"), GENERIC_REASON),
+            ("wrong-field", initializer, loop + "text(JSON.stringify({output:r.unproved}));\n",
+             ("{}", "{}"), GENERIC_REASON),
+            ("wrong-projection-item", initializer, loop + "text(JSON.stringify({output:x.output}));\n",
+             ("{}", "{}"), GENERIC_REASON),
+            ("computed-projection", initializer, loop + 'text(JSON.stringify({["output"]:r.output}));\n',
+             ("{}", "{}"), GENERIC_REASON),
+            ("nested-call", initializer, loop + "text(JSON.stringify({output:format(r.output)}));\n",
+             ("{}", "{}"), GENERIC_REASON),
+            ("indexed-for-each", initializer.replace("const results", "const rs"),
+             "rs.forEach((r,i) => text(r.output));\n", ("", OUTPUT), GENERIC_REASON),
+            ("template-tail", initializer, loop + "{ text(r.output); text(`${r.exit_code}`); }\n",
+             ("", OUTPUT), GENERIC_REASON),
+            ("additional-tool", initializer, loop + '{ text(r.output); tools.update_plan({}); }\n',
+             ("", OUTPUT), GENERIC_REASON),
+        ):
+            step = atif_terminal_step(label, start + tail, *displays)
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {label}: {reason}",
+                absent=(PARALLEL_REASON,) if reason == GENERIC_REASON else ())
+
+    def test_parallel_display_diagnostic_checks_positional_key_spelling(self):
+        bare = parallel_shell_source().splitlines()[1].removesuffix(",")
+        partial = bare.replace(",workdir:", ',"workdir":').replace(",yield_time_ms:", ',"yield_time_ms":')
+        tail = '\n]);\nfor (const r of results) text(r.output + "sample");\n'
+        for label, members, reason in (
+            ("mixed-keys-in-order", (bare, partial, partial), PARALLEL_REASON),
+            ("mixed-keys-out-of-order", (partial, bare, partial), GENERIC_REASON),
+            ("mixed-keys-extra-member", (bare, partial, partial, partial), GENERIC_REASON),
+            ("mixed-tool", (bare, "  tools.web__run({})"), GENERIC_REASON),
+            ("computed-member", (bare, bare.replace(json.dumps(SCRIPT), "input.cmd")), GENERIC_REASON),
+            ("new-tail-after-plan", (bare, bare), GENERIC_REASON),
+        ):
+            prefix = PLAN_BEFORE_SHELL_MULTILINE.removesuffix("text(p);\n") if label == "new-tail-after-plan" else ""
+            source = prefix + PARALLEL_START + ",\n".join(members) + tail
+            step = atif_terminal_step(label, source, *("" for _ in members))
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {label}: {reason}",
+                absent=(PARALLEL_REASON,) if reason == GENERIC_REASON else ())
+
+    def test_parallel_display_diagnostic_checks_receipt_extent_and_link(self):
+        tail = '\n]);\nfor (const r of results) { text(r.output); text("sample"); }\n'
+        script = parallel_shell_source().removesuffix(PARALLEL_END) + tail
+        displays = ("", "sample", OUTPUT, "sample")
+        for label, chunks, reason, change in (
+            ("complete", displays, PARALLEL_REASON, lambda r, d: None),
+            ("missing-position", displays[:-1], GENERIC_REASON, lambda r, d: None),
+            ("notice-in-display", ("Sample output was truncated.\nSample text.",), GENERIC_REASON,
+             lambda r, d: None),
+            ("too-many", (*displays, ""), GENERIC_REASON, lambda r, d: None),
+            ("running", displays, GENERIC_REASON, lambda r, d: r.update(content=RUNNING_OUTER_RECEIPT)),
+            ("failed", displays, GENERIC_REASON,
+             lambda r, d: r.update(content=r["content"].replace("Script completed", "Script failed"))),
+            ("malformed", displays, GENERIC_REASON, lambda r, d: r.update(content=r["content"] + "x")),
+            ("receipt-extra", displays, GENERIC_REASON, lambda r, d: r.update(note="sample")),
+            ("wrong-repeat", displays, GENERIC_REASON, lambda r, d: d.update(raw_arguments=script + "\n")),
+            ("unlinked", displays, "observation has no request", lambda r, d: r.update(source_call_id="other")),
+            ("earlier-error", displays, GENERIC_REASON, lambda r, d: None),
+        ):
+            blocked = atif_terminal_step(label, script, *chunks)
+            change(blocked["observation"]["results"][0], blocked["extra"]["tool_call_details"][label])
+            steps = [blocked]
+            if label == "earlier-error":
+                steps.insert(0, atif_terminal_step("first-blocker", 'text("sample");', ""))
+            call_id = {"earlier-error": "first-blocker", "unlinked": "other"}.get(label, label)
+            self.assert_receipt_rejects_both_modes(
+                label, steps, f"call {call_id}: {reason}",
+                absent=(PARALLEL_REASON,) if reason != PARALLEL_REASON else ())
+
     def test_parallel_shell_diagnostic_member_bound(self):
         max_members = 5
         member = parallel_shell_source().splitlines()[1].removesuffix(",")
@@ -4588,7 +4839,7 @@ class ConvertATIFTest(unittest.TestCase):
             ("mixed-keys", script.replace(bare_member, quoted_member)),
             ("wrong-result", script.replace("const results =", "const all =")),
             ("wrong-output", script.replace("text(r.output)", "text(results.output)")),
-            ("no-final-lf", script.removesuffix("\n")),
+            ("extra-final-lf", script + "\n"),
             ("extra-statement", script + 'text("sample");\n'),
             ("plan-read", prefix + "text(p);\n" + script),
             ("plan-status", prefix.replace('"pending"', '"unknown"') + script),
