@@ -1,0 +1,200 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+enum { arm_ms = 500, lease_ms = 30000, max_bytes = 8 * 1024 * 1024 };
+
+static long long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return 1000LL * t.tv_sec + t.tv_nsec / 1000000;
+}
+
+static long long us(struct timeval t)
+{
+    return 1000000LL * t.tv_sec + t.tv_usec;
+}
+
+static long long now_realtime_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return 1000000000LL * t.tv_sec + t.tv_nsec;
+}
+
+static bool send_exact(int fd, const void *data, size_t size)
+{
+    return send(fd, data, size, MSG_NOSIGNAL) == (ssize_t)size;
+}
+
+static bool receive(int fd, void *data, size_t size, long long until)
+{
+    struct pollfd ready = { .fd = fd, .events = POLLIN };
+    long long remaining;
+    while ((remaining = until - now_ms()) > 0) {
+        if (poll(&ready, 1, remaining) < 0 && errno == EINTR)
+            continue;
+        return (ready.revents & POLLIN) && recv(fd, data, size, 0) == (ssize_t)size;
+    }
+    return false;
+}
+
+static void observe(int fd, pid_t root, const char *strace, const char *dir,
+                    const char *binding, long long until)
+{
+    long long begin = now_ms(), armed_ms = -1, armed_unix_ns = -1;
+    char ack, pid[32], attached[80], message[512];
+    pid_t self = getpid();
+    if (setsid() < 0 || !send_exact(fd, &self, sizeof(self)) ||
+        !receive(fd, &ack, sizeof(ack), until) || ack != 'g')
+        _exit(1);
+
+    umask(077); /* Observer only. Do not change the command's umask or CWD. */
+    if (mkdir(dir, 0700) < 0 || chdir(dir) < 0)
+        _exit(1);
+    int log = open("diagnostics", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (log < 0)
+        _exit(1);
+    snprintf(pid, sizeof(pid), "%d", root);
+    snprintf(attached, sizeof(attached), "Process %s attached\n", pid);
+
+    pid_t tracer = fork();
+    if (tracer == 0) {
+        const struct rlimit limit = { max_bytes, max_bytes };
+        if (setrlimit(RLIMIT_FSIZE, &limit) < 0 || setenv("LC_ALL", "C", 1) < 0 ||
+            dup2(log, STDERR_FILENO) < 0)
+            _exit(1);
+        execl(strace, "strace", "-f", "-I", "2", "-ttt", "-yy", "-s", "0", "-e",
+              "trace=all", "--syscall-limit=50000", "-o", "syscalls", "-p", pid,
+              (char *)NULL);
+        _exit(1);
+    }
+    int status = -1;
+    struct rusage usage = {0};
+    bool expired = false;
+    if (tracer > 0) {
+        long long stop_at = 0;
+        for (;;) {
+            pid_t ended = wait4(tracer, &status, WNOHANG, &usage);
+            if (ended != 0 && !(ended < 0 && errno == EINTR))
+                break;
+            long long t = now_ms();
+            if (fd >= 0 && t < until) {
+                ssize_t n = pread(log, message, sizeof(message) - 1, 0);
+                if (n > 0) {
+                    message[n] = '\0';
+                    long long gate_unix_ns = now_realtime_ns();
+                    if (strstr(message, attached) != NULL &&
+                        send_exact(fd, "a", 1)) {
+                        armed_ms = t;
+                        armed_unix_ns = gate_unix_ns;
+                        close(fd);
+                        fd = -1;
+                    }
+                }
+            } else if (fd >= 0) {
+                close(fd);
+                fd = -1;
+            }
+            if (stop_at == 0 && ((armed_ms < 0 && t >= until) || t >= begin + lease_ms)) {
+                expired = t >= begin + lease_ms;
+                kill(tracer, SIGTERM);
+                stop_at = t;
+            }
+            if (stop_at > 0 && t >= stop_at + 250) {
+                kill(tracer, SIGKILL);
+                stop_at = -1;
+            }
+            nanosleep(&(struct timespec){.tv_nsec = armed_ms < 0 ? 2000000 : 10000000}, NULL);
+        }
+    }
+    if (fd >= 0)
+        close(fd);
+    struct rusage supervisor = {0};
+    getrusage(RUSAGE_SELF, &supervisor);
+    FILE *out = fopen("observer.pending", "wx");
+    if (out != NULL) {
+        fprintf(out, "{\"binding\":\"%s\",\"root_pid\":%d,\"armed\":%s,\"expired\":%s,\"exit\":%d,"
+                "\"signal\":%d,\"begin_ms\":%lld,\"armed_ms\":%lld,\"end_ms\":%lld,\"armed_unix_ns\":%lld,"
+                "\"cpu_us\":%lld,\"max_rss_kib\":%ld,\"supervisor_cpu_us\":%lld,"
+                "\"supervisor_max_rss_kib\":%ld,\"file_limit_bytes\":%d}\n",
+                binding, root, armed_ms >= 0 ? "true" : "false", expired ? "true" : "false",
+                status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                status >= 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0,
+                begin, armed_ms, now_ms(), armed_unix_ns, us(usage.ru_utime) + us(usage.ru_stime),
+                usage.ru_maxrss, us(supervisor.ru_utime) + us(supervisor.ru_stime),
+                supervisor.ru_maxrss, max_bytes);
+        if (fclose(out) == 0)
+            rename("observer.pending", "observer.json");
+    }
+    _exit(0);
+}
+
+static void start_observer(const char *strace, const char *dir, const char *binding)
+{
+    int socks[2];
+    if (fcntl(0, F_GETFD) < 0 || fcntl(1, F_GETFD) < 0 || fcntl(2, F_GETFD) < 0 ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, socks) < 0)
+        return;
+    pid_t root = getpid();
+    long long until = now_ms() + arm_ms;
+    pid_t child = fork();
+    if (child == 0) {
+        close(socks[0]);
+        if ((socks[1] != 3 && dup3(socks[1], 3, O_CLOEXEC) < 0) ||
+            close_range(4, ~0U, 0) < 0)
+            _exit(1);
+        int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (null < 0 || dup2(null, 0) < 0 || dup2(null, 1) < 0 || dup2(null, 2) < 0)
+            _exit(1);
+        close(null);
+        if (fork() == 0)
+            observe(3, root, strace, dir, binding, until);
+        _exit(0);
+    }
+    close(socks[1]);
+    if (child > 0) {
+        pid_t reaped = 0;
+        while (now_ms() < until) {
+            reaped = waitpid(child, NULL, WNOHANG);
+            if (reaped != 0 && !(reaped < 0 && errno == EINTR))
+                break;
+            nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+        }
+        pid_t observer;
+        char ack;
+        if (reaped == child && receive(socks[0], &observer, sizeof(observer), until) && observer > 0 &&
+            prctl(PR_SET_PTRACER, (unsigned long)observer, 0L, 0L, 0L) == 0) {
+            if (send_exact(socks[0], "g", 1))
+                receive(socks[0], &ack, 1, until);
+            prctl(PR_SET_PTRACER, 0L, 0L, 0L, 0L);
+        }
+    }
+    close(socks[0]);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 5 || argv[1][0] != '/' || argv[2][0] != '/' || !argv[3][0] ||
+        strlen(argv[3]) > 86 || strspn(argv[3], "0123456789abcdef:") != strlen(argv[3]))
+        return 2;
+    start_observer(argv[1], argv[2], argv[3]);
+    execvp(argv[4], &argv[4]);
+    int error = errno;
+    perror(argv[4]);
+    return error == ENOENT ? 127 : 126;
+}

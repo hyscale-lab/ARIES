@@ -1,0 +1,60 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"path"
+	"regexp"
+	"strconv"
+
+	"github.com/hyscale-lab/aries/pkg/replay"
+	"github.com/hyscale-lab/aries/pkg/replay/harbor"
+)
+
+var (
+	shadowRoot       = flag.String("shadow-trace-root", "", "private, provisioned guest root for E2.1 syscall evidence")
+	shadowGeneration = flag.String("shadow-generation", "", "exact published parent of the restored guest")
+	shadowBinding    = flag.String("shadow-binding", "", "fresh 64-digit hexadecimal attempt binding")
+)
+
+type shadowTrace struct {
+	root, binding string
+}
+
+func (g *guest) configureShadow(r *harbor.Recording) (map[string]any, error) {
+	if *shadowRoot == "" && *shadowBinding == "" && *shadowGeneration == "" {
+		return nil, nil
+	}
+	if r.Task != "freight-dispatch-shift" || r.Trial != "fa1d8385-d7d0-4701-b73e-024703e6b34a" ||
+		r.SourcePlayback || r.OpenClawTrace != nil || len(r.Plan.Calls) != 15 ||
+		g.container != "zb-workload" || g.runtime != "runc" ||
+		*checkpointHelper != "" || *initialSnapshot != "" || *checkpointDir != "" || *stockServiceDir != "" ||
+		!regexp.MustCompile(`^/run/[A-Za-z0-9/_-]+$`).MatchString(*shadowRoot) ||
+		path.Clean(*shadowRoot) != *shadowRoot ||
+		!regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`).MatchString(*shadowGeneration) ||
+		!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(*shadowBinding) {
+		return nil, errors.New("shadow trace requires the isolated stock Freight replay, private guest root and verified generation binding")
+	}
+	for i, c := range r.Plan.Calls {
+		if c.Sequence != uint64(i+1) || c.Operation != "Exec" || c.NativeTool != "" || c.PipeInterrupt || c.SessionID != 0 {
+			return nil, errors.New("shadow trace supports only Freight's original foreground Exec calls")
+		}
+	}
+	g.shadow = &shadowTrace{root: *shadowRoot, binding: *shadowBinding}
+	return map[string]any{
+		"event": "shadow_trace_configuration", "sandbox_id": g.sandbox,
+		"trial_id": r.Trial, "generation": *shadowGeneration, "binding": *shadowBinding,
+		"calls": len(r.Plan.Calls),
+	}, nil
+}
+
+func (g *guest) shadowProcess(p processConfig, c replay.Call) processConfig {
+	if g.shadow == nil {
+		return p
+	}
+	seq := strconv.FormatUint(c.Sequence, 10)
+	root, binding := g.shadow.root, g.shadow.binding
+	p.Args = append([]string{path.Join(root, "strace"), path.Join(root, "calls", seq), binding + ":" + seq, p.Command}, p.Args...)
+	p.Command = path.Join(root, "guest-trace")
+	return p
+}

@@ -1,0 +1,59 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hyscale-lab/aries/pkg/replay"
+)
+
+func TestShadowPreservesEnvdRequestAndReply(t *testing.T) {
+	const body = "printf '%s\\n' 'two words'\nexit 17"
+	const scope = "/run/e2/private"
+	binding := strings.Repeat("a", 64)
+	call := replay.Call{Operation: "Exec", Sequence: 3, Workdir: "/app", Login: true, Script: body, Timeout: 1250 * time.Millisecond}
+	vector := []string{"exec", "--cwd", "/app", "zb-workload", "/bin/bash", "-lc", body}
+	for _, optIn := range []bool{false, true} {
+		g := guest{sandbox: "restored", container: "zb-workload", runtime: "runc"}
+		want := processConfig{Command: "runc", Args: vector}
+		if optIn {
+			g.shadow = &shadowTrace{root: scope, binding: binding}
+			want.Command = scope + "/guest-trace"
+			want.Args = append([]string{scope + "/strace", scope + "/calls/3", binding + ":3", "runc"}, vector...)
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Header.Get("Connect-Timeout-Ms") != "1250" {
+				t.Error("changed deadline")
+			}
+			raw, err := io.ReadAll(req.Body)
+			var request struct {
+				Process processConfig
+				Stdin   *bool
+			}
+			if err != nil || len(raw) < 5 || json.Unmarshal(raw[5:], &request) != nil ||
+				request.Stdin == nil || *request.Stdin || !reflect.DeepEqual(want, request.Process) {
+				t.Error("wrong process configuration")
+			}
+			w.Header().Set("Content-Type", "application/connect+json")
+			sendFrame(t, w, 0, `{"event":{"start":{"pid":42}}}`)
+			sendFrame(t, w, 0, `{"event":{"data":{"stdout":"AP8="}}}`)
+			sendFrame(t, w, 0, `{"event":{"data":{"stderr":"CXk="}}}`)
+			sendFrame(t, w, 0, `{"event":{"end":{"exitCode":17,"exited":true}}}`)
+		}))
+		g.url, g.client = server.URL, server.Client()
+		var stdout, stderr bytes.Buffer
+		got, err := g.stream(context.Background(), call, &stdout, &stderr)
+		server.Close()
+		if err != nil || got.ExitCode != 17 || stdout.String() != "\x00\xff" || stderr.String() != "\ty" {
+			t.Fatalf("wrong result: exit=%d err=%v", got.ExitCode, err)
+		}
+	}
+}

@@ -1,0 +1,20 @@
+diff --git a/cmd/aries-agentenv-replay/guest.go b/cmd/aries-agentenv-replay/guest.go
+--- a/cmd/aries-agentenv-replay/guest.go
++++ b/cmd/aries-agentenv-replay/guest.go
+@@ -25,0 +26 @@ type guest struct {
++	shadow                                  *shadowTrace
+@@ -142,0 +144 @@ func (g *guest) streamMode(ctx context.Context, c replay.Call, stdout, stderr io.W
++	p = g.shadowProcess(p, c)
+diff --git a/cmd/aries-agentenv-replay/main.go b/cmd/aries-agentenv-replay/main.go
+--- a/cmd/aries-agentenv-replay/main.go
++++ b/cmd/aries-agentenv-replay/main.go
+@@ -113,0 +114,9 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Writer
++	shadow, err := g.configureShadow(r)
++	if err != nil {
++		return err
++	}
++	if shadow != nil {
++		if err := enc.Encode(shadow); err != nil {
++			return err
++		}
++	}
