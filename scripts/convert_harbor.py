@@ -358,7 +358,7 @@ def fixed_map_tail(array, result, callback, display, *, end="\n"):
 
 def fixed_map_return(parameters, options, label, output):
     space = FIXED_MAP_SPACE
-    return (rf"async \({re.escape(parameters)}\) => \{{{space}const r = await tools\.exec_command\("
+    return (rf"async {parameters} => \{{{space}const r = await tools\.exec_command\("
             rf"\{{{options}\}}\);{space}return {fixed_map_template(label, output)};{space}\}}")
 
 
@@ -373,12 +373,12 @@ FIXED_MAP_FORMS = tuple((prefix, re.compile(row), count, tail, receipt, allow_mi
       "per-row", False),
     ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}\]",
      FIXED_MAP_TRIPLE, fixed_map_tail(
-         "cmds", "results", fixed_map_return("[label,cmd]", f"cmd,{FIXED_MAP_OPTIONS}", "label", "r.output"),
+         "cmds", "results", fixed_map_return(r"\(\[label,cmd\]\)", f"cmd,{FIXED_MAP_OPTIONS}", "label", "r.output"),
          r"results\.forEach\(text\);"),
       "per-row", False),
     ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}, {FIXED_MAP_WORKDIR}\]",
      FIXED_MAP_QUAD, fixed_map_tail(
-         "cmds", "rs", fixed_map_return("[name,cmd,workdir]", f"cmd,workdir,{FIXED_MAP_LIMITS}", "name", "r.output"),
+         "cmds", "rs", fixed_map_return(r"\(\[name,cmd,workdir\]\)", f"cmd,workdir,{FIXED_MAP_LIMITS}", "name", "r.output"),
          r"rs\.forEach\(text\);"),
       "per-row", False),
     ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}\]",
@@ -402,15 +402,15 @@ FIXED_MAP_FORMS = tuple((prefix, re.compile(row), count, tail, receipt, allow_mi
           r"for \(let i = 0; i < rs\.length; i\+\+\) \{\n  "
           rf"text\({fixed_map_template('cmds[i][0]', 'rs[i].output', suffix='')}\);\n\}}", end=""),
       "short", True),
-    ("const files = [", FIXED_MAP_STRING, PARALLEL_SHELL_MAX_MEMBERS, fixed_map_tail(
-        "files", "rs", rf"name => tools\.exec_command\(\{{\n[ \t]+cmd: {fixed_map_template('name')},"
-        rf"\n[ \t]+workdir: {FIXED_MAP_WORKDIR},\n[ \t]+yield_time_ms: (?P<yield_time>{UNSIGNED}),"
-        rf"\n[ \t]+max_output_tokens: (?P<tokens>{UNSIGNED})\n\}}\)",
-        rf"rs\.forEach\(\(r,i\) => \{{{FIXED_MAP_SPACE}"
+    *(("const files = [", FIXED_MAP_STRING, PARALLEL_SHELL_MAX_MEMBERS, fixed_map_tail(
+        "files", "rs", rf"name => tools\.exec_command\(\{{\n[ \t]+cmd:{space}{fixed_map_template('name')},"
+        rf"\n[ \t]+workdir:{space}{FIXED_MAP_WORKDIR},\n[ \t]+yield_time_ms:{space}(?P<yield_time>{UNSIGNED}),"
+        rf"\n[ \t]+max_output_tokens:{space}(?P<tokens>{UNSIGNED})\n\}}\)",
+        rf"rs\.forEach\(\(r,i\){space}=>{space}\{{{FIXED_MAP_SPACE}"
         rf"text\({fixed_map_template('files[i]', 'r.output')}\);{FIXED_MAP_SPACE}\}}\);"),
-      "per-row", False),
+       "per-row", False) for space in (" ", "")),
     ("const names=[", FIXED_MAP_STRING, PARALLEL_SHELL_MAX_MEMBERS, fixed_map_tail(
-        "names", "results", fixed_map_return("n", f"cmd:{fixed_map_template('n')},{FIXED_MAP_OPTIONS}",
+        "names", "results", fixed_map_return(r"(?:\(n\)|n)", f"cmd:{fixed_map_template('n')},{FIXED_MAP_OPTIONS}",
                                             "n", "r.output.trim()"),
         rf"text\(results\.join\((?P<separator>{JSON_STRING})\)\);"),
       "joined", False),

@@ -5212,6 +5212,66 @@ class ConvertATIFTest(unittest.TestCase):
             step = atif_terminal_step(label, script, *displays)
             self.assert_fixed_map_rejection(label, [step], label, reason)
 
+    def test_fixed_map_indexed_compact_spelling_in_trial_and_run(self):
+        forms = {name: (source, items) for name, source, items in fixed_map_sources()}
+        spaced, displays = forms["indexed-template"]
+        keys = ("cmd", "workdir", "yield_time_ms", "max_output_tokens")
+        compact = spaced
+        for key in keys:
+            compact = compact.replace(f"{key}: ", f"{key}:")
+        compact = compact.replace("(r,i) => {", "(r,i)=>{")
+        label = "indexed-compact"
+        self.assert_fixed_map_rejection(
+            label, [atif_terminal_step(label, compact, *displays)], label, FIXED_MAP_REASON
+        )
+
+        for label, source, items in (
+            *((f"mixed-{key}", compact.replace(f"{key}:", f"{key}: "), displays) for key in keys),
+            ("compact-display-only", spaced.replace("(r,i) => {", "(r,i)=>{"), displays),
+            ("compact-options-only", compact.replace("(r,i)=>{", "(r,i) => {"), displays),
+            ("wrong-display-index", compact.replace("files[i]", "files[0]"), displays),
+            ("short-source-array", compact.replace('"one",', ""), displays),
+            ("long-source-array", compact.replace('"one",', '"zero","one",'), displays),
+            ("short-indexed-receipt", compact, displays[1:]),
+            ("long-indexed-receipt", compact, (*displays, OUTPUT)),
+        ):
+            step = atif_terminal_step(label, source, *items)
+            self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+    def test_fixed_map_joined_bare_binding_in_trial_and_run(self):
+        forms = {name: (source, items) for name, source, items in fixed_map_sources()}
+        parenthesized, displays = forms["joined-template"]
+        bare = parenthesized.replace("async (n) => {", "async n => {")
+        label = "joined-bare"
+        self.assert_fixed_map_rejection(
+            label, [atif_terminal_step(label, bare, *displays)], label, JOINED_MAP_REASON
+        )
+
+        for label, source, items in (
+            ("wrong-bare-binding", bare.replace("async n =>", "async name =>"), displays),
+            ("wrong-joined-substitution", bare.replace("${n}", "${name}"), displays),
+            ("empty-joined-receipt", bare, ()),
+            ("extra-joined-item", bare, (*displays, OUTPUT)),
+        ):
+            step = atif_terminal_step(label, source, *items)
+            self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+        label = "malformed-joined-receipt"
+        step = atif_terminal_step(label, bare, *displays)
+        receipt = step["observation"]["results"][0]
+        receipt["content"] = receipt["content"].removesuffix("]")
+        self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+        label = "mismatched-joined-repeat"
+        step = atif_terminal_step(label, bare, *displays)
+        step["extra"]["tool_call_details"][label]["raw_arguments"] = parenthesized
+        self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+        label = "joined-after-earlier-blocker"
+        first = atif_terminal_step("first-blocker", 'text("unproved");', OUTPUT)
+        step = atif_terminal_step(label, bare, *displays)
+        self.assert_fixed_map_rejection(label, [first, step], "first-blocker", GENERIC_REASON)
+
     def test_fixed_map_requires_complete_statements_and_exact_bindings(self):
         forms = {name: (source, items) for name, source, items in fixed_map_sources()}
         script, displays = forms["pass-through"]
