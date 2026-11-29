@@ -162,6 +162,123 @@ a historical grade; it does not run a fresh verifier or judge. Check
 [replay results](run-results.md#sandbox-call-replay-results) and
 [replay limits](replay-limitations.md) before comparing grades.
 
+## Replay a Harbor ATIF recording
+
+Run from the ARIES repository root on Linux with Python 3.10 or later,
+`renameat2` support, and a local Docker daemon. Use only trusted recordings:
+replay executes their recorded commands in fresh task sandboxes.
+
+Set `HARBOR_RUN` to a complete Harbor job for Terminal-Bench 2.1 with
+supported evidence. Set `TRIAL_ID` to one of its trial directory names.
+For the example profile below, use a job for the `fix-git` logical task.
+Each trial needs the original ATIF at `agent/trajectory.json`.
+Reconvert Harbor v1 sources from the original ATIF; ARIES no longer loads v1.
+
+```sh
+HARBOR_RUN=/path/to/harbor/job
+TRIAL_ID=fix-git__replace_with_trial_id
+mkdir -p runs/harbor-import
+
+# Convert a complete job with supported tool calls.
+python3 scripts/convert_harbor.py --harbor-run "$HARBOR_RUN" \
+  --drop-response-check --output-dir runs/harbor-import/job
+
+# Alternative: convert one trial directly. Do not pass both input flags.
+python3 scripts/convert_harbor.py --harbor-trial "$HARBOR_RUN/$TRIAL_ID" \
+  --drop-response-check --output-dir runs/harbor-import/trial
+```
+
+Each destination must be new and its parent must exist. The converter rejects
+unsupported or incomplete evidence without publishing a partial source.
+The supported Bash results lack an exit code or captured process output.
+The final ATIF request can be Bash with no linked result. It needs the
+comparison opt-out but does not need a reported timeout.
+Verified foreground Bash spills also need the comparison opt-out. Replay
+publishes fresh stdout at the recorded sandbox path. See the
+[destination and utility requirements](replay-limitations.md#harbor-conversion-limits).
+Supported `Read` requests need the comparison opt-out. A path-only `Read`
+reads the entire live file, even when the historical result is absent or
+partial. An explicit `limit` keeps the requested line window. An offset
+without a limit needs linked evidence that the historical read reached
+the end of the file. Replay then reads to the live end of the file.
+The supported Codex `view_image` form also needs the opt-out. Replay reads
+the whole live file but does not display or compare the image.
+An empty-old `Edit` needs the opt-out even with a valid patch. The patch
+proves the write body, not a comparable write response.
+Other Edit results without a comparison patch, supported Codex `Add File`
+and `Update File` results, and supported Codex shell wrappers also need
+the opt-out. A shell wrapper needs an absolute `workdir`.
+If it omits `login`, replay uses ARIES's
+non-login default. An explicit boolean `login` takes precedence. The
+default does not establish the historical shell setting. For wrapper replay,
+use Docker task images with the
+[pinned wrapper runtime](design/replayer.md#94-harbor-conversion-and-replay).
+ARIES does not install it.
+For these results, use `--drop-response-check` and set
+`"response_check": false` in the replay profile, as shown below.
+For a complete zero-call source or a source with only checked Edit calls,
+omit the flag and the profile field to keep checks enabled. Edit needs a stable
+target and path during each operation. It publishes the replacement atomically.
+Add File and Update File also need stable paths. They write in place and
+preserve hard links. Update File requires an existing regular file.
+Neither mode accepts a missing trace or an unsupported operation.
+See the [Harbor conversion limits](replay-limitations.md#harbor-conversion-limits)
+and [profile options](configuration.md#sandbox-call-replay).
+Build the bridge image from the same ARIES version as the CLI before replay.
+
+Save this complete Docker profile as `runs/harbor-import/whole.json`.
+Use the target benchmark catalog and list every selected logical task in
+`benchmark.tasks`. Put logical task IDs there, not Harbor trial IDs.
+The target sandbox workdir must match the recorded `Exec` workdir.
+
+```json
+{
+  "name": "harbor-replay",
+  "versions_file": "../../configs/versions.json",
+  "overrides_file": "",
+  "execution": { "concurrency": 2 },
+  "benchmark": {
+    "type": "terminalbench2",
+    "root": ".cache/terminal-bench-2-1",
+    "tasks": ["fix-git"]
+  },
+  "sandbox": { "deployment": { "backend": "docker" } },
+  "bridge": {
+    "type": "hermes-grpc",
+    "mode": "managed",
+    "deployment": { "backend": "docker" }
+  },
+  "replay": {
+    "source": "job",
+    "response_check": false,
+    "deployment": { "backend": "docker" }
+  },
+  "output_dir": "runs/harbor-replayed"
+}
+```
+
+```sh
+make bridge-image
+./bin/aries runs/harbor-import/whole.json
+```
+
+For one occurrence, copy the profile to `runs/harbor-import/one.json` and set
+`replay.source` to `job/<trial-id>` using the actual trial directory name.
+You can also set it to `trial` to replay the single-trial conversion above.
+Keep the parent `run-result.json` in place in both cases. Run the same command
+with the new profile:
+
+```sh
+./bin/aries runs/harbor-import/one.json
+```
+
+`replay.source` is relative to the profile; `output_dir` is relative to the
+working directory. The converted source stays unchanged. Read
+`runs/harbor-replayed/<run-id>/run-result.json` and `aries.log`, even if ARIES
+exits with an error. Check replay status, responses, timing, grade provenance,
+caller stop, bridge revocation, and cleanup separately. No harness, model,
+verifier, or judge runs. See [replay results](run-results.md#sandbox-call-replay-results).
+
 ## Inspect the result
 
 Results are saved under `runs/`, in a directory named with the run timestamp and

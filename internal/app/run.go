@@ -612,7 +612,18 @@ func buildReplayTaskExperiment(cfg config.Config, runID, outputRoot, logicalID, 
 		defer cancel()
 		return caller.Stop(cleanupCtx)
 	}
-	benchmarkRunner, err := runner.NewReplay(benchmark, sandbox.Sandbox, bridge, caller, loadSource,
+	loadTrial := func(ctx context.Context) (replay.Plan, error) {
+		plan, err := loadSource(ctx)
+		if err != nil || !plan.HasWrapper() {
+			return plan, err
+		}
+		stager, ok := bridge.(interface{ PrepareReplay(replay.Plan) error })
+		if !ok {
+			return replay.Plan{}, errors.New("bridge session does not support Harbor wrapper staging")
+		}
+		return plan, stager.PrepareReplay(plan)
+	}
+	benchmarkRunner, err := runner.NewReplay(benchmark, sandbox.Sandbox, bridge, caller, loadTrial,
 		runner.Options{Name: cfg.Name, RunID: runID, OutputDir: outputRoot, Logger: logger,
 			RuntimeOverrides: runner.RuntimeOverrides{AgentSandboxResources: runner.ResourceOverrides{
 				CPU: cfg.Overrides.AgentSandboxResources.CPU, MemoryMB: cfg.Overrides.AgentSandboxResources.MemoryMB,

@@ -26,6 +26,22 @@
 - Test replay with synthetic evidence and no agent or grader. Check execution,
   response status, and cleanup independently in the
   [replay results](../docs/run-results.md#sandbox-call-replay-results).
+- Use synthetic ATIF to check
+  [Harbor import](../docs/quick-start.md#replay-a-harbor-atif-recording) for a
+  complete run and one occurrence. Check zero calls with comparisons enabled,
+  Bash with comparisons disabled, source provenance, and preflight rejection
+  of incompatible evidence and Harbor v1. Check unchecked request-only `Read`
+  without an observation and rejection of linked errors or contradictions.
+  Check that an offset-only `Read` requires linked EOF evidence and reads to
+  the live end of the file, not the historical line count.
+  Check acceptance of an unchecked final Bash request with no result or
+  timeout. Check rejection if any call follows it in raw ATIF order, even
+  if the converter omits that call. For foreground spills, check
+  unchecked-only admission, complete fresh stdout without stderr, and
+  visibility to the next call. Check that failure or cancellation cannot
+  publish a partial destination. Check that an unconfirmed prepare or
+  publication stops replay. A valid spill audit must retain the normal
+  ATIF timing limitation. Run Go preflight on the synthetic export.
 - Keep credentials, datasets, and run artifacts ignored. Report actual evidence
   and validation gaps.
 

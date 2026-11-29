@@ -28,7 +28,15 @@ Use `configs/versions.json` for pins; do not duplicate the field inventory here.
   model endpoints or start a model runtime. `aries PROFILE` runs the experiment
   or [replay](../docs/configuration.md#sandbox-call-replay).
 - Require historical response checks unless the replay profile disables them.
-  Always validate source integrity and request evidence.
+  Admit [request-only Harbor evidence](../docs/design/replayer.md#harbor-response-comparison)
+  and [foreground Bash stdout spills](../docs/replay-limitations.md#harbor-conversion-limits)
+  only when both the export `response_check` and profile `replay.response_check`
+  are `false`. Validate source integrity and request evidence in all modes.
+  Do not treat request-only evidence as historical dispatch or completion.
+- [Convert Harbor ATIF](../docs/quick-start.md#replay-a-harbor-atif-recording)
+  before replay. Reconvert Harbor v1 sources from the original ATIF. The app
+  and scheduler consume only the converted source. Keep import inputs separate
+  from replay outputs.
 
 `profiles/experiments/` holds the paper-reproduction profiles; their settings are
 documented in [configuration](../docs/configuration.md#paper-reproduction-profiles).

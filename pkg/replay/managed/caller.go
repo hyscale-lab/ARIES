@@ -178,7 +178,7 @@ func (caller *Caller) Run(ctx context.Context, plan replay.Plan) error {
 				return errors.New("replay caller returned an invalid result")
 			}
 			if result.Error != "" {
-				if plan.SkipResponseCheck {
+				if plan.SkipResponseCheck || plan.ATIF != nil {
 					switch result.ContextError {
 					case "canceled":
 						return replayContextError{message: result.Error, cause: context.Canceled}

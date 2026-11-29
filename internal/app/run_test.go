@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1672,6 +1673,116 @@ func (bridge *finiteReplayBridge) Start(context.Context, runner.Sandbox) (core.T
 	return bridge.endpoint, bridge.startErr
 }
 func (bridge *finiteReplayBridge) Stop(ctx context.Context) error { return bridge.stop(ctx) }
+
+type wrapperReplayBridge struct {
+	finiteReplayBridge
+	prepare func(replay.Plan)
+}
+
+func (b *wrapperReplayBridge) PrepareReplay(plan replay.Plan) error {
+	b.prepare(plan)
+	return nil
+}
+
+func TestReplayTaskStagesOnlyRevalidatedWrapperOccurrences(t *testing.T) {
+	sourceFailure := errors.New("source changed after preflight")
+	joinFailure := errors.New("wrapper join unconfirmed")
+	for _, tc := range []struct {
+		name string
+		plan replay.Plan
+		load error
+	}{
+		{name: "native", plan: replay.Plan{OriginType: replay.OriginARIES}},
+		{name: "empty Harbor", plan: replay.Plan{OriginType: replay.OriginHarbor}},
+		{name: "Harbor file", plan: replay.Plan{OriginType: replay.OriginHarbor, Calls: []replay.Call{{Operation: "ReadFile"}}}},
+		{name: "wrapper", plan: replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ATIF: &replay.ATIFSchedule{},
+			Calls: []replay.Call{{Operation: replay.WrapperOperation, Wrapper: &replay.Wrapper{Script: "synthetic", Workdir: "/"}}}}},
+		{name: "modified source", load: sourceFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []string
+			add := func(event string) { events = append(events, event) }
+			task := core.Task{ID: "logical", Environment: core.Environment{Image: "task:tag"}}
+			catalog := PreparedBenchmark{Tasks: []core.Task{task}, NewOccurrence: func(_, occurrence string) (runner.Benchmark, error) {
+				task := task
+				task.ID = occurrence
+				return &replayTaskBenchmark{task: task}, nil
+			}}
+			wiring := Wiring{
+				NewSandbox: func(config.Config, string, string, string, []int, *logrus.Logger) (SandboxInstance, error) {
+					return SandboxInstance{Resources: &stubResources{}, Sandbox: &finiteReplaySandbox{
+						start: func(context.Context) error { add("sandbox start"); return nil },
+						stop:  func(context.Context) error { add("sandbox removed"); return nil },
+					}}, nil
+				},
+				NewBridge: func(config.Config, string, *logrus.Logger) (runner.ToolBridge, error) {
+					released := false
+					return &wrapperReplayBridge{
+						finiteReplayBridge: finiteReplayBridge{stop: func(context.Context) error {
+							if !released {
+								add("bridge released")
+								if tc.name == "wrapper" {
+									add("owner EOF")
+								}
+								released = true
+							}
+							if tc.name == "wrapper" {
+								return joinFailure
+							}
+							return nil
+						}},
+						prepare: func(plan replay.Plan) {
+							add("select owner")
+							if !reflect.DeepEqual(plan, tc.plan) {
+								t.Errorf("prepared a different source plan")
+							}
+						},
+					}, nil
+				},
+				NewReplayCaller: func(config.Config, core.RuntimePlacement, time.Duration, *logrus.Logger) (runner.ReplayCaller, error) {
+					stopped := false
+					return &finiteReplayCaller{
+						run: func(context.Context, replay.Plan) error { return nil },
+						stop: func(context.Context) error {
+							if !stopped {
+								stopped = true
+								add("caller stopped")
+							}
+							return nil
+						},
+					}, nil
+				},
+			}
+			load := func(context.Context) (replay.Plan, error) {
+				add("revalidate source")
+				return tc.plan, tc.load
+			}
+			experiment, err := buildReplayTaskExperiment(config.Config{Name: "replay"}, "run", t.TempDir(),
+				task.ID, "logical-001", nil, catalog, wiring, load)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := experiment.Run(t.Context())
+			switch tc.name {
+			case "wrapper":
+				want := []string{"revalidate source", "select owner", "sandbox start", "caller stopped",
+					"bridge released", "owner EOF", "sandbox removed"}
+				if !errors.Is(err, joinFailure) || !slices.Equal(events, want) ||
+					result.Tasks[0].Cleanup.Status != core.StatusFailed {
+					t.Fatalf("events = %v; error = %v; task = %+v", events, err, result.Tasks)
+				}
+			case "modified source":
+				if !errors.Is(err, sourceFailure) || slices.Contains(events, "sandbox start") || slices.Contains(events, "select owner") {
+					t.Fatalf("events = %v; error = %v", events, err)
+				}
+			default:
+				if err != nil || slices.Contains(events, "select owner") || !slices.Contains(events, "sandbox removed") {
+					t.Fatalf("events = %v; error = %v", events, err)
+				}
+			}
+		})
+	}
+}
 
 func TestReplayRunCleansFailuresAndCancellation(t *testing.T) {
 	for _, stage := range []string{"caller start", "caller run", "bridge start", "canceled"} {

@@ -367,6 +367,49 @@ func TestReplayChildAllowsProcessingAndFullFinalWait(t *testing.T) {
 	})
 }
 
+func TestATIFChildAllowsFullSerializedCallsAndPhaseEnd(t *testing.T) {
+	for _, callsSlow := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			const callTimeout = startTimeout / 2
+			const callCount = 4
+			const rpcDelay = callTimeout - pollInterval
+			const phaseDuration = startTimeout + callTimeout + time.Second
+			started := time.Now()
+			origin := started.Round(0)
+			plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ReplayAt: &origin,
+				ATIF: &replay.ATIFSchedule{SourceAt: &origin, PhaseEnd: origin.Add(phaseDuration)}}
+			for range callCount {
+				plan.Calls = append(plan.Calls, replay.Call{Operation: "Exec"})
+			}
+			client := delayedReplayClient{exec: func(ctx context.Context) (*sandboxv1.ExecResponse, error) {
+				if deadline, bounded := ctx.Deadline(); !bounded || time.Until(deadline) != callTimeout {
+					return nil, errors.New("call lost part of its RPC allowance")
+				}
+				if callsSlow {
+					<-time.After(rpcDelay)
+				}
+				return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+			}}
+			wait, err := executionTimeout(plan, callTimeout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), wait)
+			defer cancel()
+			if err := bridgegrpc.ReplayCalls(ctx, callTimeout, client, plan); err != nil {
+				t.Fatalf("serialized child budget expired: %v", err)
+			}
+			want := phaseDuration
+			if callsSlow {
+				want = callCount * rpcDelay
+			}
+			if elapsed := time.Since(started); elapsed != want {
+				t.Fatalf("child finished at %s, want %s", elapsed, want)
+			}
+		})
+	}
+}
+
 func TestReplayCallerAllowsChildStartupAndResultTransfer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const callTimeout = time.Second

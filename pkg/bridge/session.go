@@ -54,6 +54,7 @@ type Session struct {
 	sandbox                                   runner.Sandbox
 	local, remote, helper                     string
 	staged                                    bool
+	wrapperOwner                              *replayWrapperOwner
 	registered, exposed, released, collected  bool
 	manifest                                  []*v1.Artifact
 	evidenceErr                               error
@@ -177,13 +178,16 @@ func (s *Session) Start(ctx context.Context, sandbox runner.Sandbox) (core.ToolE
 	if err = s.record(); err != nil {
 		return endpoint, err
 	}
-	if staging := s.service.options.Staging; staging != nil {
+	if staging := s.staging(); staging != nil {
 		// Staging precedes registration, and ownership of its removal is
-		// retained from the first attempt so a failed upload is still cleaned.
+		// retained from the first attempt so a partial start is still cleaned.
 		s.sandbox, s.staged = sandbox, true
 		if err = staging.Stage(ctx, sandbox, d); err != nil {
 			return endpoint, fmt.Errorf("stage native executor: %w", err)
 		}
+	}
+	if s.wrapperOwner != nil && s.wrapperOwner.invalidControl.Load() {
+		return endpoint, errWrapperReadiness
 	}
 	s.registered = true // Retain cleanup ownership even if the response is lost.
 	access, err := s.registerSandbox(ctx, control.Registration(d))
@@ -235,7 +239,7 @@ func (s *Session) validateAccess(a *v1.SandboxAccess) error {
 	}
 	return nil
 }
-func (s *Session) Stop(ctx context.Context) error {
+func (s *Session) Stop(ctx context.Context) (stopErr error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopped = true
@@ -274,8 +278,20 @@ func (s *Session) Stop(ctx context.Context) error {
 	if s.registered && !s.released {
 		return errors.New("bridge release was not confirmed")
 	}
-	if err := s.removeStaging(ctx); err != nil {
-		return err
+	stagingCtx := ctx
+	if deadline, bounded := ctx.Deadline(); bounded && s.wrapperOwner != nil && s.released && !s.collected {
+		// Reserve half of the remaining cleanup time for the released audit.
+		const cleanupShares = 2
+		var cancel context.CancelFunc
+		stagingCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/cleanupShares)
+		defer cancel()
+	}
+	if err := s.removeStaging(stagingCtx); err != nil {
+		if s.wrapperOwner == nil {
+			return err
+		}
+		// A failed join does not invalidate the released bridge audit.
+		defer func() { stopErr = errors.Join(err, stopErr) }()
 	}
 	if s.released && !s.collected {
 		expected := map[string]bool{"tool-calls.jsonl": false}
@@ -348,13 +364,20 @@ func (s *Session) Stop(ctx context.Context) error {
 	return s.removeHelper()
 }
 
+func (s *Session) staging() SandboxStaging {
+	if s.wrapperOwner != nil {
+		return s.wrapperOwner
+	}
+	return s.service.options.Staging
+}
+
 // removeStaging runs once access is closed. Failure retains ownership so a
 // later Stop retries; success leaves no executor files in the evaluated sandbox.
 func (s *Session) removeStaging(ctx context.Context) error {
 	if !s.staged {
 		return nil
 	}
-	if err := s.service.options.Staging.Remove(ctx, s.sandbox, s.descriptor); err != nil {
+	if err := s.staging().Remove(ctx, s.sandbox, s.descriptor); err != nil {
 		return fmt.Errorf("remove native executor staging: %w", err)
 	}
 	s.staged = false

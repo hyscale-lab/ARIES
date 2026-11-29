@@ -362,8 +362,10 @@ task's `task.toml`; no version-catalog or Go code change is required.
 ## Sandbox-call replay
 
 A replay profile selects one earlier task occurrence or a complete recorded run,
-not an arrival schedule. Create a new profile from the live profile that produced
-a `hermes-grpc` trace. Keep the same benchmark type, catalog selection for all
+not an arrival schedule. It accepts a native `hermes-grpc` trace or a
+[converted Harbor ATIF source](quick-start.md#replay-a-harbor-atif-recording).
+For a native source, create a replay profile from the source live profile.
+Keep the same benchmark type, catalog selection for all
 source logical tasks, versions file,
 overrides file, sandbox, and managed bridge settings. Remove top-level `model`,
 `harness`, and `runtime`. Add this fragment, with a source path relative to the
@@ -392,6 +394,45 @@ In this mode, preflight rejects any occurrence without the required response
 evidence. Set it to `false` to skip historical response comparisons.
 Source integrity, request validation, scheduling, execution errors, and cleanup
 still apply. `null` is not valid.
+Harbor conversion does not read the profile. The converter marks an export
+made with `--drop-response-check` as unchecked. Preflight rejects an unchecked
+export unless the profile sets `replay.response_check: false`. Preflight
+rejects an export that claims to be checked but lacks required comparison
+evidence, even when replay comparisons are disabled.
+
+The loader accepts request-only Harbor v2 evidence only when both the
+export `response_check` and profile `replay.response_check` are `false`.
+The converter emits request-only rows for eligible `Read` and final `Bash`
+requests. See
+[Harbor response comparison](design/replayer.md#harbor-response-comparison).
+
+An imported Codex shell wrapper requires unchecked Docker replay.
+The task image must supply the
+[pinned wrapper runtime](design/replayer.md#94-harbor-conversion-and-replay).
+
+Checked Harbor replay, for example a complete zero-call source:
+
+```json
+{
+  "replay": {
+    "source": "checked-job",
+    "deployment": { "backend": "docker" },
+    "response_check": true
+  }
+}
+```
+
+Unchecked Harbor replay of a source made with `--drop-response-check`:
+
+```json
+{
+  "replay": {
+    "source": "job",
+    "deployment": { "backend": "docker" },
+    "response_check": false
+  }
+}
+```
 
 `replay.deployment` places a separate caller runtime in the pinned bridge
 image. For Docker, the caller, bridge, and sandbox must use the same local
