@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 from pathlib import Path
@@ -35,8 +36,9 @@ def classify(work, *groups, passive=None, ids=True, identity=None, boot_id=None,
         (trace / "syscalls").write_text(raw)
         (trace / "diagnostics").write_text(f"strace: Process {diagnostic_pid} attached\n")
         (trace / "observer.json").write_text(json.dumps({
-            "collector_profile": "e2.1-strace-6.8-v2",
+            "collector_profile": "e2.1-strace-6.8-v3",
             "binding": "a" * 64 + f":{seq}", "root_pid": 10, "armed": True, "expired": False,
+            "ptracer_errno": 0, "attach_outcome": "attached", "verified_tracer_pid": 9,
             "boot_id": boot_id,
             "exit": 0, "signal": 0, "begin_ms": 10, "armed_ms": 20, "end_ms": 30,
             "armed_unix_ns": 123000000000, "cpu_us": 40,
@@ -289,6 +291,15 @@ class ShadowReceipt(unittest.TestCase):
         self.assertEqual(row["coverage"]["trace_log_receipt"], "unconfirmed")
         self.assertFalse(row["reuse_authorized"])
 
+    def test_unavailable_prctl_is_distinct_from_unverified_kernel_attach(self):
+        with tempfile.TemporaryDirectory(dir=HERE) as tmp:
+            [row] = classify(Path(tmp), ([EXEC, EXIT], 0),
+                             observer_fields={"ptracer_errno": errno.EINVAL, "verified_tracer_pid": 0})
+        self.assertEqual(row["coverage"]["observer"]["ptracer_errno"], errno.EINVAL)
+        self.assertIn("kernel-attach-unverified", row["coverage_gaps"])
+        self.assertEqual(row["coverage"]["trace_log_receipt"], "unconfirmed")
+        self.assertEqual(row["coverage"]["exit_comparison"], "unknown")
+
 
 STRACE = os.environ.get("STRACE_FIXTURE") or shutil.which("strace")
 
@@ -312,6 +323,66 @@ class GuestTrace(unittest.TestCase):
                 break
             time.sleep(0.02)
         return json.loads((trace / "observer.json").read_text())
+
+    def test_attach_uses_kernel_evidence_when_optional_prctl_is_unavailable(self):
+        # On a restrictive development host, the test can register the same
+        # named observer before simulating EINVAL. The production build has no shim.
+        subprocess.run(
+            ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wl,--wrap=prctl",
+             HERE / "guest-trace.c", HERE / "prctl-test.c", "-o", self.launcher],
+            check=True,
+        )
+        denied = self.work / "denied-strace"
+        denied.write_text("#!/bin/sh\nfor root do :; done\n"
+                          "printf 'strace: attach: ptrace(PTRACE_SEIZE, %s): Operation not permitted\\n' \"$root\" >&2\n"
+                          "exit 1\n")
+        spoofed = self.work / "spoofed-strace"
+        spoofed.write_text("#!/bin/sh\nfor root do :; done\n"
+                           "printf 'strace: Process %s attached\\n' \"$root\" >&2\nexec sleep 3\n")
+        denied.chmod(0o700)
+        spoofed.chmod(0o700)
+        cases = [(STRACE, "grant-then-einval", "attached", errno.EINVAL),
+                 (denied, "einval", "attach-denied", errno.EINVAL),
+                 (spoofed, "einval", "attach-timeout", errno.EINVAL),
+                 (spoofed, "eperm", "ptracer-prctl-failed", errno.EPERM)]
+        yama = Path("/proc/sys/kernel/yama/ptrace_scope")
+        caps = next(line.split()[1] for line in Path("/proc/self/status").read_text().splitlines()
+                    if line.startswith("CapEff:"))
+        if yama.exists() and yama.read_text().strip() == "1" and not int(caps, 16) & (1 << 19):
+            cases.append((STRACE, "einval", "attach-denied", errno.EINVAL))
+        binding = "a" * 64
+        rows = [{"event": "shadow_trace_configuration", "binding": binding,
+                 "generation": "S0", "sandbox_id": "guest", "calls": len(cases)}]
+        for idx, (tracer, mode, outcome, expected_errno) in enumerate(cases, 1):
+            with self.subTest(outcome=outcome):
+                trace = self.work / str(idx)
+                result = subprocess.run(
+                    [self.launcher, tracer, trace, f"{binding}:{idx}", "/bin/sh", "-c", "printf once; exit 17"],
+                    capture_output=True, env=dict(os.environ, E2_TEST_PRCTL=mode), timeout=2,
+                )
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (17, b"once", b""))
+                receipt = self.observer(trace)
+                self.assertEqual(receipt["ptracer_errno"], expected_errno)
+                self.assertEqual(receipt["attach_outcome"], outcome)
+                self.assertEqual(receipt["armed"], outcome == "attached")
+                self.assertEqual(receipt["verified_tracer_pid"] > 0, outcome == "attached")
+                if outcome == "attached":
+                    self.assertIn("execve(", (trace / "syscalls").read_text())
+                if outcome == "ptracer-prctl-failed":
+                    self.assertEqual((trace / "diagnostics").stat().st_size, 0)
+                rows += [
+                    {"event": "tool_dispatch", "sequence": idx, "step_id": idx,
+                     "source_call_id": f"fixture-{idx}", "monotonic_ns": idx * 10},
+                    {"event": "tool_reply", "sequence": idx, "step_id": idx, "exit_code": 17,
+                     "source_call_id": f"fixture-{idx}", "monotonic_ns": idx * 10 + 7},
+                ]
+        for row, (_, _, outcome, _) in zip(receipts(self.work, rows), cases, strict=True):
+            self.assertFalse(row["reuse_authorized"])
+            if outcome == "attached":
+                self.assertEqual(row["coverage"]["exit_comparison"], "match")
+            else:
+                self.assertEqual(row["call_reason"], outcome)
+                self.assertEqual(row["coverage"]["exit_comparison"], "unknown")
 
     def test_file_read_can_notify_an_independent_observer(self):
         import ctypes

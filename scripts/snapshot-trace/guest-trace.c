@@ -63,14 +63,35 @@ static bool receive(int fd, void *data, size_t size, long long until)
     return false;
 }
 
+static bool can_try_attach(int ptracer_errno)
+{
+    /* These errors do not establish whether ordinary ptrace is permitted. */
+    return ptracer_errno == 0 || ptracer_errno == EINVAL || ptracer_errno == ENOSYS;
+}
+
+static bool kernel_attach_matches(pid_t root, pid_t tracer)
+{
+    char path[64], line[256];
+    snprintf(path, sizeof(path), "/proc/%d/status", root);
+    FILE *status = fopen(path, "re");
+    if (!status)
+        return false;
+    int current = 0;
+    while (fgets(line, sizeof(line), status) && sscanf(line, "TracerPid: %d", &current) != 1)
+        ;
+    fclose(status);
+    return current == tracer;
+}
+
 static void observe(int fd, pid_t root, const char *strace, const char *dir,
                     const char *binding, long long until)
 {
     long long begin = now_ms(), armed_ms = -1, armed_unix_ns = -1;
-    char ack, pid[32], attached[80], message[512];
+    char pid[32], attached[80], message[512];
+    int ptracer_errno;
     pid_t self = getpid();
     if (setsid() < 0 || !send_exact(fd, &self, sizeof(self)) ||
-        !receive(fd, &ack, sizeof(ack), until) || ack != 'g')
+        !receive(fd, &ptracer_errno, sizeof(ptracer_errno), until))
         _exit(1);
 
     umask(077); /* Observer only. Do not change the command's umask or CWD. */
@@ -82,9 +103,12 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
     if (log < 0)
         _exit(1);
     snprintf(pid, sizeof(pid), "%d", root);
-    snprintf(attached, sizeof(attached), "Process %s attached\n", pid);
+    snprintf(attached, sizeof(attached), "strace: Process %s attached\n", pid);
 
-    pid_t tracer = fork();
+    bool try_attach = can_try_attach(ptracer_errno);
+    const char *outcome = try_attach ? "attach-unconfirmed" : "ptracer-prctl-failed";
+    pid_t verified_tracer = 0;
+    pid_t tracer = try_attach ? fork() : -1;
     if (tracer == 0) {
         const struct rlimit limit = { max_bytes, max_bytes };
         if (setrlimit(RLIMIT_FSIZE, &limit) < 0 || setenv("LC_ALL", "C", 1) < 0 ||
@@ -109,13 +133,17 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
                 ssize_t n = pread(log, message, sizeof(message) - 1, 0);
                 if (n > 0) {
                     message[n] = '\0';
-                    long long gate_unix_ns = now_realtime_ns();
-                    if (strstr(message, attached) != NULL &&
-                        send_exact(fd, "a", 1)) {
-                        armed_ms = t;
-                        armed_unix_ns = gate_unix_ns;
-                        close(fd);
-                        fd = -1;
+                    if (strncmp(message, attached, strlen(attached)) == 0 &&
+                        kernel_attach_matches(root, tracer)) {
+                        long long gate_unix_ns = now_realtime_ns(), gate_ms = now_ms();
+                        if (gate_ms < until && send_exact(fd, "a", 1)) {
+                            armed_ms = gate_ms;
+                            armed_unix_ns = gate_unix_ns;
+                            verified_tracer = tracer;
+                            outcome = "attached";
+                            close(fd);
+                            fd = -1;
+                        }
                     }
                 }
             } else if (fd >= 0) {
@@ -123,6 +151,8 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
                 fd = -1;
             }
             if (stop_at == 0 && ((armed_ms < 0 && t >= until) || t >= begin + lease_ms)) {
+                if (armed_ms < 0)
+                    outcome = "attach-timeout";
                 expired = t >= begin + lease_ms;
                 kill(tracer, SIGTERM);
                 stop_at = t;
@@ -134,19 +164,31 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
             nanosleep(&(struct timespec){.tv_nsec = armed_ms < 0 ? 2000000 : 10000000}, NULL);
         }
     }
+    if (try_attach && armed_ms < 0) {
+        ssize_t n = pread(log, message, sizeof(message) - 1, 0);
+        if (n > 0) {
+            message[n] = '\0';
+            if (strncmp(message, "strace: attach: ptrace(", sizeof("strace: attach: ptrace(") - 1) == 0 &&
+                (strstr(message, ": Operation not permitted\n") ||
+                 strstr(message, ": Permission denied\n")))
+                outcome = "attach-denied";
+        }
+    }
     if (fd >= 0)
         close(fd);
     struct rusage supervisor = {0};
     getrusage(RUSAGE_SELF, &supervisor);
     FILE *out = fopen("observer.pending", "wx");
     if (out != NULL) {
-        fprintf(out, "{\"collector_profile\":\"e2.1-strace-6.8-v2\","
+        fprintf(out, "{\"collector_profile\":\"e2.1-strace-6.8-v3\","
                 "\"binding\":\"%s\",\"boot_id\":\"%s\",\"root_pid\":%d,\"armed\":%s,\"expired\":%s,\"exit\":%d,"
+                "\"ptracer_errno\":%d,\"attach_outcome\":\"%s\",\"verified_tracer_pid\":%d,"
                 "\"signal\":%d,\"begin_ms\":%lld,\"armed_ms\":%lld,\"end_ms\":%lld,\"armed_unix_ns\":%lld,"
                 "\"cpu_us\":%lld,\"max_rss_kib\":%ld,\"supervisor_cpu_us\":%lld,"
                 "\"supervisor_max_rss_kib\":%ld,\"file_limit_bytes\":%d}\n",
                 binding, boot, root, armed_ms >= 0 ? "true" : "false", expired ? "true" : "false",
                 status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                ptracer_errno, outcome, verified_tracer,
                 status >= 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0,
                 begin, armed_ms, now_ms(), armed_unix_ns, us(usage.ru_utime) + us(usage.ru_stime),
                 usage.ru_maxrss, us(supervisor.ru_utime) + us(supervisor.ru_stime),
@@ -190,11 +232,14 @@ static void start_observer(const char *strace, const char *dir, const char *bind
         }
         pid_t observer;
         char ack;
-        if (reaped == child && receive(socks[0], &observer, sizeof(observer), until) && observer > 0 &&
-            prctl(PR_SET_PTRACER, (unsigned long)observer, 0L, 0L, 0L) == 0) {
-            if (send_exact(socks[0], "g", 1))
+        if (reaped == child && receive(socks[0], &observer, sizeof(observer), until) && observer > 0) {
+            int ptracer_errno = 0;
+            if (prctl(PR_SET_PTRACER, (unsigned long)observer, 0L, 0L, 0L) < 0)
+                ptracer_errno = errno;
+            if (send_exact(socks[0], &ptracer_errno, sizeof(ptracer_errno)) && can_try_attach(ptracer_errno))
                 receive(socks[0], &ack, 1, until);
-            prctl(PR_SET_PTRACER, 0L, 0L, 0L, 0L);
+            if (!ptracer_errno)
+                prctl(PR_SET_PTRACER, 0L, 0L, 0L, 0L);
         }
     }
     close(socks[0]);

@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+import errno
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ import re
 import stat
 
 
-RULES = "e2.1-strace-6.8-v2"
+RULES = "e2.1-strace-6.8-v3"
 FREIGHT_TRIAL = "fa1d8385-d7d0-4701-b73e-024703e6b34a"
 FREIGHT_STEPS = (4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 20)
 FREIGHT_MAP_SHA256 = "e964f6f302221ea3e501ef2c1e0185b546d75c56465b0b4839fb91aea07105d8"
@@ -243,10 +244,21 @@ def observe(root_fd, seq, binding, reply):
             return {"trace-binding-mismatch"}, effects, coverage
         fields = ("root_pid", "exit", "signal", "begin_ms", "armed_ms", "end_ms", "armed_unix_ns",
                   "cpu_us", "max_rss_kib", "supervisor_cpu_us", "supervisor_max_rss_kib",
-                  "file_limit_bytes")
+                  "file_limit_bytes", "ptracer_errno", "verified_tracer_pid")
         if any(type(observer.get(label)) is not int for label in fields) or observer["root_pid"] <= 0:
             return {"invalid-observer-receipt"}, effects, coverage
         coverage["observer"] = {label: observer[label] for label in fields}
+        outcome = observer.get("attach_outcome")
+        if outcome not in ("attached", "attach-denied", "attach-timeout", "attach-unconfirmed", "ptracer-prctl-failed"):
+            return {"invalid-observer-receipt"}, effects, coverage
+        coverage["observer"]["attach_outcome"] = outcome
+        kernel_attach = (outcome == "attached" and observer["verified_tracer_pid"] > 0
+                         and observer["verified_tracer_pid"] != observer["root_pid"]
+                         and observer["ptracer_errno"] in (0, errno.EINVAL, errno.ENOSYS))
+        if not kernel_attach:
+            gaps.add("kernel-attach-unverified")
+            if outcome != "attached":
+                gaps.add(outcome)
         if observer.get("collector_profile") == RULES:
             coverage["collector_profile_matches"] = True
         else:
@@ -300,7 +312,7 @@ def observe(root_fd, seq, binding, reply):
             if root_elapsed is not None and root_elapsed >= 0 and "ambiguous-pid-lifetime" not in parsed:
                 coverage["root_exec_to_exit_us"] = root_elapsed
         if gaps.intersection({"root-attach-mismatch", "exec-before-observer-arm",
-                              "root-exit-before-exec", "observer-not-armed",
+                              "root-exit-before-exec", "observer-not-armed", "kernel-attach-unverified",
                               "invalid-observer-clock", "unexpected-collector-profile"}):
             coverage["exit_comparison"] = "unknown"
             effects.clear()
@@ -486,8 +498,9 @@ def receipts(events, root_fd, sandbox, generation, binding, fixture, identity):
                             if until is None or type(reply_ns) is not int or until > reply_ns]
         if pending_at_dispatch or any(pid != seq for pid in pending_at_reply):
             gaps.add("previous-tool-still-active")
-        reason = ("missing-trace" if "missing-trace" in gaps else
-                  sorted(gaps)[0] if gaps else "interior-event-completeness-unverified")
+        reason = next((reason for reason in (
+            "attach-denied", "attach-timeout", "ptracer-prctl-failed", "attach-unconfirmed", "missing-trace",
+        ) if reason in gaps), min(gaps, default="interior-event-completeness-unverified"))
         if first_unresolved is None:
             first_unresolved = {"sequence": seq, "reason": reason}
         yield {

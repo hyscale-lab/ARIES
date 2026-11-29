@@ -51,7 +51,7 @@ Verify that `strace -V` reports 6.8. Use enough space for the two files
 per call, each capped at 8 MiB, plus binaries and receipts. Do not
 change ptrace policy or raise the workload's privileges to make the
 trace work. Record unsupported placement as unavailable.
-The collector profile fixes `-f -I 2 -ttt -yy -s 0 -e trace=all`,
+Collector profile `e2.1-strace-6.8-v3` fixes `-f -I 2 -ttt -yy -s 0 -e trace=all`,
 the syscall limit and a single root attach. Do not substitute tracer
 flags or treat a matching version string as a binary pin.
 
@@ -134,13 +134,31 @@ argument vector. The opt-in launcher replaces itself with that vector
 tracer startup handshake. The detached supervisor closes its copy of
 every tool descriptor. The original process, not the tracer, reports
 the exit status to envd. Startup failure does not retry the tool. The
-observer detaches after 50,000 syscalls or a 30-second lease. It does not
+named Yama `PR_SET_PTRACER` option may be unavailable. The launcher
+records its errno. For `EINVAL` or `ENOSYS`, it can try normal attach
+without changing kernel policy. Other errors do not start the tracer.
+Never infer attach permission from a missing Yama sysctl.
+
+The observer arms only when the exact root attach line and the kernel's
+`TracerPid` name the expected root and tracer before the deadline.
+If attach is denied, unconfirmed, or times out, the original command
+runs once, without qualified trace evidence. Do not retry, change
+policy, or use a parent-driven tracer instead. That changes the process
+that reports the tool exit and can retain descendants on the reply path.
+The operator must qualify normal attach on the disposable guest before
+tracing any Freight call.
+
+The observer detaches after 50,000 syscalls or a 30-second lease. It does not
 send a signal to the tool or its descendants. The kernel releases
 ptrace stops on tracer death; review diagnostic and native lifetime
 receipts before counting a run. Inconclusive startup, clipping, detach,
 unavailable syscall return, unsupported trace format, PID ambiguity or
 lost descendant exit is a coverage gap, not a clean trace.
 The first diagnostic attach must identify the reported root PID.
+The v3 observer receipt must also report a matching kernel attach.
+Use the v3 scorer with a v3 launcher. The pinned strace and replay
+runner need no rebuild for this collector profile change. Retain v2
+results as historical evidence, not v3 qualification.
 The initial exec must not precede the arm timestamp on the same guest
 clock, apart from the trace's one-microsecond resolution. A clock
 conflict stays unknown. An exit more than one microsecond before the
