@@ -488,6 +488,11 @@ COMPOUND_PLAN_PREFIX = (
 COMPOUND_SHELL_MEMBER = rf"{LITERAL_SHELL_MEMBER}(?P=quote)max_output_tokens(?P=quote):(?P<tokens>{UNSIGNED})\}}\)"
 COMPOUND_SHELL_AWAIT = rf"const (?P<shell_binding>{COMPOUND_BINDING}) = await {COMPOUND_SHELL_MEMBER};\n"
 COMPOUND_SHELL_OUTPUT = r"text\((?P=shell_binding)\.output\);"
+COMPLETED_PATCH_SHELL_INPUT = re.compile(
+    rf"const (?P<patch_binding>{COMPOUND_BINDING}) = (?P<patch>{JSON_STRING});\n"
+    rf"text\(await tools\.apply_patch\((?P=patch_binding)\)\);\n"
+    rf"{COMPOUND_SHELL_AWAIT}{COMPOUND_SHELL_OUTPUT}\n"
+)
 DEFERRED_SHELL_PLAN_INPUT = re.compile(
     rf"{COMPOUND_SHELL_AWAIT}(?P<plan>const (?P<plan_binding>{COMPOUND_BINDING}) = await {MIXED_PLAN_CALL};\n)"
     rf"{COMPOUND_SHELL_OUTPUT} text\((?P=plan_binding)\);"
@@ -547,6 +552,11 @@ RUNNING_FANOUT_REASON = (
 )
 WRAPPER_RESULT = re.compile(
     rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}(?P<second>{REPR_TEXT})\}})?\]"
+)
+OPAQUE_SINGLE_QUOTED_PLAIN = r"[^'\\\x00-\x1f\x7f]*"
+COMPLETED_PATCH_SHELL_RESULT = re.compile(
+    rf"{TEXT_ITEM}'\{{\}}'\}}, "
+    rf"{TEXT_ITEM}'(?!'){OPAQUE_SINGLE_QUOTED_PLAIN}(?:{REPR_ESCAPE}{OPAQUE_SINGLE_QUOTED_PLAIN})*'\}}\]"
 )
 PARALLEL_SHELL_RECEIPT_ITEM = re.compile(rf"{TEXT_ITEM}(?P<text>{REPR_TEXT})\}}(?P<end>, |\])")
 INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
@@ -1134,10 +1144,15 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
             return None
         prefix = ADD_INPUT_PREFIX if script.startswith(ADD_INPUT_PREFIX) else next(
             (p for p in UPDATE_ONLY_WRAPPERS if script.startswith(p + '"')), None)
+        if (prefix == ADD_INPUT_PREFIX and running_compound_source_matches
+                and proved_running_patch_shell(call, script, result, step)):
+            raise Unsupported(RUNNING_COMPOUND_REASON)
+        if (running_compound_source_matches and script.startswith("const ")
+                and proved_completed_patch_shell(call, script, result, step)):
+            raise Unsupported("patch_effect_and_partial_failure_unproved: "
+                              "The linked receipt does not establish file effects or what changes could remain "
+                              "after failure.")
         if prefix:
-            if (prefix == ADD_INPUT_PREFIX and running_compound_source_matches
-                    and proved_running_patch_shell(call, script, result, step)):
-                raise Unsupported(RUNNING_COMPOUND_REASON)
             return literal_patch_record(call, script, prefix, result, step, response_check, update_source_matches)
         start = WRAPPER_START.match(script)
         if start and agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (
@@ -1709,6 +1724,24 @@ def proved_running_patch_shell(call, script, result, step):
     return False
 
 
+def proved_completed_patch_shell(call, script, result, step):
+    if not bounded_mixed_source(script) or not (source := COMPLETED_PATCH_SHELL_INPUT.fullmatch(script)):
+        return False
+    if not source["quote"] or source["patch_binding"] == source["shell_binding"]:
+        return False
+    invalid = "invalid completed patch and shell evidence"
+    with suppress(Unsupported):
+        check_terminal_wrapper_evidence(call, script, step, "completed patch and shell", allow_missing_cached_tokens=False)
+        check_literal_shell_member(source, invalid)
+        patch = literal_patch_text(source["patch"], invalid)
+        # Check only the envelope edges. The interior does not identify a proved operation.
+        require(patch.startswith("*** Begin Patch\n") and patch.endswith("\n*** End Patch")
+                and "\r" not in patch and "\0" not in patch, invalid)
+        wrapper_receipt(result, COMPLETED_COMPOUND_HEADER, result_pattern=COMPLETED_PATCH_SHELL_RESULT)
+        return edit_text(step["message"]) and edit_text(result["content"])
+    return False
+
+
 def proved_parallel_shell(call, script, result, step, *, running=False):
     if (len(script) > MAX_WRAPPER_REQUEST_BYTES or not edit_text(script)
             or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
@@ -1991,7 +2024,7 @@ def running_wrapper_receipt(result, pattern=RUNNING_WRAPPER_RECEIPT):
             and len(content) <= MAX_COMPLETION_RECEIPT_CHARS and pattern.fullmatch(content))
 
 
-def wrapper_receipt(result, header_pattern=WRAPPER_HEADER, *, check_running=None):
+def wrapper_receipt(result, header_pattern=WRAPPER_HEADER, *, result_pattern=WRAPPER_RESULT, check_running=None):
     content = result.get("content") if result is not None else None
     invalid_receipt = INVALID_WRAPPER_RECEIPT
     require(isinstance(content, str) and result.keys() == {"source_call_id", "content"}
@@ -2006,7 +2039,7 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER, *, check_running=None
             raise Unsupported("outer wrapper is still running; foreground completion is unproved")
     header = header_pattern.match(content, 0, MAX_COMPLETION_RECEIPT_CHARS)
     require(header, invalid_receipt)
-    receipt = WRAPPER_RESULT.fullmatch(content, header.end())
+    receipt = result_pattern.fullmatch(content, header.end())
     require(receipt, invalid_receipt)
     return receipt
 

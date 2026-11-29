@@ -4688,6 +4688,91 @@ class ConvertATIFTest(unittest.TestCase):
                 label, [atif_running_outer_step(call_id, script, content)], reason,
                 absent=(RUNNING_COMPOUND_REASON,) if reason == invalid else ())
 
+    def test_completed_patch_then_shell_explains_unproved_file_effects(self):
+        call_id = "completed-patch-shell"
+        reason = ("patch_effect_and_partial_failure_unproved: "
+                  "The linked receipt does not establish file effects or what changes could remain after failure.")
+        for label, binding, body, output in (
+            ("opaque", "patch", "unrecognized sample", "sample output"),
+            ("renamed", "patchData", "another inert sample", FAILED_OUTER_HEADER + "{sample}"),
+        ):
+            patch = json.dumps(f"*** Begin Patch\n{body}\n*** End Patch")
+            shell = LOCAL_SHELL.replace("const r =", "const shellResult =").replace("text(r.", "text(shellResult.")
+            script = f"const {binding} = {patch};\ntext(await tools.apply_patch({binding}));\n{shell}"
+            step = atif_terminal_step(call_id, script, "{}", output)
+            self.assert_receipt_rejects_both_modes(
+                label, [step], f"call {call_id}: {reason}", absent=("invalid Add File wrapper",))
+
+    def test_completed_patch_then_shell_keeps_rejections_without_exact_evidence(self):
+        call_id = "completed-patch-shell"
+        absent = ("patch_effect_and_partial_failure_unproved",)
+        fallback = f"call {call_id}: unsupported tool request: invalid Add File wrapper"
+        patch = json.dumps("*** Begin Patch\ninert sample\n*** End Patch")
+        script = f"const patch = {patch};\ntext(await tools.apply_patch(patch));\n{LOCAL_SHELL}"
+        ack, output = "{}", "sample output"
+        unsafe_number = str(1 << 53)
+        for label, source in (
+            ("computed-patch", script.replace(patch, f'{patch} + "sample"')),
+            ("wrong-patch-binding", script.replace("apply_patch(patch)", "apply_patch(other)")),
+            ("wrong-shell-binding", script.replace("text(r.output)", "text(other.output)")),
+            ("duplicate-binding", script.replace("const r ", "const patch ").replace("text(r.", "text(patch.")),
+            ("computed-command", script.replace(json.dumps(SCRIPT), "patch.output")),
+            ("wrong-workdir", script.replace(json.dumps(WORKDIR), json.dumps(WORKDIR + "/"))),
+            ("wrong-number", script.replace(str(TERMINAL_YIELD_MS), unsafe_number)),
+            ("unquoted-shell-option", script.replace('"workdir":', "workdir:")),
+            ("missing-final-lf", script.removesuffix("\n")),
+            ("extra-statement", script + 'text("sample");\n'),
+            ("wrong-begin", script.replace("Begin Patch", "Begin Sample")),
+            ("patch-final-lf", script.replace('End Patch"', r'End Patch\n"')),
+            ("patch-nul", script.replace("inert", r"\u0000inert")),
+            ("patch-cr", script.replace("inert", r"\rinert")),
+        ):
+            self.assert_receipt_rejects_both_modes(
+                label, [atif_terminal_step(call_id, source, ack, output)], fallback, absent=absent)
+
+        for label, chunks in (
+            ("reordered", (output, ack)),
+            ("extra-item", (ack, output, "extra")),
+            ("missing-item", (ack,)),
+            ("empty-shell-output", (ack, "")),
+        ):
+            self.assert_receipt_rejects_both_modes(
+                label, [atif_terminal_step(call_id, script, *chunks)], fallback, absent=absent)
+
+        for label, change, reason in (
+            ("failed-header", lambda s, r, d: r.update(content=r["content"].replace("completed", "failed")), fallback),
+            ("running-header", lambda s, r, d: r.update(content=r["content"].replace("completed", "running")), fallback),
+            ("receipt-tail", lambda s, r, d: r.update(content=r["content"] + "sample"), fallback),
+            ("wrong-type", lambda s, r, d: r.update(content=r["content"].replace("input_text", "output_text")), fallback),
+            ("result-extra", lambda s, r, d: r.update(extra={}), fallback),
+            ("wrong-repeat", lambda s, r, d: d.update(raw_arguments=script.removesuffix("\n")), fallback),
+            ("wrong-status", lambda s, r, d: d.update(status="running"), fallback),
+            ("missing-metric", lambda s, r, d: s["metrics"].pop("cached_tokens"), fallback),
+            ("extra-metric", lambda s, r, d: s["metrics"].update(sample=0), fallback),
+            ("malformed-metrics-extra", lambda s, r, d: s["metrics"].update(extra=[]), fallback),
+            ("wrong-link", lambda s, r, d: r.update(source_call_id="unlinked"),
+             "call unlinked: observation has no request"),
+            ("duplicate-link", lambda s, r, d: s["observation"]["results"].append(dict(r)),
+             f"call {call_id}: duplicate observation"),
+            ("request-contradiction", lambda s, r, d: s["tool_calls"][0].update(
+                extra={"raw_arguments": {"input": ""}}), f"call {call_id}: tool raw_arguments contradict arguments"),
+            ("phase", lambda s, r, d: s.update(timestamp=AFTER_PHASE), "step timestamp is outside agent phase"),
+        ):
+            step = atif_terminal_step(call_id, script, ack, output)
+            change(step, step["observation"]["results"][0], step["extra"]["tool_call_details"][call_id])
+            self.assert_receipt_rejects_both_modes(label, [step], reason, absent=absent)
+
+        step = atif_terminal_step(call_id, script, ack, output)
+        for label, options in (
+            ("atif-version", {"change_source": lambda agent: agent.update(version="synthetic-other")}),
+            ("harbor-version", {"change_harbor": lambda agent: agent.update(version="synthetic-other")}),
+        ):
+            self.assert_receipt_rejects_both_modes(label, [step], fallback, absent=absent, **options)
+        earlier = atif_terminal_step("earlier-patch-blocker", 'text("sample");', "")
+        later = dict(step, timestamp=LATER, step_id=earlier["step_id"] + 1)
+        self.assert_receipt_rejects_both_modes(
+            "earlier-blocker", [earlier, later], f"call earlier-patch-blocker: {GENERIC_REASON}", absent=absent)
+
     def test_running_parallel_shell_requires_plain_header_and_exact_layout(self):
         call_id = "running-parallel-shell"
         reason = f"call {call_id}: {RUNNING_COMPOUND_REASON}"
