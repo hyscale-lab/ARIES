@@ -143,6 +143,10 @@ RUNNING_OUTER_REASON = "outer wrapper is still running; foreground completion is
 RUNNING_COMPOUND_REASON = (
     "foreground_chain_semantics_unproved: The outer cell is still running. The foreground chain is not proved."
 )
+RUNNING_FANOUT_REASON = (
+    "foreground_chain_semantics_unproved: The literal parallel shell group has a running outer cell. "
+    "The foreground chain is not proved."
+)
 INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
 FAILED_OUTER_HEADER = "Script failed\nWall time 0.1 seconds\nOutput:\n"
 FAILED_OUTER_REASON = "receipt_does_not_establish_effect_or_nondispatch"
@@ -477,6 +481,17 @@ PLAN_BEFORE_SHELL_MULTILINE = (
     ']});\n'
     'text(p);\n'
 )
+FANOUT_PLAN_TRIO = PLAN_BEFORE_SHELL_MULTILINE.removesuffix("text(p);\n")
+FANOUT_PLAN_QUARTET = FANOUT_PLAN_TRIO.replace(
+    '\n]});', ',\n  {step:"Note sample",status:"pending"}\n]});'
+)
+FANOUT_SHORT_LOOP = "\nfor (const x of r) text(x.output);\n"
+FANOUT_TYPED_PRINT = f"\n{TERMINAL_PRINT}\n"
+
+
+def residual_fanout_source(single, count, tail, *, group="r", plan=""):
+    group_source = parallel_shell_source(single, count=count).removesuffix(PARALLEL_END)
+    return plan + group_source.replace("const results =", f"const {group} =", 1) + "\n]);" + tail
 
 
 def atif_plan_before_shell_eof_step(call_id, script=PLAN_BEFORE_SHELL_MULTILINE + LOCAL_SHELL.removesuffix("\n"),
@@ -4410,10 +4425,10 @@ class ConvertATIFTest(unittest.TestCase):
              RUNNING_OUTER_RECEIPT),
             ("renamed", script.replace("const results =", "const x =").replace("of results", "of x"),
              RUNNING_OUTER_RECEIPT),
-            ("space-before-loop", parallel_shell_source(TERMINAL_QUOTED_SOURCE, count=PARALLEL_TRIO)
-             .replace("]);\nfor", "]); for"), RUNNING_OUTER_RECEIPT),
+            ("two-spaces-before-loop", parallel_shell_source(TERMINAL_QUOTED_SOURCE, count=PARALLEL_TRIO)
+              .replace("]);\nfor", "]);  for"), RUNNING_OUTER_RECEIPT),
             ("template-loop", quoted.replace("text(r.output);", "{ text(`${r.output}`); }"), RUNNING_OUTER_RECEIPT),
-            ("two-displays", quoted.replace("text(r.output);", '{ text(r.output); text("sample"); }'),
+            ("multiline-two-displays", quoted.replace("text(r.output);", '{\n  text(r.output); text("sample");\n}'),
              RUNNING_OUTER_RECEIPT),
             ("plan-prefix", plan + parallel_shell_source(count=PARALLEL_QUINTET), RUNNING_OUTER_RECEIPT),
             ("map", 'const commands = ["printf sample"];\n'
@@ -4435,6 +4450,72 @@ class ConvertATIFTest(unittest.TestCase):
         self.assert_receipt_rejects_both_modes(
             "completed-display", [completed], f"call {call_id}: {PARALLEL_REASON}",
             absent=(RUNNING_COMPOUND_REASON,))
+
+    def test_running_residual_fanout_requires_exact_source_and_plain_header(self):
+        call_id = "running-fanout"
+        exact = f"call {call_id}: {RUNNING_FANOUT_REASON}"
+        generic = f"call {call_id}: {GENERIC_REASON}"
+        plain = RUNNING_OUTER_RECEIPT
+        loop = PARALLEL_END.removeprefix("\n]);")
+        plain_short = residual_fanout_source(TERMINAL_SOURCE, PARALLEL_QUARTET, FANOUT_SHORT_LOOP)
+        space = residual_fanout_source(TERMINAL_QUOTED_SOURCE, PARALLEL_TRIO, " " + loop[1:], group="results")
+        template = residual_fanout_source(
+            TERMINAL_QUOTED_SOURCE, PARALLEL_QUARTET,
+            '\nfor (const r of results) {\n  text(`Sample $ label\\n${r.output}`);\n}\n', group="results",
+        )
+        two = residual_fanout_source(
+            TERMINAL_QUOTED_SOURCE, PARALLEL_QUARTET,
+            '\nfor (const r of results) { text(r.output); text("\\nNote \\"sample\\"\\n"); }\n', group="results",
+        )
+        plan = FANOUT_PLAN_QUARTET.replace("const p ", "const plan ")
+        prefixed = residual_fanout_source(TERMINAL_SOURCE, PARALLEL_QUINTET, loop, group="results", plan=plan)
+        encoded = repr([dict(type="input_text", text=plain)])
+        completed = atif_terminal_step(call_id, template, plain)["observation"]["results"][0]["content"]
+        for label, script, content, reason in (
+            ("short-binding", plain_short, plain, exact),
+            ("space-before-loop", space, plain, exact),
+            ("template", template, plain, exact),
+            ("two-displays", two, plain, exact),
+            ("plan-prefix", prefixed, plain, exact),
+            ("wrong-group", plain_short.replace("of r)", "of results)"), plain, generic),
+            ("wrong-item", plain_short.replace("text(x.output)", "text(r.output)"), plain, generic),
+            ("wrong-field", template.replace("${r.output}", "${r.status}"), plain, generic),
+            ("nested-call", template.replace("${r.output}", "${format(r.output)}"), plain, generic),
+            ("tagged", template.replace("text(`", "text(String.raw`"), plain, generic),
+            ("second-substitution", template.replace("${r.output}", "${r.output}${r.output}"), plain, generic),
+            ("template-suffix", template.replace("${r.output}", "${r.output}extra"), plain, generic),
+            ("extra-display", two.replace('); }', '); text("extra"); }'), plain, generic),
+            ("extra-statement", template + 'text("extra");\n', plain, generic),
+            ("quoted-tool-name", template.replace("tools.exec_command", '"tools.exec_command"'), plain, generic),
+            ("encoded", template, encoded, generic),
+            ("completed-receipt", template, completed, generic),
+        ):
+            step = atif_running_outer_step(call_id, script, content)
+            if script in (plain_short, prefixed):
+                del step["metrics"]["cached_tokens"]
+            self.assert_receipt_rejects_both_modes(
+                label, [step], reason, absent=(RUNNING_FANOUT_REASON,) if reason == generic else ())
+
+        for defect, change in (
+            ("wrong-repeat", lambda s: s["extra"]["tool_call_details"][call_id].update(raw_arguments=template + "\n")),
+            ("contradictory-status", lambda s: s["extra"]["tool_call_details"][call_id].update(status="failed")),
+            ("unknown-metadata", lambda s: s["extra"].update(note="sample")),
+        ):
+            step = atif_running_outer_step(call_id, template)
+            change(step)
+            self.assert_receipt_rejects_both_modes(defect, [step], generic, absent=(RUNNING_FANOUT_REASON,))
+
+        earlier = atif_terminal_step("earlier-fanout-blocker", 'text("sample");', "")
+        step = dict(atif_running_outer_step(call_id, template), timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        self.assert_receipt_rejects_both_modes(
+            "earlier-blocker", [earlier, step], f"call earlier-fanout-blocker: {GENERIC_REASON}",
+            absent=(RUNNING_FANOUT_REASON,),
+        )
+        invalid = atif_running_outer_step(call_id, template, encoded)
+        later = dict(atif_running_outer_step("later-fanout", template), timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        self.assert_receipt_rejects_both_modes(
+            "later-source-cannot-repair", [invalid, later], generic, absent=(RUNNING_FANOUT_REASON,),
+        )
 
     def test_running_compound_keeps_integrity_and_request_order(self):
         call_id, earlier_id, wait_id = "producer", "earlier", "outer-wait"
@@ -4697,6 +4778,55 @@ class ConvertATIFTest(unittest.TestCase):
         write_atif_run_result(root, trial)
         for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
             self.assert_no_publication(self.invoke(mode, source), f"call {call_id}: {PARALLEL_REASON}")
+
+    def test_completed_residual_fanout_requires_the_linked_receipt_encoding(self):
+        call_id = "completed-fanout"
+        reason = f"call {call_id}: {MIXED_SHELL_PLAN_REASON}"
+        fallback = f"call {call_id}: {GENERIC_REASON}"
+        rows = [dict(TERMINAL_DISPLAY, exit_code=-FIRST_STEP_ID, output=text)
+                for text in (OUTPUT, RUNNING_OUTER_RECEIPT, "sample third", "", "sample last")]
+        compact = json.dumps(rows, separators=(",", ":"))
+        loop = residual_fanout_source(TERMINAL_SOURCE, PARALLEL_TRIO, FANOUT_SHORT_LOOP,
+                                      plan=FANOUT_PLAN_TRIO.replace("const p ", "const plan "))
+        long_array = residual_fanout_source(TERMINAL_QUOTED_SOURCE, PARALLEL_QUINTET, FANOUT_TYPED_PRINT,
+                                            plan=FANOUT_PLAN_QUARTET.replace("const p ", "const plan "))
+        short_array = residual_fanout_source(TERMINAL_QUOTED_SOURCE, PARALLEL_PAIR, FANOUT_TYPED_PRINT,
+                                             plan=FANOUT_PLAN_QUARTET)
+        short_rows = rows[:PARALLEL_PAIR]
+        short_compact = json.dumps(short_rows, separators=(",", ":"))
+        live = dict(rows[-1])
+        live["session_id"] = live.pop("exit_code")
+        reordered = dict(output=OUTPUT)
+        reordered.update(rows[-1])
+        for label, source, chunks, expected in (
+            ("loop", loop, (OUTPUT, "", "sample last"), reason),
+            ("long-array", long_array, (compact,), reason),
+            ("short-array", short_array, (short_compact,), reason),
+            ("loop-with-array", loop, (compact,), fallback),
+            ("array-with-positions", long_array, tuple(row["output"] for row in rows), fallback),
+            ("missing-empty-object", long_array,
+             (json.dumps([row for row in rows if row["output"]], separators=(",", ":")),), fallback),
+            ("extra-object", short_array, (compact,), fallback),
+            ("extra-text-position", short_array, (short_compact, ""), fallback),
+            ("extra-member-field", short_array,
+             (json.dumps([short_rows[0], dict(rows[-1], note="sample")], separators=(",", ":")),), fallback),
+            ("wrong-field-order", short_array,
+             (json.dumps([short_rows[0], reordered], separators=(",", ":")),), fallback),
+            ("wrong-field-type", short_array,
+             (json.dumps([short_rows[0], dict(rows[-1], exit_code=True)], separators=(",", ":")),), fallback),
+            ("live-member", short_array, (json.dumps([short_rows[0], live], separators=(",", ":")),), fallback),
+            ("duplicate-field", short_array, (short_compact.replace('"output":', '"output":"","output":'),), fallback),
+            ("truncated-array", long_array, (compact[:-1],), fallback),
+            ("trailing-content", short_array, (short_compact + "{}",), fallback),
+            ("wrong-plan-binding", long_array.replace("const plan ", "const p "), (compact,), fallback),
+            ("wrong-output-binding", short_array.replace("JSON.stringify(r)", "JSON.stringify(x)"),
+             (short_compact,), fallback),
+            ("additional-operation", loop + 'text("sample");\n', ("", OUTPUT, ""), fallback),
+        ):
+            step = atif_terminal_step(call_id, source, *chunks)
+            del step["metrics"]["cached_tokens"]
+            self.assert_receipt_rejects_both_modes(
+                label, [step], expected, absent=(MIXED_SHELL_PLAN_REASON,) if expected == fallback else ())
 
     def test_parallel_display_diagnostic_checks_bindings_and_boundaries(self):
         initializer = parallel_shell_source().removesuffix(PARALLEL_END) + "\n]);"
