@@ -5189,27 +5189,85 @@ class ConvertATIFTest(unittest.TestCase):
             change(step, step["observation"]["results"][0], step["extra"]["tool_call_details"][label])
             self.assert_fixed_map_rejection(label, [step], "other" if label == "unlinked" else label, reason)
 
-    def test_fixed_map_keeps_generic_short_maps_and_earlier_blockers(self):
-        _, script, displays = next(fixed_map_sources())
+    def test_short_fixed_map_receipts_in_trial_and_run(self):
         object_literal = TERMINAL_QUOTED_SOURCE.split("tools.exec_command(", 1)[1].split(");", 1)[0]
-        f1 = ("const cmds = [\n  " + ",\n  ".join((object_literal, object_literal)) + "\n];\n"
+        objects = ",\n  ".join([object_literal] * PARALLEL_PAIR)
+        f1 = (f"const cmds = [\n  {objects}\n];\n"
               "const results = await Promise.all(cmds.map(c => tools.exec_command(c)));\n"
               "for (const r of results) text(r.output);\n")
         pairs = ",\n  ".join(f"[{json.dumps(SCRIPT)}, {json.dumps(WORKDIR)}]"
-                             for _ in list(fixed_map_sources())[-2][2])
+                             for _ in range(PARALLEL_QUINTET))
         f5 = (f"const cmds = [\n  {pairs}\n];\n"
               "const rs = await Promise.all(cmds.map(([cmd, workdir]) => tools.exec_command({"
               f"cmd, workdir, yield_time_ms: {TERMINAL_YIELD_MS}, max_output_tokens: {TERMINAL_MAX_TOKENS}"
-              "})));\nfor (let i = 0; i < rs.length; i++) {\n  text(`${cmds[i][0]}: ${rs[i].output}`);\n}")
-        for label, source in (("short-pass-through", f1), ("short-command-pairs", f5)):
-            step = atif_terminal_step(label, source, "Sample notice inside display text")
-            if source == f5:
-                del step["metrics"]["cached_tokens"]
-            self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+              "})));\nfor (let i = 0; i < rs.length; i++) {\n  text(`Sample ${cmds[i][0]}: ${rs[i].output}`);\n}")
+        notice = "Output truncated…"
+        for form, source, expected, missing in (
+            ("pass-through", f1, PARALLEL_PAIR, "1 missing position"),
+            ("command-pairs", f5, PARALLEL_QUINTET, "4 missing positions"),
+        ):
+            reason = (f"{PARALLEL_REASON}: mapped shell arguments, not one literal shell request; "
+                      f"linked receipt has 1 display position for {expected} expected ({missing}). "
+                      "Per-member results are unproved.")
+            for layout, items, want in (
+                ("short", (OUTPUT,), reason),
+                ("nested-notice", (notice,), reason),
+                ("full", (notice, *[""] * (expected - 1)), GENERIC_REASON),
+                ("header-only", (), GENERIC_REASON),
+            ):
+                label = f"{form}-{layout}"
+                step = atif_terminal_step(label, source, *items)
+                if form == "command-pairs":
+                    del step["metrics"]["cached_tokens"]
+                self.assert_fixed_map_rejection(label, [step], label, want)
 
+        label = "command-pairs-partial"
+        step = atif_terminal_step(label, f5, OUTPUT, notice)
+        del step["metrics"]["cached_tokens"]
+        self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+        for original, changes in (
+            (f1, (
+                ("wrong-object-binding", f1.replace("exec_command(c)", "exec_command(other)")),
+                ("wrong-object-key", f1.replace('"workdir":', "workdir:")),
+                ("extra-map-statement", f1 + 'text("sample");\n'),
+            )),
+            (f5, (
+                ("wrong-tuple-binding", f5.replace("({cmd, workdir,", "({cmd, other,")),
+                ("wrong-array-index", f5.replace("cmds[i][0]", "cmds[0][0]")),
+                ("wrong-result-index", f5.replace("rs[i].output", "rs[0].output")),
+                ("template-suffix", f5.replace("${rs[i].output}`", "${rs[i].output}!`")),
+                ("sparse-array", f5.replace(f"[{json.dumps(SCRIPT)}, {json.dumps(WORKDIR)}]", "", 1)),
+            )),
+        ):
+            for label, source in changes:
+                step = atif_terminal_step(label, source, notice)
+                if original == f5:
+                    del step["metrics"]["cached_tokens"]
+                self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+        for label, want, change in (
+            ("short-wrong-repeat", GENERIC_REASON, lambda r, d: d.update(raw_arguments=f1 + "\n")),
+            ("short-wrong-status", GENERIC_REASON, lambda r, d: d.update(status="running")),
+            ("short-failed", f"{FAILED_OUTER_REASON}: The receipt does not prove effects or nondispatch.",
+             lambda r, d: r.update(content=r["content"].replace("Script completed", "Script failed"))),
+            ("short-running", GENERIC_REASON, lambda r, d: r.update(content=RUNNING_OUTER_RECEIPT)),
+            ("short-malformed", GENERIC_REASON, lambda r, d: r.update(
+                content=r["content"].removesuffix("}]") + ", 'extra': True}]")),
+        ):
+            step = atif_terminal_step(label, f1, notice)
+            change(step["observation"]["results"][0], step["extra"]["tool_call_details"][label])
+            self.assert_fixed_map_rejection(label, [step], label, want)
+
+        label = "short-wrong-step"
+        step = atif_terminal_step(label, f1, notice)
+        later = atif_step([], step.pop("observation")["results"], timestamp=START)
+        self.assert_fixed_map_rejection(label, [step, later], label, "observation links to a different step")
+
+        label = "short-after-earlier-blocker"
         first = atif_terminal_step("first-blocker", 'text("unproved");', OUTPUT)
-        step = atif_terminal_step("fixed-map", script, *displays)
-        self.assert_fixed_map_rejection("earlier-blocker", [first, step], "first-blocker", GENERIC_REASON)
+        step = atif_terminal_step(label, f1, notice)
+        self.assert_fixed_map_rejection(label, [first, step], "first-blocker", GENERIC_REASON)
 
     def test_parallel_shell_diagnostic_after_literal_plan(self):
         call_id = "parallel-after-plan"

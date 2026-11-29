@@ -347,13 +347,13 @@ FIXED_MAP_SPACE = r"[ \t\n]*"
 FIXED_MAP_TEMPLATE_TEXT = r"""(?:[^`\\$]|\$(?!\{)|\\(?:["'\\/bfnrtv`$]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}))*"""
 
 
-def fixed_map_template(*bindings):
+def fixed_map_template(*bindings, suffix=FIXED_MAP_TEMPLATE_TEXT):
     substitution = [re.escape("${" + binding + "}") for binding in bindings]
-    return "`" + FIXED_MAP_TEMPLATE_TEXT.join(("", *substitution, "")) + "`"
+    return "`" + FIXED_MAP_TEMPLATE_TEXT.join(("", *substitution)) + suffix + "`"
 
 
-def fixed_map_tail(array, result, callback, display):
-    return re.compile(rf";\nconst {result} = await Promise\.all\({array}\.map\({callback}\)\);\n{display}\n")
+def fixed_map_tail(array, result, callback, display, *, end="\n"):
+    return re.compile(rf";\nconst {result} = await Promise\.all\({array}\.map\({callback}\)\);\n{display}{end}")
 
 
 def fixed_map_return(parameters, options, label, output):
@@ -363,43 +363,57 @@ def fixed_map_return(parameters, options, label, output):
 
 
 # Each form fixes the array size and all bindings. Only template text is opaque.
-FIXED_MAP_FORMS = tuple((prefix, re.compile(row), count, tail, joined)
-                        for prefix, row, count, tail, joined in (
+FIXED_MAP_FORMS = tuple((prefix, re.compile(row), count, tail, receipt, allow_missing_cached_tokens)
+                        for prefix, row, count, tail, receipt, allow_missing_cached_tokens in (
     ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, \{{cmd:{FIXED_MAP_COMMAND},{FIXED_MAP_OPTIONS}\}}\]",
      FIXED_MAP_TRIPLE, fixed_map_tail(
          "cmds", "rs", r"async \(\[_, args\]\) => await tools\.exec_command\(args\)",
          rf"for \(let i=0;i<rs\.length;i\+\+\) \{{{FIXED_MAP_SPACE}"
          rf"text\({fixed_map_template('i+1', 'rs[i].output')}\);{FIXED_MAP_SPACE}\}}"),
-     False),
+      "per-row", False),
     ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}\]",
      FIXED_MAP_TRIPLE, fixed_map_tail(
          "cmds", "results", fixed_map_return("[label,cmd]", f"cmd,{FIXED_MAP_OPTIONS}", "label", "r.output"),
          r"results\.forEach\(text\);"),
-     False),
+      "per-row", False),
     ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}, {FIXED_MAP_WORKDIR}\]",
      FIXED_MAP_QUAD, fixed_map_tail(
          "cmds", "rs", fixed_map_return("[name,cmd,workdir]", f"cmd,workdir,{FIXED_MAP_LIMITS}", "name", "r.output"),
          r"rs\.forEach\(text\);"),
-     False),
+      "per-row", False),
     ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, {FIXED_MAP_COMMAND}\]",
      FIXED_MAP_QUAD, fixed_map_tail(
          "cmds", "rs", rf"async \(\[name, cmd\]\) => \[name, await tools\.exec_command\("
          rf"\{{cmd, {FIXED_MAP_DIRECTORY}, {FIXED_MAP_YIELD}, {FIXED_MAP_TOKENS}\}}\)\]",
          rf"for \(const \[name, r\] of rs\) \{{{FIXED_MAP_SPACE}"
          rf"text\({fixed_map_template('name', 'r.output')}\);{FIXED_MAP_SPACE}\}}"),
-     False),
+      "per-row", False),
+     ("const cmds = [\n  ",
+      rf'\{{cmd:{FIXED_MAP_COMMAND},"workdir":{FIXED_MAP_WORKDIR},'
+      rf'"yield_time_ms":(?P<yield_time>{UNSIGNED}),"max_output_tokens":(?P<tokens>{UNSIGNED})\}}',
+      PARALLEL_SHELL_MIN_MEMBERS, fixed_map_tail(
+          "cmds", "results", r"c => tools\.exec_command\(c\)",
+          r"for \(const r of results\) text\(r\.output\);"),
+      "short", False),
+     ("const cmds = [\n  ", rf"\[{FIXED_MAP_COMMAND}, {FIXED_MAP_WORKDIR}\]",
+      PARALLEL_SHELL_MAX_MEMBERS, fixed_map_tail(
+          "cmds", "rs", r"\(\[cmd, workdir\]\) => tools\.exec_command\("
+          rf"\{{cmd, workdir, yield_time_ms: (?P<yield_time>{UNSIGNED}), max_output_tokens: (?P<tokens>{UNSIGNED})\}}\)",
+          r"for \(let i = 0; i < rs\.length; i\+\+\) \{\n  "
+          rf"text\({fixed_map_template('cmds[i][0]', 'rs[i].output', suffix='')}\);\n\}}", end=""),
+      "short", True),
     ("const files = [", FIXED_MAP_STRING, PARALLEL_SHELL_MAX_MEMBERS, fixed_map_tail(
         "files", "rs", rf"name => tools\.exec_command\(\{{\n[ \t]+cmd: {fixed_map_template('name')},"
         rf"\n[ \t]+workdir: {FIXED_MAP_WORKDIR},\n[ \t]+yield_time_ms: (?P<yield_time>{UNSIGNED}),"
         rf"\n[ \t]+max_output_tokens: (?P<tokens>{UNSIGNED})\n\}}\)",
         rf"rs\.forEach\(\(r,i\) => \{{{FIXED_MAP_SPACE}"
         rf"text\({fixed_map_template('files[i]', 'r.output')}\);{FIXED_MAP_SPACE}\}}\);"),
-     False),
+      "per-row", False),
     ("const names=[", FIXED_MAP_STRING, PARALLEL_SHELL_MAX_MEMBERS, fixed_map_tail(
         "names", "results", fixed_map_return("n", f"cmd:{fixed_map_template('n')},{FIXED_MAP_OPTIONS}",
                                             "n", "r.output.trim()"),
         rf"text\(results\.join\((?P<separator>{JSON_STRING})\)\);"),
-     True),
+      "joined", False),
 ))
 STANDALONE_DIAGNOSTIC_AGENT_VERSION = "0.144.1"
 STANDALONE_CAPTURE = re.compile(
@@ -1925,7 +1939,7 @@ def fixed_map_diagnostic(call, script, result, step):
             or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
         return None
     invalid = "invalid fixed map evidence"
-    for prefix, row, count, tail, joined in FIXED_MAP_FORMS:
+    for prefix, row, count, tail, receipt, allow_missing_cached_tokens in FIXED_MAP_FORMS:
         if not script.startswith(prefix):
             continue
         lines = prefix.endswith("\n  ")
@@ -1947,13 +1961,21 @@ def fixed_map_diagnostic(call, script, result, step):
                 for source in (*members, statements):
                     check_fixed_map_literals(source, invalid)
                 check_terminal_wrapper_evidence(call, script, step, "fixed map", exact_llm_count=False,
-                                                allow_missing_cached_tokens=False)
-                expected_items = 1 if joined else count
-                receipt = parallel_shell_receipt(result, expected_items)
-                if receipt and len(receipt) == expected_items:
-                    reason = ("one joined display; member results are unproved" if joined
-                              else "one display item per array position")
-                    return f"unsupported parallel shell dispatch: fixed map has {reason}"
+                                                allow_missing_cached_tokens=allow_missing_cached_tokens)
+                receipt_items = count if receipt == "per-row" else 1
+                items = parallel_shell_receipt(result, receipt_items)
+                if not items or len(items) != receipt_items:
+                    continue
+                if receipt == "short":
+                    missing = count - receipt_items
+                    position = "position" if missing == 1 else "positions"
+                    return ("unsupported parallel shell dispatch: mapped shell arguments, not one literal shell request; "
+                            f"linked receipt has {receipt_items} display position for {count} expected "
+                            f"({missing} missing {position}). "
+                            "Per-member results are unproved.")
+                reason = ("one joined display; member results are unproved" if receipt == "joined"
+                          else "one display item per array position")
+                return f"unsupported parallel shell dispatch: fixed map has {reason}"
     return None
 
 
