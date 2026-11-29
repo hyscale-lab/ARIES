@@ -204,6 +204,11 @@ The limits below describe current behavior, not the
   Separately recorded sandbox calls, including supported hook commands,
   keep their order and use the same admission rules. This does not establish
   whether an unrecorded hook ran.
+- For Codex `0.144.1`, a linked completion can identify some unsupported
+  standalone requests: `web__run`, an unexplained plan bound to `r`, and
+  an inline Add or Delete capture. These diagnostics identify the recorded
+  tool or layout. They do not prove external success, sandbox effects, or
+  that the request did not run. The converter still rejects these requests.
 - The converter accepts only supported literal layouts for one Codex
   `view_image` call that displays only its returned image. Both recorded
   version fields must be the string `0.144.1`: ATIF `agent.version` and
@@ -259,6 +264,10 @@ The limits below describe current behavior, not the
   repeated source and `completed` status. Use `--drop-response-check`
   and `replay.response_check: false`. Relative paths, Move, named or EOF
   anchors, outer waits, other chunk forms, and batches are unsupported.
+- Specific completed Codex wrappers that mix a literal patch with plan or
+  shell calls are rejected because they have no supported bounded patch
+  mapping. The diagnostic does not infer file contents or use a shell
+  workdir to resolve a relative patch path.
 - In addition to direct display with `const patch`, Update accepts the
   three exact capture-and-display layouts listed for Add above. It also
   accepts two Update-only layouts: bind the literal to `const p` and
@@ -320,6 +329,9 @@ The limits below describe current behavior, not the
   allows one literal `exec_command` followed by `text(JSON.stringify(r));`.
   Only the specified standalone terminal layout accepts a trailing `"tty":false`.
   `tty: true` and `tty` in text-output wrappers remain unsupported.
+  For four exact `tty:true` source layouts, a linked, typed live result reports
+  `typed_live_shell_requires_foreground_chain_proof`. The completed outer
+  wrapper does not prove that the inner shell exited or who owned it.
   The standalone form does not allow a wait or a live inner session.
   The request must be the only one in an agent step. The step needs API
   call and Codex turn IDs.
@@ -340,6 +352,9 @@ The limits below describe current behavior, not the
   Later non-operational steps remain subject to normal phase checks.
   The converter projects one terminal JSON wrapper with unchanged shell
   arguments. It omits the plan and combined display.
+  A separate completed final form displays only shell output and the
+  empty plan result. The converter rejects that layout. Shell output does
+  not prove shell exit.
 - The unchecked plan-before-shell projection accepts only the supported
   literal layouts, including specific forms with a literal `explanation`.
   The plan key spelling must match the layout. The wrapper must await

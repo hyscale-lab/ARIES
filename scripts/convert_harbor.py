@@ -122,6 +122,8 @@ STANDALONE_DESCRIPTIVE_FIELDS = {"llm_call_count", "message", "metrics", "model_
 STANDALONE_REQUEST_FIELDS = {"tool_call_id", "function_name", "arguments"}
 ADD_INPUT_PREFIX = "const patch = "
 ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
+ADD_HEADER = "*** Add File: "
+DELETE_HEADER = "*** Delete File: "
 UPDATE_HEADER = "*** Update File: "
 UPDATE_AGENT_VERSION = "0.144.1"
 BOUND_PATCH_PREFIX = "const p = "
@@ -145,6 +147,7 @@ COMPLETION_RESULT = re.compile(
 MAX_WRAPPER_REQUEST_BYTES = 1 << 20
 WRAPPER_NODE_VERSION = "v24.22.3"
 FOREGROUND_PAIR_AGENT_VERSION = "0.144.1"
+TYPED_LIVE_PTY_AGENT_VERSION = "0.144.1"
 PLAN_BEFORE_SHELL_AGENT_VERSION = "0.144.1"
 LOCAL_OBSERVER_AGENT_VERSION = "0.144.1"
 PARALLEL_SHELL_AGENT_VERSION = "0.144.1"
@@ -204,6 +207,16 @@ FINAL_SHELL_PLAN_INPUT = re.compile(
 )
 TERMINAL_PRINT = "text(JSON.stringify(r));\n"
 PLAIN_PRINT = "text(r.output);\n"
+TYPED_LIVE_PTY_INPUTS = tuple(
+    re.compile(rf"const r = await tools\.exec_command\(\{{cmd:({JSON_STRING}),"
+               + fields + r"\}\);" + separator + re.escape(TERMINAL_PRINT))
+    for fields, separator in (
+        (rf'"workdir":({JSON_STRING}),"yield_time_ms":({UNSIGNED}),"tty":true,"max_output_tokens":({UNSIGNED})', " "),
+        (rf'"workdir":({JSON_STRING}),"tty":true,"yield_time_ms":({UNSIGNED}),"max_output_tokens":({UNSIGNED})', "\n"),
+        (rf'"workdir":({JSON_STRING}),"yield_time_ms":({UNSIGNED}),"max_output_tokens":({UNSIGNED}),"tty":true', "\n"),
+        (rf'workdir:({JSON_STRING}),tty:true,yield_time_ms:({UNSIGNED}),max_output_tokens:({UNSIGNED})', "\n"),
+    )
+)
 LOCAL_OBSERVER_INPUT = re.compile(
     rf'(?P<shell>const r = await tools\.exec_command\(\{{cmd:{JSON_STRING},"workdir":{JSON_STRING},'
     rf'"yield_time_ms":{UNSIGNED},"max_output_tokens":{UNSIGNED}\}}\);\n{re.escape(PLAIN_PRINT)})'
@@ -254,6 +267,52 @@ PARALLEL_SHELL_MEMBER = re.compile(
     rf'  tools\.exec_command\(\{{cmd:({JSON_STRING}),(?P<quote>"?)workdir(?P=quote):({JSON_STRING}),'
     rf'(?P=quote)yield_time_ms(?P=quote):({UNSIGNED}),(?P=quote)max_output_tokens(?P=quote):({UNSIGNED})\}}\)'
 )
+STANDALONE_DIAGNOSTIC_AGENT_VERSION = "0.144.1"
+STANDALONE_CAPTURE = re.compile(
+    r"const r = await tools\.(web__run|update_plan|apply_patch)\(([\s\S]*)\);([ \n])text\(r\);(\n?)"
+)
+STANDALONE_LITERAL = re.compile(PLAN_STRING)
+STANDALONE_WEB_QUERY = rf"\{{q:{PLAN_STRING}\}}"
+STANDALONE_WEB_QUOTED_QUERY = rf'\{{"q":{PLAN_STRING}\}}'
+STANDALONE_WEB_SEARCH = re.compile(
+    rf"\{{search_query:\[(?P<entries>[\s\S]*)\],response_length:{PLAN_STRING}\}}"
+)
+STANDALONE_WEB_COMPACT = re.compile(
+    rf"{STANDALONE_WEB_QUERY}(?P<pair>,(?:{STANDALONE_WEB_QUERY}|{STANDALONE_WEB_QUOTED_QUERY}))?"
+)
+STANDALONE_WEB_LINES = re.compile(rf"\n  {STANDALONE_WEB_QUERY}(?:,\n  {STANDALONE_WEB_QUERY})*\n")
+STANDALONE_WEB_OPEN = re.compile(
+    rf"\{{open:\[\{{ref_id:{PLAN_STRING}\}}\],response_length:{PLAN_STRING}\}}"
+)
+STANDALONE_PLAN_COMPACT = re.compile(
+    rf"{PLAN_BEFORE_SHELL_COMPACT_STEP}(?:,{PLAN_BEFORE_SHELL_COMPACT_STEP}){{{PLAN_BEFORE_SHELL_MIN_STEPS - 1}}}"
+)
+WEB_INLINE_QUERY_COUNTS = {1, 2}
+WEB_NEXT_LINE_QUERY_COUNTS = {1, 3}
+MIXED_PLAN_ENTRY_COUNT = 3
+MIXED_PLAN_STATEMENT = (
+    rf"const p = await tools\.update_plan\(\{{explanation:{PLAN_STRING},plan:\["
+    rf"\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}"
+    rf"(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}){{{MIXED_PLAN_ENTRY_COUNT - 1}}}\n\]\}}\);\n"
+)
+MIXED_PATCH_DECLARATION = rf"{re.escape(ADD_INPUT_PREFIX)}(?P<patch>{PLAN_STRING});\n"
+MIXED_PATCH_DISPLAY = re.escape(ADD_INPUT_SUFFIX.removeprefix(";\n"))
+MIXED_PLAN_PATCH_INPUT = re.compile(
+    rf"{MIXED_PLAN_STATEMENT}(?P<before>text\(p\);\n)?{MIXED_PATCH_DECLARATION}"
+    rf"(?P<after>text\(p\);\n)?{MIXED_PATCH_DISPLAY}(?P<end>\n?)"
+)
+MIXED_SHELL_STATEMENT = (
+    rf'const (?P<shell_binding>r|m|prep) = await tools\.exec_command\(\{{cmd:(?P<cmd>{JSON_STRING}),'
+    rf'"workdir":(?P<workdir>{JSON_STRING}),"yield_time_ms":(?P<yield_time>{UNSIGNED}),'
+    rf'"max_output_tokens":(?P<tokens>{UNSIGNED})\}}\);\ntext\((?P=shell_binding)\.output\);\n'
+)
+MIXED_SHELL_PATCH_INPUT = re.compile(rf"{MIXED_SHELL_STATEMENT}{MIXED_PATCH_DECLARATION}{MIXED_PATCH_DISPLAY}\n")
+MIXED_RELATIVE_PATCH_INPUT = re.compile(
+    rf"{MIXED_PLAN_STATEMENT}{MIXED_PATCH_DECLARATION}{MIXED_PATCH_DISPLAY}\n{MIXED_SHELL_STATEMENT}"
+)
+MIXED_SHELL_PLAN_INPUT = re.compile(rf"{MIXED_SHELL_STATEMENT}{MIXED_PLAN_STATEMENT}text\(p\);\n")
+MIXED_PATCH_REJECTION = ("patch_effect_not_statically_bounded: "
+                         "The mixed request has no supported bounded patch mapping.")
 
 # ATIF renders text items as Python literals. Decode only the structured display.
 REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})"""
@@ -271,7 +330,7 @@ RUNNING_WRAPPER_RECEIPT = re.compile(
     r"Script running with cell ID [1-9][0-9]?\nWall time [1-9][0-9]\.[0-9] seconds\nOutput:\n"
 )
 WRAPPER_RESULT = re.compile(
-    rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}{REPR_TEXT}\}})?\]"
+    rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}(?P<second>{REPR_TEXT})\}})?\]"
 )
 PARALLEL_SHELL_RECEIPT_ITEM = re.compile(rf"{TEXT_ITEM}{REPR_TEXT}\}}(, |\])")
 INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
@@ -550,6 +609,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     atif_agent_matches = atif_agent is None or isinstance(atif_agent, dict) and atif_agent.get("name") == agent_name
     harbor_version = agent_info.get("version")
     image_version_matches = atif_version == IMAGE_AGENT_VERSION == harbor_version
+    standalone_source_matches = (
+        agent_name == "codex" and atif_version == STANDALONE_DIAGNOSTIC_AGENT_VERSION == harbor_version
+        and atif_agent.get("name") == agent_name)
     update_source_matches = (agent_name == "codex" and atif_version == UPDATE_AGENT_VERSION == harbor_version
                              and atif_agent.get("name") == "codex")
     plan_before_shell_source_matches = (
@@ -561,6 +623,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     parallel_shell_source_matches = (
         agent_name == "codex" and atif_version == PARALLEL_SHELL_AGENT_VERSION == harbor_version
         and atif_agent_matches)
+    typed_live_pty_source_matches = (
+        agent_name == "codex" and atif_version == TYPED_LIVE_PTY_AGENT_VERSION == harbor_version
+        and atif_agent.get("name") == agent_name)
     prelude = agent_name == "codex"
     for index, step in enumerate(steps):
         require(isinstance(step, dict), "trajectory.json: invalid step")
@@ -673,7 +738,8 @@ def atif_calls(path, started, completed, response_check, agent_info):
                     record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
                                          call_id == final_shell_request, update_source_matches, checked_step,
                                          plan_before_shell_source_matches, atif_agent_matches,
-                                         parallel_shell_source_matches)
+                                         parallel_shell_source_matches, standalone_source_matches,
+                                         typed_live_pty_source_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -759,7 +825,8 @@ def verified_bash_refusal(arguments, content):
 
 def atif_record(call, result, step, response_check, agent_name, image_version_matches,
                 final_shell_request, update_source_matches, after_foreground, plan_before_shell_source_matches,
-                atif_agent_matches, parallel_shell_source_matches):
+                atif_agent_matches, parallel_shell_source_matches, standalone_source_matches,
+                typed_live_pty_source_matches):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -846,12 +913,29 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                             raise Unsupported("plan_before_shell_receipt_layout_conflict: "
                                               "The running receipt does not confirm completion or show "
                                               "the required plan acknowledgement and shell output.") from None
+                    if start and reason == "unsupported wrapper wait":
+                        if completed_mixed_shell_patch(call, script, result, step):
+                            raise Unsupported(MIXED_PATCH_REJECTION) from None
+                        if final_shell_request and completed_mixed_shell_plan(call, script, result, step):
+                            raise Unsupported("plan_or_mixed_plan_nonconsumption_not_reviewed: "
+                                              "The mixed shell and plan output-only layout is unsupported.") from None
+                if (reason == "unsupported wrapper option: tty" and typed_live_pty_source_matches
+                        and proved_typed_live_pty(call, script, result, step)):
+                    raise Unsupported("typed_live_shell_requires_foreground_chain_proof: "
+                                      "The outer wrapper completed, but the inner shell result reports a live session. "
+                                      "The foreground chain is unproved.") from None
                 raise
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
             return image_record(call, script, image, result, step, response_check)
         if parallel_shell_source_matches and proved_parallel_shell(call, script, result, step):
             raise Unsupported("unsupported parallel shell dispatch")
+        if plan_before_shell_source_matches and (
+                completed_mixed_plan_patch(call, script, result, step)
+                or completed_mixed_shell_patch(call, script, result, step)):
+            raise Unsupported(MIXED_PATCH_REJECTION)
+        if standalone_source_matches and (reason := standalone_diagnostic(call, script, result, step)):
+            raise Unsupported(reason)
     if name == "Bash":
         return bash_record(call, result, extra, metadata, context, response_check)
     if name == "Read":
@@ -1344,6 +1428,164 @@ def wrapper_receipt(result, header_pattern=WRAPPER_HEADER, *, check_running=None
     return receipt
 
 
+def standalone_web_layout(argument, join, end):
+    search = STANDALONE_WEB_SEARCH.fullmatch(argument)
+    if not search:
+        return join == end == "\n" and STANDALONE_WEB_OPEN.fullmatch(argument)
+    entries = search["entries"]
+    if join == " " and (compact := STANDALONE_WEB_COMPACT.fullmatch(entries)):
+        return end or not compact["pair"]
+    counts = WEB_INLINE_QUERY_COUNTS if join == " " else WEB_NEXT_LINE_QUERY_COUNTS
+    return end and entries.count("\n  ") in counts and STANDALONE_WEB_LINES.fullmatch(entries)
+
+
+def standalone_plan_layout(argument, join, end):
+    if not (argument.startswith("{plan:[") and argument.endswith("]}")):
+        return False
+    entries = argument[len("{plan:["):-len("]}")]
+    if PLAN_BEFORE_SHELL_MULTILINE_PLAN.fullmatch(entries):
+        counts = {PLAN_BEFORE_SHELL_MIN_STEPS, PLAN_BEFORE_SHELL_MAX_STEPS} if end else {PLAN_BEFORE_SHELL_TYPED_STEPS}
+        return join == "\n" and entries.count("\n  ") in counts
+    return end and STANDALONE_PLAN_COMPACT.fullmatch(entries)
+
+
+def standalone_patch_diagnostic(argument, join, end, invalid):
+    patch = literal_patch_text(argument, invalid)
+    if end and not patch.endswith("\n"):
+        _, body, _ = check_add_patch(patch)
+        require(body, invalid)
+        return "unsupported inline Add File capture"
+    require(join == "\n" and not end and patch.endswith("\n"), invalid)
+    path, body = patch_lines(patch, DELETE_HEADER, "Delete File")
+    require(not body, invalid)
+    patch_path_size(path, "Delete File")
+    return "unsupported inline Delete File capture"
+
+
+def standalone_diagnostic(call, script, result, step):
+    invalid = "unproved standalone capture"
+    with suppress(Unsupported, ValueError, SyntaxError, RecursionError):
+        if not (len(script) <= MAX_WRAPPER_REQUEST_BYTES and edit_text(script)
+                and len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES
+                and (source := STANDALONE_CAPTURE.fullmatch(script))):
+            return None
+        tool, argument, join, end = source.groups()
+        check_terminal_wrapper_evidence(call, script, step, "standalone capture", exact_llm_count=False,
+                                        allow_missing_cached_tokens=tool == "update_plan")
+        if tool == "web__run":
+            require(standalone_web_layout(argument, join, end), invalid)
+            content = result.get("content")
+            require(edit_text(content) and len(content) <= MAX_WRAPPER_RECEIPT_CHARS
+                    and len(content.encode()) <= MAX_WRAPPER_RECEIPT_CHARS, invalid)
+            receipt = wrapper_receipt(result)
+            require(receipt[2] is None and literal_eval(receipt[1]).encode(), invalid)
+            reason = "unsupported standalone web__run contract"
+        else:
+            require(completed_code_mode(result), invalid)
+            if tool == "apply_patch":
+                return standalone_patch_diagnostic(argument, join, end, invalid)
+            require(standalone_plan_layout(argument, join, end), invalid)
+            reason = "unsupported standalone update_plan binding layout"
+        for literal in STANDALONE_LITERAL.finditer(argument):
+            json.loads(literal[0]).encode()
+        return reason
+    return None
+
+
+def mixed_patch_headers(literal):
+    # Check the literal layout without interpreting any chunk or resolving a path.
+    patch = json.loads(literal)
+    invalid = "invalid mixed patch framing"
+    require(edit_text(patch) and "\r" not in patch, invalid)
+    begin, *lines, end = patch.split("\n")
+    require(begin == "*** Begin Patch" and end == "*** End Patch", invalid)
+    headers = []
+    for line in lines:
+        if prefix := next((prefix for prefix in (ADD_HEADER, UPDATE_HEADER) if line.startswith(prefix)), None):
+            path = line[len(prefix):]
+            relative = not path.startswith("/")
+            patch_path_size(path, "mixed patch", relative=relative)
+            headers.append((prefix, relative))
+        else:
+            require(headers and (line.startswith("+") or headers[-1][0] == UPDATE_HEADER
+                                 and (line.startswith((" ", "-", "@@ ")) or line in {"@@", "*** End of File"})),
+                    invalid)
+    return tuple(headers)
+
+
+def bounded_mixed_source(script):
+    return (len(script) <= MAX_WRAPPER_REQUEST_BYTES and edit_text(script)
+            and len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES)
+
+
+def completed_mixed_plan_patch(call, script, result, step):
+    if not script.startswith("const p = ") or not bounded_mixed_source(script):
+        return False
+    if not (source := MIXED_PLAN_PATCH_INPUT.fullmatch(script)):
+        return False
+    add = (ADD_HEADER, False)
+    update = (UPDATE_HEADER, False)
+    with suppress(Unsupported, ValueError):
+        layout = (bool(source["before"]), bool(source["after"]), source["end"])
+        headers = mixed_patch_headers(source["patch"])
+        if layout == (True, False, ""):
+            require(headers == (add,), "unsupported mixed patch headers")
+        elif layout == (False, True, "\n"):
+            require(headers == (add, add, add, add), "unsupported mixed patch headers")
+        else:
+            require(layout in {(False, False, ""), (False, False, "\n")}
+                    and (headers == (update, update) or source["end"] and headers == (add,)),
+                    "unsupported mixed patch layout")
+        check_terminal_wrapper_evidence(call, script, step, "mixed patch", exact_llm_count=False)
+        receipt = wrapper_receipt(result)
+        return receipt[1] == "'{}'" and receipt["second"] == ("'{}'" if layout[0] or layout[1] else None)
+    return False
+
+
+def check_mixed_shell(source):
+    wrapper_number(source["yield_time"])
+    wrapper_number(source["tokens"])
+    command, workdir = (json.loads(source[key]) for key in ("cmd", "workdir"))
+    check_wrapper_paths(command, workdir)
+    require(command and workdir == posixpath.normpath(workdir), "invalid mixed shell command or workdir")
+
+
+def completed_mixed_shell_patch(call, script, result, step):
+    if not script.startswith(("const r = ", "const m = ", "const prep = ", "const p = ")):
+        return False
+    if not bounded_mixed_source(script):
+        return False
+    shell_first = MIXED_SHELL_PATCH_INPUT.fullmatch(script)
+    if not (source := shell_first or MIXED_RELATIVE_PATCH_INPUT.fullmatch(script)):
+        return False
+    with suppress(Unsupported, ValueError):
+        check_mixed_shell(source)
+        headers = mixed_patch_headers(source["patch"])
+        check_terminal_wrapper_evidence(call, script, step, "mixed patch", exact_llm_count=False)
+        first, second = wrapper_receipt(result).group(1, "second")
+        if shell_first:
+            add = (ADD_HEADER, False)
+            update = (UPDATE_HEADER, False)
+            expected = (update, add, add, add) if source["shell_binding"] == "prep" else (add,)
+            return headers == expected and first == "''" and second == "'{}'"
+        return (source["shell_binding"] == "r" and headers == ((ADD_HEADER, True),)
+                and first == "'{}'" and edit_text(second) and second not in {"''", '""'})
+    return False
+
+
+def completed_mixed_shell_plan(call, script, result, step):
+    if not bounded_mixed_source(script):
+        return False
+    if not (source := MIXED_SHELL_PLAN_INPUT.fullmatch(script)) or source["shell_binding"] != "r":
+        return False
+    with suppress(Unsupported, ValueError):
+        check_mixed_shell(source)
+        check_terminal_wrapper_evidence(call, script, step, "mixed shell and plan", exact_llm_count=False)
+        first, second = wrapper_receipt(result).group(1, "second")
+        return edit_text(first) and first not in {"''", '""'} and second == "'{}'"
+    return False
+
+
 def failed_wrapper_receipt(call, script, source, result, step):
     with suppress(Unsupported):
         receipt = wrapper_receipt(result, FAILED_WRAPPER_HEADER)
@@ -1357,6 +1599,28 @@ def failed_wrapper_receipt(call, script, source, result, step):
             if any(source.group("before", "after", "combined", "direct")):
                 return False
             check_wrapper_size(plan_before_shell_request(source), foreground=True)
+        return True
+    return False
+
+
+def proved_typed_live_pty(call, script, result, step):
+    if len(script) > MAX_WRAPPER_REQUEST_BYTES or not edit_text(script):
+        return False
+    source = next((match for pattern in TYPED_LIVE_PTY_INPUTS if (match := pattern.fullmatch(script))), None)
+    if source is None:
+        return False
+    command, directory, yield_time, max_tokens = source.groups()
+    with suppress(Unsupported):
+        wrapper_number(yield_time)
+        wrapper_number(max_tokens)
+        cmd, workdir = json.loads(command), json.loads(directory)
+        check_wrapper_paths(cmd, workdir)
+        require(not workdir.endswith("/"), "invalid terminal wrapper workdir")
+        check_wrapper_size(dict(script=script, login=False, workdir=workdir))
+        check_terminal_wrapper_evidence(call, script, step, "typed live PTY", allow_missing_cached_tokens=False)
+        receipt = wrapper_receipt(result)
+        require(receipt[2] is None, INVALID_WRAPPER_RECEIPT)
+        structured_wrapper_result(receipt[1], "session_id")
         return True
     return False
 
@@ -1553,11 +1817,7 @@ def literal_patch_record(call, script, prefix, result, step, response_check, upd
         invalid = "unsupported tool request: invalid Add File wrapper"
     require(wrapper.endswith(suffix), invalid)
     literal = wrapper[len(prefix):-len(suffix)]
-    require(literal.startswith('"') and literal.endswith('"') and not re.search(r"[\u2028\u2029]", literal), invalid)
-    try:
-        patch = json.loads(literal)
-    except json.JSONDecodeError:
-        raise Unsupported(invalid) from None
+    patch = literal_patch_text(literal, invalid)
     if patch.startswith("*** Begin Patch\n" + UPDATE_HEADER):
         require(update_source_matches, "unsupported Update File agent name or version")
         return update_record(call, script, patch, result, step, response_check)
@@ -1581,10 +1841,19 @@ def proved_alternate_add(call, script, patch, result, step):
     return False
 
 
-def patch_path_size(path, operation):
+def literal_patch_text(literal, invalid):
+    require(literal.startswith('"') and literal.endswith('"') and not re.search(r"[\u2028\u2029]", literal), invalid)
+    try:
+        return json.loads(literal)
+    except json.JSONDecodeError:
+        raise Unsupported(invalid) from None
+
+
+def patch_path_size(path, operation, *, relative=False):
     path_size = len(path.encode())
-    require(path_size < LINUX_PATH_MAX and path.startswith("/") and path == path.strip() and all(
-        part not in ("", ".", "..") for part in path[1:].split("/")), f"invalid {operation} path")
+    require(path_size < LINUX_PATH_MAX and path.startswith("/") != relative and path == path.strip() and all(
+        part not in ("", ".", "..") for part in (path if relative else path[1:]).split("/")),
+        f"invalid {operation} path")
     return path_size
 
 
@@ -1618,16 +1887,19 @@ def add_record(call_id, script, patch, result, step, response_check, capture):
     return dict(operation_class="add", status="completed", path=path, stdin=body, stdin_bytes=size)
 
 
-def check_add_patch(patch):
-    require(edit_text(patch) and "\r" not in patch, "invalid Add File patch text")
-    invalid = "invalid Add File patch"
+def patch_lines(patch, prefix, operation):
+    require(edit_text(patch) and "\r" not in patch, f"invalid {operation} patch text")
+    invalid = f"invalid {operation} patch"
     try:
         begin, header, *added, end = patch.removesuffix("\n").split("\n")
     except ValueError:
         raise Unsupported(invalid) from None
-    prefix = "*** Add File: "
     require(begin == "*** Begin Patch" and header.startswith(prefix) and end == "*** End Patch", invalid)
-    path = header[len(prefix):]
+    return header[len(prefix):], added
+
+
+def check_add_patch(patch):
+    path, added = patch_lines(patch, ADD_HEADER, "Add File")
     path_size = patch_path_size(path, "Add File")
     require(all(line.startswith("+") for line in added), "invalid Add File patch line")
     body = "".join(line[1:] + "\n" for line in added)

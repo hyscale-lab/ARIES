@@ -140,6 +140,16 @@ INVALID_WRAPPER_RECEIPT = "invalid wrapper completion envelope"
 FAILED_OUTER_HEADER = "Script failed\nWall time 0.1 seconds\nOutput:\n"
 FAILED_OUTER_REASON = "receipt_does_not_establish_effect_or_nondispatch"
 PLAN_LAYOUT_REASON = "plan_before_shell_receipt_layout_conflict"
+MIXED_PATCH_REASON = "patch_effect_not_statically_bounded"
+MIXED_SHELL_PLAN_REASON = "plan_or_mixed_plan_nonconsumption_not_reviewed"
+MIXED_PLAN = (
+    'const p = await tools.update_plan({explanation:"Check sample",plan:[\n'
+    '  {step:"Read sample",status:"completed"},\n'
+    '  {step:"Check sample",status:"in_progress"},\n'
+    '  {step:"Finish sample",status:"pending"}\n'
+    ']});'
+)
+MIXED_PATCH_DISPLAY = "text(await tools.apply_patch(patch));"
 TERMINAL_DISPLAY = dict(chunk_id="abc123", wall_time_seconds=0.125, exit_code=0,
                         original_token_count=READ_TOKEN_COUNT, output="historical display")
 FINAL_SHELL_AT = "2026-11-05T12:00:02.234567891+00:00"
@@ -387,6 +397,26 @@ def atif_terminal_step(call_id, script, *chunks):
     del step["extra"]["cwd"]
     step["extra"].update(api_call_id="synthetic-api", codex_turn_id="synthetic-turn")
     return step
+
+
+def standalone_source(tool, argument, join="\n", end="\n"):
+    return f"const r = await tools.{tool}({argument});{join}text(r);{end}"
+
+
+def standalone_plan(steps):
+    return "{plan:[" + steps + "]}"
+
+
+def mixed_patch_declaration(*operations, relative=False):
+    rows = ["*** Begin Patch"]
+    for operation, path in operations:
+        rows.append(f"*** {operation} File: {path if relative else WORKDIR + '/' + path}")
+        if operation == "Update":
+            rows.extend(("@@", "-old sample"))
+        rows.append("+new sample")
+    rows.append("*** End Patch")
+    patch = "\n".join(rows)
+    return f"const patch = {json.dumps(patch)};"
 
 
 def atif_running_outer_step(call_id, script, content=RUNNING_OUTER_RECEIPT):
@@ -739,6 +769,196 @@ class ConvertATIFTest(unittest.TestCase):
                     converted = self.invoke(mode, source, "--drop-response-check")
                     self.assert_no_publication(converted)
                     self.assertEqual(converted.stderr, f"{source.name!r}: trial {trial.name!r}: call {call_id}: {reason}\n")
+
+    def standalone_cli_inputs(self, name, steps):
+        root = self.parent / name
+        trial = write_atif_trial(root, steps, agent_name=CODEX_AGENT, agent_version=IMAGE_AGENT_VERSION)
+        write_atif_run_result(root, trial)
+        return (("--harbor-trial", trial), ("--harbor-run", root))
+
+    def test_codex_standalone_diagnostics_do_not_publish(self):
+        first, second, third = '{q:"Sample café"}', r'{q:"Sample \"note\""}', '{q:"Sample index"}'
+        web_layouts = (
+            ("compact", first, " ", "\n"),
+            ("compact-eof", first, " ", ""),
+            ("compact-pair", f"{first},{second}", " ", "\n"),
+            ("compact-mixed", first + "," + second.replace("q:", '"q":'), " ", "\n"),
+            ("lines-one-inline", f"\n  {first}\n", " ", "\n"),
+            ("lines-one", f"\n  {first}\n", "\n", "\n"),
+            ("lines-pair", f"\n  {first},\n  {second}\n", " ", "\n"),
+            ("lines-triple", f"\n  {first},\n  {second},\n  {third}\n", "\n", "\n"),
+        )
+        web_reason = "unsupported standalone web__run contract"
+        variants = [
+            (label, standalone_source("web__run", f'{{search_query:[{entries}],response_length:"short"}}', join, end),
+             "Synthetic 'return' with café.", web_reason, True)
+            for label, entries, join, end in web_layouts
+        ]
+        variants.append(("open", standalone_source("web__run", '{open:[{ref_id:"sample"}],response_length:"short"}'),
+                         "Synthetic open return.", web_reason, True))
+
+        first, second, third, fourth, fifth = (
+            '{step:"Write sample",status:"completed"}', '{step:"Read sample",status:"completed"}',
+            '{step:"Check sample",status:"in_progress"}', '{step:"Finish sample",status:"pending"}',
+            '{step:"Review sample",status:"pending"}',
+        )
+        plan_layouts = (
+            ("plan-lines", f"\n  {first},\n  {second},\n  {third}\n", "\n", "\n"),
+            ("plan-lines-long", f"\n  {first},\n  {second},\n  {third},\n  {fourth},\n  {fifth}\n", "\n", "\n"),
+            ("plan-lines-eof", f"\n  {first},\n  {second},\n  {third},\n  {fourth}\n", "\n", ""),
+            ("plan-compact", f"{first},{second},{third}", "\n", "\n"),
+            ("plan-compact-inline", f"{first},{second},{third}", " ", "\n"),
+        )
+        variants.extend(
+            (f"{label}-{cached}", standalone_source("update_plan", standalone_plan(entries), join, end),
+             "{}", "unsupported standalone update_plan binding layout", cached)
+            for label, entries, join, end in plan_layouts for cached in (True, False)
+        )
+        add = json.dumps(f"*** Begin Patch\n*** Add File: {READ_PATH}\n+Sample note\n*** End Patch")
+        delete = json.dumps(f"*** Begin Patch\n*** Delete File: {READ_PATH}\n*** End Patch\n")
+        variants.extend((
+            ("add-inline", standalone_source("apply_patch", add, " "), "{}", "unsupported inline Add File capture", True),
+            ("add-lines", standalone_source("apply_patch", add), "{}", "unsupported inline Add File capture", True),
+            ("delete", standalone_source("apply_patch", delete, end=""), "{}", "unsupported inline Delete File capture", True),
+        ))
+        for name, script, display, reason, cached in variants:
+            call_id = f"fixture-{name}"
+            step = atif_terminal_step(call_id, script, display)
+            if not cached:
+                del step["metrics"]["cached_tokens"]
+            for mode, source in self.standalone_cli_inputs(name, [step]):
+                for options in ((), ("--drop-response-check",)):
+                    with self.subTest(name=name, mode=mode, options=options):
+                        self.assert_no_publication(self.invoke(mode, source, *options), f"call {call_id}: {reason}")
+
+    def test_codex_standalone_diagnostics_keep_earlier_run_blocker(self):
+        blocker = atif_terminal_step("first-blocker", 'text("unproved");', "")
+        later_id = "later-web"
+        web = standalone_source("web__run", '{open:[{ref_id:"sample"}],response_length:"short"}')
+        later = atif_terminal_step(later_id, web, "Sample")
+        later.update(timestamp=LATER, step_id=blocker["step_id"] + 1)
+        _, (mode, source) = self.standalone_cli_inputs("earlier-blocker", [blocker, later])
+        for options in ((), ("--drop-response-check",)):
+            with self.subTest(options=options):
+                converted = self.invoke(mode, source, *options)
+                self.assert_no_publication(converted, "call first-blocker: unsupported tool request or outcome")
+                self.assertNotIn(f"call {later_id}:", converted.stderr)
+                self.assertNotIn("unsupported standalone web__run contract", converted.stderr)
+
+    def test_codex_standalone_diagnostics_require_exact_layout_and_evidence(self):
+        call_id = "fixture-unproved"
+        generic = "unsupported tool request or outcome"
+        query = '{search_query:[{q:"Sample"}],response_length:"short"}'
+        web = standalone_source("web__run", query, " ")
+        plan_entry = '{step:"Sample",status:"pending"}'
+        plan = standalone_source("update_plan", standalone_plan(",".join((plan_entry, plan_entry, plan_entry))))
+        add = f"*** Begin Patch\n*** Add File: {READ_PATH}\n+Sample\n*** End Patch"
+        delete = f"*** Begin Patch\n*** Delete File: {READ_PATH}\n*** End Patch\n"
+        request_limit = 1 << 20
+        oversized_query = "é" * (request_limit // len("é".encode()))
+        header_limit = 256
+        scripts = (
+            ("computed-query", web.replace('"Sample"', '"Sam" + "ple"'), "Sample"),
+            ("computed-reference", standalone_source("web__run", '{open:[{ref_id:sample}],response_length:"short"}'),
+             "Sample"),
+            ("duplicate-key", web.replace('q:"Sample"', 'q:"Sample","q":"Other"'), "Sample"),
+            ("unwitnessed-separator", standalone_source("web__run", query), "Sample"),
+            ("tool-in-string", 'text("web__run");', "Sample"),
+            ("multiple-tools", web.replace(f"tools.web__run({query})",
+                                           f"Promise.all([tools.web__run({query}), tools.update_plan({{plan:[]}})])"),
+             "Sample"),
+            ("invalid-unicode", web.replace('"Sample"', r'"\ud800"'), "Sample"),
+            ("oversized-source-bytes", web.replace("Sample", oversized_query), "Sample"),
+            ("wrong-binding", web.replace("text(r)", "text(b)"), "Sample"),
+            ("serialized-plan", plan.replace("text(r)", "text(JSON.stringify(r))"), "{}"),
+            ("unknown-status", plan.replace('"pending"', '"ready"'), "{}"),
+            ("computed-patch", standalone_source("apply_patch", "samplePatch"), "{}"),
+            ("unframed-patch", standalone_source("apply_patch", json.dumps(add.removeprefix("*** Begin Patch\n"))), "{}"),
+            ("relative-add", standalone_source("apply_patch", json.dumps(add.replace(READ_PATH, "sample.txt"))), "{}"),
+            ("add-decoded-lf", standalone_source("apply_patch", json.dumps(add + "\n")), "{}"),
+            ("add-source-eof", standalone_source("apply_patch", json.dumps(add), end=""), "{}"),
+            ("delete-decoded-eof",
+             standalone_source("apply_patch", json.dumps(delete.removesuffix("\n")), end=""), "{}"),
+            ("delete-source-lf", standalone_source("apply_patch", json.dumps(delete)), "{}"),
+            ("delete-nul", standalone_source("apply_patch", json.dumps(delete.replace(READ_PATH, READ_PATH + "\0")), end=""),
+             "{}"),
+            ("delete-cr", standalone_source("apply_patch", json.dumps(delete.replace(READ_PATH, READ_PATH + "\rmid")),
+                                            end=""), "{}"),
+            ("second-delete", standalone_source("apply_patch",
+                                                json.dumps(delete.replace("*** End Patch", "*** Delete File: /sample\n"
+                                                                        "*** End Patch")), end=""), "{}"),
+        )
+        cases = [(name, atif_terminal_step(call_id, script, display), f"call {call_id}: {generic}")
+                 for name, script, display in scripts]
+        for name, mutate, reason in (
+            ("wrong-link", lambda s, q, r, d: r.update(source_call_id="other"), "call other: observation has no request"),
+            ("extra-result", lambda s, q, r, d: s["observation"]["results"].append(r),
+             f"call {call_id}: duplicate observation"),
+            ("wrong-detail-link", lambda s, q, r, d: s["extra"]["tool_call_details"].update(other=d), None),
+            ("wrong-repeat", lambda s, q, r, d: d.update(raw_arguments=web.removesuffix("\n")), None),
+            ("wrong-status", lambda s, q, r, d: d.update(status="running"), None),
+            ("open-step-metadata", lambda s, q, r, d: s.update(hook={}), None),
+            ("missing-web-counter", lambda s, q, r, d: s["metrics"].pop("cached_tokens"), None),
+            ("unknown-request", lambda s, q, r, d: q.update(extra={}), None),
+            ("unknown-result", lambda s, q, r, d: r.update(extra={}), None),
+            ("failed-header", lambda s, q, r, d: r.update(content=r["content"].replace("completed", "failed")), None),
+            ("running-header", lambda s, q, r, d: r.update(content=RUNNING_OUTER_RECEIPT), None),
+            ("oversized-header", lambda s, q, r, d: r.update(content=r["content"].replace("0.1", "9" * header_limit)),
+             None),
+            ("duplicate-receipt-key", lambda s, q, r, d: r.update(content=r["content"].replace(
+                "'text': 'Sample'", "'text': 'Other', 'text': 'Sample'")), None),
+        ):
+            step = atif_terminal_step(call_id, web, "Sample")
+            mutate(step, step["tool_calls"][0], step["observation"]["results"][0],
+                   step["extra"]["tool_call_details"][call_id])
+            cases.append((name, step, reason or f"call {call_id}: {generic}"))
+        for name, script, displays in (
+            ("empty-web", web, ("",)),
+            ("invalid-web-display", web, ("\ud800",)),
+            ("missing-display", web, ()),
+            ("extra-display", web, ("Sample", "Extra")),
+            ("wrong-plan-ack", plan, ("null",)),
+            ("wrong-patch-ack", standalone_source("apply_patch", json.dumps(add)), ("{ }",)),
+        ):
+            cases.append((name, atif_terminal_step(call_id, script, *displays), f"call {call_id}: {generic}"))
+
+        for name, step, reason in cases:
+            for mode, source in self.standalone_cli_inputs(name, [step]):
+                with self.subTest(name=name, mode=mode):
+                    self.assert_no_publication(self.invoke(mode, source, "--drop-response-check"), reason)
+
+    def test_codex_standalone_diagnostics_require_matching_version_and_keep_admission(self):
+        add = f"*** Begin Patch\n*** Add File: {READ_PATH}\n+Sample\n*** End Patch"
+        update = f"*** Begin Patch\n*** Update File: {READ_PATH}\n@@\n-Sample\n+Sample note\n*** End Patch"
+        steps = [
+            atif_plan_step("baseline-plan"),
+            atif_plan_step("explained-plan", EXPLAINED_PLAN_INPUT.replace("const p", "const r").replace("text(p)", "text(r)")),
+            atif_add_capture_step("bound-add", add, ADD_CAPTURE_TAILS["same-line"]),
+            atif_alternate_update_step("inline-update", UPDATE_WRAPPERS["inline"].format(json.dumps(update))),
+            atif_image_step("image", image_source(IMAGE_PATH)),
+        ]
+        for mode, source in self.standalone_cli_inputs("controls", steps):
+            with self.subTest(mode=mode):
+                self.output = self.parent / f"controls-{mode}"
+                converted = self.invoke(mode, source, "--drop-response-check")
+                self.assertEqual(converted.returncode, 0, converted.stderr)
+                log = self.output / TRIAL / "bridge" / "tool-calls.jsonl"
+                rows = [json.loads(row) for row in log.read_bytes().splitlines()]
+                self.assertEqual([(row["tool_call_id"], row["operation_class"]) for row in rows],
+                                 [("bound-add", "add"), ("inline-update", "update"), ("image", "read")])
+
+        call_id = "fixture-unsupported-version"
+        web = standalone_source("web__run", '{open:[{ref_id:"sample"}],response_length:"short"}')
+        steps = [atif_terminal_step(call_id, web, "Sample")]
+        for mode, source in self.standalone_cli_inputs("wrong-version", steps):
+            trial = source if mode == "--harbor-trial" else source / TRIAL
+            path = trial / "agent" / "trajectory.json"
+            trajectory = json.loads(path.read_bytes())
+            trajectory["agent"]["version"] = "unsupported"
+            write_json(path, trajectory)
+            self.output = self.parent / f"wrong-version-{mode}"
+            self.assert_no_publication(self.invoke(mode, source, "--drop-response-check"),
+                                       f"call {call_id}: unsupported tool request or outcome")
 
     def test_codex_image_read_exports_only_live_read_requests(self):
         layouts = (
@@ -3267,6 +3487,112 @@ class ConvertATIFTest(unittest.TestCase):
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, "--drop-response-check"),
                                            f"call {name}", reason)
 
+    def test_typed_live_pty_diagnostic_requires_exact_linked_evidence(self):
+        tty = ',"tty":true'
+        before_tokens = TERMINAL_QUOTED_SOURCE.replace(',"max_output_tokens"', tty + ',"max_output_tokens"')
+        before_yield = TERMINAL_QUOTED_SOURCE.replace(',"yield_time_ms"', tty + ',"yield_time_ms"')
+        last = TERMINAL_TTY_FALSE_SOURCE.replace(":false", ":true")
+        bare = TERMINAL_SOURCE.replace(",yield_time_ms", ",tty:true,yield_time_ms")
+        live = dict(TERMINAL_DISPLAY, session_id=PAIR_SESSION)
+        del live["exit_code"]
+        display = json.dumps(live)
+        compact_live = json.dumps({key: live[key] for key in (
+            "chunk_id", "wall_time_seconds", "session_id", "original_token_count", "output",
+        )}, separators=(",", ":"))
+        reason = "typed_live_shell_requires_foreground_chain_proof"
+        generic = "unsupported wrapper option: tty"
+        call_id = "live-shell"
+        unsupported_version = "0.144.2"
+        unsafe_integer = 1 << 53
+        cases = (
+            ("same-line", before_tokens.replace("});\n", "}); "), compact_live, reason),
+            ("before-yield", before_yield, display, reason),
+            ("last", last, json.dumps(dict(live, output="")), reason),
+            ("bare", bare, display, reason),
+            ("wrong-separator", before_tokens, display, generic),
+            ("extra-space", bare.replace(",tty:", ", tty:"), display, generic),
+            ("extra-source", last + "text(r);", display, generic),
+            ("output-only", last.replace(TERMINAL_PRINT, "text(r.output);"), display, generic),
+            ("unsafe-number", last.replace(str(TERMINAL_MAX_TOKENS), str(unsafe_integer)),
+             display, "invalid wrapper numeric option"),
+            ("workdir", last.replace(WORKDIR, WORKDIR + "/"), display, generic),
+            ("terminal", last, json.dumps(TERMINAL_DISPLAY), generic),
+            ("both-lifetimes", last, json.dumps(dict(live, exit_code=0)), generic),
+            ("quoted-session", last, json.dumps(dict(live, session_id=str(PAIR_SESSION))), generic),
+            ("duplicate-session", last, display[:-1] + f', "session_id": {PAIR_SESSION}' + "}", generic),
+            ("untyped", last, f"session_id: {PAIR_SESSION}", generic),
+            ("wrong-repeat", last, display, generic),
+            ("wrong-status", last, display, generic),
+            ("step-hook", last, display, generic),
+            ("missing-cache", last, display, generic),
+            ("missing-atif-version", last, display, generic),
+            ("wrong-harbor-version", last, display, generic),
+            ("outer-running", last, display, generic),
+            ("extra-item", last, display, generic),
+            ("wrong-link", last, display, "observation has no request"),
+            ("earlier", last, display, "unsupported tool request or outcome"),
+            ("tty-false", TERMINAL_TTY_FALSE_SOURCE, json.dumps(TERMINAL_DISPLAY), None),
+        )
+        for name, script, body, expected in cases:
+            step = atif_terminal_step(call_id, script, body)
+            details = step["extra"]["tool_call_details"][call_id]
+            observation = step["observation"]["results"][0]
+            blocker = call_id
+            steps = [step]
+            if name == "wrong-repeat":
+                details["raw_arguments"] += "\n"
+            elif name == "wrong-status":
+                details["status"] = "failed"
+            elif name == "step-hook":
+                step["extra"]["hook"] = {}
+            elif name == "missing-cache":
+                del step["metrics"]["cached_tokens"]
+            elif name == "outer-running":
+                observation["content"] = RUNNING_OUTER_RECEIPT
+            elif name == "extra-item":
+                step = atif_terminal_step(call_id, script, body, "")
+                steps = [step]
+            elif name == "wrong-link":
+                blocker = observation["source_call_id"] = "other-call"
+            elif name == "earlier":
+                blocker = "earlier-blocker"
+                steps.insert(0, atif_wrapper_step(blocker, 'text("sample");', ""))
+
+            job = self.parent / name
+            trial = write_atif_trial(job, steps, agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+            trajectory = trial / "agent" / "trajectory.json"
+            if name == "missing-atif-version":
+                document = json.loads(trajectory.read_bytes())
+                del document["agent"]["version"]
+                write_json(trajectory, document)
+            elif name == "wrong-harbor-version":
+                result = trial / "result.json"
+                document = json.loads(result.read_bytes())
+                document["agent_info"]["version"] = unsupported_version
+                write_json(result, document)
+            write_atif_run_result(job, trial)
+            original = trajectory.read_bytes()
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", job)):
+                for options in ((), ("--drop-response-check",)):
+                    with self.subTest(name=name, mode=mode, options=options):
+                        self.output = self.parent / f"{name}{mode}{''.join(options)}"
+                        converted = self.invoke(mode, source, *options)
+                        if expected is None and options:
+                            self.assertEqual(converted.returncode, 0, converted.stderr)
+                            rows = self.output / trial.name / "bridge" / "tool-calls.jsonl"
+                            self.assertEqual(json.loads(rows.read_bytes())["wrapper"]["script"], script)
+                            continue
+                        self.assert_no_publication(converted)
+                        self.assertEqual(trajectory.read_bytes(), original)
+                        if expected is None:
+                            expected_reason = "missing wrapper response comparison evidence"
+                        else:
+                            expected_reason = expected
+                        self.assertIn(f"call {blocker}: {expected_reason}", converted.stderr)
+                        if expected != reason:
+                            self.assertNotIn(reason, converted.stderr)
+                        self.assertNotIn("live_inner_control_after_receipted_intervening_shell", converted.stderr)
+
     def test_final_shell_plan_projects_only_the_shell_in_trial_and_run(self):
         preceding = "recorded-hook"
         prior = atif_step([atif_bash(preceding)], [atif_bash_result(preceding)], timestamp=START)
@@ -3813,7 +4139,8 @@ class ConvertATIFTest(unittest.TestCase):
                     if mode == "--harbor-trial":
                         self.assert_no_publication(self.invoke(mode, source), f"call {call_id}: {RUNNING_OUTER_REASON}")
 
-    def assert_receipt_rejects_both_modes(self, label, steps, reason, *, absent=(), change_source=None):
+    def assert_receipt_rejects_both_modes(self, label, steps, reason, *, absent=(), change_source=None,
+                                         change_harbor=None):
         root = self.parent / label
         valid = write_atif_trial(root, [atif_plan_step("valid-plan", PLAN_INPUT)], name="a-valid",
                                  agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
@@ -3824,6 +4151,11 @@ class ConvertATIFTest(unittest.TestCase):
             document = json.loads(trajectory.read_bytes())
             change_source(document["agent"])
             write_json(trajectory, document)
+        if change_harbor is not None:
+            result_path = blocked / "result.json"
+            result = json.loads(result_path.read_bytes())
+            change_harbor(result["agent_info"])
+            write_json(result_path, result)
         write_atif_run_result(root, valid, blocked)
         for mode, source in (("--harbor-trial", blocked), ("--harbor-run", root)):
             for options in ((), ("--drop-response-check",)):
@@ -3832,6 +4164,177 @@ class ConvertATIFTest(unittest.TestCase):
                     self.assert_no_publication(converted, reason)
                     for rejected_reason in absent:
                         self.assertNotIn(rejected_reason, converted.stderr)
+
+    def test_completed_mixed_plan_patch_diagnostic(self):
+        call_id = "mixed-patch"
+        ack = "{}"
+        add = mixed_patch_declaration(("Add", "note"))
+        updates = mixed_patch_declaration(("Update", "first"), ("Update", "second"))
+        adds = mixed_patch_declaration(("Add", "first"), ("Add", "second"), ("Add", "third"), ("Add", "fourth"))
+        display = "text(p);"
+        for label, middle, eof, chunks in (
+            ("display-before", (display, add), "", (ack, ack)),
+            ("add", (add,), "\n", (ack,)),
+            ("updates", (updates,), "\n", (ack,)),
+            ("updates-eof", (updates,), "", (ack,)),
+            ("display-after", (adds, display), "\n", (ack, ack)),
+        ):
+            script = "\n".join((MIXED_PLAN, *middle, MIXED_PATCH_DISPLAY)) + eof
+            step = atif_terminal_step(call_id, script, *chunks)
+            self.assert_receipt_rejects_both_modes(label, [step], f"call {call_id}: {MIXED_PATCH_REASON}")
+
+    def test_completed_mixed_shell_patch_diagnostic(self):
+        ack = "{}"
+        add = mixed_patch_declaration(("Add", "note"))
+        update_adds = mixed_patch_declaration(
+            ("Update", "old"), ("Add", "first"), ("Add", "second"), ("Add", "third"),
+        )
+        relative = mixed_patch_declaration(("Add", "note"), relative=True)
+        for label, script, chunks in (
+            ("r-add", LOCAL_SHELL + add + "\n" + MIXED_PATCH_DISPLAY + "\n", ("", ack)),
+            ("m-add", LOCAL_SHELL.replace("const r ", "const m ").replace("text(r.", "text(m.")
+             + add + "\n" + MIXED_PATCH_DISPLAY + "\n", ("", ack)),
+            ("prep-updates", LOCAL_SHELL.replace("const r ", "const prep ").replace("text(r.", "text(prep.")
+             + update_adds + "\n" + MIXED_PATCH_DISPLAY + "\n", ("", ack)),
+            ("relative-add", "\n".join((MIXED_PLAN, relative, MIXED_PATCH_DISPLAY, LOCAL_SHELL)), (ack, OUTPUT)),
+        ):
+            step = atif_terminal_step(label, script, *chunks)
+            self.assert_receipt_rejects_both_modes(label, [step], f"call {label}: {MIXED_PATCH_REASON}")
+
+    def test_completed_final_output_only_shell_plan_diagnostic(self):
+        call_id = "mixed-plan"
+        source = LOCAL_SHELL + MIXED_PLAN + "\ntext(p);\n"
+        step = atif_terminal_step(call_id, source, OUTPUT, "{}")
+        self.assert_receipt_rejects_both_modes(
+            "final-shell-plan", [step], f"call {call_id}: {MIXED_SHELL_PLAN_REASON}", absent=("wrapper wait",),
+        )
+
+    def test_completed_mixed_diagnostics_distinguish_raw_surrogates_from_escaped_text(self):
+        call_id = "mixed"
+        sample = "sample display"
+        relative = mixed_patch_declaration(("Add", "note"), relative=True)
+        for label, source, chunks, original, diagnostic in (
+            ("relative-patch", "\n".join((MIXED_PLAN, relative, MIXED_PATCH_DISPLAY, LOCAL_SHELL)),
+             ("{}", sample), "unsupported tool request or outcome", MIXED_PATCH_REASON),
+            ("shell-plan", LOCAL_SHELL + MIXED_PLAN + "\ntext(p);\n",
+             (sample, "{}"), "unsupported wrapper wait", MIXED_SHELL_PLAN_REASON),
+        ):
+            for variant, rendered, reason, absent in (
+                ("raw-surrogate", "\ud800", original, (diagnostic,)),
+                ("escaped-text", r"\u2603\n", diagnostic, (original,)),
+            ):
+                step = atif_terminal_step(call_id, source, *chunks)
+                result = step["observation"]["results"][0]
+                result["content"] = result["content"].replace(sample, rendered)
+                self.assert_receipt_rejects_both_modes(
+                    f"{label}-{variant}", [step], f"call {call_id}: {reason}", absent=absent,
+                )
+
+    def test_completed_mixed_diagnostics_keep_existing_rejections_without_evidence(self):
+        call_id = "mixed"
+        ack = "{}"
+        add = mixed_patch_declaration(("Add", "note"))
+        plan_patch = "\n".join((MIXED_PLAN, "text(p);", add, MIXED_PATCH_DISPLAY))
+        shell_patch = LOCAL_SHELL + add + "\n" + MIXED_PATCH_DISPLAY + "\n"
+        shell_plan = LOCAL_SHELL + MIXED_PLAN + "\ntext(p);\n"
+        shell, shell_display = LOCAL_SHELL.splitlines()
+        generic_suffix = "\n".join((shell, MIXED_PLAN, shell_display + " text(p);"))
+        generic = f"call {call_id}: unsupported tool request or outcome"
+        wait = f"call {call_id}: unsupported wrapper wait"
+        absent = (MIXED_PATCH_REASON, MIXED_SHELL_PLAN_REASON)
+        for label, source, chunks, reason in (
+            ("wrong-patch-binding", plan_patch.replace("apply_patch(patch)", "apply_patch(other)"), (ack, ack), generic),
+            ("wrong-shell-binding", shell_patch.replace("text(r.output)", "text(m.output)"), ("", ack),
+             f"call {call_id}: unsupported wrapper\n"),
+            ("wrong-plan-binding", plan_patch.replace("text(p)", "text(r)"), (ack, ack), generic),
+            ("trailing-source", plan_patch + "\n// sample", (ack, ack), generic),
+            ("unobserved-eof", plan_patch + "\n", (ack, ack), generic),
+            ("wrong-order", shell_patch, (ack, ""), wait),
+            ("wrong-header-order", LOCAL_SHELL + mixed_patch_declaration(("Add", "a"), ("Update", "b"))
+             + "\n" + MIXED_PATCH_DISPLAY + "\n", ("", ack), wait),
+            ("relative-outside-scope", plan_patch.replace(f"{WORKDIR}/note", "note"), (ack, ack), generic),
+            ("parent-path", plan_patch.replace(f"{WORKDIR}/note", f"{WORKDIR}/../note"), (ack, ack), generic),
+            ("missing-shell-item", shell_patch, (ack,), wait),
+            ("unexpected-shell-item", shell_patch, (OUTPUT, ack), wait),
+            ("missing-plan-item", plan_patch, (ack,), generic),
+            ("extra-item", plan_patch, (ack, ack, ack), generic),
+            ("computed-patch", plan_patch.replace(add, 'const patch = "sample" + "note";'), (ack, ack), generic),
+            ("shell-plan-missing-item", shell_plan, (OUTPUT,), wait),
+            ("shell-plan-empty-item", shell_plan, ("", ack), wait),
+            ("generic-shell-plan", generic_suffix, (OUTPUT, ack), f"call {call_id}: unsupported wrapper\n"),
+        ):
+            step = atif_terminal_step(call_id, source, *chunks)
+            self.assert_receipt_rejects_both_modes(label, [step], reason, absent=absent)
+
+        for label, content in (
+            ("running-list", repr([dict(type="input_text", text=text) for text in (RUNNING_OUTER_RECEIPT, ack)])),
+            ("failed-list", repr([dict(type="input_text", text=text) for text in (FAILED_OUTER_HEADER, OUTPUT)])),
+        ):
+            step = atif_running_outer_step(call_id, shell_patch, content)
+            self.assert_receipt_rejects_both_modes(label, [step], wait, absent=absent)
+
+        for label, change in (
+            ("atif-version", {"change_source": lambda agent: agent.update(version="synthetic-other")}),
+            ("harbor-version", {"change_harbor": lambda agent: agent.update(version="synthetic-other")}),
+        ):
+            step = atif_terminal_step(call_id, plan_patch, ack, ack)
+            self.assert_receipt_rejects_both_modes(label, [step], generic, absent=absent, **change)
+
+        repeated = atif_terminal_step(call_id, plan_patch, ack, ack)
+        repeated["extra"]["tool_call_details"][call_id]["raw_arguments"] += "\n"
+        self.assert_receipt_rejects_both_modes("repeat-eof", [repeated], generic, absent=absent)
+        repeated = atif_terminal_step(call_id, plan_patch, ack, ack)
+        repeated["extra"]["tool_call_details"][call_id]["status"] = "failed"
+        self.assert_receipt_rejects_both_modes("repeat-status", [repeated], generic, absent=absent)
+        later = dict(atif_terminal_step("later", 'text("sample");', ""), timestamp=LATER,
+                     step_id=FIRST_STEP_ID + 1)
+        final = atif_terminal_step(call_id, shell_plan, OUTPUT, ack)
+        self.assert_receipt_rejects_both_modes("not-final", [final, later], wait, absent=absent)
+
+        step = atif_terminal_step(call_id, plan_patch, ack, ack)
+        step["tool_calls"][0]["extra"] = {"raw_arguments": {"input": plan_patch + "\n"}}
+        self.assert_receipt_rejects_both_modes(
+            "request-contradiction", [step], f"call {call_id}: tool raw_arguments contradict arguments", absent=absent,
+        )
+        step = dict(atif_terminal_step(call_id, plan_patch, ack, ack), timestamp=AFTER_PHASE)
+        self.assert_receipt_rejects_both_modes(
+            "phase", [step], "step timestamp is outside agent phase", absent=absent,
+        )
+        earlier = atif_terminal_step("earlier", 'text("sample");', "")
+        step = dict(atif_terminal_step(call_id, plan_patch, ack, ack), timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        self.assert_receipt_rejects_both_modes(
+            "earlier", [earlier, step], "call earlier: unsupported tool request or outcome", absent=absent,
+        )
+
+    def test_completed_mixed_patch_keeps_admitted_prefix_and_blocks_publication(self):
+        prefix_id, patch_id, blocker_id = "plan-shell", "standalone-patch", "mixed-patch"
+        literal = mixed_patch_declaration(("Add", "note"))
+        prefix = atif_plan_before_shell_eof_step(prefix_id)
+        standalone = dict(atif_alternate_update_step(patch_id, literal + "\n" + MIXED_PATCH_DISPLAY),
+                          timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+        mixed = dict(atif_terminal_step(blocker_id, f"{MIXED_PLAN}\ntext(p);\n{literal}\n{MIXED_PATCH_DISPLAY}",
+                                        "{}", "{}"), timestamp=LATER, step_id=FIRST_STEP_ID + 2)
+        for label, steps in (("controls", [prefix, standalone]), ("later-blocker", [prefix, standalone, mixed])):
+            root = self.parent / label
+            trial = write_atif_trial(root, steps, agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+            write_atif_run_result(root, trial)
+            trajectory = trial / "agent/trajectory.json"
+            original = trajectory.read_bytes()
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+                with self.subTest(label=label, mode=mode):
+                    self.output = self.parent / f"{label}{mode}"
+                    self.assert_no_publication(self.invoke(mode, source), f"call {prefix_id}:", "--drop-response-check")
+                    converted = self.invoke(mode, source, "--drop-response-check")
+                    if label == "later-blocker":
+                        self.assert_no_publication(converted, f"call {blocker_id}: {MIXED_PATCH_REASON}")
+                    else:
+                        self.assertEqual(converted.returncode, 0, converted.stderr)
+                        calls = self.output / TRIAL / "bridge/tool-calls.jsonl"
+                        rows = [json.loads(line) for line in calls.read_text().splitlines()]
+                        self.assertEqual([(row["tool_call_id"], row["operation_class"], row["step_target_at"])
+                                          for row in rows],
+                                         [(prefix_id, "foreground_wrapper", START), (patch_id, "add", LATER)])
+                    self.assertEqual(trajectory.read_bytes(), original)
 
     def test_failed_outer_receipt_explains_unproved_effects(self):
         call_id = "failed"
