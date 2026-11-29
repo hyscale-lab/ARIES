@@ -5272,6 +5272,137 @@ class ConvertATIFTest(unittest.TestCase):
         step = atif_terminal_step(label, bare, *displays)
         self.assert_fixed_map_rejection(label, [first, step], "first-blocker", GENERIC_REASON)
 
+    def test_running_fixed_map_explains_unproved_member_dispatch(self):
+        pair = f'["sample",{json.dumps(SCRIPT)}]'
+        pairs = ",\n  ".join([pair] * PARALLEL_QUARTET)
+        script = (
+            f"const pairs = [\n  {pairs}\n];\n"
+            "const results = await Promise.all(pairs.map(async ([label,cmd]) => {\n"
+            f"  const r = await tools.exec_command({{cmd,workdir:{json.dumps(WORKDIR)},"
+            f"yield_time_ms:{TERMINAL_YIELD_MS},max_output_tokens:{TERMINAL_MAX_TOKENS}}});\n"
+            '  return `${label.toUpperCase()}: ${r.output || "empty"}`;\n'
+            "}));\nresults.forEach(text);\n"
+        )
+        reason = (
+            "shell_literal_form_unproved: The callback-bound command is not a direct literal request. "
+            "The running receipt does not establish per-member dispatch or results."
+        )
+        for label, source, receipt, want in (
+            ("running-map", script, RUNNING_OUTER_RECEIPT, reason),
+            ("renamed-map", script.replace("pairs", "entries").replace("results", "outputs"),
+             RUNNING_OUTER_RECEIPT, reason),
+            ("two-wall-digits", script, RUNNING_OUTER_RECEIPT.replace("47.6", "07.6"), reason),
+            ("one-wall-digit", script, RUNNING_OUTER_RECEIPT.replace("47.6", "7.6"), GENERIC_REASON),
+            ("wrong-count", script.replace(f",\n  {pair}", "", 1), RUNNING_OUTER_RECEIPT, GENERIC_REASON),
+            ("wrong-map", script.replace("pairs.map", "other.map"), RUNNING_OUTER_RECEIPT, GENERIC_REASON),
+            ("wrong-command", script.replace("[label,cmd]", "[cmd,label]"), RUNNING_OUTER_RECEIPT, GENERIC_REASON),
+            ("wrong-result", script.replace("results.forEach", "pairs.forEach"), RUNNING_OUTER_RECEIPT, GENERIC_REASON),
+            ("wrong-template", script.replace("toUpperCase()", "toLowerCase()"), RUNNING_OUTER_RECEIPT, GENERIC_REASON),
+            ("noncompact-pair", script.replace('["sample",', '["sample", ', 1),
+             RUNNING_OUTER_RECEIPT, GENERIC_REASON),
+            ("extra-output", script, RUNNING_OUTER_RECEIPT + "sample", GENERIC_REASON),
+            ("completed-map", script, PLAN_RESULT, GENERIC_REASON),
+        ):
+            step = atif_terminal_step(label, source)
+            step["observation"]["results"][0]["content"] = receipt
+            self.assert_fixed_map_rejection(label, [step], label, want)
+
+        label = "running-map-wrong-repeat"
+        step = atif_terminal_step(label, script)
+        step["observation"]["results"][0]["content"] = RUNNING_OUTER_RECEIPT
+        step["extra"]["tool_call_details"][label]["raw_arguments"] += "\n"
+        self.assert_fixed_map_rejection(label, [step], label, GENERIC_REASON)
+
+    def test_state_filter_explains_unproved_effect_and_omission(self):
+        pattern = "/amber|birch|cedar|elm|maple|spruce|willow|fern/i"
+        script = (
+            f'const selected = prior.filter(item => {pattern}.test(item.left+" "+item.right));\n'
+            "text(selected);\n"
+        )
+        display = "opaque {note}: 'sample'"
+        reason = "effect_or_omission_unproved: Receiver provenance, effects, and safe omission are unproved."
+        for label, source, items, want in (
+            ("state-filter", script, (display,), reason),
+            ("renamed-filter", script.replace("item.", "entry.").replace("item =>", "entry =>"),
+             ('opaque {"note": "sample"}',), reason),
+            ("wrong-member", script.replace("item.right", "other.right"), (display,), GENERIC_REASON),
+            ("wrong-display", script.replace("text(selected)", "text(prior)"), (display,), GENERIC_REASON),
+            ("local-receiver", "const prior = [];\n" + script, (display,), GENERIC_REASON),
+            ("self-receiver", script.replace("prior", "selected"), (display,), GENERIC_REASON),
+            ("literal-receiver", script.replace("prior", "true"), (display,), GENERIC_REASON),
+            ("missing-flag", script.replace("/i.test", "/.test"), (display,), GENERIC_REASON),
+            ("extra-flag", script.replace("/i.test", "/ig.test"), (display,), GENERIC_REASON),
+            ("moved-bar", script.replace("amber|birch", "ambe|rbirch"), (display,), GENERIC_REASON),
+            ("escaped-bar", script.replace("|", r"\|", 1), (display,), GENERIC_REASON),
+            ("empty-display", script, ("",), GENERIC_REASON),
+            ("extra-display", script, (display, OUTPUT), GENERIC_REASON),
+        ):
+            step = atif_terminal_step(label, source, *items)
+            self.assert_fixed_map_rejection(label, [step], label, want)
+
+        label = "state-filter-wrong-link"
+        step = atif_terminal_step(label, script, display)
+        step["observation"]["results"][0]["source_call_id"] = "other"
+        self.assert_fixed_map_rejection(label, [step], "other", "observation has no request")
+
+    def test_guarded_patch_explains_unproved_generated_patch_and_effects(self):
+        pattern = r"/^(sample\[[^\r\n]*\])(?:\r?\n)?$/"
+        shell = TERMINAL_SOURCE.removesuffix(TERMINAL_PRINT + "\n")
+        script = (
+            shell + f"const match = r.output.match({pattern});\n"
+            'if (!match) {\n  text("no sample");\n  exit();\n}\n'
+            "const data = `before ${match[1]} after`;\n"
+            "const reply = await tools.apply_patch(data);\n"
+            'text(typeof reply === "string" ? reply : JSON.stringify(reply));\n'
+        )
+        unsupported = "unsupported wrapper"
+        reason = ("patch_effect_not_statically_bounded: "
+                  "The linked display does not establish patch contents or file effects.")
+        ack = "{}"
+        for label, source, items, want in (
+            ("guarded-patch", script, (ack,), reason),
+            ("guard-display", script.replace('"no sample"', json.dumps(ack)), (ack,), reason),
+            ("renamed-capture", script.replace("const match", "const found").replace("!match", "!found")
+             .replace("${match", "${found"), (ack,), reason),
+            ("literal-operand", script.replace("apply_patch(data)", 'apply_patch("sample")'), (ack,), unsupported),
+            ("wrong-capture-receiver", script.replace("r.output", "other.output"), (ack,), unsupported),
+            ("wrong-capture", script.replace("${match[1]}", "${other[1]}"), (ack,), unsupported),
+            ("wrong-guard", script.replace("!match", "!other"), (ack,), unsupported),
+            ("wrong-operand", script.replace("apply_patch(data)", "apply_patch(other)"), (ack,), unsupported),
+            ("wrong-display", script.replace("stringify(reply)", "stringify(data)"), (ack,), unsupported),
+            ("extra-substitution", script.replace("${match[1]}", "${match[1]}${other}"), (ack,), unsupported),
+            ("capture-flag", script.replace("$/);", "$/m);"), (ack,), unsupported),
+            ("capture-class", script.replace(r"[^\r\n]", r"[^\n\r]"), (ack,), unsupported),
+            ("capture-suffix", script.replace(r"\r?\n", r"\r\n?"), (ack,), unsupported),
+            ("capture-escape", script.replace(r"\]", "]"), (ack,), unsupported),
+            ("wrong-ack", script, ("{ }",), unsupported),
+            ("no-ack", script, (), unsupported),
+            ("extra-ack", script, (ack, ack), unsupported),
+            ("earlier-option-error", script.replace(",workdir:", ",unknown:"),
+             (ack,), "unknown or duplicate wrapper option"),
+        ):
+            self.assert_fixed_map_rejection(label, [atif_terminal_step(label, source, *items)], label, want)
+
+        for label, field, value, want in (
+            ("guarded-patch-failed", "header", "Script failed",
+             f"{FAILED_OUTER_REASON}: The receipt does not prove effects or nondispatch. "
+             "It does not identify which operation failed."),
+            ("guarded-patch-bad-header", "header", "Script completed early", unsupported),
+            ("guarded-patch-wrong-repeat", "repeat", script + "\n", unsupported),
+        ):
+            step = atif_terminal_step(label, script, ack)
+            if field == "header":
+                result = step["observation"]["results"][0]
+                result["content"] = result["content"].replace("Script completed", value)
+            else:
+                step["extra"]["tool_call_details"][label]["raw_arguments"] = value
+            self.assert_fixed_map_rejection(label, [step], label, want)
+
+        label = "guarded-patch-after-blocker"
+        first = atif_terminal_step("earlier", 'text("unproved");', OUTPUT)
+        step = atif_terminal_step(label, script, ack)
+        self.assert_fixed_map_rejection(label, [first, step], "earlier", GENERIC_REASON)
+
     def test_fixed_map_requires_complete_statements_and_exact_bindings(self):
         forms = {name: (source, items) for name, source, items in fixed_map_sources()}
         script, displays = forms["pass-through"]

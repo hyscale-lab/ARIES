@@ -178,6 +178,12 @@ PAIR_POLL = re.compile(
 )
 PAIR_REFERENCE = re.compile(PAIR_POLL_REFERENCE)
 JS_IDENTIFIER = r"[a-zA-Z_$][a-zA-Z0-9_$]*"
+COMPOUND_BINDING = (
+    r"(?!(?:await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|"
+    r"false|finally|for|function|if|implements|import|in|instanceof|interface|let|new|null|package|private|"
+    r"protected|public|return|static|super|switch|this|throw|true|try|typeof|var|void|while|with|yield|"
+    r"arguments|eval|JSON|Promise|text|tools)(?![a-zA-Z0-9_$]))" + JS_IDENTIFIER
+)
 POSSIBLE_INNER_CONTROL = re.compile(
     rf'^{JS_SPACE}*(?:const {JS_IDENTIFIER} = |text\({JS_SPACE}*(?:\({JS_SPACE}*)?)?await{JS_SPACE}+tools{JS_SPACE}*'
     rf'''(?:\.{JS_SPACE}*write_stdin|\[{JS_SPACE}*(?:{JS_IDENTIFIER}|"write_stdin"|'write_stdin'){JS_SPACE}*\])'''
@@ -362,8 +368,19 @@ def fixed_map_return(parameters, options, label, output):
             rf"\{{{options}\}}\);{space}return {fixed_map_template(label, output)};{space}\}}")
 
 
+RUNNING_FIXED_MAP_PREFIX = rf"const (?P<array>{COMPOUND_BINDING}) = \[\n  "
+RUNNING_FIXED_MAP_TAIL = fixed_map_tail(
+    rf"(?P<map_array>{JS_IDENTIFIER})", rf"(?P<map_results>{COMPOUND_BINDING})",
+    rf"async \(\[(?P<map_label>{COMPOUND_BINDING}),cmd\]\) => \{{\n"
+    rf"  const (?P<map_shell>{COMPOUND_BINDING}) = await tools\.exec_command\(\{{cmd,{FIXED_MAP_OPTIONS}\}}\);\n"
+    rf"  return `\$\{{(?P=map_label)\.toUpperCase\(\)\}}{PARALLEL_SHELL_TEMPLATE_PREFIX}"
+    rf"\$\{{(?P=map_shell)\.output \|\| (?P<fallback>{JSON_STRING})\}}`;\n\}}",
+    r"(?P=map_results)\.forEach\(text\);",
+)
+
 # Each form fixes the array size and all bindings. Only template text is opaque.
-FIXED_MAP_FORMS = tuple((prefix, re.compile(row), count, tail, receipt, allow_missing_cached_tokens)
+FIXED_MAP_FORMS = tuple((re.compile(prefix if receipt == "running" else re.escape(prefix)),
+                         re.compile(row), count, tail, receipt, allow_missing_cached_tokens)
                         for prefix, row, count, tail, receipt, allow_missing_cached_tokens in (
     ("const cmds = [\n  ", rf"\[{FIXED_MAP_STRING}, \{{cmd:{FIXED_MAP_COMMAND},{FIXED_MAP_OPTIONS}\}}\]",
      FIXED_MAP_TRIPLE, fixed_map_tail(
@@ -414,6 +431,8 @@ FIXED_MAP_FORMS = tuple((prefix, re.compile(row), count, tail, receipt, allow_mi
                                             "n", "r.output.trim()"),
         rf"text\(results\.join\((?P<separator>{JSON_STRING})\)\);"),
       "joined", False),
+    (RUNNING_FIXED_MAP_PREFIX, rf"\[{FIXED_MAP_STRING},{FIXED_MAP_COMMAND}\]",
+     FIXED_MAP_QUAD, RUNNING_FIXED_MAP_TAIL, "running", False),
 ))
 STANDALONE_DIAGNOSTIC_AGENT_VERSION = "0.144.1"
 STANDALONE_CAPTURE = re.compile(
@@ -475,12 +494,6 @@ MIXED_PATCH_REJECTION = ("patch_effect_not_statically_bounded: "
 MIXED_SHELL_PLAN_REASON = ("plan_or_mixed_plan_nonconsumption_not_reviewed: "
                            "The mixed shell and plan output-only layout is unsupported.")
 
-COMPOUND_BINDING = (
-    r"(?!(?:await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|"
-    r"false|finally|for|function|if|implements|import|in|instanceof|interface|let|new|null|package|private|"
-    r"protected|public|return|static|super|switch|this|throw|true|try|typeof|var|void|while|with|yield|"
-    r"arguments|eval|JSON|Promise|text|tools) )" + JS_IDENTIFIER
-)
 COMPOUND_PLAN_PREFIX = (
     rf"(?P<plan>const (?P<plan_binding>{COMPOUND_BINDING}) = await {MIXED_PLAN_START}"
     rf"(?:,\n  {PLAN_BEFORE_SHELL_COMPACT_STEP}){{{PLAN_BEFORE_SHELL_TYPED_STEPS - 1}}}\n\]\}}\);\n)"
@@ -518,6 +531,28 @@ COMPOUND_PROJECTION_INPUT = re.compile(
     rf"|text\((?P=plan_binding)\.output\);\n{COMPOUND_SHELL_OUTPUT}\n)"
 )
 
+# Match the framing of the source regex literal as text.
+STATE_FILTER_LITERAL = (
+    r"/[A-Za-z]{5}\|[A-Za-z]{5}\|[A-Za-z]{5}\|[A-Za-z]{3}\|"
+    r"[A-Za-z]{5}\|[A-Za-z]{6}\|[A-Za-z]{6}\|[A-Za-z]{4}/i"
+)
+STATE_FILTER_INPUT = re.compile(
+    rf"const (?P<selected>{COMPOUND_BINDING}) = (?P<receiver>{COMPOUND_BINDING})\.filter\("
+    rf"(?P<item>{COMPOUND_BINDING}) => {STATE_FILTER_LITERAL}\.test\("
+    rf"(?P=item)\.{JS_IDENTIFIER}\+(?P<join>{JSON_STRING})\+(?P=item)\.{JS_IDENTIFIER}\)\);\n"
+    r"text\((?P=selected)\);\n"
+)
+GUARDED_PATCH_LITERAL = r"/\^\([A-Za-z]{6}" + re.escape(r"\[[^\r\n]*\])(?:\r?\n)?$/")
+GUARDED_PATCH_INPUT = re.compile(
+    rf"const r = await {COMPOUND_SHELL_MEMBER};\n"
+    rf"const (?P<capture>{COMPOUND_BINDING}) = r\.output\.match\({GUARDED_PATCH_LITERAL}\);\n"
+    rf"if \(!(?P=capture)\) \{{\n  text\((?P<guard_text>{JSON_STRING})\);\n  exit\(\);\n\}}\n"
+    rf"const (?P<data>{COMPOUND_BINDING}) = `{FIXED_MAP_TEMPLATE_TEXT}"
+    rf"\$\{{(?P=capture)\[1\]\}}{FIXED_MAP_TEMPLATE_TEXT}`;\n"
+    rf"const (?P<reply>{COMPOUND_BINDING}) = await tools\.apply_patch\((?P=data)\);\n"
+    r'text\(typeof (?P=reply) === "string" \? (?P=reply) : JSON\.stringify\((?P=reply)\)\);\n'
+)
+
 # ATIF renders text items as Python literals. Decode only the structured display.
 REPR_ESCAPE = r"""\\(?:[\\'"nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})"""
 REPR_PLAIN = r"[^{}\\\x00-\x1f\x7f]*"
@@ -539,6 +574,9 @@ RUNNING_WRAPPER_HEADER = r"Script running with cell ID {cell}\nWall time [1-9][0
 RUNNING_WRAPPER_RECEIPT = re.compile(RUNNING_WRAPPER_HEADER.format(cell="[1-9][0-9]?"))
 RUNNING_COMPOUND_HEADER = RUNNING_WRAPPER_HEADER.format(cell="[1-9]")
 RUNNING_PARALLEL_RECEIPT = re.compile(RUNNING_COMPOUND_HEADER)
+RUNNING_FIXED_MAP_RECEIPT = re.compile(
+    r"Script running with cell ID [1-9]\nWall time [0-9]{2}\.[0-9] seconds\nOutput:\n"
+)
 RUNNING_PATCH_SHELL_HEADER = RUNNING_COMPOUND_HEADER.replace(r"\n", r"\\n")
 RUNNING_PATCH_SHELL_RECEIPT = re.compile(
     rf"\[{TEXT_ITEM}'{RUNNING_PATCH_SHELL_HEADER}'\}}, {TEXT_ITEM}'\{{\}}'\}}\]"
@@ -554,6 +592,10 @@ WRAPPER_RESULT = re.compile(
     rf"{TEXT_ITEM}({REPR_TEXT})\}}(, {TEXT_ITEM}(?P<second>{REPR_TEXT})\}})?\]"
 )
 OPAQUE_SINGLE_QUOTED_PLAIN = r"[^'\\\x00-\x1f\x7f]*"
+STATE_FILTER_RESULT = re.compile(
+    rf"""{TEXT_ITEM}(?P<quote>['"])(?:(?!(?P=quote))[^\\\x00-\x1f\x7f]|{REPR_ESCAPE})+(?P=quote)\}}\]"""
+)
+GUARDED_PATCH_RESULT = re.compile(rf"{TEXT_ITEM}'\{{\}}'\}}\]")
 COMPLETED_PATCH_SHELL_RESULT = re.compile(
     rf"{TEXT_ITEM}'\{{\}}'\}}, "
     rf"{TEXT_ITEM}'(?!'){OPAQUE_SINGLE_QUOTED_PLAIN}(?:{REPR_ESCAPE}{OPAQUE_SINGLE_QUOTED_PLAIN})*'\}}\]"
@@ -1201,6 +1243,10 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                     raise Unsupported("typed_live_shell_requires_foreground_chain_proof: "
                                       "The outer wrapper completed, but the inner shell result reports a live session. "
                                       "The foreground chain is unproved.") from None
+                if (start and reason == "unsupported wrapper" and standalone_source_matches
+                        and proved_guarded_patch(call, script, result, step)):
+                    raise Unsupported("patch_effect_not_statically_bounded: "
+                                      "The linked display does not establish patch contents or file effects.") from None
                 raise
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
@@ -1230,6 +1276,8 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
         if plan_before_shell_source_matches and (
                 reason := compound_plan_diagnostic(call, script, result, step, final_shell_request)):
             raise Unsupported(reason)
+        if standalone_source_matches and proved_state_filter(call, script, result, step):
+            raise Unsupported("effect_or_omission_unproved: Receiver provenance, effects, and safe omission are unproved.")
     if name == "Bash":
         return bash_record(call, result, extra, metadata, context, response_check)
     if name == "Read":
@@ -1954,6 +2002,8 @@ def check_parallel_shell_web_display(text, invalid):
 
 def check_fixed_map_literals(source, invalid):
     for key, token in source.groupdict().items():
+        if key.startswith("map_"):
+            continue
         if key in {"yield_time", "tokens"}:
             wrapper_number(token)
             continue
@@ -1967,18 +2017,16 @@ def check_fixed_map_literals(source, invalid):
 
 
 def fixed_map_diagnostic(call, script, result, step):
-    if (not script.startswith(("const cmds = [", "const files = [", "const names=["))
-            or len(script) > MAX_WRAPPER_REQUEST_BYTES or not edit_text(script)
-            or len(script.encode()) > MAX_WRAPPER_REQUEST_BYTES):
+    if not script.startswith("const ") or not bounded_mixed_source(script):
         return None
     invalid = "invalid fixed map evidence"
     for prefix, row, count, tail, receipt, allow_missing_cached_tokens in FIXED_MAP_FORMS:
-        if not script.startswith(prefix):
+        if not (head := prefix.match(script)):
             continue
-        lines = prefix.endswith("\n  ")
+        lines = head[0].endswith("\n  ")
         separator = ",\n  " if lines else ","
         closing = "\n]" if lines else "]"
-        offset = len(prefix)
+        offset = head.end()
         members = []
         for index in range(count):
             end = closing if index == count - 1 else separator
@@ -1993,8 +2041,16 @@ def fixed_map_diagnostic(call, script, result, step):
             with suppress(Unsupported):
                 for source in (*members, statements):
                     check_fixed_map_literals(source, invalid)
-                check_terminal_wrapper_evidence(call, script, step, "fixed map", exact_llm_count=False,
+                check_terminal_wrapper_evidence(call, script, step, "fixed map", exact_llm_count=receipt == "running",
                                                 allow_missing_cached_tokens=allow_missing_cached_tokens)
+                if receipt == "running":
+                    array, group, label, shell = statements.group("map_array", "map_results", "map_label", "map_shell")
+                    require(array == head["array"] and group != array and label != "cmd"
+                            and shell not in {label, "cmd"}, invalid)
+                    if running_wrapper_receipt(result, RUNNING_FIXED_MAP_RECEIPT):
+                        return ("shell_literal_form_unproved: The callback-bound command is not a direct literal "
+                                "request. The running receipt does not establish per-member dispatch or results.")
+                    continue
                 receipt_items = count if receipt == "per-row" else 1
                 items = parallel_shell_receipt(result, receipt_items)
                 if not items or len(items) != receipt_items:
@@ -2130,6 +2186,34 @@ def mixed_patch_headers(literal):
 def bounded_mixed_source(script):
     return (len(script) <= MAX_WRAPPER_REQUEST_BYTES and edit_text(script)
             and len(script.encode()) <= MAX_WRAPPER_REQUEST_BYTES)
+
+
+def proved_state_filter(call, script, result, step):
+    if not bounded_mixed_source(script) or not (source := STATE_FILTER_INPUT.fullmatch(script)):
+        return False
+    with suppress(Unsupported):
+        invalid = "unproved filter source or receipt"
+        require(source["receiver"] != source["selected"] and edit_text(json.loads(source["join"])), invalid)
+        check_terminal_wrapper_evidence(call, script, step, "state filter", allow_missing_cached_tokens=False)
+        content = result.get("content")
+        require(isinstance(content, str) and len(content) <= MAX_WRAPPER_RECEIPT_CHARS
+                and edit_text(content) and len(content.encode()) <= MAX_WRAPPER_RECEIPT_CHARS, invalid)
+        return bool(wrapper_receipt(result, COMPLETED_COMPOUND_HEADER, result_pattern=STATE_FILTER_RESULT))
+    return False
+
+
+def proved_guarded_patch(call, script, result, step):
+    if not bounded_mixed_source(script) or not (source := GUARDED_PATCH_INPUT.fullmatch(script)):
+        return False
+    with suppress(Unsupported):
+        invalid = "unproved guarded patch source or receipt"
+        bindings = ("r", *source.group("capture", "data", "reply"))
+        require(not source["quote"] and len(set(bindings)) == len(bindings) and "exit" not in bindings
+                and edit_text(json.loads(source["guard_text"])), invalid)
+        check_literal_shell_member(source, invalid)
+        check_terminal_wrapper_evidence(call, script, step, "guarded patch", allow_missing_cached_tokens=False)
+        return bool(wrapper_receipt(result, COMPLETED_COMPOUND_HEADER, result_pattern=GUARDED_PATCH_RESULT))
+    return False
 
 
 def completed_mixed_plan_patch(call, script, result, step):
