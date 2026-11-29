@@ -231,7 +231,7 @@ def observe(root_fd, seq, binding, reply):
     coverage = {"trace_bytes": None, "diagnostic_bytes": None, "descendants": None,
                 "first_guest_event": None, "last_guest_event": None, "observer": None,
                 "initial_exec_unix": None, "root_exit_unix": None, "root_exit": None,
-                "exit_comparison": "unknown",
+                "exit_comparison": "unknown", "root_exec_to_exit_us": None,
                 "tracee_reports_after_root_exit": None, "trace_boot_id": None,
                 "trace_log_receipt": "unconfirmed", "collector_profile_matches": False,
                 "interior_event_completeness": "unverified"}
@@ -284,15 +284,24 @@ def observe(root_fd, seq, binding, reply):
         parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply)
         coverage.update(lineage)
         exec_at = lineage["initial_exec_unix"]
+        root_exit_at = lineage["root_exit_unix"]
+        root_elapsed = None
         if exec_at is not None and observer.get("armed") is True:
             exec_us = int(exec_at.replace(".", ""))
             # strace displays microseconds. Do not compare guest and host clocks.
             if exec_us * 1000 + 1000 < observer["armed_unix_ns"]:
                 gaps.add("exec-before-observer-arm")
+            if root_exit_at is not None:
+                root_elapsed = int(root_exit_at.replace(".", "")) - exec_us
+                if root_elapsed < -1:
+                    gaps.add("root-exit-before-exec")
         if not gaps:
             coverage["trace_log_receipt"] = "received"
+            if root_elapsed is not None and root_elapsed >= 0 and "ambiguous-pid-lifetime" not in parsed:
+                coverage["root_exec_to_exit_us"] = root_elapsed
         if gaps.intersection({"root-attach-mismatch", "exec-before-observer-arm",
-                              "observer-not-armed", "invalid-observer-clock", "unexpected-collector-profile"}):
+                              "root-exit-before-exec", "observer-not-armed",
+                              "invalid-observer-clock", "unexpected-collector-profile"}):
             coverage["exit_comparison"] = "unknown"
             effects.clear()
         gaps.update(parsed)

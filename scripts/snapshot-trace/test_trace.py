@@ -30,7 +30,8 @@ def classify(work, *groups, passive=None, ids=True, identity=None, boot_id=None,
             continue
         trace = work / str(seq)
         trace.mkdir()
-        raw = "".join(f"{pid} 123.000001 {event}\n" for pid, event in lines)
+        raw = "".join(f"{pid} {stamp[0] if stamp else '123.000001'} {event}\n"
+                      for pid, event, *stamp in lines)
         (trace / "syscalls").write_text(raw)
         (trace / "diagnostics").write_text(f"strace: Process {diagnostic_pid} attached\n")
         (trace / "observer.json").write_text(json.dumps({
@@ -224,6 +225,25 @@ class ShadowReceipt(unittest.TestCase):
         self.assertEqual(row["coverage"]["trace_log_receipt"], "unconfirmed")
         self.assertEqual(row["coverage"]["exit_comparison"], "unknown")
         self.assertEqual(row["call_effect"], "unknown")
+
+    def test_root_exit_before_exec_invalidates_guest_status_and_elapsed(self):
+        exec_at = (*EXEC, "123.000003")
+        with tempfile.TemporaryDirectory(dir=HERE) as tmp:
+            reversed_root, rounded, concurrent = classify(
+                Path(tmp), ([exec_at, (*EXIT, "123.000001")], 0),
+                ([exec_at, (*EXIT, "123.000002")], 0),
+                ([exec_at, (10, "clone(flags=SIGCHLD) = 11", "123.000005"),
+                  (11, "+++ exited with 0 +++", "123.000004"), (*EXIT, "123.000006")], 0),
+            )
+        self.assertIn("root-exit-before-exec", reversed_root["coverage_gaps"])
+        self.assertEqual(reversed_root["coverage"]["exit_comparison"], "unknown")
+        self.assertIsNone(reversed_root["coverage"]["root_exec_to_exit_us"])
+        self.assertEqual(reversed_root["first_reply"], {"host_ns": 17, "exit_code": 0})
+        self.assertEqual(reversed_root["dispatch_to_reply_ns"], 7)
+        self.assertNotIn("root-exit-before-exec", rounded["coverage_gaps"])
+        self.assertIsNone(rounded["coverage"]["root_exec_to_exit_us"])
+        self.assertEqual(concurrent["coverage"]["exit_comparison"], "match")
+        self.assertEqual(concurrent["coverage"]["root_exec_to_exit_us"], 3)
 
     def test_endpoints_do_not_prove_interior_event_completeness(self):
         consuming = (10, 'read(9<pipe:[17]>, ""..., 1) = 1')

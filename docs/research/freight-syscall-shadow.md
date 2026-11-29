@@ -143,9 +143,13 @@ lost descendant exit is a coverage gap, not a clean trace.
 The first diagnostic attach must identify the reported root PID.
 The initial exec must not precede the arm timestamp on the same guest
 clock, apart from the trace's one-microsecond resolution. A clock
-conflict stays unknown. A received log with exec and exit cannot prove
-that there are no gaps or filters between those events. A signal is
-not a numeric exit match. A missing result cannot match a signal.
+conflict stays unknown. An exit more than one microsecond before the
+same root's exec makes its status comparison and elapsed time unknown.
+Do not infer an elapsed time from any negative interval. Keep raw guest
+stamps and separate host reply timing. Do not sort concurrent PIDs by
+guest timestamp to validate their lifetimes. A received log with exec
+and exit cannot prove there are no gaps or filters between those events.
+A signal is not a numeric exit match. A missing result cannot match a signal.
 
 Record the first and last guest trace timestamps, initial exec, root
 exit and post-root descendant observations. The trace includes runc
