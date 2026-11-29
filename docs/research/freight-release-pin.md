@@ -18,7 +18,10 @@ Both arms use the actual stock completion check and the same synchronous
 workload and event-feed census. A running tool or known background progress
 keeps the VM live. The guard also refuses non-leaf role cgroups and distinct
 network namespaces. It checks TCP only after it verifies both roles share
-one namespace. The first eligible boundary after live progress publishes.
+one namespace. TCP and TCP6 must both have a valid header and complete,
+recognized rows. A valid header-only table has zero connections. Malformed
+rows, unknown states, incomplete input, or read failures stop the arm.
+The first eligible boundary after live progress publishes.
 An invalid census, unknown operation result, or broken lineage stops the run.
 The first and final eligible boundaries publish. All other eligible boundaries
 also publish except for the one admitted treatment skip.
@@ -95,6 +98,24 @@ Capture the prepared scope, setup meters, final oracle, cleanup, and retained
 storage horizon outside this launcher. Stop the arm on an uncertain release,
 publication, or restore. Keep its receipts. Do not retry from the stock arm
 or from an older generation.
+
+## Sacrificial three-call preflight
+
+Use a separate approved service and scope. Add `--freight-prefix-only` to
+the preceding command with `ARM=release-pin-unsafe`. There is no prefix mode
+for the stock reference. The source pair is unchanged.
+
+The host stops after the actual terminal reply to call 3. It does not
+checkpoint that boundary or submit call 4. If call 3 does not return a terminal
+reply, the run fails. The helper audits exactly three requests, dispatches and
+replies, the one publication, the skip, and both fresh restores of the same
+child. Success requires `replay_prefix_end` in `events.jsonl`,
+`freight_prefix_audited` in `lifecycle.jsonl`, and `prefix-sandbox-id`. Use that
+ID for scoped cleanup. If the prefix fails, preserve its receipts and use
+the verified launch and `restore_created` IDs for cleanup.
+
+The prefix does not run final inspection or the artifact oracle. It does not
+emit a full-session end receipt and does not qualify for a workload score.
 
 ## Receipts and comparison
 

@@ -1,9 +1,9 @@
 diff --git a/cmd/aries-agentenv-replay/freight_lifecycle.go b/cmd/aries-agentenv-replay/freight_lifecycle.go
 new file mode 100644
-index 0000000..120c25e
+index 0000000..ec48737
 --- /dev/null
 +++ b/cmd/aries-agentenv-replay/freight_lifecycle.go
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,110 @@
 +package main
 +
 +import (
@@ -14,13 +14,19 @@ index 0000000..120c25e
 +	"fmt"
 +	"net"
 +	"net/url"
++	"os"
++	"path/filepath"
 +
 +	"github.com/hyscale-lab/aries/pkg/replay/harbor"
 +)
 +
 +var freightArm = flag.String("freight-disposable-arm", "", "isolated Freight replay only: stock or release-pin-unsafe")
++var freightPrefixOnly = flag.Bool("freight-prefix-only", false, "sacrificial Freight preflight: stop after call 3 and audit the prefix")
 +
 +func (l *stockLifecycle) configureFreight(arm string, r *harbor.Recording) error {
++	if *freightPrefixOnly && arm != "release-pin-unsafe" {
++		return errors.New("Freight prefix preflight requires the disposable release-pin arm")
++	}
 +	if arm == "" {
 +		return nil
 +	}
@@ -68,6 +74,20 @@ index 0000000..120c25e
 +	return nil
 +}
 +
++func (l *stockLifecycle) finishFreightPrefix(ctx context.Context) error {
++	if l.pending || l.freightArm != "release-pin-unsafe" {
++		return errors.New("Freight prefix must stop on the live release-pin replacement VM")
++	}
++	done, err := l.exchange(ctx, "prefix-audit", 6, nil)
++	if err != nil {
++		return err
++	}
++	if done.Action != "prefix_audited" || done.Snapshot != l.snapshot || done.Sandbox != l.g.sandbox {
++		return errors.New("Freight prefix audit did not confirm the live replacement VM")
++	}
++	return os.WriteFile(filepath.Join(*checkpointDir, "prefix-sandbox-id"), []byte(l.g.sandbox+"\n"), 0600)
++}
++
 +func (l *stockLifecycle) consider(ctx context.Context, step int, reason string) (bool, error) {
 +	action := "live"
 +	block := ""
@@ -96,10 +116,10 @@ index 0000000..120c25e
 +}
 diff --git a/cmd/aries-agentenv-replay/freight_lifecycle_test.go b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
 new file mode 100644
-index 0000000..0c9a9ff
+index 0000000..cd173a5
 --- /dev/null
 +++ b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,223 @@
 +package main
 +
 +import (
@@ -130,6 +150,8 @@ index 0000000..0c9a9ff
 +		{"release-pin-unsafe", "checkpoint", "consider:4 checkpoint:4", "seed-vm"},
 +		{"release-pin-unsafe", "running", "consider:4 checkpoint:4 restore:5 consider:5 consider:6 audit:0", "seed-vm vm-5 vm-5"},
 +		{"release-pin-unsafe", "progress", "consider:4 checkpoint:4 restore:5 consider:5 consider:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-5"},
++		{"release-pin-unsafe", "prefix", "consider:4 checkpoint:4 restore:5 consider:5 skip:5 restore:6 prefix-audit:6", "seed-vm vm-5 vm-6"},
++		{"release-pin-unsafe", "prefix-running", "consider:4 checkpoint:4 restore:5 consider:5 skip:5 restore:6", "seed-vm vm-5 vm-6"},
 +	} {
 +		t.Run(tc.arm+"/"+tc.fault, func(t *testing.T) {
 +			dir := t.TempDir()
@@ -163,6 +185,9 @@ index 0000000..0c9a9ff
 +        parent = 'child-6'
 +    assert snapshot == parent, (step, vm, snapshot, parent)
 +    result = {'snapshot': snapshot, 'sandbox': 'vm-' + step, 'token': 'test-token'}
++elif phase == 'prefix-audit':
++    assert (vm, snapshot, step) == ('vm-6', 'child-4', '6')
++    result = {'action': 'prefix_audited', 'snapshot': snapshot, 'sandbox': vm}
 +else:
 +    result = {}
 +if not fault:
@@ -192,15 +217,26 @@ index 0000000..0c9a9ff
 +				r.Events = append(r.Events, harbor.Event{Step: i + 4, Sequence: uint64(i + 1)})
 +			}
 +			r.Events = append(r.Events, harbor.Event{Step: 7, Wait: time.Millisecond})
++			prefix := strings.HasPrefix(tc.fault, "prefix")
++			var stopAfter uint64
++			if prefix {
++				stopAfter = 3
++				r.Plan.Calls = append(r.Plan.Calls, replay.Call{Sequence: 4, Operation: "Exec", ToolCallID: "4"})
++				r.Events = append(r.Events, harbor.Event{Step: 7, Sequence: 4})
++			}
 +			var guests []string
 +			var timing []harbor.Receipt
++			var prefixEnd, sessionEnd bool
 +			err := harbor.Run(t.Context(), r, harbor.Hooks{
-+				Lifecycle: l.hooks(),
-+				Boundary:  func(context.Context, string, int) error { return nil },
++				Lifecycle:      l.hooks(),
++				Boundary:       func(context.Context, string, int) error { return nil },
++				StopAfterReply: stopAfter,
 +				Record: func(r harbor.Receipt) error {
 +					if strings.HasPrefix(r.Event, "checkpoint_consider_") {
 +						timing = append(timing, r)
 +					}
++					prefixEnd = prefixEnd || r.Event == "replay_prefix_end"
++					sessionEnd = sessionEnd || r.Event == "session_end"
 +					return nil
 +				},
 +				Exec: func(_ context.Context, c replay.Call) (core.CommandResult, error) {
@@ -222,15 +258,25 @@ index 0000000..0c9a9ff
 +					if c.Sequence == 2 && tc.fault == "running" {
 +						return core.CommandResult{ExitCode: harbor.ProcessRunning}, nil
 +					}
++					if c.Sequence == 3 && tc.fault == "prefix-running" {
++						return core.CommandResult{ExitCode: harbor.ProcessRunning}, nil
++					}
 +					return core.CommandResult{}, nil
 +				},
 +				RelaxedMeasuredStatus: true,
 +			})
 +			if err == nil {
-+				err = l.finish(t.Context(), nil)
++				if prefix {
++					err = l.finishFreightPrefix(t.Context())
++				} else {
++					err = l.finish(t.Context(), nil)
++				}
 +			}
-+			if (err != nil) != (tc.fault == "skip" || tc.fault == "checkpoint") {
++			if (err != nil) != (tc.fault == "skip" || tc.fault == "checkpoint" || tc.fault == "prefix-running") {
 +				t.Fatalf("unexpected replay outcome: %v", err)
++			}
++			if prefix && (sessionEnd || prefixEnd != (err == nil)) {
++				t.Fatalf("prefix end: %t, full session end: %t, error: %v", prefixEnd, sessionEnd, err)
 +			}
 +			if got := strings.Join(guests, " "); got != tc.guests {
 +				t.Fatalf("dispatch: %s, want %s", got, tc.guests)
@@ -367,7 +413,7 @@ index 5ee4ae5..d4323cc 100644
 +	}
 +	return h
 diff --git a/cmd/aries-agentenv-replay/main.go b/cmd/aries-agentenv-replay/main.go
-index c5c6339..c857cc9 100644
+index c5c6339..3bad37c 100644
 --- a/cmd/aries-agentenv-replay/main.go
 +++ b/cmd/aries-agentenv-replay/main.go
 @@ -112,0 +113,7 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Write
@@ -386,10 +432,21 @@ index c5c6339..c857cc9 100644
 +		if err := enc.Encode(map[string]any{
 +			"event": "freight_experiment_configuration", "arm": *freightArm,
 +			"selection": "retrospective_trace_schedule", "nominated_sequence": 2, "nominated_step": 5,
-+			"production_release_authorized": false, "live_tracing_enabled": false,
++			"production_release_authorized": false, "live_tracing_enabled": false, "prefix_only": *freightPrefixOnly,
 +		}); err != nil {
 +			return err
 +		}
+@@ -144,0 +157,4 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Write
++	var stopAfter uint64
++	if *freightPrefixOnly {
++		stopAfter = 3
++	}
+@@ -146,0 +163 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Write
++		StopAfterReply:        stopAfter,
+@@ -181,0 +199,3 @@ func replayGuest(ctx context.Context, g guest, r *harbor.Recording, out io.Write
++	if *freightPrefixOnly {
++		return lifecycle.finishFreightPrefix(ctx)
++	}
 diff --git a/pkg/replay/harbor/checkpoint.go b/pkg/replay/harbor/checkpoint.go
 index a12846d..f012069 100644
 --- a/pkg/replay/harbor/checkpoint.go
@@ -440,8 +497,40 @@ index a12846d..f012069 100644
 +		return nil
 +	}
 +	return h.checkpoint(ctx, step)
+diff --git a/pkg/replay/harbor/run.go b/pkg/replay/harbor/run.go
+index 3b6ba18..67f8ec0 100644
+--- a/pkg/replay/harbor/run.go
++++ b/pkg/replay/harbor/run.go
+@@ -23,0 +24 @@ type Hooks struct {
++	StopAfterReply         uint64 // Nonzero only for an explicitly bounded serial preflight.
+@@ -129,0 +131,3 @@ func Run(ctx context.Context, r *Recording, h Hooks) (runErr error) {
++	if h.StopAfterReply != 0 && (h.Lifecycle == nil || r.SourcePlayback) {
++		return errors.New("bounded preflight requires a live checkpoint replay")
++	}
+@@ -185 +189,3 @@ func Run(ctx context.Context, r *Recording, h Hooks) (runErr error) {
+-			sessionReceipt.Event = "session_end"
++			if sessionReceipt.Event != "replay_prefix_end" {
++				sessionReceipt.Event = "session_end"
++			}
+@@ -207,0 +214,3 @@ func Run(ctx context.Context, r *Recording, h Hooks) (runErr error) {
++			if h.StopAfterReply != 0 {
++				return errors.New("bounded preflight requires serial calls")
++			}
+@@ -257,0 +267,8 @@ func Run(ctx context.Context, r *Recording, h Hooks) (runErr error) {
++		if h.StopAfterReply == call.Sequence && h.StopAfterReply != 0 {
++			if out.ExitCode < 0 || len(h.lifecycle.handles) != 0 {
++				return errors.New("bounded preflight did not reach a terminal tool reply")
++			}
++			sessionReceipt.Event = "replay_prefix_end"
++			sessionReceipt.Step, sessionReceipt.Sequence = e.Step, call.Sequence
++			return nil
++		}
+@@ -269,0 +287,3 @@ func Run(ctx context.Context, r *Recording, h Hooks) (runErr error) {
++	if h.StopAfterReply != 0 {
++		return errors.New("bounded preflight did not reach its stop boundary")
++	}
 diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/checkpoint.py
-index 90163a7..4515c76 100644
+index 90163a7..1bf195d 100644
 --- a/scripts/zb-trace/stock/checkpoint.py
 +++ b/scripts/zb-trace/stock/checkpoint.py
 @@ -5,0 +6 @@ import hashlib
@@ -451,11 +540,42 @@ index 90163a7..4515c76 100644
 @@ -12,0 +15,2 @@ import tomllib
 +from urllib.error import HTTPError
 +from urllib.parse import urlsplit
-@@ -19,0 +24,26 @@ now = time.monotonic_ns
+@@ -19,0 +24,59 @@ now = time.monotonic_ns
 +FREIGHT_STEPS = (4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 20)
 +FREIGHT_SEED = '01a22655-3ec1-79b1-bdff-6e8f54771b9b'
 +FREIGHT_ARMS = ('stock', 'release-pin-unsafe')
 +FREIGHT_CENSUS = r'''set -eu
++export LC_ALL=C
++tcp_count() {
++    # An exact final marker proves the table ended with a newline and the read succeeded.
++    { if cat "$1"; then printf ".\n"; else printf "read failure\n"; fi; } | awk -v address_size="$2" '
++        function hex(s, n) { return length(s) == n && s ~ /^[0-9A-F]+$/ }
++        function pair(s, x, y, a) {
++            return split(s, a, ":") == 2 && hex(a[1], x) && hex(a[2], y)
++        }
++        NR == 1 {
++            endpoint = address_size == 8 ? "rem_address" : "remote_address"
++            if (NF != 12 || $1 != "sl" || $2 != "local_address" || $3 != endpoint || $4 != "st" ||
++                $5 != "tx_queue" || $6 != "rx_queue" || $7 != "tr" || $8 != "tm->when" ||
++                $9 != "retrnsmt" || $10 != "uid" || $11 != "timeout" || $12 != "inode") bad = 1
++            next
++        }
++        $0 == "." { if (footer) bad = 1; footer = 1; next }
++        {
++            short = $4 ~ /^(03|06|0C)$/
++            if (footer || (NF != 17 && !(NF == 12 && short)) ||
++                $1 !~ /^[0-9]+:$/ || !pair($2, address_size, 4) || !pair($3, address_size, 4) ||
++                $4 !~ /^0[1-9ABC]$/ || !pair($5, 8, 8) || !pair($6, 2, 8) || !hex($7, 8) ||
++                $8 !~ /^[0-9]+$/ || $9 !~ /^[0-9]+$/ || $10 !~ /^[0-9]+$/ ||
++                $11 !~ /^[0-9]+$/ || $12 !~ /^[0-9A-Fa-f]+$/) bad = 1
++            if (NF == 17) {
++                for (i = 13; i <= 17; i++) if ($i !~ /^-?[0-9]+$/) bad = 1
++            }
++            if ($4 !~ /^(06|07|0A)$/) n++
++        }
++        END { if (bad || !footer) exit 1; print n+0 }
++    '
++}
 +work_net=
 +for n in zb-workload zb-event-feed;do
 +    state=$(runc state "$n")
@@ -474,11 +594,13 @@ index 90163a7..4515c76 100644
 +    if [ "$n" = zb-workload ]; then work_net=$ns; fi
 +done
 +if [ "$work_net" = "$ns" ]; then
-+    awk '$4 ~ /^(01|02|03|04|05|08|09|0B)$/ {n++} END{print "inflight",n+0}' /proc/$id/net/tcp /proc/$id/net/tcp6
++    tcp=$(tcp_count /proc/$id/net/tcp 8)
++    tcp6=$(tcp_count /proc/$id/net/tcp6 32)
++    echo "inflight $((tcp + tcp6))"
 +else
 +    echo 'inflight unchecked'
 +fi'''
-@@ -33,0 +64,29 @@ def atomic(path, obj):
+@@ -33,0 +97,29 @@ def atomic(path, obj):
 +def progress_allows_pause(current, expected):
 +    def parse(roster):
 +        if len(roster) != 3:
@@ -508,7 +630,7 @@ index 90163a7..4515c76 100644
 +    return actual[1]
 +
 +
-@@ -138,3 +197,14 @@ class Pilot:
+@@ -138,3 +230,14 @@ class Pilot:
 -        with urllib.request.urlopen(request, timeout=240) as response:
 -            raw = response.read()
 -            return json.loads(raw) if raw else {}
@@ -526,7 +648,7 @@ index 90163a7..4515c76 100644
 +        finally:
 +            if metered:
 +                self.event('freight_api_end', method=method, path=path, begin_ns=start, ok=ok)
-@@ -154,0 +225,140 @@ class Pilot:
+@@ -154,0 +258,140 @@ class Pilot:
 +    def require_absent(self, target):
 +        try:
 +            self.api('GET', target)
@@ -667,19 +789,19 @@ index 90163a7..4515c76 100644
 +        print(json.dumps({'suspended': True}), flush=True)
 +        return dict(snapshot=a.snapshot)
 +
-@@ -200 +410,2 @@ class Pilot:
+@@ -200 +443,2 @@ class Pilot:
 -                self.api('DELETE', '/sandboxes/' + a.sandbox)
 +                target = '/sandboxes/' + a.sandbox
 +                self.api('DELETE', target)
-@@ -202,0 +414,2 @@ class Pilot:
+@@ -202,0 +447,2 @@ class Pilot:
 +                if a.freight_disposable_arm:
 +                    self.require_absent(target)
-@@ -255,0 +469,4 @@ class Pilot:
+@@ -255,0 +502,4 @@ class Pilot:
 +        if a.freight_disposable_arm:
 +            self.record(a.snapshot)
 +            if self.work.get('sandbox_id') != a.sandbox or not self.work['allow_zero']:
 +                raise ValueError('restore requires the confirmed release of the current Freight VM')
-@@ -266,0 +484,8 @@ class Pilot:
+@@ -266,0 +517,8 @@ class Pilot:
 +        if a.freight_disposable_arm:
 +            rows = [json.loads(line) for line in self.events.read_text().splitlines()]
 +            exits = [r for r in rows if r['event'] == 'source_exit']
@@ -688,7 +810,7 @@ index 90163a7..4515c76 100644
 +                    or (exits[-1]['source_pid'], exits[-1]['source_start_ticks']) == (pid, ticks)
 +                    or sandbox in prior_ids or sandbox in {r['source_sandbox_id'] for r in exits}):
 +                raise ValueError('restore is not a fresh VM on the released Freight generation')
-@@ -281,0 +507,13 @@ class Pilot:
+@@ -281,0 +540,13 @@ class Pilot:
 +            if self.a.freight_disposable_arm:
 +                through = events[:events.index(e)]
 +                released = next(r for r in reversed(through) if r['event'] == 'source_exit')
@@ -702,27 +824,80 @@ index 90163a7..4515c76 100644
 +                           restore_step=e['step'], restore_phase=e['phase'], publication_step=b['step'],
 +                           source_sandbox_id=released['source_sandbox_id'], source_exit_phase=released['phase'],
 +                           elapsed_ns=ready[0]['time_ns'] - e['begin_ns'])
-@@ -308 +546 @@ if __name__ == '__main__':
+@@ -304,0 +576,52 @@ class Pilot:
++    def prefix_audit(self):
++        a = self.a
++        if a.freight_disposable_arm != 'release-pin-unsafe' or a.step != 6:
++            raise ValueError('Freight prefix audit requires the disposable call-3 replacement')
++        events = [json.loads(line) for line in (a.output/'events.jsonl').read_text().splitlines()]
++        tool_events = ('tool_request', 'tool_dispatch', 'tool_reply')
++        tools = [r for r in events if r['event'] in tool_events]
++        expected = [(event, n, n+3) for n in (1, 2, 3) for event in tool_events]
++        ends = [r for r in events if r['event'] in ('replay_prefix_end', 'session_end')]
++        if ([(r['event'], r.get('sequence'), r.get('step_id')) for r in tools] != expected
++                or len(ends) != 1 or ends[0]['event'] != 'replay_prefix_end'
++                or (ends[0].get('sequence'), ends[0].get('step_id')) != (3, 6)
++                or tools[-1]['monotonic_ns'] >= ends[0]['monotonic_ns']):
++            raise ValueError('Freight prefix did not end after exactly three tools')
++        for request, dispatch, reply in zip(tools[::3], tools[1::3], tools[2::3], strict=True):
++            if (not request.get('source_call_id') or request['source_call_id'] != dispatch.get('source_call_id')
++                    or request['source_call_id'] != reply.get('source_call_id') or reply.get('exit_code', -1) < 0
++                    or reply.get('native_error')
++                    or not request['monotonic_ns'] <= dispatch['monotonic_ns'] <= reply['monotonic_ns']):
++                raise ValueError('Freight prefix is missing a bound terminal tool reply')
++        rows = [json.loads(line) for line in self.events.read_text().splitlines()]
++        order = (
++            ('published', 'checkpoint', 4), ('source_exit', 'checkpoint', 4), ('pack_built', 'checkpoint', 4),
++            ('restore_created', 'restore', 5), ('restore_ready', 'restore', 5), ('source_exit', 'skip', 5),
++            ('freight_skip_complete', 'skip', 5), ('restore_created', 'restore', 6), ('restore_ready', 'restore', 6),
++        )
++        names = {name for name, _, _ in order} | {'freight_prefix_audited', 'freight_oracle_begin'}
++        chain = [r for r in rows if r['event'] in names]
++        if (tuple((r['event'], r.get('phase'), r.get('step')) for r in chain) != order
++                or any(r.get('snapshot_id') != a.snapshot for r in chain)
++                or any(x['time_ns'] >= y['time_ns'] for x, y in zip(chain, chain[1:]))):
++            raise ValueError('Freight prefix did not complete the single-child native lineage')
++        _, _, _, created, second, exited, skipped, replacement, third = chain
++        if (second['sandbox_id'] != created['sandbox_id'] or second['sandbox_id'] == a.sandbox
++                or any(r['source_sandbox_id'] != second['sandbox_id'] or
++                       (r['source_pid'], r['source_start_ticks']) != (second['pid'], second['start_ticks'])
++                       for r in (exited, skipped))
++                or skipped['parent_snapshot_id'] != a.snapshot or skipped['snapshot_bytes'] != 0
++                or (second['generation'], third['generation'], self.work['generation']) != (2, 3, 3)
++                or (second['pid'], second['start_ticks']) == (third['pid'], third['start_ticks'])
++                or any(r['sandbox_id'] != a.sandbox for r in (replacement, third, self.work))
++                or third['socket'] != self.work['socket'] or self.work['allow_zero']
++                or not tools[2]['monotonic_ns'] <= created['begin_ns'] <= second['time_ns'] <= tools[4]['monotonic_ns']
++                or not tools[5]['monotonic_ns'] <= exited['time_ns'] <= replacement['begin_ns']
++                or not tools[6]['monotonic_ns'] <= replacement['begin_ns'] <= third['time_ns'] <= tools[7]['monotonic_ns']):
++            raise ValueError('Freight prefix did not restore its own child before call 3')
++        self.detail(a.sandbox, a.snapshot)
++        self.audit()
++        self.event('freight_prefix_audited', snapshot_id=a.snapshot, sandbox_id=a.sandbox,
++                   calls=3, full_session=False, artifact_oracle_run=False)
++        return dict(action='prefix_audited', snapshot=a.snapshot, sandbox=a.sandbox)
++
+@@ -308 +631 @@ if __name__ == '__main__':
 -    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit'))
-+    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit', 'consider', 'skip'))
-@@ -316,0 +555,4 @@ if __name__ == '__main__':
++    p.add_argument('phase', choices=('checkpoint', 'restore', 'inspection', 'audit', 'consider', 'skip', 'prefix-audit'))
+@@ -316,0 +640,4 @@ if __name__ == '__main__':
 +    p.add_argument('--freight-disposable-arm', choices=FREIGHT_ARMS)
 +    p.add_argument('--progress', choices=('eligible', 'tool_progress', 'no_following_work'))
 +    p.add_argument('--proposed', choices=('checkpoint', 'skip', 'live'))
 +    p.add_argument('--nomination-block', choices=('', 'carried_live_progress', 'no_call_one_publication'), default='')
-@@ -317,0 +560,7 @@ if __name__ == '__main__':
+@@ -317,0 +645,7 @@ if __name__ == '__main__':
 +    if a.freight_disposable_arm:
 +        if not ipaddress.ip_address(urlsplit(a.url).hostname).is_loopback or a.pack_census or a.kvm_slot_log:
 +            p.error('disposable Freight requires the private loopback service and host-only observations')
-+    if a.phase in ('consider', 'skip') and not a.freight_disposable_arm:
++    if a.phase in ('consider', 'skip', 'prefix-audit') and not a.freight_disposable_arm:
 +        p.error('explicit disposable Freight arm required')
 +    if a.phase == 'consider' and (not a.progress or not a.proposed or a.step not in FREIGHT_STEPS):
 +        p.error('Freight boundary requires the frozen step and actual progress decision')
-@@ -319,2 +568,14 @@ if __name__ == '__main__':
+@@ -319,2 +653,14 @@ if __name__ == '__main__':
 -    action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore, 'audit': pilot.audit}
 -    print(json.dumps(action[a.phase]()), flush=True)
 +    action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,
-+              'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip}
++              'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip, 'prefix-audit': pilot.prefix_audit}
 +    meter = a.freight_disposable_arm and a.phase != 'consider'
 +    start = now()
 +    if meter:
@@ -736,7 +911,7 @@ index 90163a7..4515c76 100644
 +            pilot.event('freight_operation_end', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start, ok=ok)
 +    print(json.dumps(result), flush=True)
 diff --git a/scripts/zb-trace/stock/run-pilot.py b/scripts/zb-trace/stock/run-pilot.py
-index a8a7486..00f22c4 100644
+index a8a7486..2199ed3 100644
 --- a/scripts/zb-trace/stock/run-pilot.py
 +++ b/scripts/zb-trace/stock/run-pilot.py
 @@ -4,0 +5 @@ from contextlib import ExitStack, contextmanager
@@ -773,12 +948,14 @@ index a8a7486..00f22c4 100644
 +        # The observer runs outside the measured container, in the guest's top-level namespace.
 +        subprocess.run([cli,'upload',sandbox,str(b/'zb-guest'),'/usr/local/bin/zb-guest'],env=cli_env,check=True)
 +        subprocess.run([cli,'exec',sandbox,'chmod','755','/usr/local/bin/zb-guest'],env=cli_env,check=True)
-@@ -83,0 +103,4 @@ def run(a):
+@@ -83,0 +103,6 @@ def run(a):
 +    if a.freight_disposable_arm:
 +        if snapshot_id != FREIGHT_SEED or detail.get('sandboxID') != sandbox:
 +            raise ValueError('disposable Freight must start from its own restore of the pinned seed')
 +        cmd += ['-freight-disposable-arm', a.freight_disposable_arm]
-@@ -87 +110,10 @@ def run(a):
++        if a.freight_prefix_only:
++            cmd += ['-freight-prefix-only']
+@@ -87 +112,10 @@ def run(a):
 -    cache_root=service/'home/snapshot-store/repository/snapshots'/snapshot_id
 +    store = service/'home/snapshot-store/repository'
 +    cache_root = store/'snapshots'/snapshot_id
@@ -790,7 +967,7 @@ index a8a7486..00f22c4 100644
 +        (a.output/'checkpoint-cache-paths.json').write_text(json.dumps([
 +            str(store/'managed-layers'/(digest.replace(':', '_')+'.overlaybd.commit')) for digest in digests
 +        ]))
-@@ -91,18 +123,20 @@ def run(a):
+@@ -91,18 +125,20 @@ def run(a):
 -        guest_log = s.enter_context((a.output/'guest.jsonl').open('x'))
 -        if a.checkpoint:
 -            # A one-shot native read cannot leave a streaming probe in the captured VM.
@@ -829,26 +1006,31 @@ index a8a7486..00f22c4 100644
 +                receiver.start()
 +                s.callback(receiver.join,5)
 +                s.callback(guest.terminate)
-@@ -117,0 +152 @@ def run(a):
+@@ -117,0 +154 @@ def run(a):
 +        logs = [a.output/'host.jsonl'] if guest is None else [a.output/'host.jsonl', a.output/'guest.jsonl']
-@@ -119,2 +154,2 @@ def run(a):
+@@ -119,2 +156,2 @@ def run(a):
 -            if (a.output/'host.jsonl').stat().st_size and (a.output/'guest.jsonl').stat().st_size:break
 -            if guest.poll() is not None or host.poll() is not None:raise ValueError('counter stream stopped')
 +            if all(path.stat().st_size for path in logs):break
 +            if (guest is not None and guest.poll() is not None) or host.poll() is not None:raise ValueError('counter stream stopped')
-@@ -122 +157 @@ def run(a):
+@@ -122 +159 @@ def run(a):
 -        if not (a.output/'guest.jsonl').stat().st_size:raise ValueError('guest counters did not stream')
 +        if not all(path.stat().st_size for path in logs):raise ValueError('counters did not stream')
-@@ -125 +160 @@ def run(a):
+@@ -125 +162 @@ def run(a):
 -        if guest.poll() is not None or host.poll() is not None:raise ValueError('counter stream stopped during replay')
 +        if (guest is not None and guest.poll() is not None) or host.poll() is not None:raise ValueError('counter stream stopped during replay')
-@@ -130 +165,4 @@ def run(a):
+@@ -126,0 +164,4 @@ def run(a):
++    if a.freight_prefix_only:
++        if not (a.output/'prefix-sandbox-id').read_text().strip():
++            raise ValueError('Freight prefix audit did not identify a live replacement')
++        return
+@@ -130 +171,4 @@ def run(a):
 -    if a.tb41_dir:
 +    if a.freight_disposable_arm:
 +        cwd_args = ['--cwd', '/workspace']
 +        hash_command = ['sha256sum', FREIGHT_OUTPUT]
 +    elif a.tb41_dir:
-@@ -158,2 +196,25 @@ def run(a):
+@@ -158,2 +202,25 @@ def run(a):
 -    with (a.output/'output.sha256').open('x') as f:
 -        subprocess.run([cli,'exec',sandbox,'runc','exec',*cwd_args,'zb-workload',*hash_command],env=cli_env,stdout=f,check=True)
 +    start = time.monotonic_ns()
@@ -876,20 +1058,24 @@ index a8a7486..00f22c4 100644
 +        oracle_event('freight_oracle_end', ok=execution_ok and artifact_matches, execution_ok=execution_ok,
 +                     artifact_matches=artifact_matches, expected_sha256=FREIGHT_SHA256,
 +                     observed_sha256=observed, expected_path=FREIGHT_OUTPUT)
-@@ -173,0 +235 @@ if __name__ == '__main__':
+@@ -173,0 +241,3 @@ if __name__ == '__main__':
 +    parser.add_argument('--freight-disposable-arm', choices=FREIGHT_ARMS)
-@@ -175 +237,4 @@ if __name__ == '__main__':
++    parser.add_argument('--freight-prefix-only', action='store_true',
++                        help='sacrificial release-pin preflight, no fourth tool or full-session oracle')
+@@ -175 +245,6 @@ if __name__ == '__main__':
 -    run(parser.parse_args())
 +    args = parser.parse_args()
 +    if args.freight_disposable_arm and (not args.checkpoint or args.deep or not args.tb41_dir or args.socket):
 +        parser.error('disposable Freight requires stock checkpoints, the pinned source and host-only observations')
++    if args.freight_prefix_only and args.freight_disposable_arm != 'release-pin-unsafe':
++        parser.error('Freight prefix requires the disposable release-pin arm')
 +    run(args)
 diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/stock/test_freight_release.py
 new file mode 100644
-index 0000000..47271c5
+index 0000000..d520ee5
 --- /dev/null
 +++ b/scripts/zb-trace/stock/test_freight_release.py
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,366 @@
 +import argparse
 +from contextlib import contextmanager
 +import importlib.util
@@ -911,9 +1097,72 @@ index 0000000..47271c5
 +    'zb-event-feed 636 /zb-event-feed 1 1 leaf net:[1234]',
 +    'inflight 0',
 +]
++TCP_HEADER = '  sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n'
++TCP6_HEADER = TCP_HEADER.replace('rem_address', 'remote_address')
++TCP_ESTABLISHED = ('0: 0100007F:0080 0200007F:4444 01 00000000:00000000 00:00000000 '
++                   '00000000 0 0 123 1 0000000000000000 100 0 0 10 -1\n')
 +
 +
 +class FreightReleaseTest(unittest.TestCase):
++    def test_prefix_audit_requires_same_child_and_no_fourth_dispatch(self):
++        for fault in ('', 'fourth-dispatch', 'no-skip', 'wrong-child'):
++            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as d:
++                root = Path(d)
++                service = root/'service'
++                (service/'xdg/aenv').mkdir(parents=True)
++                url = 'http://127.0.0.1:1'
++                (service/'xdg/aenv/credentials').write_text(f'url = "{url}"\napi_key = "test"\n')
++                (root/'bindings.json').write_text(json.dumps({
++                    'workload': dict(sandbox_id='third-vm', generation=3, allow_zero=False, socket='/third.socket'),
++                }))
++                pilot = Pilot(argparse.Namespace(
++                    phase='prefix-audit', service=service, output=root, url=url, sandbox='third-vm', snapshot='child',
++                    step=6, freight_disposable_arm='release-pin-unsafe',
++                ))
++                events = [dict(event=event, sequence=n, step_id=n+3, source_call_id=f'call-{n}',
++                               exit_code=0, monotonic_ns=(n-1)*100+offset)
++                          for n in (1, 2, 3)
++                          for offset, event in ((10, 'tool_request'), (30, 'tool_dispatch'), (40, 'tool_reply'))]
++                events.append(dict(event='replay_prefix_end', sequence=3, step_id=6, monotonic_ns=250))
++                if fault == 'fourth-dispatch':
++                    events.append(dict(event='tool_dispatch', sequence=4, monotonic_ns=300))
++                (root/'events.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in events))
++                life = [
++                    dict(event='published', step=4, phase='checkpoint', snapshot_id='child', time_ns=45),
++                    dict(event='source_exit', step=4, phase='checkpoint', snapshot_id='child', time_ns=50),
++                    dict(event='pack_built', step=4, phase='checkpoint', snapshot_id='child', time_ns=60),
++                    dict(event='restore_created', step=5, phase='restore', snapshot_id='child',
++                         sandbox_id='second-vm', begin_ns=111, time_ns=115),
++                    dict(event='restore_ready', step=5, phase='restore', snapshot_id='child', sandbox_id='second-vm',
++                         pid=88, start_ticks=25, generation=2, time_ns=120),
++                    dict(event='source_exit', step=5, phase='skip', snapshot_id='child', source_sandbox_id='second-vm',
++                         source_pid=88, source_start_ticks=25, time_ns=145),
++                    dict(event='freight_skip_complete', step=5, phase='skip', snapshot_id='child',
++                         parent_snapshot_id='child', source_sandbox_id='second-vm', source_pid=88,
++                         source_start_ticks=25, snapshot_bytes=0, time_ns=150),
++                    dict(event='restore_created', step=6, phase='restore', snapshot_id='child',
++                         sandbox_id='third-vm', begin_ns=211, time_ns=215),
++                    dict(event='restore_ready', step=6, phase='restore', snapshot_id='foreign' if fault == 'wrong-child' else 'child',
++                         sandbox_id='third-vm', pid=99, start_ticks=33, generation=3, socket='/third.socket', time_ns=220),
++                ]
++                if fault == 'no-skip':
++                    del life[6]
++                pilot.events.write_text(''.join(json.dumps(row)+'\n' for row in life))
++                with patch.object(pilot, 'detail') as detail, patch.object(pilot, 'audit') as audit:
++                    if fault:
++                        with self.assertRaises(ValueError):
++                            pilot.prefix_audit()
++                        audit.assert_not_called()
++                    else:
++                        self.assertEqual(pilot.prefix_audit(), dict(
++                            action='prefix_audited', snapshot='child', sandbox='third-vm',
++                        ))
++                        detail.assert_called_once_with('third-vm', 'child')
++                        audit.assert_called_once_with()
++                        receipt = json.loads(pilot.events.read_text().splitlines()[-1])
++                        self.assertEqual(receipt['event'], 'freight_prefix_audited')
++                        self.assertFalse(receipt['full_session'])
++
 +    def test_live_boundary_refuses_active_descendant_or_separate_network_namespace(self):
 +        with tempfile.TemporaryDirectory() as d:
 +            root = Path(d)
@@ -936,8 +1185,8 @@ index 0000000..47271c5
 +                (proc/'ns').mkdir(parents=True)
 +                (proc/'ns/net').symlink_to('net:[1234]')
 +                (proc/'net').mkdir()
-+                for name in ('tcp', 'tcp6'):
-+                    (proc/'net'/name).write_text('')
++                (proc/'net/tcp').write_text(TCP_HEADER)
++                (proc/'net/tcp6').write_text(TCP6_HEADER)
 +                (proc/'cgroup').write_text(f'0::/{role}\n')
 +                cg = root/'sys/fs/cgroup'/role
 +                cg.mkdir(parents=True)
@@ -961,6 +1210,30 @@ index 0000000..47271c5
 +            ))
 +            with patch('checkpoint.subprocess.check_output', side_effect=census):
 +                self.assertEqual(pilot.consider(), {'action': 'skip'})
++                table = feed/'net/tcp'
++                table.write_text(TCP_HEADER + TCP_ESTABLISHED)
++                self.assertEqual(pilot.consider(), {'action': 'live'})
++                table.write_text(TCP_HEADER)
++                table6 = feed/'net/tcp6'
++                ipv6 = TCP_ESTABLISHED.replace('0100007F', '0'*31+'1').replace('0200007F', '0'*31+'2')
++                table6.write_text(TCP6_HEADER + ipv6)
++                self.assertEqual(pilot.consider(), {'action': 'live'})
++                table6.write_text(TCP6_HEADER + TCP_ESTABLISHED)
++                with self.assertRaises(subprocess.CalledProcessError):
++                    pilot.consider()
++                table6.write_text(TCP6_HEADER)
++                for bad in ('', 'malformed record\n', TCP_HEADER+'0: 0100007F:0080\n',
++                            TCP_HEADER+TCP_ESTABLISHED.replace('0100007F', '0100\0'+'007F'),
++                            TCP_HEADER+TCP_ESTABLISHED.replace(' 01 ', ' FF '),
++                            TCP_HEADER+TCP_ESTABLISHED.rstrip('\n')):
++                    with self.subTest(bad=bad):
++                        table.write_text(bad)
++                        with self.assertRaises(subprocess.CalledProcessError):
++                            pilot.consider()
++                table.unlink()
++                with self.assertRaises(subprocess.CalledProcessError):
++                    pilot.consider()
++                table.write_text(TCP_HEADER)
 +                descendant = root/'sys/fs/cgroup/zb-workload/child'
 +                descendant.mkdir()
 +                (descendant/'cgroup.procs').write_text('777\n')
@@ -972,7 +1245,7 @@ index 0000000..47271c5
 +                descendant.rmdir()
 +                (work/'ns/net').unlink()
 +                (work/'ns/net').symlink_to('net:[4321]')
-+                (work/'net/tcp').write_text('0: 0100007F:0080 0200007F:4444 01\n')
++                (work/'net/tcp').write_text(TCP_HEADER + TCP_ESTABLISHED)
 +                with self.subTest('separate network namespace'):
 +                    self.assertEqual(pilot.consider(), {'action': 'live'})
 +
@@ -981,8 +1254,9 @@ index 0000000..47271c5
 +        launcher = importlib.util.module_from_spec(spec)
 +        spec.loader.exec_module(launcher)
 +        expected = 'c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363'
-+        for arm, digest in (('stock', expected), ('release-pin-unsafe', expected), ('release-pin-unsafe', '0'*64)):
-+            with self.subTest(arm=arm, match=digest == expected), tempfile.TemporaryDirectory() as d:
++        for arm, digest, prefix in (('stock', expected, False), ('release-pin-unsafe', expected, False),
++                                    ('release-pin-unsafe', '0'*64, False), ('release-pin-unsafe', None, True)):
++            with self.subTest(arm=arm, match=digest == expected, prefix=prefix), tempfile.TemporaryDirectory() as d:
 +                root = Path(d)
 +                prep, source, service = (root/path for path in ('prep', 'source', 'service'))
 +                for p in (prep, source, service/'xdg/aenv', service/'home/snapshot-store/repository/catalog/records'):
@@ -999,7 +1273,7 @@ index 0000000..47271c5
 +                sandbox = dict(state='running', sandboxID='seed-vm', templateID=FREIGHT_SEED, envdAccessToken='test')
 +                args = argparse.Namespace(prepared=prep, base=root, service='service', output=prep/'run', socket=None,
 +                                          tb41_dir=source, calendar=None, wildclaw=None, checkpoint=True, deep=False,
-+                                          freight_disposable_arm=arm)
++                                          freight_disposable_arm=arm, freight_prefix_only=prefix)
 +                commands = []
 +
 +                @contextmanager
@@ -1012,9 +1286,11 @@ index 0000000..47271c5
 +                def command(argv, **kwargs):
 +                    if '-freight-disposable-arm' in argv:
 +                        self.assertEqual(argv[argv.index('-freight-disposable-arm')+1], arm)
++                        self.assertEqual('-freight-prefix-only' in argv, prefix)
 +                        self.assertEqual(Path(argv[argv.index('-atif')+1]).read_text(), 'trajectory')
 +                        self.assertEqual(Path(argv[argv.index('-rollout')+1]).read_text(), 'rollout')
-+                        (args.output/'final-sandbox-id').write_text('inspection-vm')
++                        name = 'prefix-sandbox-id' if prefix else 'final-sandbox-id'
++                        (args.output/name).write_text('inspection-vm')
 +                        commands.append(['replay'])
 +                    else:
 +                        commands.append(argv[1:])
@@ -1025,21 +1301,25 @@ index 0000000..47271c5
 +                ), patch.object(launcher, 'process', side_effect=observer), patch.object(
 +                    launcher.subprocess, 'run', side_effect=command,
 +                ), patch.object(launcher.time, 'sleep'):
-+                    if digest == expected:
++                    if prefix or digest == expected:
 +                        launcher.run(args)
 +                    else:
 +                        with self.assertRaisesRegex(ValueError, 'pinned Freight artifact'):
 +                            launcher.run(args)
-+                _, oracle = map(json.loads, (args.output/'lifecycle.jsonl').read_text().splitlines())
-+                self.assertEqual(oracle['event'], 'freight_oracle_end')
-+                self.assertTrue(oracle['execution_ok'])
-+                self.assertEqual(oracle['artifact_matches'], digest == expected)
-+                self.assertEqual(oracle['ok'], digest == expected)
-+                self.assertEqual(oracle['observed_sha256'], digest)
-+                self.assertEqual(commands, [['host_sample.py'], ['replay'], [
-+                    'exec', 'inspection-vm', 'runc', 'exec', '--cwd', '/workspace', 'zb-workload',
-+                    'sha256sum', '/workspace/dispatch',
-+                ]])
++                if prefix:
++                    self.assertEqual(commands, [['host_sample.py'], ['replay']])
++                    self.assertFalse((args.output/'output.sha256').exists())
++                else:
++                    _, oracle = map(json.loads, (args.output/'lifecycle.jsonl').read_text().splitlines())
++                    self.assertEqual(oracle['event'], 'freight_oracle_end')
++                    self.assertTrue(oracle['execution_ok'])
++                    self.assertEqual(oracle['artifact_matches'], digest == expected)
++                    self.assertEqual(oracle['ok'], digest == expected)
++                    self.assertEqual(oracle['observed_sha256'], digest)
++                    self.assertEqual(commands, [['host_sample.py'], ['replay'], [
++                        'exec', 'inspection-vm', 'runc', 'exec', '--cwd', '/workspace', 'zb-workload',
++                        'sha256sum', '/workspace/dispatch',
++                    ]])
 +                self.assertEqual({p.name: p.read_text() for p in source.iterdir()},
 +                                 {'trajectory': 'trajectory', 'rollout': 'rollout'})
 +                self.assertFalse((args.output/'guest.jsonl').exists())
