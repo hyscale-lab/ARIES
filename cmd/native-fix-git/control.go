@@ -23,7 +23,20 @@ const fixturePath = fixtureDir + "/value"
 // Read a bounded regular file through a pinned directory descriptor. Fail closed
 // on fanotify or an inotify mark for the directory or file. Census is additional
 // evidence, not an exclusion contract for arbitrary workloads.
-const fixtureProbe = `import os,stat,sys
+const fixtureObserverCheck = `import os,stat,sys
+def check_observers(pids):
+ for pid in pids:
+  for name in os.listdir("/proc/%s/fdinfo"%pid):
+   try:
+    with open("/proc/%s/fdinfo/%s"%(pid,name)) as src: text=src.read()
+    link=os.readlink("/proc/%s/fd/%s"%(pid,name))
+   except FileNotFoundError: continue
+   if "inotify" in link or "fanotify" in link or any(x.startswith(("inotify ","fanotify ")) for x in text.splitlines()):
+    raise RuntimeError("filesystem observer present")
+`
+
+const fixtureProbe = fixtureObserverCheck + `
+check_observers([pid for pid in os.listdir("/proc") if pid.isdecimal()])
 p=sys.argv[1]
 assert os.geteuid()==0 and os.path.realpath(p)==p
 d=os.open(p, os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -33,18 +46,6 @@ assert stat.S_ISREG(s.st_mode) and stat.S_IMODE(s.st_mode)==0o600 and s.st_uid==
 assert ds.st_uid==0 and stat.S_IMODE(ds.st_mode)==0o700 and s.st_dev==ds.st_dev
 m=[l.split() for l in open("/proc/self/mountinfo") if l.split()[4]==p]
 assert len(m)==1 and "noatime" in m[0][5].split(",") and m[0][m[0].index("-")+1]=="tmpfs"
-for pid in os.listdir("/proc"):
- if not pid.isdecimal(): continue
- try:
-  for name in os.listdir("/proc/"+pid+"/fdinfo"):
-   try: text=open("/proc/"+pid+"/fdinfo/"+name).read()
-   except FileNotFoundError: continue
-   for line in text.splitlines():
-    assert not line.startswith("fanotify ")
-    if line.startswith("inotify "):
-     fields=dict(x.split(":",1) for x in line.split()[1:] if ":" in x)
-     assert int(fields["ino"],16) not in (ds.st_ino,s.st_ino) or int(fields["sdev"],16)!=((os.major(s.st_dev)<<20)|os.minor(s.st_dev))
- except FileNotFoundError: continue
 sys.stdout.buffer.write(os.read(f,17))`
 
 const discardFork = `import os,sys,select

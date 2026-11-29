@@ -60,6 +60,11 @@ func run(ctx context.Context) error {
 	if control != "" && (control != "isolated-noatime-single-caller" || arm != "" || checkpoint || ledger != "" || evidence || dependency) {
 		return errors.New("invalid or mixed fixture contract")
 	}
+	// The stock provider has no qualified lifetime admission or observer guard.
+	// A command-line declaration cannot grant this authority.
+	if control != "" {
+		return errors.New("no enforced fixture admission and observer guard")
+	}
 	if arm != "" && (arm != "stock" && arm != "e1" || !evidence || !dependency || checkpoint || ledger == "") || arm == "" && ledger != "" {
 		return errors.New("session arms require stock or e1, frozen ledger, complete evidence, source dependency and no legacy checkpoint")
 	}
@@ -101,9 +106,6 @@ func run(ctx context.Context) error {
 	}
 	if err := l.bind(ctx, r); err != nil {
 		return err
-	}
-	if control != "" {
-		return l.control(ctx, failBeforeS2)
 	}
 	log := logrus.New()
 	log.SetOutput(io.Discard)

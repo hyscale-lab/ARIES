@@ -54,7 +54,7 @@ var uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 func (l *lifecycle) invoke(ctx context.Context, phase string) (reply, error) {
 	args := []string{l.helper, phase, l.service, l.dir, l.url, l.g.sandbox, l.snapshot, "2"}
 	if l.step > 0 {
-		args[6] = strconv.Itoa(l.step)
+		args[7] = strconv.Itoa(l.step)
 	}
 	if phase == "initial" {
 		args = []string{"-c", initial, l.helper, l.service, l.dir, l.url, l.snapshot}

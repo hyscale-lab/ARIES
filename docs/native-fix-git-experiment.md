@@ -12,12 +12,19 @@ keep the guest live. Zero publishes and zero skips are expected, not savings.
 The result includes all boundary decisions, pending admissions, and the latest
 published parent at each dispatch. A live dispatch can observe changes made
 since that parent. The `responses` audit retains caller and bridge reply hashes.
-Run the original native verifier after release.
+After release, run `python3 cmd/native-fix-git/verify-session.py SERVICE OUT EXIT_FILE`
+inside the verifier namespace. It checks caller receipts against the final bridge
+audit, runs the original fresh verifier, checks its reward and test results, and
+writes `verified-session.json`. Count a completed session only with this receipt.
+Raw boundary rows are admission evidence, not a successful task count.
 
 ## Isolated positive control
 
-Use `-positive-control isolated-noatime-single-caller` with the same source and
-provider pins. Omit all replay mode flags. This separate experiment requires
+The stock worker rejects `-positive-control isolated-noatime-single-caller`
+before guest creation. No guard that enforces exclusive admission and observer
+exclusion for the full fixture lifetime has qualified. A command-line flag
+or a scan of open descriptors is not such a guard. The following protocol
+describes the blocked fixture, not a successful native result. It requires
 exclusive access to the guest and isolated peers. Only the fixed control program
 may use its private mount. No other clients, guest workloads, required deadlines,
 or observers may access it. Do not enable this contract on a benchmark run.
