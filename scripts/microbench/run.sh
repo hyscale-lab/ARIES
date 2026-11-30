@@ -24,6 +24,8 @@
 # places only the harness and bridge, and the setup is named BACKEND-cube.
 # --cube-metrics URL measures the sandboxes from scripts/testbed/cube-exporter.py
 # on the Cube node.
+# --harness-cpus N and --harness-memory MIB replace the profile's harness
+# resources (2 CPUs, 4096 MiB); the run's name then ends in -hNcpu-MIBmib.
 #
 # Each harness is created while its sandbox starts, as ARIES does by default;
 # --sequential creates it after the bridge registers the sandbox. --warm runs
@@ -35,8 +37,8 @@ set -euo pipefail
 
 harness="" backend="" mode="" runs=1 address="" prometheus="" pace=recorded port=8090 bridge_repository=""
 parallel=true warm=false tasks="" runtime_class="" agent_sandbox=false warm_pool=0
-cube="" cube_ca="" cube_template="" cube_metrics=""
-usage() { sed -n '2,33s/^# \{0,1\}//p' "$0"; }
+cube="" cube_ca="" cube_template="" cube_metrics="" harness_cpus="" harness_memory=""
+usage() { sed -n '2,35s/^# \{0,1\}//p' "$0"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --harness) harness=$2; shift 2 ;;
@@ -55,6 +57,8 @@ while [ $# -gt 0 ]; do
     --cube-ca) cube_ca=$2; shift 2 ;;
     --cube-template) cube_template=$2; shift 2 ;;
     --cube-metrics) cube_metrics=$2; shift 2 ;;
+    --harness-cpus) harness_cpus=$2; shift 2 ;;
+    --harness-memory) harness_memory=$2; shift 2 ;;
     --sequential) parallel=false; shift ;;
     --warm) warm=true; shift ;;
     --tasks) tasks=$2; shift 2 ;;
@@ -108,15 +112,29 @@ fi
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 variant=$([ "$warm" = true ] && echo warm || echo cold)-$([ "$parallel" = true ] && echo parallel || echo sequential)
 name=$harness-microbench-$setup-$mode-$variant
+if [ -n "$harness_cpus" ] || [ -n "$harness_memory" ]; then
+  [[ "${harness_cpus:-2}" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [[ "${harness_memory:-4096}" =~ ^[0-9]+$ ]] ||
+    { echo "--harness-cpus takes a number of CPUs and --harness-memory MiB" >&2; exit 2; }
+  name=$name-h${harness_cpus:-2}cpu-${harness_memory:-4096}mib
+fi
 profile=.cache/microbench-runs/$name.json
-python3 - "profiles/comparison/$harness-microbench-$backend.json" "$profile" "$name" "$address:$port" "$prometheus" "$root" "$bridge_repository" "$parallel" "$warm" "$(hostname)" "$tasks" "$runtime_class" "$agent_sandbox" "$warm_pool" "$cube" "$cube_ca" "$cube_template" "$cube_metrics" <<'PY'
-import json, sys
-source, target, name, address, prometheus, root, bridge_repository, parallel, warm, node, tasks, runtime_class, agent_sandbox, warm_pool, cube, cube_ca, cube_template, cube_metrics = sys.argv[1:]
+python3 - "profiles/comparison/$harness-microbench-$backend.json" "$profile" "$name" "$address:$port" "$prometheus" "$root" "$bridge_repository" "$parallel" "$warm" "$(hostname)" "$tasks" "$runtime_class" "$agent_sandbox" "$warm_pool" "$cube" "$cube_ca" "$cube_template" "$cube_metrics" "$harness_cpus" "$harness_memory" <<'PY'
+import json, os, sys
+source, target, name, address, prometheus, root, bridge_repository, parallel, warm, node, tasks, runtime_class, agent_sandbox, warm_pool, cube, cube_ca, cube_template, cube_metrics, harness_cpus, harness_memory = sys.argv[1:]
 profile = json.load(open(source))
 profile["name"] = name
 # The written profile lives elsewhere, so its relative paths become absolute.
 profile["versions_file"] = root + "/configs/microbench-versions.json"
 profile["overrides_file"] = root + "/profiles/comparison/" + profile["overrides_file"]
+if harness_cpus or harness_memory:
+    overrides = json.load(open(profile["overrides_file"]))
+    resources = overrides.setdefault("harness_resources", {})
+    if harness_cpus:
+        resources["cpu"] = float(harness_cpus)
+    if harness_memory:
+        resources["memory_mb"] = int(harness_memory)
+    profile["overrides_file"] = os.path.splitext(os.path.abspath(target))[0] + "-overrides.json"
+    json.dump(overrides, open(profile["overrides_file"], "w"), indent=2)
 profile["model"]["base_url"] = "http://%s/v1" % address
 placement = profile["sandbox"]["deployment"]
 placement[placement["backend"]]["prometheus_url"] = prometheus
