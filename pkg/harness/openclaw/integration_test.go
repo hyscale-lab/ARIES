@@ -72,21 +72,44 @@ func (manager *preloadedSandboxManager) Start(ctx context.Context, request core.
 	if err != nil {
 		return nil, err
 	}
-	seeded, seedErr := sandbox.Exec(ctx, core.Command{
-		Path: "/bin/sh",
-		Args: []string{"-c", `mkdir -p /tests /logs/verifier && printf poison-test > /tests/test.sh && printf poison-reward > /logs/verifier/reward.txt`},
-	})
-	if seedErr == nil && seeded.ExitCode != 0 {
-		seedErr = fmt.Errorf("preload verifier poison: exit code %d", seeded.ExitCode)
-	}
-	if seedErr != nil {
-		return nil, errors.Join(seedErr, manager.inner.Stop(context.WithoutCancel(ctx), sandbox))
+	if err := preload(ctx, sandbox); err != nil {
+		return nil, errors.Join(err, manager.inner.Stop(context.WithoutCancel(ctx), sandbox))
 	}
 	return sandbox, nil
 }
 
+// Reserve and Launch are the parallel start: the sandbox runs only after
+// Launch, so the poison is planted there.
+func (manager *preloadedSandboxManager) Reserve(ctx context.Context, request core.SandboxRequest) (runner.Sandbox, error) {
+	return manager.inner.Reserve(ctx, request)
+}
+
+func (manager *preloadedSandboxManager) Launch(ctx context.Context, sandbox runner.Sandbox) error {
+	if err := manager.inner.Launch(ctx, sandbox); err != nil {
+		return err
+	}
+	return preload(ctx, sandbox)
+}
+
+func preload(ctx context.Context, sandbox runner.Sandbox) error {
+	seeded, err := sandbox.Exec(ctx, core.Command{
+		Path: "/bin/sh",
+		Args: []string{"-c", `mkdir -p /tests /logs/verifier && printf poison-test > /tests/test.sh && printf poison-reward > /logs/verifier/reward.txt`},
+	})
+	if err == nil && seeded.ExitCode != 0 {
+		err = fmt.Errorf("preload verifier poison: exit code %d", seeded.ExitCode)
+	}
+	return err
+}
+
 func (manager *preloadedSandboxManager) Stop(ctx context.Context, sandbox runner.Sandbox) error {
 	return manager.inner.Stop(ctx, sandbox)
+}
+
+// Reserve hands the harness its endpoint early; the checks and the fake model
+// wait for Start, which follows the benchmark's preparation of the sandbox.
+func (bridge *modelBridge) Reserve(ctx context.Context, sandbox runner.Sandbox) (core.ToolEndpoint, error) {
+	return bridge.inner.Reserve(ctx, sandbox)
 }
 
 func (bridge *modelBridge) Start(ctx context.Context, sandbox runner.Sandbox) (core.ToolEndpoint, error) {
