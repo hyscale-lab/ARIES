@@ -17,7 +17,9 @@ FILES = ('observer.json', 'terminal.json', 'diagnostics', 'syscalls')
 LIMITS = (4096, 4096, FILE_LIMIT, FILE_LIMIT)
 FRAME_LIMIT = LIMIT + sum(LIMITS)
 HOST_TIMEOUT_S = 2
+DIAGNOSTIC_EXPORT_TIMEOUT_S = 7
 DIAGNOSTIC_IDENTITY = '--diagnostic-identity'
+DIAGNOSTIC_COLLECTION = '--diagnostic-collection'
 RULE = 'freight-live-shadow-v1'
 OPTIMISTIC_RULE = 'freight-optimistic-concrete-v1'
 OBSERVATION_GAPS = {
@@ -123,6 +125,7 @@ def export(pilot, *args):
     cmd = [a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox,
            f'{ROOT}/live-export', ROOT, *map(str, args)]
     env = {**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}
+    extended = args == (DIAGNOSTIC_IDENTITY,) or (len(args) == 2 and args[1] == DIAGNOSTIC_COLLECTION)
     # Native client stdout is a private pipe. Do not forward its stderr.
     diagnostic = _check('exporter-spawn')
     if diagnostic is not None:
@@ -133,7 +136,7 @@ def export(pilot, *args):
         with selectors.DefaultSelector() as ready:
             ready.register(child.stdout, selectors.EVENT_READ)
             raw = bytearray()
-            deadline = time.monotonic() + (7 if args == (DIAGNOSTIC_IDENTITY,) else HOST_TIMEOUT_S)
+            deadline = time.monotonic() + (DIAGNOSTIC_EXPORT_TIMEOUT_S if extended else HOST_TIMEOUT_S)
             try:
                 while (remaining := deadline-time.monotonic()) > 0 and ready.select(remaining):
                     chunk = os.read(child.stdout.fileno(), min(65536, FRAME_LIMIT+1-len(raw)))
@@ -144,6 +147,8 @@ def export(pilot, *args):
                             diagnostic['exporter_exit'] = status
                         if status != 0:
                             raise ValueError('outer live exporter failed')
+                        if extended and time.monotonic() >= deadline:
+                            raise ValueError('outer live exporter timeout: guest closure unknown')
                         _check('exporter-frame')
                         row, files = decode(bytes(raw))
                         return row, files, time.monotonic_ns()-begin
@@ -282,7 +287,8 @@ def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None):
         row['concrete_effects'] = dict(concrete)
 
 
-def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, sentinel=None):
+def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, sentinel=None,
+             diagnostic_exports=False):
     a = pilot.a
     path = a.output/f'freight-trace-before-{a.step}.json'
     _check('trace-receipt-read')
@@ -297,7 +303,11 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, s
                        or reply['step_id'] != a.step):
         raise ValueError('trace binding lacks the current command identity')
     # The activity lock covers the current and all earlier observer processes.
-    row, files, cost = export(pilot, prior['nonce'])
+    diagnostic = _failure_state.get() if diagnostic_exports else None
+    if diagnostic is not None:
+        diagnostic['export_phase'] = 'nonce-collection'
+    flags = (DIAGNOSTIC_COLLECTION,) if diagnostic_exports else ()
+    row, files, cost = export(pilot, prior['nonce'], *flags)
     _check('trace-binding')
     if (row.get('nonce') != prior['nonce'] or row.get('boot_id') != prior['boot_id']
             or row.get('observer_drained') is not True or row.get('residue_removed') is not True):
@@ -309,10 +319,14 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, s
                      sandbox_id=a.sandbox, export_ns=cost)
         _check('trace-binding')
         raise ValueError('live observer did not establish current drain and cleanup')
-    current = identity(pilot, bind)
+    if diagnostic is not None:
+        diagnostic.update(export_phase='post-capture-identity', exporter_exit=None)
+    current = identity(pilot, bind, diagnostic_identity=diagnostic_exports)
     _check('trace-binding')
     if any(value != current[key] for key, value in prior.items() if key in current and key != 'identity_duration_ns'):
         raise ValueError('live VM changed during trace collection')
+    if diagnostic is not None:
+        diagnostic.pop('export_phase')
     # Accept these fields only from the host parser, not the export header.
     _check('unknown')
     row.pop('terminal', None)

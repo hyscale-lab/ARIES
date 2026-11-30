@@ -179,7 +179,7 @@ class OptimisticRuleTest(unittest.TestCase):
 
 class LiveExportTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('strace') and shutil.which('go'), 'requires local strace and Go')
-    def test_diagnostic_identity_watchdog_leaves_standard_and_collection_bounds(self):
+    def test_diagnostic_export_watchdog_leaves_standard_bounds(self):
         nonce = 'a'*64
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -210,14 +210,22 @@ class LiveExportTest(unittest.TestCase):
             self.assertGreater(report['guest_elapsed_ns'], 1_000_000_000)
             watchdog = capture('6s', '--diagnostic-identity')
             self.assertEqual((watchdog.returncode, watchdog.stdout), (124, b''))
-            collection = subprocess.run([*base, '-e', 'trace=write', '-e',
-                                         'inject=write:delay_enter=1500ms:when=1', tool, root, nonce],
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+            def collect(delay, *args):
+                return subprocess.run([*base, '-e', 'trace=write', '-e',
+                                       f'inject=write:delay_enter={delay}:when=1', tool, root, nonce, *args],
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+
+            collection = collect('1500ms')
             self.assertEqual((collection.returncode, collection.stdout), (124, b''))
+            diagnostic = collect('1500ms', '--diagnostic-collection')
+            self.assertEqual(diagnostic.returncode, 0)
+            self.assertEqual(json.loads(diagnostic.stdout)['nonce'], nonce)
+            watchdog = collect('6s', '--diagnostic-collection')
+            self.assertEqual((watchdog.returncode, watchdog.stdout), (124, b''))
             invalid = subprocess.run([tool, root, nonce, '--diagnostic-identity'], capture_output=True, timeout=3)
             self.assertEqual((invalid.returncode, invalid.stdout, invalid.stderr), (1, b'', b''))
 
-    def test_only_explicit_pre_capture_identity_extends_host_export_wait(self):
+    def test_only_explicit_diagnostic_extends_host_export_wait(self):
         import live_boundary as live
 
         with tempfile.TemporaryDirectory() as d:
@@ -254,7 +262,78 @@ class LiveExportTest(unittest.TestCase):
                 self.assertEqual(set(live.before(pilot, bind, diagnostic_identity=True)), {'nonce'})
                 live.identity(pilot, bind)
                 live.export(pilot, NONCE)
-            self.assertEqual(calls, [(['--diagnostic-identity'], 7), ([], 2), ([NONCE], 2)])
+                live.export(pilot, NONCE, '--diagnostic-collection')
+            self.assertEqual(calls, [(['--diagnostic-identity'], 7), ([], 2), ([NONCE], 2),
+                                     ([NONCE, '--diagnostic-collection'], 7)])
+
+    def test_diagnostic_boundary_names_export_failure_and_requires_complete_frame(self):
+        import live_boundary as live
+
+        boot = 'c8c72add-b37a-4d42-ae14-0f215d2a6948'
+        pins = {name: 'b'*64 for name in ('guest-trace', 'strace', 'live-export')}
+        capture = json.dumps(dict(nonce=NONCE, boot_id=boot, status='trace_missing',
+                                  observer_drained=True, residue_removed=True)) + '\n'
+        identity = json.dumps(dict(boot_id=boot, pins=pins)) + '\n'
+        cases = ((False, 'nonce-collection', 'exporter-eof-wait'), (True, None, None),
+                 (True, 'nonce-collection', 'exporter-read'), (True, 'post-capture-identity', 'exporter-eof-wait'))
+        for extended, failure, check in cases:
+            with self.subTest(extended=extended, failure=failure, check=check), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                pilot = Mock()
+                pilot.a.output, pilot.a.service = root, root/'private-service'
+                pilot.a.sandbox, pilot.a.snapshot, pilot.a.step = 'private-vm', 'private-parent', 4
+                pilot.work = dict(sandbox_id=pilot.a.sandbox, generation=1, allow_zero=False, socket='/unused')
+                prior = dict(nonce=NONCE, boot_id=boot, call_id='call_test', argv_sha256='b'*64, host_ns=1,
+                             sandbox_id=pilot.a.sandbox, parent_snapshot_id=pilot.a.snapshot, generation=1,
+                             vmm_pid=12, vmm_ticks=34)
+                (root/'freight-trace-before-4.json').write_text(json.dumps(prior))
+                (root/'freight-live-pins.json').write_text(json.dumps(pins))
+                dispatch = dict(source_call_id='call_test', monotonic_ns=2, sequence=1, step_id=4)
+                reply = dispatch | dict(monotonic_ns=3, exit_code=0)
+                popen = subprocess.Popen
+                calls = []
+
+                def spawn(argv, **kwargs):
+                    collecting = argv[5:6] == [NONCE]
+                    calls.append(argv[5:])
+                    label = 'nonce-collection' if collecting else 'post-capture-identity'
+                    frame = capture if collecting else identity
+                    if not extended or failure == label:
+                        script = f'import os,time; print({frame!r}, end="", flush=True);'
+                        if check == 'exporter-eof-wait':
+                            script += 'os.close(1);'
+                        script += 'time.sleep(30)'
+                    else:
+                        script = f'import time; time.sleep(.2); print({frame!r}, end="")'
+                    return popen([sys.executable, '-c', script], **kwargs)
+
+                def bind(_):
+                    return None, os.open(os.devnull, os.O_RDONLY), 12, 34
+
+                with patch('live_boundary.subprocess.Popen', side_effect=spawn), patch(
+                    'live_boundary.HOST_TIMEOUT_S', .12,
+                ), patch('live_boundary.DIAGNOSTIC_EXPORT_TIMEOUT_S', .7):
+                    kwargs = dict(optimistic=True, diagnostic_exports=extended)
+                    if failure:
+                        error = subprocess.TimeoutExpired if check == 'exporter-eof-wait' else ValueError
+                        with self.assertRaises(error), live.failure_diagnostic() as diagnostic:
+                            live.boundary(pilot, bind, dispatch, reply, **kwargs)
+                        expected = dict(failed_check=check, exporter_exit=None)
+                        if extended:
+                            expected['export_phase'] = failure
+                        self.assertEqual(diagnostic, expected)
+                        self.assertFalse((root/'freight-trace-boundary-4.json').exists())
+                        pilot.event.assert_not_called()
+                    else:
+                        with live.failure_diagnostic() as diagnostic:
+                            result = live.boundary(pilot, bind, dispatch, reply, **kwargs)
+                        self.assertFalse(result['candidate'])
+                        self.assertEqual(result['status'], 'trace_missing')
+                        self.assertEqual(diagnostic, {})
+                expected = [[NONCE, '--diagnostic-collection']] if extended else [[NONCE]]
+                if extended and failure != 'nonce-collection':
+                    expected.append(['--diagnostic-identity'])
+                self.assertEqual(calls, expected)
 
     def test_pre_capture_reports_only_fixed_checks_and_observed_export_exit(self):
         import live_boundary as live
@@ -452,12 +531,15 @@ sys.exit(17 if mode == "nonzero" else 0)
             pilot.a.output, pilot.a.step = out, 4
             dispatch = dict(source_call_id='call', monotonic_ns=11, sequence=1, step_id=4)
             reply = dispatch | dict(monotonic_ns=12, exit_code=17)
-            for status in ('observer_active', 'observer_unverified'):
+            for status, extended in (('observer_active', True), ('observer_unverified', False)):
                 row = dict(nonce=NONCE, boot_id='boot', status=status, observer_drained=False, residue_removed=False)
                 with patch('live_boundary.export', return_value=(row, {}, 1)):
                     with self.assertRaisesRegex(ValueError, 'drain'), failure_diagnostic() as diagnostic:
-                        boundary(pilot, None, dispatch, reply)
-                    self.assertEqual(diagnostic, dict(failed_check='trace-binding', exporter_exit=None))
+                        boundary(pilot, None, dispatch, reply, diagnostic_exports=extended)
+                    expected = dict(failed_check='trace-binding', exporter_exit=None)
+                    if extended:
+                        expected['export_phase'] = 'nonce-collection'
+                    self.assertEqual(diagnostic, expected)
                 self.assertFalse((out/'freight-trace-boundary-4.json').exists())
             self.assertEqual([event.args[0] for event in pilot.event.call_args_list],
                              ['freight_trace_refused', 'freight_trace_refused'])

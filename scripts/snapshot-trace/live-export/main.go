@@ -344,6 +344,9 @@ func main() {
 	if len(args) == 2 && args[1] == "--diagnostic-identity" {
 		args = args[:1]
 		watchdog = 5 * time.Second
+	} else if len(args) == 3 && args[2] == "--diagnostic-collection" && nonceFormat.MatchString(args[1]) {
+		args = args[:2]
+		watchdog = 5 * time.Second
 	}
 	time.AfterFunc(watchdog, func() { os.Exit(124) })
 	if err := run(args, os.Stdout); err != nil {
