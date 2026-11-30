@@ -139,25 +139,39 @@ diff --git a/pkg/replay/harbor/run.go b/pkg/replay/harbor/run.go
 diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/checkpoint.py
 --- a/scripts/zb-trace/stock/checkpoint.py
 +++ b/scripts/zb-trace/stock/checkpoint.py
-@@ -3,0 +4 @@
+@@ -3,0 +4,2 @@
++from contextlib import contextmanager
 +import fcntl
-@@ -266,0 +268,6 @@
+@@ -208,0 +211,10 @@
++@contextmanager
++def provider_lock(a):
++    if a.freight_live_trace not in ('optimistic-shadow', 'optimistic-execute'):
++        yield
++        return
++    with (a.output/'freight-optimistic.lock').open('a') as guard:
++        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
++        yield
++
++
+@@ -267 +279,7 @@
+-    def consider(self):
 +    def census(self):
 +        a = self.a
 +        return subprocess.check_output([
 +            a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox, 'sh', '-ec', FREIGHT_CENSUS,
 +        ], timeout=15, env={**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}).decode().splitlines()
 +
-@@ -269,0 +277,2 @@
++    def consider(self, *, sentinel=None):
+@@ -269,0 +288,2 @@
 +        optimistic = live_trace in ('optimistic-shadow', 'optimistic-execute')
 +        traced = live_trace == 'on' or optimistic
-@@ -275,0 +285 @@
+@@ -275,0 +296 @@
 +        trace = {}
-@@ -286 +296,2 @@
+@@ -286 +307,2 @@
 -            if a.progress == 'eligible' or (live_trace == 'on' and a.progress == 'no_following_work'):
 +                self.host_cut('first-reply')
 +            if a.progress == 'eligible' or (traced and a.progress == 'no_following_work'):
-@@ -290,6 +301 @@
+@@ -290,6 +312 @@
 -                def census():
 -                    return subprocess.check_output([
 -                        a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox, 'sh', '-ec', FREIGHT_CENSUS,
@@ -165,19 +179,20 @@ diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/check
 -
 -                current = census()
 +                current = self.census()
-@@ -301 +307 @@
+@@ -301 +318 @@
 -                    if live_trace == 'on':
 +                    if traced:
-@@ -304,2 +310,3 @@
+@@ -304,2 +321,4 @@
 -                        trace_status = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace)['status']
 -                        current = census()
-+                        trace = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace, optimistic=optimistic)
++                        trace = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace,
++                                         optimistic=optimistic, sentinel=sentinel)
 +                        trace_status = trace['status']
 +                        current = self.census()
-@@ -310 +317 @@
+@@ -310 +329 @@
 -                            current = census()
 +                            current = self.census()
-@@ -316,0 +324,10 @@
+@@ -316,0 +336,10 @@
 +                        if optimistic:
 +                            nominated = trace['candidate']
 +                            if not a.next_request_ns or a.step == FREIGHT_STEPS[-1]:
@@ -188,16 +203,16 @@ diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/check
 +                                reason = 'optimistic_candidate'
 +                                if live_trace == 'optimistic-execute':
 +                                    action = 'skip'
-@@ -329 +346,2 @@
+@@ -329 +358,2 @@
 -                       nominated=nominated, nomination_kind='live_shadow' if live_trace else 'retrospective_trace_schedule',
 +                        nominated=nominated, nomination_kind='optimistic_live' if optimistic else
 +                        'live_shadow' if live_trace else 'retrospective_trace_schedule',
-@@ -332 +350,3 @@
+@@ -332 +362,3 @@
 -                       trace_status=trace_status if trace_status or live_trace != 'on' else 'not_acquired',
 +                        trace_status=trace_status if trace_status or not traced else 'not_acquired',
 +                        **(dict(mode=live_trace, next_request_ns=a.next_request_ns, trace_nonce=trace.get('nonce'))
 +                           if optimistic else {}),
-@@ -337,2 +357,11 @@
+@@ -337,2 +369,11 @@
 -            from live_boundary import probe
 -            probe(self, bind, phase)
 +            if os.environ.get('POINT_BINDINGS'):
@@ -211,7 +226,7 @@ diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/check
 +        if getattr(self.a, 'freight_live_trace', None) and os.environ.get('POINT_BINDINGS'):
 +            from host_cut import edge
 +            edge(self, phase, identity, snapshot)
-@@ -347,0 +377,73 @@
+@@ -347,0 +389,73 @@
 +    def latest_freight_catalog(self, rows):
 +        """Check this arm's entire publication chain against the private catalog."""
 +        parent = FREIGHT_SEED
@@ -285,45 +300,45 @@ diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/check
 +                   source_pid=pid, source_start_ticks=ticks, generation=self.work['generation'])
 +        return hashes
 +
-@@ -401 +503,2 @@
+@@ -401 +515,2 @@
 -        ready = self.freight_skip_source()
 +        optimistic = getattr(a, 'freight_live_trace', None) == 'optimistic-execute'
 +        ready = None if optimistic else self.freight_skip_source()
-@@ -414 +517 @@
+@@ -414 +529 @@
 -                if (ready['pid'], ready['start_ticks']) != (pid, ticks):
 +                if ready and (ready['pid'], ready['start_ticks']) != (pid, ticks):
-@@ -415,0 +519,4 @@
+@@ -415,0 +531,4 @@
 +                if optimistic:
 +                    hashes = self.optimistic_transition(proc, pid, ticks)
 +                    if hashes is None:
 +                        return dict(action='live')
-@@ -418 +525,2 @@
+@@ -418 +537,2 @@
 -                           source_pid=pid, source_start_ticks=ticks)
 +                            source_pid=pid, source_start_ticks=ticks,
 +                            **(dict(catalog_sha256=hashes, generation=self.work['generation']) if optimistic else {}))
-@@ -428,0 +537,4 @@
+@@ -428,0 +549,4 @@
 +        if optimistic:
 +            rows = [json.loads(line) for line in self.events.read_text().splitlines()]
 +            if self.latest_freight_catalog(rows) != hashes:
 +                raise ValueError('Freight catalog record bytes changed during skip release')
-@@ -432 +544,2 @@
+@@ -432 +556,2 @@
 -                   snapshot_id=a.snapshot, source_pid=pid, source_start_ticks=ticks, snapshot_bytes=0, begin_ns=start)
 +                    snapshot_id=a.snapshot, source_pid=pid, source_start_ticks=ticks, snapshot_bytes=0, begin_ns=start,
 +                    **(dict(catalog_sha256=hashes) if optimistic else {}))
-@@ -433,0 +547,2 @@
+@@ -433,0 +559,2 @@
 +        if optimistic:
 +            self.host_cut('after-source-exit', (pid, ticks))
-@@ -450,0 +566,3 @@
+@@ -450,0 +578,3 @@
 +                if getattr(a, 'freight_live_trace', None) in ('optimistic-shadow', 'optimistic-execute'):
 +                    if self.optimistic_transition(proc, pid, ticks) is None:
 +                        return dict(action='live')
-@@ -480,0 +599 @@
+@@ -480,0 +611 @@
 +                self.host_cut('published', (pid, ticks), snapshot)
-@@ -494,0 +614 @@
+@@ -494,0 +626 @@
 +        self.host_cut('after-source-exit', (pid, ticks), snapshot)
-@@ -539,0 +660 @@
+@@ -539,0 +672 @@
 +        exits = []
-@@ -543,0 +665,15 @@
+@@ -543,0 +677,15 @@
 +            rows = [json.loads(line) for line in self.events.read_text().splitlines()]
 +            exits = [r for r in rows if r['event'] == 'source_exit']
 +            if getattr(a, 'freight_live_trace', None) and exits:
@@ -339,12 +354,12 @@ diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/check
 +                        or any(complete[k] != release[k] for k in ('snapshot_id', 'source_sandbox_id',
 +                                                                  'source_pid', 'source_start_ticks'))):
 +                    raise ValueError('Freight restore lacks the confirmed no-publication release')
-@@ -556,2 +691,0 @@
+@@ -556,2 +703,0 @@
 -            rows = [json.loads(line) for line in self.events.read_text().splitlines()]
 -            exits = [r for r in rows if r['event'] == 'source_exit']
-@@ -571,0 +706 @@
+@@ -571,0 +718 @@
 +            probe_pilot.host_cut('restore-ready', (pid, ticks))
-@@ -575,0 +711,23 @@
+@@ -575,0 +723,23 @@
 +        if getattr(self.a, 'freight_live_trace', None) in ('optimistic-shadow', 'optimistic-execute'):
 +            from live_boundary import LIMIT, bounded_file, export, identity
 +
@@ -368,19 +383,19 @@ diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/check
 +                self.event('freight_final_trace_drained', export_ns=elapsed, trace_status=row.get('status'))
 +            self.event('freight_oracle_ready', sandbox_id=a.sandbox, snapshot_id=a.snapshot,
 +                       generation=self.work['generation'])
-@@ -717 +875 @@
+@@ -717 +887 @@
 -    p.add_argument('--freight-live-trace', choices=('off', 'on'))
 +    p.add_argument('--freight-live-trace', choices=('off', 'on', 'optimistic-shadow', 'optimistic-execute'))
-@@ -730,2 +888,3 @@
+@@ -730,2 +900,3 @@
 -    if a.freight_live_trace and (a.freight_disposable_arm != 'stock' or a.phase in ('skip', 'prefix-audit')):
 -        p.error('live trace must use the stock checkpoint path and cannot skip')
 +    if a.freight_live_trace and (a.freight_disposable_arm != 'stock' or a.phase == 'prefix-audit'
 +                                 or a.phase == 'skip' and a.freight_live_trace != 'optimistic-execute'):
 +        p.error('live trace requires full disposable Freight; only optimistic-execute can skip')
-@@ -734 +893 @@
+@@ -734 +905 @@
 -    if a.phase == 'trace-before' and (a.freight_live_trace != 'on' or a.step not in FREIGHT_STEPS
 +    if a.phase == 'trace-before' and (a.freight_live_trace == 'off' or a.step not in FREIGHT_STEPS
-@@ -738,13 +897,12 @@
+@@ -738,13 +909,7 @@
 -    pilot = Pilot(a)
 -    action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,
 -              'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip, 'prefix-audit': pilot.prefix_audit,
@@ -394,19 +409,14 @@ diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/check
 -        result = action[a.phase]()
 -        ok = True
 -    finally:
-+    from contextlib import nullcontext
-+    lock = ((a.output/'freight-optimistic.lock').open('a')
-+            if a.freight_live_trace in ('optimistic-shadow', 'optimistic-execute') else nullcontext())
-+    with lock as guard:
-+        if guard is not None:
-+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
++    with provider_lock(a):
 +        pilot = Pilot(a)
 +        action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,
 +                  'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip, 'prefix-audit': pilot.prefix_audit,
 +                  'trace-before': pilot.trace_before, 'trace-probe': pilot.trace_probe}
 +        meter = a.freight_disposable_arm and a.phase != 'consider'
 +        start = now()
-@@ -752,2 +910,10 @@
+@@ -752,2 +917,10 @@
 -            pilot.event('freight_operation_end', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start, ok=ok)
 -    print(json.dumps(result), flush=True)
 +            pilot.event('freight_operation_begin', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start)
@@ -446,7 +456,86 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +++ b/scripts/zb-trace/stock/test_freight_release.py
 @@ -10,0 +11 @@
 +import time
-@@ -29,0 +31,157 @@
+@@ -29,0 +31,236 @@
++    def test_optimistic_fixture_excludes_helper_through_release_and_fresh_restore(self):
++        import live_native_fixture as fixture
++
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            output, service = root/'out', root/'service'
++            records = service/'home/snapshot-store/repository/catalog/records'
++            records.mkdir(parents=True)
++            (records/f'{FREIGHT_SEED}.json').touch()
++            (service/'xdg/aenv').mkdir(parents=True)
++            url = 'http://127.0.0.1:1'
++            (service/'xdg/aenv/credentials').write_text(f'url = "{url}"\napi_key = "test"\n')
++            pins = root/'pins.json'
++            pins.write_text('{}')
++            seed_vm = '00000000-0000-0000-0000-000000000001'
++            a = argparse.Namespace(service=service, output=output, sandbox=seed_vm, pins=pins, optimistic=True)
++            child = 'own-child'
++            wire = []
++            env = dict(os.environ, FREIGHT_LIVE_PROBE='')
++            helper = [sys.executable, '-B', str(Path(__file__).with_name('checkpoint.py')), 'trace-probe',
++                      str(service), str(output), url, seed_vm, FREIGHT_SEED, '4',
++                      '--freight-disposable-arm', 'stock', '--freight-live-trace', 'optimistic-execute']
++
++            def check_excluded():
++                run = subprocess.run(helper, env=env, capture_output=True, text=True, timeout=5)
++                self.assertIn('BlockingIOError', run.stderr)
++                self.assertNotEqual(run.returncode, 0)
++
++            def bind_before(pilot, _):
++                check_excluded()
++                self.assertEqual(pilot.work['sandbox_id'], a.sandbox)
++                wire.append(('bind', a.sandbox, a.snapshot))
++                return {'nonce': f'{a.step:064x}'}
++
++            def consider(pilot, *, sentinel=None):
++                check_excluded()
++                write = a.step == 4
++                self.assertEqual(bool(sentinel), write)
++                (output/f'freight-trace-boundary-{a.step}.json').write_text(json.dumps(dict(
++                    nonce=f'{a.step:064x}', sandbox_id=a.sandbox, candidate=not write,
++                    candidate_reason='concrete_effect' if write else 'no_concrete_effect_observed',
++                    sentinel_mutation=write,
++                )))
++                return {'action': 'checkpoint' if write else 'skip'}
++
++            def release(pilot):
++                check_excluded()
++                wire.append((a.phase, a.sandbox, a.snapshot))
++                print('{"suspended": true}')
++                return {'snapshot': child}
++
++            def restore(pilot):
++                check_excluded()
++                wire.append(('restore', a.sandbox, a.snapshot))
++                replacement = f'vm-{a.step}'
++                (output/'bindings.json').write_text(json.dumps({'workload': dict(sandbox_id=replacement)}))
++                return {'sandbox': replacement, 'snapshot': a.snapshot}
++
++            with patch.object(fixture, 'run_path', return_value={'binding': lambda *_: '/fixture.socket'}), patch(
++                'live_native_fixture.subprocess.check_output', return_value='\n'.join(IDLE_ROSTER).encode(),
++            ), patch.object(fixture, 'fixture_reply', return_value={'exit_code': 17}), patch.object(
++                fixture, 'before', side_effect=bind_before,
++            ), patch.object(fixture, 'identity', side_effect=lambda *_: {'sandbox_id': a.sandbox}), patch.object(
++                Pilot, 'live_probe',
++            ), patch.object(Pilot, 'consider', autospec=True, side_effect=consider), patch.object(
++                Pilot, 'checkpoint', autospec=True, side_effect=release,
++            ), patch.object(Pilot, 'skip', autospec=True, side_effect=release), patch.object(
++                Pilot, 'restore', autospec=True, side_effect=restore,
++            ), patch.object(Pilot, 'audit'):
++                fixture.run(a)
++
++            self.assertEqual(wire, [
++                ('bind', seed_vm, FREIGHT_SEED), ('checkpoint', seed_vm, FREIGHT_SEED),
++                ('restore', seed_vm, child), ('bind', 'vm-5', child), ('skip', 'vm-5', child),
++                ('restore', 'vm-5', child),
++            ])
++            self.assertEqual(json.loads((output/'fixture-result.json').read_text())['sandbox_id'], 'vm-6')
++            self.assertEqual(subprocess.run(helper, env=env, capture_output=True, timeout=5).returncode, 0)
++
 +    def test_repeated_optimistic_skip_restores_only_own_child(self):
 +        from checkpoint import FREIGHT_STEPS
 +        from live_boundary import OPTIMISTIC_RULE

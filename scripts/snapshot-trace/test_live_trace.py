@@ -31,7 +31,7 @@ class OptimisticRuleTest(unittest.TestCase):
         files = {'observer.json': json.dumps(observer).encode(), 'terminal.json': json.dumps(terminal).encode(),
                  'diagnostics': b'strace: Process 10 attached\n'}
 
-        def decision(syscall, *, row_changes=None, exit_code=0, carried=False, frame_files=files):
+        def decision(syscall, *, row_changes=None, exit_code=0, carried=False, frame_files=files, sentinel=None):
             row = binding | dict(status='trace_exported', observer_drained=True, residue_removed=True)
             row.update(row_changes or {})
             body = {'syscalls': ('10 1.000001 execve("/bin/tool", [], []) = 0\n'
@@ -39,8 +39,12 @@ class OptimisticRuleTest(unittest.TestCase):
                                   '10 1.000003 +++ exited with 0 +++\n').encode()} | frame_files
             if row['status'] == 'trace_missing':
                 body = {}
-            classify_frame(row, body, exit_code, optimistic=True)
-            return assess(binding, row, optimistic=True, carried=carried)
+            classify_frame(row, body, exit_code, optimistic=True, sentinel=sentinel)
+            if not row_changes and frame_files is files and exit_code == 0:
+                self.assertEqual(row['coverage']['exit_comparison'], 'match')
+            return assess(binding, row, optimistic=True, carried=carried) | {
+                'sentinel_mutation': row.get('coverage', {}).get('sentinel_mutation', False),
+            }
 
         for syscall in (
             'write(5</work/log>, ""..., 12) = 12',
@@ -48,6 +52,10 @@ class OptimisticRuleTest(unittest.TestCase):
             'openat(AT_FDCWD, "relative", O_CREAT|O_EXCL|O_WRONLY, 0600) = 5</work/log>',
             'renameat(4</work>, "old", 4</work>, "new") = 0',
             'copy_file_range(4</source>, NULL, 5</work/log>, NULL, 5, 0) = 5',
+            'unlink("/tmp/x") = 0',
+            'unlink("/tmp/x")' + ' '*24 + '= 0',
+            'unlinkat(4</workspace>, "state", 0)         = 0',
+            'unlinkat(AT_FDCWD</workspace>, "state", 0)   = 0',
         ):
             with self.subTest(syscall=syscall):
                 result = decision(syscall)
@@ -62,11 +70,13 @@ class OptimisticRuleTest(unittest.TestCase):
             'lseek(5</work/log>, 1, SEEK_CUR) = 2',
             'connect(4<TCP:[101]>, {}, 16) = 0',
             'unknown_syscall(123) = 0',
+            'unlink("/tmp/x")' + ' '*24 + '= -1 ENOENT (No such file or directory)',
+            'unlinkat(AT_FDCWD</workspace>, "state", 0)   = -1 ENOENT (No such file or directory)',
         ):
             with self.subTest(syscall=syscall):
                 result = decision(syscall)
                 self.assertTrue(result['candidate'])
-                self.assertTrue(result['gaps'])
+                self.assertIn('event-feed-outside-lineage', result['gaps'])
                 self.assertFalse(result['reuse_authorized'])
         for controls in (dict(exit_code=1), dict(carried=True),
                          dict(row_changes={'observer_drained': False}),
@@ -76,6 +86,34 @@ class OptimisticRuleTest(unittest.TestCase):
                          dict(row_changes={'status': 'trace_missing'}),
                          dict(frame_files={k: v for k, v in files.items() if k != 'terminal.json'})):
             self.assertFalse(decision('getuid() = 0', **controls)['candidate'])
+        for record, gap in (
+            ('getuid() = 0\ncorrupt interior record', 'unsupported-trace-record'),
+            ('write(5</work/log>, ""..., 12) = not-a-result', 'unavailable-syscall-result'),
+            ('write(5</work/log>, ""..., 12 = 12', 'unavailable-syscall-result'),
+            ('<... read resumed>"", 12) = 0', 'unpaired-syscall'),
+            ('write(5</workspace/state>, ""..., 12 <unfinished ...>', 'unfinished-syscall'),
+        ):
+            with self.subTest(gap=gap):
+                result = decision(record)
+                self.assertIn(gap, result['gaps'])
+                self.assertEqual(result['candidate_reason'], 'unqualified_observation')
+                self.assertFalse(result['candidate'])
+
+        from live_native_fixture import require_write_veto
+
+        sentinel = '/tmp/control-private-canary'
+        write = f'write(5<{sentinel}>, ""..., 9)    = 9'
+        qualified = decision(write, sentinel=sentinel)
+        require_write_veto(qualified)
+        for rejected in (
+            decision('write(5</tmp/runtime-log>, ""..., 9) = 9', sentinel=sentinel),
+            decision(write.replace('= 9', '= -1 ENOSPC (No space left on device)'), sentinel=sentinel),
+            decision(write, sentinel=sentinel, row_changes={'evidence_limited': True}),
+            qualified | {'candidate': True},
+        ):
+            with self.assertRaisesRegex(ValueError, 'sentinel veto'):
+                require_write_veto(rejected)
+        self.assertNotIn(sentinel, json.dumps(qualified))
 
 
 class LiveExportTest(unittest.TestCase):

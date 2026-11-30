@@ -157,8 +157,9 @@ Only the execute mode can use the current trace to release without a save.
 
 Require a current nonce and command binding, verified independent drain,
 observer exit, cleanup, a valid capture and a matching terminal root exit.
-Missing, clipped, or partial captures cannot nominate. Keep ordinary
-coverage gaps and original effect labels. A gap is not evidence of a change.
+Missing, clipped, malformed, or incomplete captures cannot nominate.
+Unmatched unfinished syscalls are incomplete records. Keep ordinary
+scope gaps and original effect labels. A scope gap is not evidence of a change.
 An earlier live boundary keeps its effects unresolved until a publication.
 
 Veto on these affirmative observations:
@@ -209,11 +210,14 @@ scope marker or seed repository. Record exact combined kit pins.
 
 After independent tester and reviewer clearance, the operator can run
 `live_native_fixture.py SERVICE VM OUTPUT PINS --optimistic` in the private
-service. It requires an observed file veto, a real publication, a fresh
-restore, an observed candidate, a real no-publication release and a second
-restore of the same child. It checks the original reply streams and retained
-file. An unqualified trace or a missing candidate fails the fixture. Do
-not force a skip or tune the rule to obtain one.
+service. The fixture holds the same exclusive provider lock as the helper
+through both transitions and restores. It requires a qualified veto from
+a successful decoded write to the fixture sentinel. Its receipt records
+only a boolean match, not the path or raw trace. It requires a real
+publication, a fresh restore, an observed candidate, a real no-publication
+release and a second restore of the same child. It checks the original reply
+streams and retained file. An unqualified trace or a missing candidate fails
+the fixture. Do not force a skip or tune the rule to obtain one.
 
 Review the fixture receipts before running the full shadow control. Do not
 run the full treatment if no candidate qualifies. Keep all original waits,

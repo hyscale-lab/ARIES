@@ -71,6 +71,7 @@ FD = re.compile(r"^-?\d+(?:<(.+?)>(?=,|\Z))?")
 STRACE_ARG = re.compile(r'(?:[^,"<>]|"(?:\\.|[^"\\])*"|<[^,<>]*>)+(?=,|\Z)')
 PATH_ARG = re.compile(r'"([a-zA-Z0-9_./+ -]+)"')
 PATH_FD = re.compile(r'\d+<(/[a-zA-Z0-9_./+ -]+)>')
+PATH_DIR = re.compile(r'(?:\d+|AT_FDCWD)<(/[a-zA-Z0-9_./+ -]+)>')
 
 
 def relevant_path(path):
@@ -87,15 +88,15 @@ def concrete_effect(name, args, result, value):
         index = 2 if name in {"copy_file_range", "splice"} else 0
         target = args.split(", ", index + 1)
         if result > 0 and len(target) > index and (fd := PATH_FD.fullmatch(target[index])) and relevant_path(fd[1]):
-            return "file-data-change"
+            return "file-data-change", fd[1]
     elif name in {"open", "openat", "openat2", "creat"}:
         fd = PATH_FD.fullmatch(value.strip())
         flags = args[args.rfind('"') + 1:]
         if fd and relevant_path(fd[1]):
             if name == "creat" or re.search(r'\bO_TRUNC\b', flags):
-                return "file-truncate-or-create"
+                return "file-truncate-or-create", fd[1]
             if all(re.search(r'\bO_' + flag + r'\b', flags) for flag in ("CREAT", "EXCL")):
-                return "file-create"
+                return "file-create", fd[1]
     elif name in MUTATION and result == 0:
         # Decode top-level arguments only. Quotes in later xattr values or symlink targets are not paths.
         positions = ({"renameat": (1, 3), "renameat2": (1, 3), "linkat": (3,), "symlinkat": (2,),
@@ -112,12 +113,12 @@ def concrete_effect(name, args, result, value):
                 break
             fd = PATH_FD.fullmatch(parts[index])
             path = PATH_ARG.fullmatch(parts[index])
-            directory = PATH_FD.fullmatch(parts[index-1]) if index else None
+            directory = PATH_DIR.fullmatch(parts[index-1]) if index else None
             target = (fd[1] if fd else path[1] if path and path[1].startswith("/")
                       else f"{directory[1]}/{path[1]}" if directory and path and not path[1].startswith("/")
                       else "")
             if relevant_path(target):
-                return "file-metadata-or-name-change"
+                return "file-metadata-or-name-change", target
     return None
 
 
@@ -188,12 +189,13 @@ def effect(name, args, value):
     return "unsupported-or-unresolved-syscall"
 
 
-def parse_trace(raw, root, expected_exit, *, concrete=None):
+def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None):
     gaps, effects = set(), Counter()
     pending, terminals = {}, {}
     seen, children = set(), set()
     exec_time, root_end = None, None
     after_root = set()
+    sentinel_mutation = False
     if raw and not raw.endswith("\n"):
         gaps.add("partial-record")
     for line in raw.splitlines():
@@ -232,8 +234,9 @@ def parse_trace(raw, root, expected_exit, *, concrete=None):
             continue
         call = CALL.fullmatch(record)
         args, sep, value = call[2].rpartition(" = ") if call else ("", "", "")
+        args, value = args.rstrip(), value.lstrip()
         number = re.match(r"(0x[0-9a-f]+|-?\d+)(?=\s|<|\Z)", value)
-        if not sep or not (number or (call[1] in {"exit", "exit_group"} and value == "?")):
+        if not sep or not args.endswith(")") or not (number or (call[1] in {"exit", "exit_group"} and value == "?")):
             gaps.add("unavailable-syscall-result")
             continue
         name = call[1]
@@ -254,7 +257,10 @@ def parse_trace(raw, root, expected_exit, *, concrete=None):
         elif found:
             effects[found] += 1
         if concrete is not None and (found := concrete_effect(name, args.removesuffix(")"), result, value)):
-            concrete[found] += 1
+            label, target = found
+            concrete[label] += 1
+            if label == "file-data-change" and target == sentinel:
+                sentinel_mutation = True
     if exec_time is None:
         gaps.add("missing-initial-exec")
     if pending:
@@ -277,10 +283,11 @@ def parse_trace(raw, root, expected_exit, *, concrete=None):
         "descendants": len(children), "tracee_reports_after_root_exit": len(after_root),
         "initial_exec_unix": exec_time, "root_exit_unix": root_end, "root_exit": outcome,
         "exit_comparison": comparison,
+        **({"sentinel_mutation": sentinel_mutation} if sentinel is not None else {}),
     }
 
 
-def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None):
+def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sentinel=None):
     gaps, effects = set(), Counter()
     coverage = {"trace_bytes": None, "diagnostic_bytes": None, "descendants": None,
                 "first_guest_event": None, "last_guest_event": None, "observer": None,
@@ -349,7 +356,7 @@ def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None):
         for key, match in (("first_guest_event", first), ("last_guest_event", last)):
             if match:
                 coverage[key] = match[2]
-        parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply, concrete=concrete)
+        parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply, concrete=concrete, sentinel=sentinel)
         coverage.update(lineage)
         exec_at = lineage["initial_exec_unix"]
         root_exit_at = lineage["root_exit_unix"]

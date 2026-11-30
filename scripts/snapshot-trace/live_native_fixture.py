@@ -25,11 +25,16 @@ def fixture_reply(command, env):
                 stderr_sha256=hashlib.sha256(result.stderr).hexdigest())
 
 
+def require_write_veto(receipt):
+    if (receipt.get('candidate') is not False or receipt.get('candidate_reason') != 'concrete_effect'
+            or receipt.get('sentinel_mutation') is not True):
+        raise ValueError('fixture lacks a qualified sentinel veto')
+
+
 def optimistic_fixture(a, pilot, bind, cli, env, roster):
     """Require a real file veto, then a real candidate and no-publication release."""
     from checkpoint import Pilot
 
-    a.freight_live_trace = 'optimistic-execute'
     a.nomination_block, a.carried_trace, a.progress, a.proposed = '', False, 'eligible', 'checkpoint'
     write_receipt(a.output/'freight-roster.json', roster)
     suffix = 'printf original; printf diagnostic >&2; exit 17'
@@ -64,11 +69,13 @@ def optimistic_fixture(a, pilot, bind, cli, env, roster):
         expected = 'checkpoint' if seq == 1 else 'skip'
         pilot.event('freight_fixture_stage', stage='consider')
         # The fixture exercises the actual provider gate. Expected actions do not enter its rule.
-        if pilot.consider() != dict(action=expected):
+        if pilot.consider(sentinel=path if seq == 1 else None) != dict(action=expected):
             raise ValueError('fixture did not select its required control action')
         old = json.loads((a.output/f'freight-trace-boundary-{a.step}.json').read_bytes())
-        if (seq == 1 and not old['concrete_effects']) or (seq == 2 and old['candidate'] is not True):
-            raise ValueError('fixture lacks its required concrete veto and observed candidate')
+        if seq == 1:
+            require_write_veto(old)
+        elif old['candidate'] is not True:
+            raise ValueError('fixture lacks its required observed candidate')
         a.phase = expected
         with contextlib.redirect_stdout(io.StringIO()) as ack:
             result = (pilot.checkpoint if seq == 1 else pilot.skip)()
@@ -79,6 +86,8 @@ def optimistic_fixture(a, pilot, bind, cli, env, roster):
             raise ValueError('fixture changed the wrong publication pointer')
         a.phase, a.step = 'restore', a.step+1
         replacement = pilot.restore()
+        if replacement['snapshot'] != a.snapshot or replacement['sandbox'] == a.sandbox:
+            raise ValueError('fixture restore did not return a fresh VM on its retained snapshot')
         a.sandbox = replacement['sandbox']
         pilot = Pilot(a)
 
@@ -93,15 +102,27 @@ def optimistic_fixture(a, pilot, bind, cli, env, roster):
 
 
 def run(a):
-    from checkpoint import Pilot, FREIGHT_CENSUS, FREIGHT_SEED, bind, progress_allows_pause
+    from checkpoint import FREIGHT_SEED
 
     a.url = tomllib.loads((a.service/'xdg/aenv/credentials').read_text())['url'].rstrip('/')
     if not ipaddress.ip_address(urlsplit(a.url).hostname).is_loopback:
         raise ValueError('fixture requires the dedicated loopback service')
     a.snapshot, a.step, a.phase, a.pack_census = FREIGHT_SEED, 4, 'trace-before', False
     a.kvm_slot_log = None
-    a.freight_live_trace, a.freight_disposable_arm = 'on', 'stock'
+    a.freight_live_trace = 'optimistic-execute' if a.optimistic else 'on'
+    a.freight_disposable_arm = 'stock'
     a.output.mkdir(mode=0o700)
+    if not a.optimistic:
+        return run_bound(a)
+    from checkpoint import provider_lock
+
+    with provider_lock(a):
+        return run_bound(a)
+
+
+def run_bound(a):
+    from checkpoint import Pilot, FREIGHT_CENSUS, FREIGHT_SEED, bind, progress_allows_pause
+
     write_receipt(a.output/'freight-live-pins.json', json.loads(a.pins.read_bytes()))
     locate = run_path(str(Path(__file__).with_name('run-pilot.py')))['binding']
     socket = locate(a.service/'server.log', a.sandbox)

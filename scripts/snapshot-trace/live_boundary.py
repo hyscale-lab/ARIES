@@ -23,6 +23,7 @@ OBSERVATION_GAPS = {
     'observer-lease-expired', 'observer-failure', 'root-attach-mismatch', 'missing-initial-exec',
     'exec-before-observer-arm', 'root-exit-before-exec', 'missing-trace', 'trace-file-limit',
     'unreadable-or-oversize-trace', 'unverified-terminal-observer', 'ambiguous-pid-lifetime', 'partial-record',
+    'unsupported-trace-record', 'unavailable-syscall-result', 'unpaired-syscall', 'unfinished-syscall',
 }
 
 
@@ -191,7 +192,7 @@ def before(pilot, bind):
     return dict(nonce=row['nonce'])
 
 
-def classify_frame(row, files, exit_code, *, optimistic=False):
+def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None):
     def read_file(name, maximum):
         if name not in files:
             raise FileNotFoundError
@@ -202,7 +203,8 @@ def classify_frame(row, files, exit_code, *, optimistic=False):
 
     nonce = row['nonce']
     concrete = Counter() if optimistic else None
-    gaps, effects, coverage = observe(None, None, nonce, exit_code, read_file=read_file, concrete=concrete)
+    gaps, effects, coverage = observe(None, None, nonce, exit_code, read_file=read_file,
+                                     concrete=concrete, sentinel=sentinel)
     if row.get('evidence_limited') is True:
         gaps.add('trace-file-limit')
     if row['status'] == 'trace_missing' and not files:
@@ -233,7 +235,7 @@ def classify_frame(row, files, exit_code, *, optimistic=False):
         row['concrete_effects'] = dict(concrete)
 
 
-def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False):
+def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, sentinel=None):
     a = pilot.a
     path = a.output/f'freight-trace-before-{a.step}.json'
     prior = json.loads(bounded_file(path, LIMIT), object_pairs_hook=unique)
@@ -261,7 +263,7 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False):
     # Accept these fields only from the host parser, not the export header.
     row.pop('terminal', None)
     begin = time.monotonic_ns()
-    classify_frame(row, files, reply['exit_code'], optimistic=optimistic)
+    classify_frame(row, files, reply['exit_code'], optimistic=optimistic, sentinel=sentinel)
     if optimistic and row['status'] != 'trace_missing' and 'terminal' not in row:
         raise ValueError('exported trace observer exit is unverified')
     row.update({k: current[k] for k in ('sandbox_id', 'parent_snapshot_id', 'generation', 'vmm_pid', 'vmm_ticks')})
@@ -273,6 +275,8 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False):
                   observer_drained=True, residue_removed=True, export_ns=cost,
                   classification_ns=classification_ns, **current)
     coverage = row.get('coverage')
+    if sentinel is not None:
+        result['sentinel_mutation'] = coverage.get('sentinel_mutation') is True
     if isinstance(coverage, dict):
         result['coverage'] = {k: coverage[k] for k in (
             'trace_bytes', 'diagnostic_bytes', 'descendants', 'root_exec_to_exit_us', 'tracee_reports_after_root_exit',
