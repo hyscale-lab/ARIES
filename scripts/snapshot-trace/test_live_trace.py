@@ -200,10 +200,61 @@ class OptimisticRuleTest(unittest.TestCase):
         from live_boundary import TOOL_RULE
 
         tool_files = files | {'observer.json': json.dumps(observer | {'collector_profile': TOOL_PROFILE}).encode()}
+        late_exec = tool_files | {'syscalls': (
+            b'10 1.000001 write(5</work/canary>, ""..., 12) = 12\n'
+            b'10 1.000002 execve("/bin/tool", [], []) = 0\n'
+            b'10 1.000003 +++ exited with 0 +++\n'
+        )}
+        with self.subTest(control='missing gate exec before observed write'):
+            result = decision('getuid() = 0', frame_files=late_exec, rule=TOOL_RULE, publish=True)
+            self.assertFalse(result['candidate'])
+            self.assertIn('unverified-tool-start', result['gaps'])
+            self.assertEqual(result['concrete_effects'], {'file-data-change': 1})
+            self.assertEqual(result['effect_scope'], 'unverified-capture')
+
+        for name in ('mmap', 'mmap2'):
+            with self.subTest(control='mapping without offset', syscall=name):
+                syscall = f'{name}(NULL, 4096, PROT_READ, MAP_PRIVATE, 5</work/canary>) = 0x1000'
+                result = decision(syscall, frame_files=tool_files, rule=TOOL_RULE, publish=True)
+                self.assertFalse(result['candidate'])
+                self.assertIn('unsupported-trace-record', result['gaps'])
+                self.assertFalse(result['possible_writes'])
+        for protection, flags, offset, returned, possible in (
+            ('PROT_WRITE', 'MAP_SHARED', '0x1000', '0x2000', True),
+            ('PROT_WRITE', 'MAP_SHARED_VALIDATE', '0', '0x2000', True),
+            ('PROT_WRITE', 'MAP_PRIVATE', '0', '0x2000', False),
+            ('PROT_READ', 'MAP_SHARED', '0', '0x2000', False),
+            ('PROT_WRITE', 'MAP_SHARED', '0', '-1 EACCES (Permission denied)', False),
+            ('PROT_WRITE', 'MAP_SHARED', 'bad', '0x2000', None),
+        ):
+            syscall = f'mmap(NULL, 4096, {protection}, {flags}, 5</tmp/map,canary>, {offset}) = {returned}'
+            with self.subTest(syscall=syscall):
+                result = decision(syscall, frame_files=tool_files, rule=TOOL_RULE, publish=True)
+                self.assertEqual('unsupported-trace-record' in result['gaps'], possible is None)
+                self.assertEqual(result['possible_writes'], {'writable-shared-mapping': 1} if possible else {})
+                self.assertFalse(result['concrete_effects'])
+
+        for intact in ('write(5</tmp/test>, "x", 1) = 1', 'read(5</tmp/test>, 0x12, 1) = ?'):
+            with self.subTest(control='unterminated FD', syscall=intact):
+                result = decision(intact.replace('/tmp/test>', '/tmp/test'),
+                                  frame_files=tool_files, rule=TOOL_RULE, publish=True)
+                self.assertFalse(result['candidate'])
+                self.assertIn('unavailable-syscall-result', result['gaps'])
+                self.assertFalse(result['concrete_effects'])
+                self.assertEqual(result['coverage']['unavailable_syscall_result']['counts'], {'invalid-call-end': 1})
+                valid = decision(intact, frame_files=tool_files, rule=TOOL_RULE, publish=True)
+                self.assertNotIn('unavailable-syscall-result', valid['gaps'])
+                if intact.startswith('write'):
+                    self.assertEqual(valid['concrete_effects'], {'file-data-change': 1})
+                else:
+                    self.assertEqual(valid['coverage']['unavailable_syscall_result']['counts'], {'unknown-return': 1})
+
         unknown = ('getuid() = ? <unavailable>\n10 1.000002 '
                    'read(5<pipe:[124]>, 0x12, 1) = ? ERESTARTSYS (To be restarted if SA_RESTART is set)')
         result = decision(unknown, frame_files=tool_files, rule=TOOL_RULE, publish=True)
-        self.assertTrue(result['candidate'])
+        self.assertFalse(result['candidate'])
+        self.assertIn('unverified-tool-start', result['gaps'])
+        self.assertNotIn('unavailable-syscall-result', result['gaps'])
         self.assertEqual(result['rule'], TOOL_RULE)
         self.assertEqual(result['coverage']['unavailable_syscall_result'], {
             'counts': {'unknown-return': 1, 'restart-pseudo-result': 1}, 'saturated': False,
@@ -221,30 +272,27 @@ class OptimisticRuleTest(unittest.TestCase):
                                           b'10 1.000001 execve("/bin/tool", [], []) = 0\n'
                                           b'10 1.000003 +++ exited with 0 +++\n')}
         result = decision(unknown, frame_files=gate, rule=TOOL_RULE, publish=True)
-        self.assertTrue(result['candidate'])
-        self.assertNotIn('unavailable_syscall_result', result['coverage'])
+        self.assertFalse(result['candidate'])
+        self.assertEqual(result['effect_scope'], 'unverified-capture')
         result = decision(unknown, frame_files=tool_files, rule=TOOL_RULE, row_changes={'vmm_ticks': 7})
         self.assertFalse(result['candidate'])
-        for syscall, reason in (
-            ('mmap(NULL, 4096, PROT_WRITE, MAP_SHARED_VALIDATE, 5</work/canary>, 0) = 0x1000',
-             'possible_write'),
-            ('write(5</work/canary>, ""..., 12) = 12', 'concrete_effect'),
-            ('read((0x123, 1) = ?', 'unqualified_observation'),
-            ('read(0x123, , 1) = ?', 'unqualified_observation'),
-            ('getuid() extra) = ?', 'unqualified_observation'),
-            ('getuid() = ? ERESTARTSYS invalid', 'unqualified_observation'),
-            ('getuid() = ? ERESTARTSYS (invalid)', 'unqualified_observation'),
-            ('getuid() = 0 invalid', 'unqualified_observation'),
-            ('getuid(\x00) = ?', 'unqualified_observation'),
-            ('<... read resumed>0x123, 1) = ?', 'unqualified_observation'),
-            ('corrupt\nbad record', 'unqualified_observation'),
-            ('clone(child_stack=NULL, flags=SIGCHLD) = 11', 'unqualified_observation'),
+        for syscall, gap in (
+            ('read((0x123, 1) = ?', 'unavailable-syscall-result'),
+            ('read(0x123, , 1) = ?', 'unavailable-syscall-result'),
+            ('getuid() extra) = ?', 'unavailable-syscall-result'),
+            ('getuid() = ? ERESTARTSYS invalid', 'unavailable-syscall-result'),
+            ('getuid() = ? ERESTARTSYS (invalid)', 'unavailable-syscall-result'),
+            ('getuid() = 0 invalid', 'unavailable-syscall-result'),
+            ('getuid(\x00) = ?', 'unsupported-trace-record'),
+            ('<... read resumed>0x123, 1) = ?', 'unpaired-syscall'),
+            ('corrupt\nbad record', 'unsupported-trace-record'),
+            ('clone(child_stack=NULL, flags=SIGCHLD) = 11', 'missing-descendant-exit'),
         ):
             with self.subTest(syscall=syscall):
                 result = decision(f'{unknown}\n10 1.000002 {syscall}',
                                   frame_files=tool_files, rule=TOOL_RULE, publish=True)
                 self.assertFalse(result['candidate'])
-                self.assertEqual(result['candidate_reason'], reason)
+                self.assertIn(gap, result['gaps'])
                 self.assertNotIn('canary', json.dumps(result))
         self.assertNotIn('unavailable_syscall_result', incomplete['coverage'])
         self.assertFalse(incomplete['candidate'])
@@ -768,7 +816,8 @@ sys.exit(17 if mode == "nonzero" else 0)
             self.assertGreater(row['coverage']['descendants'], 0)
             self.assertEqual(row['coverage']['exit_comparison'], 'match')
             decision = assess({}, row, optimistic=True, rule=TOOL_RULE)
-            self.assertEqual(decision['candidate_reason'], 'concrete_effect', row['gaps'])
+            self.assertFalse(decision['candidate'])
+            self.assertIn('unverified-tool-start', decision['gaps'])
             self.assertTrue(decision['concrete_effects']['file-data-change'])
             self.assertNotIn('tool-canary', json.dumps(decision))
 
@@ -785,7 +834,8 @@ sys.exit(17 if mode == "nonzero" else 0)
                        observer_drained=True, residue_removed=True)
             classify_frame(row, files, 0, optimistic=True, rule=TOOL_RULE)
             decision = assess({}, row, optimistic=True, rule=TOOL_RULE)
-            self.assertTrue(decision['candidate'], row['gaps'])
+            self.assertFalse(decision['candidate'])
+            self.assertIn('unverified-tool-start', decision['gaps'])
             self.assertFalse(decision['reuse_authorized'])
 
 

@@ -81,14 +81,20 @@ TOOL_RESTART_RESULT = re.compile(
     r"|NOINTR(?: \(To be restarted\))?|NOHAND(?: \(To be restarted if no handler\))?"
     r"|_RESTARTBLOCK(?: \(Interrupted by signal\))?)"
 )
-TOOL_RESULT_SUFFIX = re.compile(r"(?:<.+>| (?:E[A-Z0-9_]+ )?\([^\r\n]*\))?")
-STRACE_SYNTAX = re.compile(r'"(?:[^"\\]|\\.)*"|<(?:[^<>]|<[^<>]*>)*>|[\[\]{}(),"]')
+ANGLE_ANNOTATION = r"<(?:[^<>]|<[^<>]*>)+>"
+TOOL_RESULT_SUFFIX = re.compile(rf"(?:{ANGLE_ANNOTATION}| (?:E[A-Z0-9_]+ )?\([^\r\n]*\))?")
+STRACE_SYNTAX = re.compile(rf'"(?:[^"\\]|\\.)*"|{ANGLE_ANNOTATION}|[\[\]{{}}(),"><]')
+MMAP_ADDRESS = re.compile(r"NULL|0x[0-9a-f]+")
+MMAP_NUMBER = re.compile(r"0x[0-9a-f]+|\d+")
+MMAP_FLAGS = re.compile(r"(?:[A-Z][A-Z_0-9]*|0x[0-9a-f]+|0)(?:\|(?:[A-Z][A-Z_0-9]*|0x[0-9a-f]+|0))*")
+MMAP_DESCRIPTOR = re.compile(rf"-?\d+(?:{ANGLE_ANNOTATION})?")
 
 
-def complete_arguments(args):
-    """Check the outer call and nesting without interpreting argument values."""
+def split_arguments(args):
+    """Return complete top-level arguments, or None for malformed syntax."""
     stack = [")"]
     pairs = {"(": ")", "[": "]", "{": "}"}
+    fields = []
     start = 0
     for token in STRACE_SYNTAX.finditer(args):
         text = token[0]
@@ -96,16 +102,26 @@ def complete_arguments(args):
             continue
         if text == ",":
             if len(stack) == 1:
-                if not args[start:token.start()].strip():
-                    return False
+                field = args[start:token.start()].strip()
+                if not field:
+                    return None
+                fields.append(field)
                 start = token.end()
         elif text in pairs:
             stack.append(pairs[text])
         elif not stack or text != stack.pop():
-            return False
+            return None
         if not stack:
-            return token.end() == len(args) and (not start or bool(args[start:token.start()].strip()))
-    return False
+            field = args[start:token.start()].strip()
+            if token.end() != len(args) or (fields and not field):
+                return None
+            return [*fields, field] if field else []
+    return None
+
+
+def mapping_arguments(fields):
+    patterns = (MMAP_ADDRESS, MMAP_NUMBER, MMAP_FLAGS, MMAP_FLAGS, MMAP_DESCRIPTOR, MMAP_NUMBER)
+    return len(fields) == len(patterns) and all(p.fullmatch(s) for p, s in zip(patterns, fields))
 
 
 def unavailable_result_reason(call, args, separator, value):
@@ -248,6 +264,9 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
     exec_time, root_end = None, None
     after_root = set()
     sentinel_mutation = False
+    if tool_only:
+        # The current collector cannot attest the exact exec at the gate.
+        gaps.add("unverified-tool-start")
     if raw and not raw.endswith("\n"):
         gaps.add("partial-record")
     if tool_only and re.search(r"[^\t\n -~]", raw):
@@ -273,7 +292,7 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         if record.startswith("--- SIG") and record.endswith(" ---"):
             if tool_only and not re.fullmatch(r"--- SIG[A-Z0-9]+ \{.*\} ---", record):
                 gaps.add("unsupported-trace-record")
-            if exec_time is not None:
+            if tool_only or exec_time is not None:
                 effects["signal"] += 1
             continue
         resumed = RESUME.fullmatch(record)
@@ -294,17 +313,23 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         args, sep, value = call[2].rpartition(" = ") if call else ("", "", "")
         args, value = args.rstrip(), value.lstrip()
         number = re.match(r"(0x[0-9a-f]+|-?\d+)(?=\s|<|\Z)", value)
-        complete = sep and args.endswith(")") and (not tool_only or complete_arguments(args))
+        fields = split_arguments(args) if tool_only and sep else None
+        complete = sep and args.endswith(")") and (not tool_only or fields is not None)
+        if tool_only and complete and call[1] in {"mmap", "mmap2"} and not mapping_arguments(fields):
+            gaps.add("unsupported-trace-record")
+            continue
         if tool_only and number and not TOOL_RESULT_SUFFIX.fullmatch(value[number.end():]):
             number = None
         if not complete or not (number or (call[1] in {"exit", "exit_group"} and value == "?")):
             reason = unavailable_result_reason(call, args, sep, value)
+            if tool_only and fields is None and sep and args.endswith(")"):
+                reason = "invalid-call-end"
             tolerated = tool_only and complete and (reason == "unknown-return" or TOOL_RESTART_RESULT.fullmatch(value))
             if not tolerated:
                 gaps.add("unavailable-syscall-result")
             if tool_only and call and call[1] in FORKS:
                 gaps.add("ambiguous-descendant-lineage")
-            if concrete is not None and (exec_time is not None or not tolerated):
+            if concrete is not None:
                 if unavailable[reason] < RESULT_COUNT_LIMIT:
                     unavailable[reason] += 1
                 else:
@@ -314,7 +339,7 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         result = int(number[0], 16 if number[0].startswith("0x") else 10) if number else None
         if name in FORKS and result is not None and result > 0:
             child = result
-            if child == root or child in children or "CLONE_UNTRACED" in args or (tool_only and exec_time is None):
+            if child == root or child in children or "CLONE_UNTRACED" in args:
                 gaps.add("ambiguous-descendant-lineage")
             children.add(child)
         if exec_time is None:
@@ -322,7 +347,7 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
                 if tool_only and not re.match(r'"(?:[^"\\]|\\.)*", ', args):
                     gaps.add("unsupported-trace-record")
                 exec_time = timestamp
-            else:
+            elif not tool_only:
                 continue  # Handshake syscalls are not tool evidence.
         found = effect(name, args, result)
         if found == "unsupported-or-unresolved-syscall" or found in {"undecoded-write", "undecoded-read"}:
@@ -331,10 +356,8 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
             effects[found] += 1
         if possible_writes is not None and name in {"mmap", "mmap2"} and result is not None and result >= 0:
             # Protection and flags are before the descriptor annotation.
-            fields = args.split(", ", 4)
-            if tool_only and len(fields) != 5:
-                gaps.add("unsupported-trace-record")
-            elif (len(fields) == 5 and "PROT_WRITE" in fields[2].split("|")
+            fields = fields if tool_only else args.split(", ", 4)
+            if (len(fields) >= 5 and "PROT_WRITE" in fields[2].split("|")
                     and {"MAP_SHARED", "MAP_SHARED_VALIDATE"}.intersection(fields[3].split("|"))):
                 possible_writes["writable-shared-mapping"] += 1
         if concrete is not None and (found := concrete_effect(name, args.removesuffix(")"), result, value)):
@@ -362,7 +385,9 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         gaps.add("root-exit-comparison-unknown")
     return gaps, effects, {
         "descendants": len(children), "tracee_reports_after_root_exit": len(after_root),
-        "initial_exec_unix": exec_time, "root_exit_unix": root_end, "root_exit": outcome,
+        "initial_exec_unix": None if tool_only else exec_time,
+        **({"observed_root_exec_unix": exec_time} if tool_only else {}),
+        "root_exit_unix": root_end, "root_exit": outcome,
         "exit_comparison": comparison,
         **({"sentinel_mutation": sentinel_mutation} if sentinel is not None else {}),
         **({"unavailable_syscall_result": {"counts": dict(unavailable), "saturated": saturated}} if unavailable else {}),
@@ -442,7 +467,7 @@ def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sent
         parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply, concrete=concrete,
                                                sentinel=sentinel, possible_writes=possible_writes, tool_only=tool_only)
         coverage.update(lineage)
-        exec_at = lineage["initial_exec_unix"]
+        exec_at = lineage["observed_root_exec_unix" if tool_only else "initial_exec_unix"]
         root_exit_at = lineage["root_exit_unix"]
         root_elapsed = None
         if exec_at is not None and observer.get("armed") is True:

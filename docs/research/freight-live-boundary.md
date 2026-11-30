@@ -198,23 +198,35 @@ runner does not select this rule.
 This rule does not track existing mappings, later protection changes, or
 stores to memory after a mapping succeeds.
 
-### Local attachment control: `freight-optimistic-tool-v1`
+### Local attachment control: `freight-optimistic-tool-v2`
 
 `guest-trace --live-tool` is a local attachment control. It starts the
 existing observer on the task that will exec the tool. It does not trace
 the invoking command. The tool does not exec without a positive attach
 acknowledgment backed by the kernel's tracer PID. The observer follows
-descendants. The parser checks the capture from attachment but starts
-effect classification at the same task's successful exec. It does not
-filter processes by executable name. The short gate tail is outside the
-tool's effect scope.
+descendants. The capture can show a successful root exec, but cannot
+prove that it was the gate's first exec. An attach acknowledgment,
+timestamp, executable name, or first observed exec does not prove this.
+If the initial record is missing, a later exec can look like tool start.
 
-Bind the rule pin before dispatch. Require its distinct collector profile,
-a successful exec, and complete, attributable terminal evidence. Retain
-counts for well-formed unknown and restart results without vetoing on
-those results alone. Keep the concrete and possible-write vetoes. A
-malformed record, unknown lineage, missing terminal record, or incomplete
-capture still cannot nominate. No result authorizes production reuse.
+The current collector supplies no independent proof of the gate-to-tool
+boundary. The new rule always refuses nomination with
+`unverified-tool-start`. It reports observed writes as diagnostics under
+`effect_scope: unverified-capture`, not as tool-only effects. No observed
+write is discarded because it precedes the first recorded exec.
+
+A qualifying collector must independently identify the exact gate exec
+transition for the nonce and tracee lifetime. For example, require the
+tracer to observe the gate's `PTRACE_EVENT_EXEC` before tool user code
+runs. Bind that event to its exact record in the exported syscall stream.
+An absent, unmatched, or ambiguous event must refuse. Do not infer the
+boundary from the text stream alone.
+
+Bind the rule pin before dispatch. Keep the collector profile, terminal
+evidence, and all existing observation checks. Retain well-formed unknown
+and restart counts without treating them as malformed. Refuse malformed
+FD annotations and invalid `mmap` or `mmap2` arguments. Keep concrete and
+possible-write detection. No result authorizes production reuse.
 
 The local control does not establish a usable `runc exec` path. Do not
 mount the private trace root into the workload. Qualification must first

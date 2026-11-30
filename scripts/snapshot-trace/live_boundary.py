@@ -23,7 +23,7 @@ DIAGNOSTIC_COLLECTION = '--diagnostic-collection'
 RULE = 'freight-live-shadow-v1'
 OPTIMISTIC_RULE = 'freight-optimistic-concrete-v1'
 MAPPING_RULE = 'freight-optimistic-mapping-v1'
-TOOL_RULE = 'freight-optimistic-tool-v1'
+TOOL_RULE = 'freight-optimistic-tool-v2'
 MAPPING_RULES = (MAPPING_RULE, TOOL_RULE)
 OBSERVATION_GAPS = {
     'trace-binding-mismatch', 'invalid-observer-receipt', 'kernel-attach-unverified',
@@ -35,7 +35,7 @@ OBSERVATION_GAPS = {
 }
 TOOL_OBSERVATION_GAPS = OBSERVATION_GAPS | {
     'observer-diagnostics', 'ambiguous-descendant-lineage', 'unattributed-tracee',
-    'missing-descendant-exit', 'descendant-observed-after-root-exit',
+    'missing-descendant-exit', 'descendant-observed-after-root-exit', 'unverified-tool-start',
 }
 _failure_state = ContextVar('freight_trace_failure', default=None)
 
@@ -113,7 +113,8 @@ def assess(binding, row, *, scoped=False, carried=False, optimistic=False, rule=
         concrete = row.get('concrete_effects')
         possible_writes = row.get('possible_writes') if rule in MAPPING_RULES else {}
         observation_gaps = TOOL_OBSERVATION_GAPS if rule == TOOL_RULE else OBSERVATION_GAPS
-        qualified = (rule in (OPTIMISTIC_RULE, *MAPPING_RULES)
+        # No tool collector currently binds the exact gate exec to this frame.
+        qualified = (rule in (OPTIMISTIC_RULE, MAPPING_RULE)
                      and status != 'trace_missing' and row.get('observer_drained') is True
                      and row.get('residue_removed') is True and bool(row.get('terminal'))
                      and row.get('coverage', {}).get('exit_comparison') == 'match'
@@ -123,7 +124,8 @@ def assess(binding, row, *, scoped=False, carried=False, optimistic=False, rule=
                    'possible_write' if possible_writes else
                   'carried_live_effects' if carried else 'no_concrete_effect_observed')
         return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
-                              effects=effects, gaps=gaps, concrete_effects=concrete or {},
+                               effects=effects, gaps=gaps, concrete_effects=concrete or {},
+                               **({'effect_scope': 'unverified-capture'} if rule == TOOL_RULE else {}),
                                **({'possible_writes': possible_writes or {}} if rule in MAPPING_RULES else {}),
                              candidate=reason == 'no_concrete_effect_observed', candidate_reason=reason)
     return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
