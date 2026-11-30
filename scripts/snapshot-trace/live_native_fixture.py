@@ -239,7 +239,7 @@ def run_bound(a):
     if a.optimistic:
         nonce = secrets.token_hex(32)
         idle = read_census([cli, 'exec', a.sandbox, 'sh', '-ec', marked_census(FREIGHT_CENSUS, nonce)],
-                           env, a.output/'baseline-census-progress.json', nonce)
+                           env, a.output/'baseline-census-progress.json', nonce, timeout=15)
     else:
         idle = census()
     progress_allows_pause(idle, idle)

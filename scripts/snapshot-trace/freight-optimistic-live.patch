@@ -456,7 +456,7 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +++ b/scripts/zb-trace/stock/test_freight_release.py
 @@ -10,0 +11 @@
 +import time
-@@ -29,0 +31,243 @@
+@@ -29,0 +31,244 @@
 +    def test_optimistic_fixture_excludes_helper_through_release_and_fresh_restore(self):
 +        import live_native_fixture as fixture
 +
@@ -491,8 +491,9 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +                wire.append(('bind', a.sandbox, a.snapshot))
 +                return {'nonce': f'{a.step:064x}'}
 +
-+            def baseline(cmd, _, receipt, nonce):
++            def baseline(cmd, _, receipt, nonce, *, timeout=5):
 +                check_excluded()
++                self.assertEqual(timeout, 15)
 +                self.assertEqual(cmd[1:5], ['exec', seed_vm, 'sh', '-ec'])
 +                self.assertIn(nonce, cmd[-1])
 +                self.assertEqual(receipt.name, 'baseline-census-progress.json')
@@ -700,7 +701,7 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +                    boundary = json.loads(pilot.events.read_text().splitlines()[-1])
 +                    self.assertEqual(boundary['nominated'], observed and condition not in ('progress', 'deadline'))
 +
-@@ -177,0 +422,27 @@
+@@ -177,0 +423,27 @@
 +            from live_native_fixture import marked_census, read_census
 +
 +            nonce = 'a'*64
@@ -728,7 +729,7 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +            roles = [f'{role}-{stage}' for role in ('zb-workload', 'zb-event-feed')
 +                     for stage in ('lookup', 'membership', 'counts')]
 +            self.assertEqual(compare_census('idle'), ['entry', *roles, 'ipv4', 'ipv6', 'end'])
-@@ -194,0 +466 @@
+@@ -194,0 +467 @@
 +                self.assertEqual(compare_census('invalid-ipv6'), ['entry', *roles, 'ipv4'])
-@@ -221,0 +494 @@
+@@ -221,0 +495 @@
 +                self.assertEqual(compare_census('different-namespace'), ['entry', *roles, 'separate-namespaces', 'end'])

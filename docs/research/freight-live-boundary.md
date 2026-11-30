@@ -223,9 +223,9 @@ The optimistic fixture writes `baseline-census-progress.json` for its
 first census exec. The guest emits fixed nonce-bound markers to stderr.
 The host records marker receipt times, CLI spawn, each pipe EOF, CLI exit,
 and any deadline. The original stdout goes to the existing roster check.
-The 5-second CLI budget and provider lock stay in force. A marker,
-including `end`, does not qualify the census. The fixture requires a
-successful CLI exit, both pipes closed, and valid roster output.
+The 15-second CLI budget matches the stock helper. The provider lock stays
+in force. An `end` marker does not qualify the census. The fixture requires
+a successful CLI exit, both pipes closed, and valid roster output.
 
 Marker times are host receipt times, not guest execution times. A missing
 marker can mean delivery failed or the CLI buffered stderr. A host
