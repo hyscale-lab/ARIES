@@ -25,8 +25,11 @@ The CubeSandbox side needs:
 Campaign `20261130-e5-2630v3` ran OpenClaw only, without measuring the
 sandbox; later campaigns run both harnesses and measure it. The write-up is [report.md](report.md).
 
-The derived OpenClaw image and the bridge image are loaded onto the worker's
-containerd (`bridge_repository`); no registry is involved.
+The runs pull the bridge from `ghcr.io/hyscale-lab/aries-bridge`, tagged with
+the bridge's revision; `v1-61da2d749c30` is the first with the cube backend.
+Campaigns `20261130-e5-2630v3` and `-2` predate it, and used images built on
+the workers and loaded into their containerd (`bridge_repository`). The
+derived OpenClaw image is built on each worker.
 
 ```sh
 python3 scripts/experiment/run.py start experiments/cube --campaign <date>-<hardware> \

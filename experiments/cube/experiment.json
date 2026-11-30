@@ -7,7 +7,7 @@
   "repetitions": 5,
   "warm": true,
   "record_warm": true,
-  "bridge_repository": "aries-local/aries-bridge",
+  "bridge_repository": "",
   "cube": {
     "api_url": "http://10.0.1.5:3000",
     "ca_file": "~/cube-root-ca.pem",

@@ -258,9 +258,10 @@ median cold latency. The bottom row is the sandbox's memory:
   cold and warm on Cube, with no sandbox left behind.
 - **Campaign `20261130-e5-2630v3`** ran OpenClaw only, without measuring the
   sandbox, and its numbers agree with this one's. This campaign supersedes it.
-- **Bridge image:** the bridge's code changed, so its image was built from
-  commit `8b70db0` and loaded onto both workers, as
-  `aries-local/aries-bridge:v1-61da2d749c30`. No registry was involved.
+- **Bridge image:** the campaign's bridge was built from commit `8b70db0` and
+  loaded onto both workers, as `aries-local/aries-bridge:v1-61da2d749c30`.
+  The same revision has since been published as
+  `ghcr.io/hyscale-lab/aries-bridge:v1-61da2d749c30`, which later runs pull.
 
 ## Code changes
 
@@ -279,8 +280,6 @@ median cold latency. The bottom row is the sandbox's memory:
 
 ## Open items
 
-- **Publish a bridge image with the cube backend** (`make k8s-images`).
-  Campaigns used images built on the workers.
 - **A faster Kubernetes exec path:** to separate the sandbox from the exec
   path, rerun the tool-call comparison with one that skips `kubectl`.
 - **Run the CPU-bound command on the same machine** (Cube and a pod on the

@@ -7,5 +7,5 @@
   "repetitions": 5,
   "warm": true,
   "record_warm": true,
-  "bridge_repository": "aries-local/aries-bridge"
+  "bridge_repository": ""
 }

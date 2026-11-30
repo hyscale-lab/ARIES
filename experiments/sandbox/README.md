@@ -33,8 +33,9 @@ recordings through `scripts/microbench/run.sh` with `--runtime-class`,
 
 The campaign replays the coldwarm recordings on seven setups: the plain pod,
 agent-sandbox under runc, gVisor and Kata, and a warm pool of one under each
-runtime. Its Kubernetes runs use a bridge image loaded onto the workers
-(`bridge_repository`), built from the campaign's commit.
+runtime. Campaign `20261122-e5-2630v3` used a bridge image built from its
+commit and loaded onto the workers (`bridge_repository`). Later campaigns pull
+the published `ghcr.io/hyscale-lab/aries-bridge`.
 
 ```sh
 python3 scripts/experiment/run.py start experiments/sandbox --campaign <date>-<hardware> \

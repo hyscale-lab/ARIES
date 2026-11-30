@@ -336,9 +336,10 @@ other. All 70 measured runs succeeded, and all 350 task runs were solved. Its
 
 ## Open items
 
-- Publish a bridge image for this branch (`make k8s-images`). Pooled runs
-  need it; the campaign used images built from its commits and loaded onto the
-  workers (`bridge_repository`).
+- The bridge for this branch is now published as
+  `ghcr.io/hyscale-lab/aries-bridge:v1-61da2d749c30`, with the warm-pool and
+  cube changes. The campaigns used images built from their commits and loaded
+  onto the workers (`bridge_repository`).
 - Settle OpenClaw's longer harness start under warm pools with an interleaved
   rerun of the plain pod and one warm-pool setup.
 - Remove the stopped OpenSandbox server on `node-002` and the probe namespace
