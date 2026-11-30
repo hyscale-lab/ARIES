@@ -1,6 +1,8 @@
 """Host-side adapter for the live Freight checkpoint guard."""
 import json
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 from pathlib import Path
 import secrets
@@ -25,6 +27,29 @@ OBSERVATION_GAPS = {
     'unreadable-or-oversize-trace', 'unverified-terminal-observer', 'ambiguous-pid-lifetime', 'partial-record',
     'unsupported-trace-record', 'unavailable-syscall-result', 'unpaired-syscall', 'unfinished-syscall',
 }
+_failure_state = ContextVar('freight_trace_failure', default=None)
+
+
+@contextmanager
+def failure_diagnostic():
+    """Provide fixed fields to an opt-in caller only if its operation fails."""
+    report = {}
+    state = dict(failed_check='unknown', exporter_exit=None)
+    token = _failure_state.set(state)
+    try:
+        yield report
+    except Exception:
+        report.update(state)
+        raise
+    finally:
+        _failure_state.reset(token)
+
+
+def _check(label):
+    state = _failure_state.get()
+    if state is not None:
+        state['failed_check'] = label
+    return state
 
 
 def unique(pairs):
@@ -98,7 +123,11 @@ def export(pilot, *args):
            f'{ROOT}/live-export', ROOT, *map(str, args)]
     env = {**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}
     # Native client stdout is a private pipe. Do not forward its stderr.
+    diagnostic = _check('exporter-spawn')
+    if diagnostic is not None:
+        diagnostic['exporter_exit'] = None
     with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        _check('exporter-read')
         import selectors
         with selectors.DefaultSelector() as ready:
             ready.register(child.stdout, selectors.EVENT_READ)
@@ -108,12 +137,18 @@ def export(pilot, *args):
                 while (remaining := deadline-time.monotonic()) > 0 and ready.select(remaining):
                     chunk = os.read(child.stdout.fileno(), min(65536, FRAME_LIMIT+1-len(raw)))
                     if not chunk:
-                        if child.wait(timeout=max(0, deadline-time.monotonic())) != 0:
+                        _check('exporter-eof-wait')
+                        status = child.wait(timeout=max(0, deadline-time.monotonic()))
+                        if diagnostic is not None and type(status) is int:
+                            diagnostic['exporter_exit'] = status
+                        if status != 0:
                             raise ValueError('outer live exporter failed')
+                        _check('exporter-frame')
                         row, files = decode(bytes(raw))
                         return row, files, time.monotonic_ns()-begin
                     raw.extend(chunk)
                     if len(raw) > FRAME_LIMIT or (b'\n' not in raw[:LIMIT] and len(raw) >= LIMIT):
+                        _check('exporter-frame')
                         raise ValueError('outer live exporter output exceeds the limit')
                 raise ValueError('outer live exporter timeout: guest closure unknown')
             finally:
@@ -123,18 +158,25 @@ def export(pilot, *args):
 
 def identity(pilot, bind):
     a = pilot.a
+    _check('provider-detail')
     pilot.detail(a.sandbox, a.snapshot)
+    _check('snapshot-catalog')
     pilot.record(a.snapshot)
+    _check('workload-binding')
     if pilot.work.get('sandbox_id') != a.sandbox or pilot.work['allow_zero']:
         raise ValueError('trace requires the running bound sandbox')
+    _check('vmm-bind')
     _, fd, pid, ticks = bind(Path(pilot.work['socket']))
     os.close(fd)
     row, files, cost = export(pilot)
+    _check('pins-file')
     pins = json.loads(bounded_file(a.output/'freight-live-pins.json', 4096), object_pairs_hook=unique)
+    _check('pins-boot')
     if (files or set(pins) != {'guest-trace', 'strace', 'live-export'}
             or not all(isinstance(v, str) and SHA256.fullmatch(v) for v in pins.values())
             or row.get('pins') != pins or not BOOT_ID.fullmatch(row.get('boot_id', ''))):
         raise ValueError('live observer binary or boot identity mismatch')
+    _check('workload-binding')
     return dict(sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot, boot_id=row['boot_id'],
                 generation=pilot.work['generation'], vmm_pid=pid, vmm_ticks=ticks,
                 identity_duration_ns=cost)
@@ -185,9 +227,12 @@ def probe(pilot, bind, phase):
 def before(pilot, bind):
     a = pilot.a
     row = identity(pilot, bind)
+    _check('unknown')
     row.update(nonce=secrets.token_hex(32), call_id=a.trace_call_id, argv_sha256=a.trace_argv_sha256,
                host_ns=time.monotonic_ns())
+    _check('trace-receipt-write')
     write_receipt(a.output/f'freight-trace-before-{a.step}.json', row)
+    _check('trace-event-append')
     pilot.event('freight_trace_bound', **row)
     return dict(nonce=row['nonce'])
 
@@ -238,7 +283,9 @@ def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None):
 def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, sentinel=None):
     a = pilot.a
     path = a.output/f'freight-trace-before-{a.step}.json'
+    _check('trace-receipt-read')
     prior = json.loads(bounded_file(path, LIMIT), object_pairs_hook=unique)
+    _check('trace-binding')
     if (not prior.get('call_id') or prior['call_id'] != dispatch.get('source_call_id')
             or prior['call_id'] != reply.get('source_call_id')
             or not prior['host_ns'] <= dispatch['monotonic_ns'] <= reply['monotonic_ns']
@@ -249,18 +296,23 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, s
         raise ValueError('trace binding lacks the current command identity')
     # The activity lock covers the current and all earlier observer processes.
     row, files, cost = export(pilot, prior['nonce'])
+    _check('trace-binding')
     if (row.get('nonce') != prior['nonce'] or row.get('boot_id') != prior['boot_id']
             or row.get('observer_drained') is not True or row.get('residue_removed') is not True):
         status = row.get('status')
         if status not in ('observer_active', 'observer_unverified'):
             status = 'identity_or_cleanup_unverified'
+        _check('trace-event-append')
         pilot.event('freight_trace_refused', trace_status=status, sequence=reply['sequence'],
-                    sandbox_id=a.sandbox, export_ns=cost)
+                     sandbox_id=a.sandbox, export_ns=cost)
+        _check('trace-binding')
         raise ValueError('live observer did not establish current drain and cleanup')
     current = identity(pilot, bind)
+    _check('trace-binding')
     if any(value != current[key] for key, value in prior.items() if key in current and key != 'identity_duration_ns'):
         raise ValueError('live VM changed during trace collection')
     # Accept these fields only from the host parser, not the export header.
+    _check('unknown')
     row.pop('terminal', None)
     begin = time.monotonic_ns()
     classify_frame(row, files, reply['exit_code'], optimistic=optimistic, sentinel=sentinel)
@@ -298,6 +350,8 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, s
     for k in ('guest_elapsed_ns', 'carried_removed'):
         if type(row.get(k)) is int and row[k] >= 0:
             result[k] = row[k]
+    _check('trace-receipt-write')
     write_receipt(a.output/f'freight-trace-boundary-{a.step}.json', result)
+    _check('trace-event-append')
     pilot.event('freight_trace_decision', **result)
     return result

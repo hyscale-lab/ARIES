@@ -177,6 +177,79 @@ class OptimisticRuleTest(unittest.TestCase):
 
 
 class LiveExportTest(unittest.TestCase):
+    def test_pre_capture_reports_only_fixed_checks_and_observed_export_exit(self):
+        import live_boundary as live
+
+        cases = (
+            ('provider-detail', None), ('snapshot-catalog', None), ('workload-binding', None),
+            ('vmm-bind', None), ('exporter-spawn', None), ('exporter-eof-wait', 17),
+            ('exporter-eof-wait', None), ('exporter-read', None), ('exporter-frame', 0),
+            ('pins-file', 0), ('pins-boot', 0), ('trace-receipt-write', 0), ('trace-event-append', 0),
+            ('success', 0),
+        )
+        for index, (check, expected_exit) in enumerate(cases):
+            with self.subTest(check=check, exit=expected_exit), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                pilot = Mock()
+                pilot.a.output, pilot.a.service = root, root/'service'
+                pilot.a.step, pilot.a.sandbox, pilot.a.snapshot = 4, 'private-vm', 'private-parent'
+                pilot.a.trace_call_id, pilot.a.trace_argv_sha256 = 'private-call', 'a'*64
+                pilot.work = dict(sandbox_id=pilot.a.sandbox, generation=1, allow_zero=False, socket='/private-socket')
+                pins = {name: 'b'*64 for name in ('guest-trace', 'strace', 'live-export')}
+                if check != 'pins-file':
+                    (root/'freight-live-pins.json').write_text(json.dumps(pins))
+                frame = json.dumps(dict(pins=pins, boot_id='private-invalid' if check == 'pins-boot' else
+                                        'c8c72add-b37a-4d42-ae14-0f215d2a6948'))+'\n'
+                if check == 'exporter-frame':
+                    frame = 'private-malformed\n'
+                if check == 'trace-receipt-write':
+                    (root/'freight-trace-before-4.json').touch()
+                for label, method in (('provider-detail', pilot.detail), ('snapshot-catalog', pilot.record),
+                                      ('trace-event-append', pilot.event)):
+                    if check == label:
+                        method.side_effect = OSError('private-error')
+                if check == 'workload-binding':
+                    pilot.work['allow_zero'] = True
+
+                def bind(_):
+                    if check == 'vmm-bind':
+                        raise OSError('private-error')
+                    return None, os.open(os.devnull, os.O_RDONLY), 12, 34
+
+                popen = subprocess.Popen
+
+                def spawn(_, **kwargs):
+                    if check == 'exporter-spawn':
+                        raise OSError('private-error')
+                    if check == 'exporter-eof-wait' and expected_exit is None:
+                        code = 'import os,time; os.close(1); time.sleep(30)'
+                    elif check == 'exporter-read':
+                        code = 'import time; time.sleep(30)'
+                    else:
+                        code = f'print({frame!r}, end=""); raise SystemExit({expected_exit or 0})'
+                    return popen([sys.executable, '-c', code], **kwargs)
+
+                with patch('live_boundary.subprocess.Popen', side_effect=spawn) as exported, patch(
+                    'live_boundary.HOST_TIMEOUT_S', .6 if check in ('exporter-eof-wait', 'exporter-read')
+                    and expected_exit is None else 2,
+                ):
+                    if check == 'success':
+                        with live.failure_diagnostic() as diagnostic:
+                            self.assertEqual(set(live.before(pilot, bind)), {'nonce'})
+                        self.assertEqual(diagnostic, {})
+                        self.assertEqual(set(json.loads((root/'freight-trace-before-4.json').read_text())),
+                                         {'sandbox_id', 'parent_snapshot_id', 'boot_id', 'generation', 'vmm_pid',
+                                          'vmm_ticks', 'identity_duration_ns', 'nonce', 'call_id', 'argv_sha256',
+                                          'host_ns'})
+                    else:
+                        error = (subprocess.TimeoutExpired if check == 'exporter-eof-wait' and expected_exit is None
+                                 else ValueError if check in ('workload-binding', 'exporter-eof-wait', 'exporter-read',
+                                                              'exporter-frame', 'pins-boot') else OSError)
+                        with self.assertRaises(error), live.failure_diagnostic() as diagnostic:
+                            live.before(pilot, bind)
+                        self.assertEqual(diagnostic, dict(failed_check=check, exporter_exit=expected_exit))
+                    self.assertEqual(exported.call_count, int(index >= 4))
+
     @unittest.skipUnless(shutil.which('strace'), 'requires local strace')
     def test_reason_counts_on_real_strace_output(self):
         from classify import LINE, parse_trace
@@ -282,7 +355,7 @@ sys.exit(17 if mode == "nonzero" else 0)
                 self.assertNotIn('private', json.dumps(row))
 
     def test_control_frame_is_bounded_and_visibility_refuses_host_guard(self):
-        from live_boundary import boundary, decode
+        from live_boundary import boundary, decode, failure_diagnostic
 
         frame = b'{"sizes":[2,-1,3,0]}\n{}abc'
         self.assertEqual(decode(frame), ({'sizes': [2, -1, 3, 0]}, {
@@ -302,11 +375,16 @@ sys.exit(17 if mode == "nonzero" else 0)
             for status in ('observer_active', 'observer_unverified'):
                 row = dict(nonce=NONCE, boot_id='boot', status=status, observer_drained=False, residue_removed=False)
                 with patch('live_boundary.export', return_value=(row, {}, 1)):
-                    with self.assertRaisesRegex(ValueError, 'drain'):
+                    with self.assertRaisesRegex(ValueError, 'drain'), failure_diagnostic() as diagnostic:
                         boundary(pilot, None, dispatch, reply)
+                    self.assertEqual(diagnostic, dict(failed_check='trace-binding', exporter_exit=None))
                 self.assertFalse((out/'freight-trace-boundary-4.json').exists())
             self.assertEqual([event.args[0] for event in pilot.event.call_args_list],
                              ['freight_trace_refused', 'freight_trace_refused'])
+            pilot.a.step = 5
+            with self.assertRaises(FileNotFoundError), failure_diagnostic() as diagnostic:
+                boundary(pilot, None, dispatch, reply)
+            self.assertEqual(diagnostic, dict(failed_check='trace-receipt-read', exporter_exit=None))
 
     def test_native_fixture_rejects_mixed_cli_diagnostics(self):
         from live_native_fixture import fixture_reply
