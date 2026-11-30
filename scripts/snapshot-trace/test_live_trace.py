@@ -1,4 +1,5 @@
 """Local controls for the decision-time guest export."""
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ NONCE = 'a'*64
 class OptimisticRuleTest(unittest.TestCase):
     def test_bound_current_trace_vetoes_only_decoded_successful_mutation(self):
         from classify import FILE_LIMIT, RULES
-        from live_boundary import assess, classify_frame
+        from live_boundary import assess, boundary, classify_frame
 
         boot = 'c8c72add-b37a-4d42-ae14-0f215d2a6948'
         binding = dict(nonce=NONCE, boot_id=boot, sandbox_id='vm', parent_snapshot_id='parent',
@@ -32,7 +33,8 @@ class OptimisticRuleTest(unittest.TestCase):
         files = {'observer.json': json.dumps(observer).encode(), 'terminal.json': json.dumps(terminal).encode(),
                  'diagnostics': b'strace: Process 10 attached\n'}
 
-        def decision(syscall, *, row_changes=None, exit_code=0, carried=False, frame_files=files, sentinel=None):
+        def decision(syscall, *, row_changes=None, exit_code=0, carried=False, frame_files=files, sentinel=None,
+                     publish=False):
             row = binding | dict(status='trace_exported', observer_drained=True, residue_removed=True)
             row.update(row_changes or {})
             body = {'syscalls': ('10 1.000001 execve("/bin/tool", [], []) = 0\n'
@@ -40,6 +42,20 @@ class OptimisticRuleTest(unittest.TestCase):
                                   '10 1.000003 +++ exited with 0 +++\n').encode()} | frame_files
             if row['status'] == 'trace_missing':
                 body = {}
+            if publish:
+                with tempfile.TemporaryDirectory() as d:
+                    pilot = Mock()
+                    pilot.a.output, pilot.a.step = Path(d), 4
+                    prior = binding | dict(host_ns=1, call_id='call_fixture', argv_sha256='b'*64)
+                    (pilot.a.output/'freight-trace-before-4.json').write_text(json.dumps(prior))
+                    dispatch = dict(source_call_id='call_fixture', monotonic_ns=2, sequence=1, step_id=4)
+                    reply = dispatch | dict(monotonic_ns=3, exit_code=exit_code)
+                    current = {k: v for k, v in binding.items() if k != 'nonce'}
+                    with patch('live_boundary.export', return_value=(row, body, 1)), patch(
+                        'live_boundary.identity', return_value=current,
+                    ):
+                        boundary(pilot, None, dispatch, reply, optimistic=True, sentinel=sentinel)
+                    return json.loads((pilot.a.output/'freight-trace-boundary-4.json').read_text())
             classify_frame(row, body, exit_code, optimistic=True, sentinel=sentinel)
             if not row_changes and frame_files is files and exit_code == 0:
                 self.assertEqual(row['coverage']['exit_comparison'], 'match')
@@ -116,8 +132,97 @@ class OptimisticRuleTest(unittest.TestCase):
                 require_write_veto(rejected)
         self.assertNotIn(sentinel, json.dumps(qualified))
 
+        records = [
+            'read(5<pipe:[124]>,  <unfinished ...>',
+            '<... read resumed>0x123, 1) = ? ERESTARTSYS (To be restarted if SA_RESTART is set)',
+            'rt_sigreturn({mask=[]}) = -1 EINTR (Interrupted system call)',
+            'restart_syscall(<... resuming interrupted read ...>) = 0',
+            'exit_group(0) = ?',
+            'openat(AT_FDCWD, "canary = name", O_RDONLY) = 5</tmp/canary = name>',
+            'read(5</tmp/canary>, 0x123, 1) = ?',
+            'getuid() = ? <unavailable>',
+            'private-canary bare record',
+            'getuid()',
+            'write(5</tmp/canary>, ""..., 12 = 12',
+            'getuid() = bogus',
+        ]
+        result = decision('\n10 1.000002 '.join(records), publish=True, row_changes={
+            'coverage': {'unavailable_syscall_result': {'counts': {'private-canary': 1}, 'saturated': False}},
+        })
+        self.assertEqual(result['coverage']['unavailable_syscall_result'], {
+            'counts': {'restart-pseudo-result': 1, 'fd-annotation-separator': 1, 'unknown-return': 2,
+                       'unrecognized-call-shape': 1, 'missing-result-separator': 1,
+                       'invalid-call-end': 1, 'other-return-shape': 1},
+            'saturated': False,
+        })
+        self.assertEqual(result['candidate_reason'], 'unqualified_observation')
+        self.assertFalse(result['candidate'])
+        self.assertFalse(result['concrete_effects'])
+        self.assertIn('unavailable-syscall-result', result['gaps'])
+        self.assertNotIn('canary', json.dumps(result))
+        without_restart = decision('\n10 1.000002 '.join(r for r in records if not r.startswith('restart_syscall(')),
+                                   publish=True)
+        self.assertEqual(without_restart['coverage']['unavailable_syscall_result'],
+                         result['coverage']['unavailable_syscall_result'])
+        for count, saturated in ((255, False), (256, True)):
+            with self.subTest(count=count):
+                row = decision('\n10 1.000002 '.join(['getuid() = ?']*count), publish=True)
+                self.assertEqual(row['coverage']['unavailable_syscall_result'], {
+                    'counts': {'unknown-return': 255}, 'saturated': saturated,
+                })
+        incomplete = decision('write(5</tmp/canary>, ""..., 12 <unfinished ...>', publish=True)
+        self.assertIn('unfinished-syscall', incomplete['gaps'])
+        self.assertNotIn('unavailable_syscall_result', incomplete['coverage'])
+        self.assertFalse(incomplete['candidate'])
+
 
 class LiveExportTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('strace'), 'requires local strace')
+    def test_reason_counts_on_real_strace_output(self):
+        from classify import LINE, parse_trace
+
+        script = r'''
+import os, signal, time
+fd = os.open('synthetic = path', os.O_CREAT | os.O_WRONLY, 0o600)
+os.close(fd)
+r, w = os.pipe()
+parent = os.getpid()
+signal.signal(signal.SIGUSR1, lambda *_: None)
+signal.siginterrupt(signal.SIGUSR1, False)
+child = os.fork()
+if not child:
+    for _ in range(3):
+        time.sleep(.05)
+        os.kill(parent, signal.SIGUSR1)
+    os.write(w, b'x')
+    os._exit(0)
+os.read(r, 1)
+os.waitpid(child, 0)
+child = os.fork()
+if not child:
+    os.read(r, 1)
+    os._exit(0)
+time.sleep(.10)
+os.kill(child, signal.SIGKILL)
+os.waitpid(child, 0)
+'''
+        with tempfile.TemporaryDirectory() as d:
+            trace = Path(d)/'trace'
+            subprocess.run(['strace', '-f', '-I', '2', '-ttt', '-yy', '-s', '0', '-e', 'trace=all',
+                            '--syscall-limit=50000', '-o', trace, sys.executable, '-c', script],
+                           cwd=d, env={**os.environ, 'LC_ALL': 'C'}, capture_output=True, check=True, timeout=5)
+            raw = trace.read_text()
+        root = int(LINE.fullmatch(raw.splitlines()[0])[1])
+        gaps, effects, coverage = parse_trace(raw, root, 0, concrete=Counter())
+        self.assertEqual((gaps, effects), parse_trace(raw, root, 0)[:2])
+        self.assertIn('unavailable-syscall-result', gaps)
+        self.assertEqual(coverage['exit_comparison'], 'match')
+        reasons = coverage['unavailable_syscall_result']
+        self.assertFalse(reasons['saturated'])
+        for label in ('restart-pseudo-result', 'fd-annotation-separator', 'unknown-return'):
+            self.assertGreater(reasons['counts'].get(label, 0), 0, label)
+        self.assertNotIn('synthetic', json.dumps(reasons))
+
     def test_fixture_census_reader_keeps_markers_separate_from_cli_result(self):
         from live_native_fixture import read_census
 

@@ -162,6 +162,11 @@ Unmatched unfinished syscalls are incomplete records. Keep ordinary
 scope gaps and original effect labels. A scope gap is not evidence of a change.
 An earlier live boundary keeps its effects unresolved until a publication.
 
+For an `unavailable-syscall-result` gap, the optimistic receipt adds
+`coverage.unavailable_syscall_result`. It includes fixed reason counts
+and a saturation flag. Each count stops at 255. The counters do not
+link restart records, make a trace complete, or change the verdict.
+
 Veto on these affirmative observations:
 
 - Positive byte count from a write or selected transfer to a decoded file

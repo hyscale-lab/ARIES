@@ -72,6 +72,25 @@ STRACE_ARG = re.compile(r'(?:[^,"<>]|"(?:\\.|[^"\\])*"|<[^,<>]*>)+(?=,|\Z)')
 PATH_ARG = re.compile(r'"([a-zA-Z0-9_./+ -]+)"')
 PATH_FD = re.compile(r'\d+<(/[a-zA-Z0-9_./+ -]+)>')
 PATH_DIR = re.compile(r'(?:\d+|AT_FDCWD)<(/[a-zA-Z0-9_./+ -]+)>')
+RESULT_COUNT_LIMIT = 255
+FD_RESULT_SEPARATOR = re.compile(r"\)\s+=\s+\d+<[^<>]* = [^<>]*>\s*\Z")
+RESTART_RESULT = re.compile(r"\? ERESTART(?:SYS|NOINTR|NOHAND|_RESTARTBLOCK)(?=\s|\Z)")
+
+
+def unavailable_result_reason(call, args, separator, value):
+    if not call:
+        return "unrecognized-call-shape"
+    if not separator:
+        return "missing-result-separator"
+    if not args.endswith(")"):
+        if FD_RESULT_SEPARATOR.search(call[2]):
+            return "fd-annotation-separator"
+        return "invalid-call-end"
+    if RESTART_RESULT.match(value):
+        return "restart-pseudo-result"
+    if value in ("?", "? <unavailable>"):
+        return "unknown-return"
+    return "other-return-shape"
 
 
 def relevant_path(path):
@@ -191,6 +210,7 @@ def effect(name, args, value):
 
 def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None):
     gaps, effects = set(), Counter()
+    unavailable, saturated = Counter(), False
     pending, terminals = {}, {}
     seen, children = set(), set()
     exec_time, root_end = None, None
@@ -238,6 +258,12 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None):
         number = re.match(r"(0x[0-9a-f]+|-?\d+)(?=\s|<|\Z)", value)
         if not sep or not args.endswith(")") or not (number or (call[1] in {"exit", "exit_group"} and value == "?")):
             gaps.add("unavailable-syscall-result")
+            if concrete is not None:
+                reason = unavailable_result_reason(call, args, sep, value)
+                if unavailable[reason] < RESULT_COUNT_LIMIT:
+                    unavailable[reason] += 1
+                else:
+                    saturated = True
             continue
         name = call[1]
         result = int(number[0], 16 if number[0].startswith("0x") else 10) if number else None
@@ -284,6 +310,7 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None):
         "initial_exec_unix": exec_time, "root_exit_unix": root_end, "root_exit": outcome,
         "exit_comparison": comparison,
         **({"sentinel_mutation": sentinel_mutation} if sentinel is not None else {}),
+        **({"unavailable_syscall_result": {"counts": dict(unavailable), "saturated": saturated}} if unavailable else {}),
     }
 
 

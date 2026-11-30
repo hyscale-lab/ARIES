@@ -284,6 +284,8 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, s
         comparison = coverage.get('exit_comparison')
         if comparison in ('match', 'mismatch', 'unknown'):
             result['coverage']['exit_comparison'] = comparison
+        if 'unavailable_syscall_result' in coverage:
+            result['coverage']['unavailable_syscall_result'] = coverage['unavailable_syscall_result']
         counters = coverage.get('observer')
         if isinstance(counters, dict):
             result['coverage']['observer'] = {k: counters[k] for k in (
