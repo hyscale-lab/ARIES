@@ -9,6 +9,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/bridge/ssh/openclaw"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment/cube"
 	"github.com/hyscale-lab/aries/pkg/deployment/docker"
 	"github.com/hyscale-lab/aries/pkg/deployment/kubernetes"
 	"github.com/sirupsen/logrus"
@@ -37,6 +38,15 @@ func ServeChild(ctx context.Context, c managed.LaunchConfig, logger *logrus.Logg
 		}
 		backend = k
 		closeBackend = k.Close
+	case "cube":
+		// The endpoint is the Cube API; commands go to each sandbox's envd
+		// through CubeProxy.
+		sandboxes, err := cube.New(cube.Options{APIURL: c.BackendEndpoint, ProxyAddress: c.BackendProxy, CA: []byte(c.BackendCA), Logger: logger})
+		if err != nil {
+			return err
+		}
+		backend = sandboxes
+		closeBackend = sandboxes.Close
 	default:
 		return errors.New("unsupported bridge execution backend")
 	}

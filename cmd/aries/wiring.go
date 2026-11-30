@@ -17,6 +17,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/containerimage"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
+	"github.com/hyscale-lab/aries/pkg/monitor"
 	"github.com/hyscale-lab/aries/pkg/runner"
 	"github.com/sirupsen/logrus"
 )
@@ -154,6 +155,27 @@ func newSandbox(cfg config.Config, outputRoot, runID, occurrenceID string, gpuIn
 			return app.SandboxInstance{}, err
 		}
 		return sandboxwiring.New(outputRoot, occurrenceID, gpuIndices, logger, transport, environment.NewTaskEnvironment, resources)
+	case "cube":
+		// The sandbox runs in Cube; the occurrence's harness is measured, and
+		// attached, on the run's own backend.
+		var resources monitor.ResourceSource
+		var err error
+		switch run := cfg.RunDeployment(); run.Backend {
+		case "docker":
+			resources, err = deploymentwiring.NewDockerTaskResources(*run, runID, occurrenceID)
+		case "kubernetes":
+			resources, err = deploymentwiring.NewKubernetesTaskResources(*run, runID, occurrenceID)
+		default:
+			err = fmt.Errorf("unsupported run backend %q", run.Backend)
+		}
+		if err != nil {
+			return app.SandboxInstance{}, err
+		}
+		transport, err := deploymentwiring.NewCube(cfg.Sandbox.Deployment, logger)
+		if err != nil {
+			return app.SandboxInstance{}, errors.Join(fmt.Errorf("construct sandbox deployment: %w", err), resources.Close())
+		}
+		return sandboxwiring.New(outputRoot, occurrenceID, gpuIndices, logger, transport, deploymentwiring.CubeTaskEnvironment(environment.NewTaskEnvironment), resources)
 	default:
 		return app.SandboxInstance{}, fmt.Errorf("unsupported sandbox.deployment.backend %q", cfg.Sandbox.Deployment.Backend)
 	}
@@ -181,15 +203,16 @@ func newSharedBridge(cfg config.Config, runID, outputRoot string, placement core
 	launch := bridgewiring.Launch(image)
 	launch.RuntimeBackend = cfg.Bridge.Deployment.Backend
 	launch.ResourceMetrics = "unsupported"
+	run := cfg.RunDeployment()
 	switch cfg.Bridge.Deployment.Backend {
 	case "docker":
 		launch.ResourceMetrics = "docker-stats"
-		if cfg.Sandbox.Deployment.Docker != nil && cfg.Sandbox.Deployment.Docker.PrometheusURL != "" {
+		if run.Docker != nil && run.Docker.PrometheusURL != "" {
 			launch.ResourceMetrics = "prometheus"
 		}
 	case "kubernetes":
 		launch.ResourceMetrics = "unsupported"
-		if cfg.Sandbox.Deployment.Kubernetes.PrometheusURL != "" {
+		if run.Kubernetes.PrometheusURL != "" {
 			launch.ResourceMetrics = "prometheus"
 		}
 	}
@@ -201,6 +224,13 @@ func newSharedBridge(cfg config.Config, runID, outputRoot string, placement core
 	case "kubernetes":
 		// The bridge pod reaches sandboxes through its service account.
 		launch.Config.BackendEndpoint = cfg.Sandbox.Deployment.Kubernetes.Namespace
+	case "cube":
+		// The bridge reaches the Cube API and, through CubeProxy, envd.
+		ca, err := deploymentwiring.CubeCA(cfg.Sandbox.Deployment)
+		if err != nil {
+			return nil, errors.Join(err, runtime.Close())
+		}
+		launch.Config.BackendEndpoint, launch.Config.BackendProxy, launch.Config.BackendCA = cfg.Sandbox.Deployment.Cube.APIURL, cfg.Sandbox.Deployment.Cube.ProxyAddress, string(ca)
 	default:
 		return nil, errors.Join(fmt.Errorf("unsupported bridge execution backend %q", cfg.Sandbox.Deployment.Backend), runtime.Close())
 	}
@@ -258,7 +288,8 @@ func validateDeployment(cfg *config.Config) error {
 	if err := cfg.NormalizeDeployment(); err != nil {
 		return err
 	}
-	if cfg.Harness.Deployment.Backend != cfg.Sandbox.Deployment.Backend {
+	// Only a Cube sandbox may run outside the harness's backend.
+	if cfg.Harness.Deployment.Backend != cfg.Sandbox.Deployment.Backend && cfg.Sandbox.Deployment.Backend != "cube" {
 		return errors.New("harness and sandbox must use the same deployment backend")
 	}
 
@@ -273,6 +304,10 @@ func validateDeployment(cfg *config.Config) error {
 	} {
 		switch component.placement.Backend {
 		case "docker", "kubernetes":
+		case "cube":
+			if component.path != "sandbox.deployment" {
+				return fmt.Errorf("%s: backend cube applies only to sandbox.deployment", component.path)
+			}
 		default:
 			return fmt.Errorf("%s: unsupported backend %q", component.path, component.placement.Backend)
 		}
@@ -304,15 +339,16 @@ func pullImages(ctx context.Context, cfg config.Config, images []string) error {
 	if err := validateDeployment(&cfg); err != nil {
 		return err
 	}
-	// Docker task components share one selected daemon.
-	switch cfg.Sandbox.Deployment.Backend {
+	// Docker task components share one selected daemon. A Cube sandbox runs
+	// from a template built beforehand, so only the run's backend pulls.
+	switch run := cfg.RunDeployment(); run.Backend {
 	case "docker":
-		return deploymentwiring.PullDockerImages(ctx, cfg.Sandbox.Deployment, images)
+		return deploymentwiring.PullDockerImages(ctx, *run, images)
 	case "kubernetes":
 		// Each node's kubelet pulls images when it first schedules a pod.
 		return nil
 	default:
-		return fmt.Errorf("unsupported image preparation backend %q", cfg.Sandbox.Deployment.Backend)
+		return fmt.Errorf("unsupported image preparation backend %q", run.Backend)
 	}
 }
 
@@ -326,17 +362,17 @@ func buildHarnessImage(ctx context.Context, cfg config.Config) error {
 	if err := validateDeployment(&cfg); err != nil {
 		return err
 	}
-	switch cfg.Sandbox.Deployment.Backend {
+	switch run := cfg.RunDeployment(); run.Backend {
 	case "docker":
 		return harnesswiring.PrepareHermesImage(ctx, cfg, func(ctx context.Context, image, dockerfile string, buildArgs map[string]string) error {
-			return deploymentwiring.BuildDockerImage(ctx, cfg.Sandbox.Deployment, image, dockerfile, buildArgs)
+			return deploymentwiring.BuildDockerImage(ctx, *run, image, dockerfile, buildArgs)
 		})
 	case "kubernetes":
 		// The derived Hermes image must already be in a registry the cluster
 		// pulls from; harness.deployment.kubernetes.images names it.
 		return nil
 	default:
-		return fmt.Errorf("unsupported image preparation backend %q", cfg.Sandbox.Deployment.Backend)
+		return fmt.Errorf("unsupported image preparation backend %q", cfg.RunDeployment().Backend)
 	}
 }
 
@@ -344,19 +380,22 @@ func newInfrastructure(cfg config.Config, runID, outputRoot string, logger *logr
 	if err := validateDeployment(&cfg); err != nil {
 		return nil, err
 	}
-	switch cfg.Sandbox.Deployment.Backend {
+	// The run's placement is the sandbox's backend, or the harness's when the
+	// sandbox runs in Cube.
+	run := cfg.RunDeployment()
+	switch run.Backend {
 	case "docker":
-		owner, err := deploymentwiring.NewDocker(cfg.Sandbox.Deployment, logger)
+		owner, err := deploymentwiring.NewDocker(*run, logger)
 		if err != nil {
 			return nil, err
 		}
 		environment := owner.NewRunEnvironment(runID)
-		resources, err := deploymentwiring.NewDockerRunResources(cfg.Bridge.Deployment, cfg.Sandbox.Deployment, runID)
+		resources, err := deploymentwiring.NewDockerRunResources(cfg.Bridge.Deployment, *run, runID)
 		if err != nil {
 			return nil, errors.Join(err, owner.Close())
 		}
 		return &app.RunInfrastructure{
-			Environment: environment, Resources: resources, Close: owner.Close, NetworkPolicy: "shared-egress",
+			Environment: environment, Resources: resources, Close: owner.Close, NetworkPolicy: sandboxNetworkPolicy(cfg, "shared-egress"),
 			NewSandbox: func(cfg config.Config, root, run, occurrence string, gpus []int, log *logrus.Logger) (app.SandboxInstance, error) {
 				return newSandbox(cfg, root, run, occurrence, gpus, log, environment)
 			},
@@ -365,26 +404,39 @@ func newInfrastructure(cfg config.Config, runID, outputRoot string, logger *logr
 			},
 		}, nil
 	case "kubernetes":
-		owner, err := deploymentwiring.NewKubernetes(cfg.Sandbox.Deployment, logger)
+		owner, err := deploymentwiring.NewKubernetes(*run, logger)
 		if err != nil {
 			return nil, err
 		}
 		environment := owner.NewRunEnvironment(runID)
-		resources, err := deploymentwiring.NewKubernetesRunResources(cfg.Sandbox.Deployment, runID)
+		resources, err := deploymentwiring.NewKubernetesRunResources(*run, runID)
 		if err != nil {
 			return nil, errors.Join(err, owner.Close())
 		}
-		return &app.RunInfrastructure{
-			Environment: environment, Resources: resources, Close: owner.Close, NetworkPolicy: "per-sandbox-policy",
-			Prewarm: sandboxwiring.Prewarm(environment.Prewarm),
+		infrastructure := &app.RunInfrastructure{
+			Environment: environment, Resources: resources, Close: owner.Close, NetworkPolicy: sandboxNetworkPolicy(cfg, "per-sandbox-policy"),
 			NewSandbox: func(cfg config.Config, root, run, occurrence string, gpus []int, log *logrus.Logger) (app.SandboxInstance, error) {
 				return newSandbox(cfg, root, run, occurrence, gpus, log, environment)
 			},
 			NewBridge: func(placement core.RuntimePlacement) (app.SharedBridge, error) {
 				return newSharedBridge(cfg, runID, outputRoot, placement, logger)
 			},
-		}, nil
+		}
+		// Only Kubernetes sandboxes have warm pools to ready.
+		if cfg.Sandbox.Deployment.Backend == "kubernetes" {
+			infrastructure.Prewarm = sandboxwiring.Prewarm(environment.Prewarm)
+		}
+		return infrastructure, nil
 	default:
-		return nil, fmt.Errorf("unsupported run environment backend %q", cfg.Sandbox.Deployment.Backend)
+		return nil, fmt.Errorf("unsupported run environment backend %q", run.Backend)
 	}
+}
+
+// sandboxNetworkPolicy names the sandboxes' effective network policy: the run
+// backend's, or, for Cube sandboxes, Cube's own egress through cube-egress.
+func sandboxNetworkPolicy(cfg config.Config, run string) string {
+	if cfg.Sandbox.Deployment.Backend == "cube" {
+		return "cube-egress"
+	}
+	return run
 }

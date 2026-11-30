@@ -43,11 +43,21 @@ func NewKubernetesSandbox(cfg config.DeploymentConfig, runID, occurrenceID strin
 	if err != nil {
 		return nil, nil, fmt.Errorf("construct sandbox deployment: %w", err)
 	}
-	source, err := newKubernetesResources(cfg, kubernetesdeployment.ResourceOptions{RunID: runID, TaskIDs: []string{occurrenceID}})
+	source, err := NewKubernetesTaskResources(cfg, runID, occurrenceID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("construct Kubernetes resource source: %w", err)
+		return nil, nil, err
 	}
 	return transport, source, nil
+}
+
+// NewKubernetesTaskResources observes one occurrence's pods in the run's
+// namespace. With a sandbox elsewhere, that is the harness alone.
+func NewKubernetesTaskResources(cfg config.DeploymentConfig, runID, occurrenceID string) (monitor.ResourceSource, error) {
+	source, err := newKubernetesResources(cfg, kubernetesdeployment.ResourceOptions{RunID: runID, TaskIDs: []string{occurrenceID}})
+	if err != nil {
+		return nil, fmt.Errorf("construct Kubernetes resource source: %w", err)
+	}
+	return source, nil
 }
 
 // NewKubernetesRunResources observes the run's shared bridge pod. It takes the

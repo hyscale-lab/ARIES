@@ -78,11 +78,10 @@ a future provider can use existing connectivity without allocating a network per
 task or run. Passing endpoints keeps these details outside protocol code, without
 introducing an endpoint registry or a generic network orchestration layer.
 
-An endpoint alone does not make a sandbox remotely executable. Current bridges
-use injected Docker API execution against exact container IDs. Another provider
-must also implement the execution and lifecycle contracts. This separation helps
-future E2B or cluster adapters; neither E2B wire compatibility nor additional
-deployment support is implemented.
+An endpoint alone does not make a sandbox remotely executable. The bridge
+executes through an injected backend against exact runtime IDs: the Docker API,
+`kubectl exec`, or a Cube sandbox's envd. Each provider also implements the
+execution and lifecycle contracts.
 
 ## Why the contracts remain separate
 
@@ -94,8 +93,11 @@ start, evaluation and stop. Independent dependencies preserve these boundaries.
 ## Substitution and current limits
 
 The reference composition is local Docker on one daemon. Bridge runtime placement
-and sandbox execution are separately injected, and both must use the same
-provider. Backend endpoints and socket mounts come from provider wiring. A
+and sandbox execution are separately injected. They use the same provider, except
+that a [CubeSandbox](../implementation/cube.md) sandbox can run outside the
+harness's and bridge's backend. The run's placement and measurement then come
+from the harness's backend, and the bridge reaches the sandbox over the Cube API
+and envd. Backend endpoints and socket mounts come from provider wiring. A
 [Kubernetes provider](../implementation/kubernetes.md) implements the same
 contracts on pods for a narrower set of runs.
 

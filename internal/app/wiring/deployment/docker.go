@@ -23,11 +23,21 @@ func NewDockerSandbox(cfg config.DeploymentConfig, runID, occurrenceID string, l
 	if err != nil {
 		return nil, nil, fmt.Errorf("construct sandbox deployment: %w", err)
 	}
-	source, err := newDockerResources(cfg, dockerdeployment.ResourceOptions{DockerSocket: cfg.Docker.Socket, RunID: runID, TaskIDs: []string{occurrenceID}})
+	source, err := NewDockerTaskResources(cfg, runID, occurrenceID)
 	if err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("construct Docker resource source: %w", err), transport.Close())
+		return nil, nil, errors.Join(err, transport.Close())
 	}
 	return transport, source, nil
+}
+
+// NewDockerTaskResources observes one occurrence's containers on the run's
+// Docker placement. With a sandbox elsewhere, that is the harness alone.
+func NewDockerTaskResources(cfg config.DeploymentConfig, runID, occurrenceID string) (monitor.ResourceSource, error) {
+	source, err := newDockerResources(cfg, dockerdeployment.ResourceOptions{DockerSocket: cfg.Docker.Socket, RunID: runID, TaskIDs: []string{occurrenceID}})
+	if err != nil {
+		return nil, fmt.Errorf("construct Docker resource source: %w", err)
+	}
+	return source, nil
 }
 
 // BuildDockerImage builds image from dockerfile unless the daemon already has it.

@@ -235,3 +235,9 @@ debian
 typescript
 microbenchmark
 microbenchmarks
+CubeEgress
+CubeProxy
+CubeSandbox
+envd
+microVM
+microVMs

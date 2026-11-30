@@ -150,3 +150,63 @@ func TestKubernetesDeploymentNormalization(t *testing.T) {
 		}
 	}
 }
+
+func cubeSandbox() DeploymentConfig {
+	return DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{
+		APIURL: "http://cube.test:3000/", CAFile: "/etc/cube/root-ca.pem",
+		Templates: map[string]string{"python:3.12": "aries-python"},
+	}}
+}
+
+func TestCubeSandboxNormalization(t *testing.T) {
+	cfg := Config{Sandbox: SandboxConfig{Deployment: cubeSandbox()}}
+	if err := cfg.NormalizeDeployment(); err != nil {
+		t.Fatal(err)
+	}
+	cube := cfg.Sandbox.Deployment.Cube
+	if cube.APIURL != "http://cube.test:3000" || cube.ProxyAddress != "cube.test:443" || cube.TimeoutSeconds != 86400 {
+		t.Fatalf("defaults = %+v", cube)
+	}
+	// The harness's deployment owns the run's placement and measurement.
+	if cfg.RunDeployment() != &cfg.Harness.Deployment || cfg.Harness.Deployment.Backend != "docker" {
+		t.Fatalf("run deployment = %+v", cfg.RunDeployment())
+	}
+	before := cfg
+	if err := cfg.NormalizeDeployment(); err != nil || !reflect.DeepEqual(before, cfg) {
+		t.Fatalf("not idempotent: %v", err)
+	}
+
+	kubernetes := func() DeploymentConfig {
+		return DeploymentConfig{Backend: "kubernetes", Kubernetes: &KubernetesDeploymentConfig{}}
+	}
+	withPrometheus := kubernetes()
+	withPrometheus.Kubernetes.PrometheusURL = "http://prometheus.test:9090"
+	cfg = Config{Harness: HarnessConfig{Deployment: withPrometheus}, Sandbox: SandboxConfig{Deployment: cubeSandbox()}, Bridge: BridgeConfig{Deployment: kubernetes()}}
+	if err := cfg.NormalizeDeployment(); err != nil {
+		t.Fatalf("Kubernetes harness and bridge with a cube sandbox: %v", err)
+	}
+	if cfg.Bridge.Deployment.Kubernetes.ServiceAccount != "aries-bridge" {
+		t.Fatalf("bridge service account = %q", cfg.Bridge.Deployment.Kubernetes.ServiceAccount)
+	}
+
+	for name, test := range map[string]struct {
+		cfg  Config
+		want string
+	}{
+		"cube harness":      {Config{Harness: HarnessConfig{Deployment: cubeSandbox()}}, "harness.deployment: backend cube"},
+		"cube bridge":       {Config{Bridge: BridgeConfig{Deployment: cubeSandbox()}}, "bridge.deployment: backend cube"},
+		"split harness":     {Config{Harness: HarnessConfig{Deployment: kubernetes()}, Sandbox: SandboxConfig{Deployment: cubeSandbox()}}, "must use the same backend"},
+		"bridge prometheus": {Config{Harness: HarnessConfig{Deployment: kubernetes()}, Sandbox: SandboxConfig{Deployment: cubeSandbox()}, Bridge: BridgeConfig{Deployment: withPrometheus}}, "prometheus_url applies only to harness.deployment"},
+		"no options":        {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube"}}}, "sandbox.deployment.cube is required"},
+		"foreign options":   {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "docker", Cube: cubeSandbox().Cube}}}, "cube does not apply"},
+		"api url":           {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "cube.test:3000", CAFile: "ca.pem", Templates: map[string]string{"a": "b"}}}}}, "api_url"},
+		"no ca":             {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", Templates: map[string]string{"a": "b"}}}}}, "ca_file"},
+		"no templates":      {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", CAFile: "ca.pem"}}}}, "templates"},
+		"bad template":      {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", CAFile: "ca.pem", Templates: map[string]string{"a": "b c"}}}}}, "templates entries"},
+		"bad proxy":         {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", ProxyAddress: "cube.test", CAFile: "ca.pem", Templates: map[string]string{"a": "b"}}}}}, "proxy_address"},
+	} {
+		if err := test.cfg.NormalizeDeployment(); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}

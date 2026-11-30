@@ -19,6 +19,9 @@
 # --warm-pool N claims them from a run-owned pool of N ready pods instead. The
 # setup is then named k8s[-agent-sandbox|-warm-pool][-CLASS] in runs and the
 # manifest.
+# --cube API_URL runs each sandbox in CubeSandbox instead, from the template
+# --cube-template names, with CubeProxy's root CA in --cube-ca; --backend then
+# places only the harness and bridge, and the setup is named BACKEND-cube.
 #
 # Each harness is created while its sandbox starts, as ARIES does by default;
 # --sequential creates it after the bridge registers the sandbox. --warm runs
@@ -30,6 +33,7 @@ set -euo pipefail
 
 harness="" backend="" mode="" runs=1 address="" prometheus="" pace=recorded port=8090 bridge_repository=""
 parallel=true warm=false tasks="" runtime_class="" agent_sandbox=false warm_pool=0
+cube="" cube_ca="" cube_template=""
 usage() { sed -n '2,29s/^# \{0,1\}//p' "$0"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,6 +49,9 @@ while [ $# -gt 0 ]; do
     --runtime-class) runtime_class=$2; shift 2 ;;
     --agent-sandbox) agent_sandbox=true; shift ;;
     --warm-pool) warm_pool=$2; agent_sandbox=true; shift 2 ;;
+    --cube) cube=$2; shift 2 ;;
+    --cube-ca) cube_ca=$2; shift 2 ;;
+    --cube-template) cube_template=$2; shift 2 ;;
     --sequential) parallel=false; shift ;;
     --warm) warm=true; shift ;;
     --tasks) tasks=$2; shift 2 ;;
@@ -65,6 +72,13 @@ if [ -n "$runtime_class" ] || [ "$agent_sandbox" = true ]; then
   case "$warm_pool" in ''|*[!0-9]*) echo "--warm-pool must be a number" >&2; exit 2 ;; esac
   if [ "$warm_pool" -gt 0 ]; then setup=$setup-warm-pool; elif [ "$agent_sandbox" = true ]; then setup=$setup-agent-sandbox; fi
   [ -z "$runtime_class" ] || setup=$setup-$runtime_class
+fi
+if [ -n "$cube" ] || [ -n "$cube_ca" ] || [ -n "$cube_template" ]; then
+  [ -n "$cube" ] && [ -n "$cube_ca" ] && [ -n "$cube_template" ] || { echo "--cube needs --cube-ca and --cube-template" >&2; exit 2; }
+  [ -z "$runtime_class" ] && [ "$agent_sandbox" = false ] || { echo "--cube replaces the Kubernetes sandbox options" >&2; exit 2; }
+  [ -f "$cube_ca" ] || { echo "--cube-ca $cube_ca is not a file" >&2; exit 2; }
+  cube_ca=$(cd "$(dirname "$cube_ca")" && pwd)/$(basename "$cube_ca")
+  setup=$setup-cube
 fi
 [ "$mode" = replay ] || [ "$runs" -eq 1 ] || { echo "record mode makes one run; replay the recording for repetitions" >&2; exit 2; }
 
@@ -91,9 +105,9 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 variant=$([ "$warm" = true ] && echo warm || echo cold)-$([ "$parallel" = true ] && echo parallel || echo sequential)
 name=$harness-microbench-$setup-$mode-$variant
 profile=.cache/microbench-runs/$name.json
-python3 - "profiles/comparison/$harness-microbench-$backend.json" "$profile" "$name" "$address:$port" "$prometheus" "$root" "$bridge_repository" "$parallel" "$warm" "$(hostname)" "$tasks" "$runtime_class" "$agent_sandbox" "$warm_pool" <<'PY'
+python3 - "profiles/comparison/$harness-microbench-$backend.json" "$profile" "$name" "$address:$port" "$prometheus" "$root" "$bridge_repository" "$parallel" "$warm" "$(hostname)" "$tasks" "$runtime_class" "$agent_sandbox" "$warm_pool" "$cube" "$cube_ca" "$cube_template" <<'PY'
 import json, sys
-source, target, name, address, prometheus, root, bridge_repository, parallel, warm, node, tasks, runtime_class, agent_sandbox, warm_pool = sys.argv[1:]
+source, target, name, address, prometheus, root, bridge_repository, parallel, warm, node, tasks, runtime_class, agent_sandbox, warm_pool, cube, cube_ca, cube_template = sys.argv[1:]
 profile = json.load(open(source))
 profile["name"] = name
 # The written profile lives elsewhere, so its relative paths become absolute.
@@ -108,6 +122,14 @@ if agent_sandbox == "true":
     placement["kubernetes"]["agent_sandbox"] = True
 if int(warm_pool) > 0:
     placement["kubernetes"]["warm_pool"] = int(warm_pool)
+if cube:
+    # The harness keeps the profile's backend and, with it, the run's
+    # measurement; the sandbox moves to Cube. Every microbench task uses one
+    # image (benchmarks/microbench/README.md).
+    harness = profile["harness"]["deployment"]
+    harness[harness["backend"]].update({key: value for key, value in placement[placement["backend"]].items() if key == "prometheus_url"})
+    profile["sandbox"]["deployment"] = {"backend": "cube", "cube": {
+        "api_url": cube, "ca_file": cube_ca, "templates": {"python:3.12.12-slim-bookworm": cube_template}}}
 if bridge_repository:
     bridge = profile["bridge"]["deployment"]
     if bridge["backend"] != "kubernetes":

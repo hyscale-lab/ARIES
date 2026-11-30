@@ -292,7 +292,8 @@ include [Hermes](../profiles/hermes-tb2-fix-git-deepseek.json) and
 
 `backend: "kubernetes"` places each runtime as a pod. ARIES reaches the cluster
 through `kubectl` and the context it resolves. Harness, sandbox and bridge must
-all select this backend and the same namespace; mixed compositions are rejected.
+all select this backend and the same namespace; the only mixed composition is a
+[Cube sandbox](#cube-sandbox-deployment).
 
 ```json
 {
@@ -345,6 +346,26 @@ Checked-in examples are
 [OpenClaw](../profiles/kubernetes/openclaw-tb2-fix-git-deepseek-k8s-pods.json). See the
 [Kubernetes implementation](implementation/kubernetes.md) for its constraints
 and [`k8s/`](../k8s/README.md) for cluster setup.
+
+### Cube sandbox deployment
+
+`sandbox.deployment.backend: "cube"` runs each tool sandbox as a CubeSandbox
+microVM, while the harness and bridge stay on Docker or Kubernetes and must use
+the same backend. Run-wide settings then belong to `harness.deployment`: the
+Kubernetes namespace, and `prometheus_url` for measuring the harness and bridge.
+
+| Field | Meaning |
+| --- | --- |
+| `api_url` | The Cube API, such as `http://cube-host:3000`. Required. |
+| `proxy_address` | CubeProxy's `host:port`, through which commands reach each sandbox's envd. Defaults to the API's host on port 443. |
+| `ca_file` | The root CA CubeProxy's certificate chains to, on the runner. Required; the bridge receives its contents. |
+| `templates` | Each task image mapped to a Cube template alias or ID. Required for every task image. A template fixes CPU and memory, which must equal the requested sandbox resources. |
+| `timeout_seconds` | Cube's own lifetime for a sandbox, a backstop if ARIES fails to remove one. Defaults to 86400. |
+
+The effective network policy is `cube-egress`, Cube's own. A task that
+declares search or MCP services is refused. The bridge image must include the
+Cube execution backend. See the
+[CubeSandbox implementation](implementation/cube.md) for templates and limits.
 
 Bridge addresses come from deployment resolution, not profile fields. Plaintext,
 unauthenticated gRPC control and harness-facing SSH use separate endpoints.

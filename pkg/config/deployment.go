@@ -2,10 +2,12 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -14,6 +16,28 @@ type DeploymentConfig struct {
 	Backend    string                      `json:"backend"`
 	Docker     *DockerDeploymentConfig     `json:"docker,omitempty"`
 	Kubernetes *KubernetesDeploymentConfig `json:"kubernetes,omitempty"`
+	Cube       *CubeDeploymentConfig       `json:"cube,omitempty"`
+}
+
+// CubeDeploymentConfig places sandboxes as CubeSandbox microVMs, reached
+// through the Cube API and, for commands, each sandbox's envd behind
+// CubeProxy. It applies to sandbox.deployment only; the harness and bridge
+// stay on Docker or Kubernetes.
+type CubeDeploymentConfig struct {
+	// APIURL is the Cube API, such as http://cube-host:3000.
+	APIURL string `json:"api_url"`
+	// ProxyAddress is CubeProxy's host:port; it defaults to the API's host on
+	// port 443.
+	ProxyAddress string `json:"proxy_address,omitempty"`
+	// CAFile is the PEM root CA CubeProxy's certificate chains to.
+	CAFile string `json:"ca_file"`
+	// Templates maps each task image to the Cube template, an alias or ID,
+	// built from it. A template fixes the sandbox's CPU and memory.
+	Templates map[string]string `json:"templates"`
+	// TimeoutSeconds is Cube's own lifetime for a sandbox, after which Cube
+	// removes it: a backstop for sandboxes ARIES failed to remove. It
+	// defaults to 86400.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 }
 
 type DockerDeploymentConfig struct {
@@ -86,6 +110,9 @@ func (c *Config) NormalizeDeployment() error {
 	if err := c.Sandbox.Deployment.normalize("sandbox.deployment"); err != nil {
 		return err
 	}
+	if c.Harness.Deployment.Backend == "cube" {
+		return fmt.Errorf("harness.deployment: backend cube applies only to sandbox.deployment")
+	}
 	if c.Harness.Deployment.Backend == "docker" && c.Sandbox.Deployment.Backend == "docker" && c.Harness.Deployment.Docker.Socket != c.Sandbox.Deployment.Docker.Socket {
 		return fmt.Errorf("harness.deployment.docker.socket and sandbox.deployment.docker.socket must select the same local Docker daemon")
 	}
@@ -101,6 +128,14 @@ func (c *Config) NormalizeDeployment() error {
 	if err := c.Bridge.Deployment.normalize("bridge.deployment"); err != nil {
 		return err
 	}
+	if c.Bridge.Deployment.Backend == "cube" {
+		return fmt.Errorf("bridge.deployment: backend cube applies only to sandbox.deployment")
+	}
+	// A Cube sandbox runs outside the harness's backend; the harness and the
+	// bridge it dials still share one.
+	if c.Sandbox.Deployment.Backend == "cube" && c.Harness.Deployment.Backend != c.Bridge.Deployment.Backend {
+		return fmt.Errorf("with a cube sandbox, harness.deployment and bridge.deployment must use the same backend")
+	}
 	if c.Bridge.Deployment.Backend == "docker" && c.Sandbox.Deployment.Backend == "docker" && c.Bridge.Deployment.Docker.Socket != c.Sandbox.Deployment.Docker.Socket {
 		return fmt.Errorf("bridge.deployment.docker.socket and sandbox.deployment.docker.socket must select the same local Docker daemon")
 	}
@@ -108,8 +143,8 @@ func (c *Config) NormalizeDeployment() error {
 		path string
 		cfg  *DeploymentConfig
 	}{{"harness.deployment", &c.Harness.Deployment}, {"bridge.deployment", &c.Bridge.Deployment}} {
-		if placement.cfg.Docker != nil && placement.cfg.Docker.PrometheusURL != "" {
-			return fmt.Errorf("%s.docker: prometheus_url applies only to sandbox.deployment", placement.path)
+		if placement.cfg.Docker != nil && placement.cfg.Docker.PrometheusURL != "" && placement.cfg != c.RunDeployment() {
+			return fmt.Errorf("%s.docker: prometheus_url applies only to %s", placement.path, c.runDeploymentPath())
 		}
 	}
 	if err := c.normalizeKubernetes(); err != nil {
@@ -128,6 +163,9 @@ func (c *Config) normalizeKubernetes() error {
 		path string
 		cfg  *DeploymentConfig
 	}{{"harness.deployment", &c.Harness.Deployment}, {"sandbox.deployment", &c.Sandbox.Deployment}, {"bridge.deployment", &c.Bridge.Deployment}}
+	if c.Sandbox.Deployment.Backend == "cube" {
+		placements = slices.Delete(placements, 1, 2)
+	}
 	selected := 0
 	for _, placement := range placements {
 		if placement.cfg.Backend == "kubernetes" {
@@ -140,17 +178,18 @@ func (c *Config) normalizeKubernetes() error {
 	if selected != len(placements) {
 		return fmt.Errorf("harness, sandbox and bridge must all use the kubernetes deployment backend together")
 	}
-	namespace := c.Sandbox.Deployment.Kubernetes.Namespace
+	run := c.RunDeployment()
+	namespace := run.Kubernetes.Namespace
 	for _, placement := range placements {
 		k := placement.cfg.Kubernetes
 		if k.Namespace != namespace {
-			return fmt.Errorf("%s.kubernetes.namespace must match sandbox.deployment.kubernetes.namespace %q", placement.path, namespace)
+			return fmt.Errorf("%s.kubernetes.namespace must match %s.kubernetes.namespace %q", placement.path, c.runDeploymentPath(), namespace)
 		}
 		if placement.cfg != &c.Sandbox.Deployment && (k.PodCIDR != "" || k.ServiceCIDR != "") {
 			return fmt.Errorf("%s.kubernetes: pod_cidr and service_cidr apply only to sandbox.deployment", placement.path)
 		}
-		if placement.cfg != &c.Sandbox.Deployment && k.PrometheusURL != "" {
-			return fmt.Errorf("%s.kubernetes: prometheus_url applies only to sandbox.deployment", placement.path)
+		if placement.cfg != run && k.PrometheusURL != "" {
+			return fmt.Errorf("%s.kubernetes: prometheus_url applies only to %s", placement.path, c.runDeploymentPath())
 		}
 		if placement.cfg != &c.Bridge.Deployment && k.ServiceAccount != "" {
 			return fmt.Errorf("%s.kubernetes: service_account applies only to bridge.deployment", placement.path)
@@ -158,6 +197,12 @@ func (c *Config) normalizeKubernetes() error {
 		if placement.cfg != &c.Sandbox.Deployment && (k.RuntimeClass != "" || k.AgentSandbox || k.WarmPool != 0) {
 			return fmt.Errorf("%s.kubernetes: runtime_class, agent_sandbox and warm_pool apply only to sandbox.deployment", placement.path)
 		}
+	}
+	if c.Sandbox.Deployment.Backend != "kubernetes" {
+		if c.Bridge.Deployment.Kubernetes.ServiceAccount == "" {
+			c.Bridge.Deployment.Kubernetes.ServiceAccount = "aries-bridge"
+		}
+		return nil
 	}
 	if k := c.Sandbox.Deployment.Kubernetes; k.WarmPool < 0 || k.WarmPool > 0 && !k.AgentSandbox {
 		return fmt.Errorf("sandbox.deployment.kubernetes.warm_pool must be nonnegative and needs agent_sandbox")
@@ -171,14 +216,39 @@ func (c *Config) normalizeKubernetes() error {
 	return nil
 }
 
+// RunDeployment is the deployment configuration that owns the run's shared
+// placement and measurement: the sandbox's, or, with a Cube sandbox, the
+// harness's, which the bridge shares.
+func (c *Config) RunDeployment() *DeploymentConfig {
+	if c.Sandbox.Deployment.Backend == "cube" {
+		return &c.Harness.Deployment
+	}
+	return &c.Sandbox.Deployment
+}
+
+func (c *Config) runDeploymentPath() string {
+	if c.Sandbox.Deployment.Backend == "cube" {
+		return "harness.deployment"
+	}
+	return "sandbox.deployment"
+}
+
 func (d *DeploymentConfig) normalize(path string) error {
 	if d.Backend == "" {
-		if d.Docker != nil || d.Kubernetes != nil {
+		if d.Docker != nil || d.Kubernetes != nil || d.Cube != nil {
 			return fmt.Errorf("%s.backend is required with backend options", path)
 		}
 		d.Backend = "docker"
 	}
+	if d.Backend != "cube" && d.Cube != nil {
+		return fmt.Errorf("%s.cube does not apply to backend %s", path, d.Backend)
+	}
 	switch d.Backend {
+	case "cube":
+		if d.Docker != nil || d.Kubernetes != nil {
+			return fmt.Errorf("%s: only cube options apply to backend cube", path)
+		}
+		return d.Cube.normalize(path + ".cube")
 	case "kubernetes":
 		if d.Docker != nil {
 			return fmt.Errorf("%s.docker does not apply to backend kubernetes", path)
@@ -242,6 +312,41 @@ func (d *DeploymentConfig) normalize(path string) error {
 		d.Docker = &DockerDeploymentConfig{Socket: filepath.Clean(socket), PrometheusURL: prometheus}
 	default:
 		return fmt.Errorf("%s.backend %q is unsupported", path, d.Backend)
+	}
+	return nil
+}
+
+func (c *CubeDeploymentConfig) normalize(path string) error {
+	if c == nil {
+		return fmt.Errorf("%s is required with backend cube", path)
+	}
+	api, err := url.Parse(c.APIURL)
+	if err != nil || api.Host == "" || api.Scheme != "http" && api.Scheme != "https" || api.User != nil || api.RawQuery != "" || api.Fragment != "" {
+		return fmt.Errorf("%s.api_url must be an http or https URL", path)
+	}
+	c.APIURL = strings.TrimRight(c.APIURL, "/")
+	if c.ProxyAddress == "" {
+		c.ProxyAddress = net.JoinHostPort(api.Hostname(), "443")
+	}
+	if host, port, err := net.SplitHostPort(c.ProxyAddress); err != nil || host == "" || port == "" {
+		return fmt.Errorf("%s.proxy_address must be host:port", path)
+	}
+	if c.CAFile == "" || strings.ContainsAny(c.CAFile, "\x00\r\n") {
+		return fmt.Errorf("%s.ca_file must name CubeProxy's root CA", path)
+	}
+	if len(c.Templates) == 0 {
+		return fmt.Errorf("%s.templates must map each task image to a Cube template", path)
+	}
+	for image, template := range c.Templates {
+		if strings.TrimSpace(image) == "" || strings.TrimSpace(template) == "" || strings.ContainsAny(image+template, " \t\r\n\x00") {
+			return fmt.Errorf("%s.templates entries must map one image reference to one template", path)
+		}
+	}
+	if c.TimeoutSeconds < 0 {
+		return fmt.Errorf("%s.timeout_seconds must be positive", path)
+	}
+	if c.TimeoutSeconds == 0 {
+		c.TimeoutSeconds = 86400
 	}
 	return nil
 }
