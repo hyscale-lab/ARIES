@@ -1,0 +1,38 @@
+{
+  "experiment": "cube",
+  "campaign": "20261130-e5-2630v3",
+  "spec": "experiments/cube/experiment.json",
+  "aries_commit": "cdb580b1abc6e9a93ea5e2ac9943118136e87d55",
+  "aries_dirty": false,
+  "bridge_revision": "cdb580b1abc6",
+  "bridge_image": "aries-bridge:v1-cdb580b1abc6",
+  "vhive_revision": "9826bb9c2af97d6478498df64879e8c30b21d31d",
+  "kubernetes_base_image": "alpine/k8s:1.35.3",
+  "prometheus": "http://10.109.195.100:9090",
+  "started_at": "2026-11-30T04:55:22Z",
+  "finished_at": "2026-11-30T05:37:45Z",
+  "recordings": {
+    "source": "experiments/coldwarm/results/20261115-e5-2630v3",
+    "sha256": {
+      "openclaw": "cd8832d5087cc4883a56be869dc2a3b0382fd7cede2e3dcd622f0ba17e6ffd44"
+    }
+  },
+  "workers": {
+    "pc780": {
+      "hostname": "node-002",
+      "cpu": "Intel(R) Xeon(R) CPU E5-2630 v3 @ 2.40GHz",
+      "cpus": "16",
+      "memory_gib": "62.8",
+      "kernel": "6.8.0-149-generic",
+      "kubelet": "v1.35.3",
+      "docker": "29.8.2",
+      "smt": "off",
+      "turbo": "off",
+      "address": "10.0.1.3",
+      "harnesses": [
+        "openclaw"
+      ],
+      "aries_commit": "cdb580b1abc6e9a93ea5e2ac9943118136e87d55"
+    }
+  }
+}

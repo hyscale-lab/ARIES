@@ -46,7 +46,8 @@ import setups  # noqa: E402
 # to a campaign's, in place, so modules that imported them see the change.
 SETUPS = []
 SETUP_COLOR = {}
-HARNESSES = [("hermes", "Hermes"), ("openclaw", "OpenClaw")]
+ALL_HARNESSES = [("hermes", "Hermes"), ("openclaw", "OpenClaw")]
+HARNESSES = list(ALL_HARNESSES)
 TASKS = ["mb-noop", "mb-one-call", "mb-ten-calls", "mb-cpu", "mb-output"]
 
 
@@ -58,6 +59,13 @@ def use_setups(keys):
 
 
 use_setups(["native", "docker", "k8s"])
+
+
+def use_harnesses(names):
+    """Plots only the given harnesses, in their usual order, changing
+    HARNESSES in place so importers see it too."""
+    HARNESSES[:] = [(harness, label) for harness, label in ALL_HARNESSES if harness in set(names)]
+
 # Slots 1-6 in order, validated for adjacent pairs (stacked segments).
 STAGES = [
     ("Sandbox start and register", "#2a78d6"),

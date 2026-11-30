@@ -1,0 +1,13 @@
+harness	setup	repetition	mode	variant	status	reason	run_dir	requests	started	finished	worker
+openclaw	k8s	warmup	replay	warm-parallel	superseded	warm-up before measuring: pulls images, fills caches	runs/openclaw/k8s/warmup	runs/openclaw/k8s/warmup/requests.jsonl	2026-11-30T04:57:20Z	2026-11-30T04:58:06Z	pc780
+openclaw	k8s-cube	warmup	replay	warm-parallel	superseded	warm-up before measuring: pulls images, fills caches	runs/openclaw/k8s-cube/warmup	runs/openclaw/k8s-cube/warmup/requests.jsonl	2026-11-30T04:58:06Z	2026-11-30T04:58:40Z	pc780
+openclaw	k8s	1	replay	warm-parallel	valid		runs/openclaw/k8s/1	runs/openclaw/k8s/1/requests.jsonl	2026-11-30T04:58:40Z	2026-11-30T05:02:51Z	pc780
+openclaw	k8s-cube	1	replay	warm-parallel	valid		runs/openclaw/k8s-cube/1	runs/openclaw/k8s-cube/1/requests.jsonl	2026-11-30T05:02:51Z	2026-11-30T05:06:26Z	pc780
+openclaw	k8s	2	replay	warm-parallel	valid		runs/openclaw/k8s/2	runs/openclaw/k8s/2/requests.jsonl	2026-11-30T05:06:27Z	2026-11-30T05:10:43Z	pc780
+openclaw	k8s-cube	2	replay	warm-parallel	valid		runs/openclaw/k8s-cube/2	runs/openclaw/k8s-cube/2/requests.jsonl	2026-11-30T05:10:43Z	2026-11-30T05:14:15Z	pc780
+openclaw	k8s	3	replay	warm-parallel	valid		runs/openclaw/k8s/3	runs/openclaw/k8s/3/requests.jsonl	2026-11-30T05:14:15Z	2026-11-30T05:18:32Z	pc780
+openclaw	k8s-cube	3	replay	warm-parallel	valid		runs/openclaw/k8s-cube/3	runs/openclaw/k8s-cube/3/requests.jsonl	2026-11-30T05:18:32Z	2026-11-30T05:22:07Z	pc780
+openclaw	k8s	4	replay	warm-parallel	valid		runs/openclaw/k8s/4	runs/openclaw/k8s/4/requests.jsonl	2026-11-30T05:22:07Z	2026-11-30T05:26:21Z	pc780
+openclaw	k8s-cube	4	replay	warm-parallel	valid		runs/openclaw/k8s-cube/4	runs/openclaw/k8s-cube/4/requests.jsonl	2026-11-30T05:26:21Z	2026-11-30T05:29:55Z	pc780
+openclaw	k8s	5	replay	warm-parallel	valid		runs/openclaw/k8s/5	runs/openclaw/k8s/5/requests.jsonl	2026-11-30T05:29:55Z	2026-11-30T05:34:11Z	pc780
+openclaw	k8s-cube	5	replay	warm-parallel	valid		runs/openclaw/k8s-cube/5	runs/openclaw/k8s-cube/5/requests.jsonl	2026-11-30T05:34:11Z	2026-11-30T05:37:45Z	pc780
