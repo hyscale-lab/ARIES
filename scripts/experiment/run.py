@@ -62,6 +62,9 @@ STATUSES = ("valid", "failed", "superseded")
 SPEC_KEYS = ("name", "description", "harnesses", "setups", "tasks", "repetitions", "warm", "record_warm",
              "bridge_repository", "cube")
 CUBE_KEYS = ("api_url", "ca_file", "template")
+# metrics_url, scripts/testbed/cube-exporter.py on the Cube node, is optional;
+# without it the sandboxes are not measured.
+CUBE_OPTIONAL_KEYS = ("metrics_url",)
 COLUMNS = ["harness", "setup", "repetition", "mode", "variant", "status", "reason", "run_dir", "requests",
            "started", "finished", "worker"]
 REMOTE_ARIES = "aries"
@@ -111,8 +114,10 @@ def load_spec(path):
     # the template built from the tasks' image.
     if any(setup.endswith("-cube") for setup in spec["setups"]):
         cube = spec.get("cube")
-        if not isinstance(cube, dict) or set(cube) != set(CUBE_KEYS) or not all(isinstance(cube[k], str) and cube[k] for k in CUBE_KEYS):
-            fail("a cube setup needs \"cube\": {%s}" % ", ".join('"%s": ...' % k for k in CUBE_KEYS))
+        if (not isinstance(cube, dict) or not set(CUBE_KEYS) <= set(cube) <= set(CUBE_KEYS + CUBE_OPTIONAL_KEYS)
+                or not all(isinstance(cube[k], str) and cube[k] for k in cube)):
+            fail("a cube setup needs \"cube\": {%s}, and may add %s" % (
+                ", ".join('"%s": ...' % k for k in CUBE_KEYS), ", ".join(CUBE_OPTIONAL_KEYS)))
     for key in ("warm", "record_warm"):
         if not isinstance(spec[key], bool):
             fail("%s must be true or false" % key)
@@ -289,6 +294,8 @@ def chain_body(spec, harnesses, address, prometheus, port):
             cube = ""
             if setup.endswith("-cube"):
                 cube = " --cube %s --cube-ca %s --cube-template %s" % tuple(shlex.quote(spec["cube"][k]) for k in CUBE_KEYS)
+                if spec["cube"].get("metrics_url"):
+                    cube += " --cube-metrics " + shlex.quote(spec["cube"]["metrics_url"])
             return "scripts/microbench/run.sh --harness %s %s --mode replay --runs 1%s%s%s %s %s --port %d" % (
                 harness, " ".join(setup_table.run_arguments(setup)), warm, bridge, cube, selected, common, port)
 

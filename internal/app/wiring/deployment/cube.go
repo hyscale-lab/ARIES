@@ -12,6 +12,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	cubedeployment "github.com/hyscale-lab/aries/pkg/deployment/cube"
+	"github.com/hyscale-lab/aries/pkg/monitor"
 	"github.com/sirupsen/logrus"
 )
 
@@ -25,6 +26,22 @@ func NewCube(cfg config.DeploymentConfig, logger *logrus.Logger) (*cubedeploymen
 		APIURL: cfg.Cube.APIURL, ProxyAddress: cfg.Cube.ProxyAddress, CA: ca,
 		Templates: cfg.Cube.Templates, TimeoutSeconds: cfg.Cube.TimeoutSeconds, Logger: logger,
 	})
+}
+
+// NewCubeTaskResources observes one occurrence's Cube sandboxes through the
+// Cube node's exporter, or returns nil when sandbox.deployment.cube names
+// none.
+func NewCubeTaskResources(cfg config.DeploymentConfig, runID, occurrenceID string) (monitor.ResourceSource, error) {
+	if cfg.Cube.MetricsURL == "" {
+		return nil, nil
+	}
+	source, err := cubedeployment.NewResourceSource(cubedeployment.ResourceOptions{
+		APIURL: cfg.Cube.APIURL, MetricsURL: cfg.Cube.MetricsURL, RunID: runID, TaskIDs: []string{occurrenceID},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("construct Cube resource source: %w", err)
+	}
+	return source, nil
 }
 
 // CubeCA reads the root CA CubeProxy's certificate chains to, which the

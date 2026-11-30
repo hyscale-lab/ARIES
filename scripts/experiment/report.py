@@ -144,7 +144,11 @@ def overview_section(meta, spec, descriptions):
             "- **Model:** each harness's replies were recorded once and replayed with their original timing, "
             "so model time is the same in every setup.",
             "- **Resource measurement:** CPU and memory come from cAdvisor through Prometheus, sampled every "
-            "second, the same way in every setup.",
+            "second, the same way in every setup." + (
+                " A CubeSandbox sandbox is read from its VMM's cgroup on the Cube node instead "
+                "(`scripts/testbed/cube-exporter.py`), also every second, with cAdvisor's working set as its memory."
+                if any(setup.endswith("-cube") for setup in spec["setups"]) and spec.get("cube", {}).get("metrics_url")
+                else ""),
             "- **Runs:** %d repetitions of every setup, each task run cold%s." % (
                 spec["repetitions"], " and then warm on the same harness and sandbox" if spec.get("warm") else "")]
     if descriptions:

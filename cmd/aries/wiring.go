@@ -171,6 +171,15 @@ func newSandbox(cfg config.Config, outputRoot, runID, occurrenceID string, gpuIn
 		if err != nil {
 			return app.SandboxInstance{}, err
 		}
+		// The sandboxes themselves are measured on the Cube node when it runs
+		// the exporter.
+		sandboxResources, err := deploymentwiring.NewCubeTaskResources(cfg.Sandbox.Deployment, runID, occurrenceID)
+		if err != nil {
+			return app.SandboxInstance{}, errors.Join(err, resources.Close())
+		}
+		if sandboxResources != nil {
+			resources = monitor.Combine(resources, sandboxResources)
+		}
 		transport, err := deploymentwiring.NewCube(cfg.Sandbox.Deployment, logger)
 		if err != nil {
 			return app.SandboxInstance{}, errors.Join(fmt.Errorf("construct sandbox deployment: %w", err), resources.Close())

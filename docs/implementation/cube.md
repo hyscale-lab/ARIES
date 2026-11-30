@@ -75,6 +75,43 @@ validates each target by its metadata (`aries.run`, `aries.task`,
 `aries.name`) before running anything there. The bridge image must be one
 built with this backend.
 
+## Measurement
+
+Cube reports nothing per sandbox. Each sandbox's VMM,
+`containerd-shim-cube-rs -id <sandbox ID>`, runs in a cgroup of its own on
+the Cube node, `/cube_sandbox/sandbox/<n>`, which holds the guest's vCPUs and
+memory: a one-core busy loop in the guest reads as 1.05 cores there.
+`scripts/testbed/cube-exporter.py` serves, for each running sandbox:
+
+| Series | From the cgroup |
+| --- | --- |
+| `aries_cube_sandbox_cpu_usage_seconds_total` | `cpu.stat` `usage_usec` |
+| `aries_cube_sandbox_memory_working_set_bytes` | `memory.current` less `inactive_file`, cAdvisor's working set |
+
+`scripts/testbed/install-cube-exporter.sh [PORT]` installs it on the Cube node
+as a systemd service on port 9464. With `metrics_url` set, ARIES's resource
+source for each task reads it once per sample, alongside the harness's own
+source on the run's backend (`monitor.Combine`):
+- **Which sandboxes:** the exporter knows sandboxes by ID only. The source
+  lists sandboxes from the Cube API, keeping those whose metadata names the
+  run, the task and a sandbox component, and lists them again only for an ID
+  it has not seen.
+- **When:** the exporter reads the cgroups when asked, so a sample is as
+  fresh as the request.
+- **Failures:** up to three failed samples in a row read as missing readings,
+  so a slow request does not end the run's measurement.
+
+Readings compare with a pod's with two caveats:
+- **The VMM is in the reading.** It includes the guest kernel, envd and the
+  VMM itself, as Kata's pod sandbox cgroup does.
+- **Guest memory is slow to come back.** Pages the guest touched stay with
+  the VMM after the guest frees them. In a probe, the working set stayed at
+  670 MB after a 300 MB allocation in the guest had ended, and was 360 MB a
+  few minutes later. A peak is therefore comparable; a later reading is not.
+
+Cube reuses cgroup slots, so the CPU counter does not start at zero; ARIES
+uses its differences only.
+
 ## Setting up templates
 
 Build one template per task image and resource size on the Cube node:
@@ -115,9 +152,12 @@ ALIAS` writes this for the microbenchmarks.
   created.
 - **No mounts, GPUs, storage limits or image volumes.** Requests for them are
   refused.
-- **The sandbox is not measured.** The run's resource source sees the harness
-  and bridge only. Reading `/cube_sandbox/sandbox/<n>` on the Cube host is
-  future work.
+- **Measuring the sandbox needs an exporter on the Cube node** (see
+  [Measurement](#measurement)). Without `metrics_url` the run measures the
+  harness and bridge only.
+- **Cube's `timeout` is not a reliable backstop.** In v0.8.0, a sandbox was
+  still running minutes after its timeout passed, so leftovers need removing
+  by hand.
 - **Egress goes through CubeEgress,** a transparent TLS-intercepting proxy.
   Templates built without its CA cannot make outbound HTTPS requests. Tasks
   that need the network need a template built with `--with-cube-ca`, which

@@ -1,6 +1,6 @@
 # CubeSandbox
 
-Whether OpenClaw's tool sandbox can be a
+Whether each harness's tool sandbox can be a
 [CubeSandbox](https://github.com/tencentcloud/CubeSandbox) microVM, and what
 that changes end to end, compared with a plain Kubernetes pod. Only the
 sandbox moves: the harness and the bridge are Kubernetes pods in both setups,
@@ -18,7 +18,12 @@ The CubeSandbox side needs:
   port 443 of the same host;
 - CubeProxy's root CA at `cube.ca_file` on each worker;
 - the template `cube.template`, built from the tasks' image with the sandbox
-  resources (2 CPUs, 4096 MB) by `scripts/testbed/cube-template.sh`.
+  resources (2 CPUs, 4096 MB) by `scripts/testbed/cube-template.sh`;
+- for the sandbox's CPU and memory, `scripts/testbed/install-cube-exporter.sh`
+  run on the Cube node, at `cube.metrics_url`.
+
+Campaign `20261130-e5-2630v3` ran OpenClaw only, without measuring the
+sandbox; later campaigns run both harnesses and measure it.
 
 The derived OpenClaw image and the bridge image are loaded onto the worker's
 containerd (`bridge_repository`); no registry is involved.

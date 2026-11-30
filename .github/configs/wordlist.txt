@@ -241,3 +241,6 @@ CubeSandbox
 envd
 microVM
 microVMs
+cgroups
+vCPUs
+VMM

@@ -361,6 +361,7 @@ Kubernetes namespace, and `prometheus_url` for measuring the harness and bridge.
 | `ca_file` | The root CA CubeProxy's certificate chains to, on the runner. Required; the bridge receives its contents. |
 | `templates` | Each task image mapped to a Cube template alias or ID. Required for every task image. A template fixes CPU and memory, which must equal the requested sandbox resources. |
 | `timeout_seconds` | Cube's own lifetime for a sandbox, a backstop if ARIES fails to remove one. Defaults to 86400. |
+| `metrics_url` | `scripts/testbed/cube-exporter.py`'s `/metrics` on the Cube node, such as `http://cube-host:9464/metrics`. Optional; without it the sandboxes are not measured. |
 
 The effective network policy is `cube-egress`, Cube's own. A task that
 declares search or MCP services is refused. The bridge image must include the

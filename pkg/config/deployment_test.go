@@ -203,6 +203,7 @@ func TestCubeSandboxNormalization(t *testing.T) {
 		"no ca":             {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", Templates: map[string]string{"a": "b"}}}}}, "ca_file"},
 		"no templates":      {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", CAFile: "ca.pem"}}}}, "templates"},
 		"bad template":      {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", CAFile: "ca.pem", Templates: map[string]string{"a": "b c"}}}}}, "templates entries"},
+		"bad metrics":       {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", CAFile: "ca.pem", Templates: map[string]string{"a": "b"}, MetricsURL: "cube.test:9464"}}}}, "metrics_url"},
 		"bad proxy":         {Config{Sandbox: SandboxConfig{Deployment: DeploymentConfig{Backend: "cube", Cube: &CubeDeploymentConfig{APIURL: "http://cube.test", ProxyAddress: "cube.test", CAFile: "ca.pem", Templates: map[string]string{"a": "b"}}}}}, "proxy_address"},
 	} {
 		if err := test.cfg.NormalizeDeployment(); err == nil || !strings.Contains(err.Error(), test.want) {

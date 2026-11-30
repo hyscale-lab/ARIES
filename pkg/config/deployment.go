@@ -38,6 +38,10 @@ type CubeDeploymentConfig struct {
 	// removes it: a backstop for sandboxes ARIES failed to remove. It
 	// defaults to 86400.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	// MetricsURL is scripts/testbed/cube-exporter.py's /metrics on the Cube
+	// node, which reads each sandbox's cgroup there. Without it the sandboxes
+	// are not measured.
+	MetricsURL string `json:"metrics_url,omitempty"`
 }
 
 type DockerDeploymentConfig struct {
@@ -347,6 +351,12 @@ func (c *CubeDeploymentConfig) normalize(path string) error {
 	}
 	if c.TimeoutSeconds == 0 {
 		c.TimeoutSeconds = 86400
+	}
+	if c.MetricsURL != "" {
+		metrics, err := url.Parse(c.MetricsURL)
+		if err != nil || metrics.Host == "" || metrics.Scheme != "http" && metrics.Scheme != "https" || metrics.User != nil || metrics.Fragment != "" {
+			return fmt.Errorf("%s.metrics_url must be an http or https URL", path)
+		}
 	}
 	return nil
 }
