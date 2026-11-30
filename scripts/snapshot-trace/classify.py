@@ -208,7 +208,7 @@ def effect(name, args, value):
     return "unsupported-or-unresolved-syscall"
 
 
-def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None):
+def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possible_writes=None):
     gaps, effects = set(), Counter()
     unavailable, saturated = Counter(), False
     pending, terminals = {}, {}
@@ -282,6 +282,12 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None):
             gaps.add(found)
         elif found:
             effects[found] += 1
+        if possible_writes is not None and name in {"mmap", "mmap2"} and result is not None and result >= 0:
+            # Protection and flags are before the descriptor annotation.
+            fields = args.split(", ", 4)
+            if (len(fields) == 5 and "PROT_WRITE" in fields[2].split("|")
+                    and {"MAP_SHARED", "MAP_SHARED_VALIDATE"}.intersection(fields[3].split("|"))):
+                possible_writes["writable-shared-mapping"] += 1
         if concrete is not None and (found := concrete_effect(name, args.removesuffix(")"), result, value)):
             label, target = found
             concrete[label] += 1
@@ -314,7 +320,7 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None):
     }
 
 
-def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sentinel=None):
+def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sentinel=None, possible_writes=None):
     gaps, effects = set(), Counter()
     coverage = {"trace_bytes": None, "diagnostic_bytes": None, "descendants": None,
                 "first_guest_event": None, "last_guest_event": None, "observer": None,
@@ -383,7 +389,8 @@ def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sent
         for key, match in (("first_guest_event", first), ("last_guest_event", last)):
             if match:
                 coverage[key] = match[2]
-        parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply, concrete=concrete, sentinel=sentinel)
+        parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply, concrete=concrete,
+                                               sentinel=sentinel, possible_writes=possible_writes)
         coverage.update(lineage)
         exec_at = lineage["initial_exec_unix"]
         root_exit_at = lineage["root_exit_unix"]

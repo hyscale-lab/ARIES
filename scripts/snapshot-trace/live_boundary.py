@@ -22,6 +22,7 @@ DIAGNOSTIC_IDENTITY = '--diagnostic-identity'
 DIAGNOSTIC_COLLECTION = '--diagnostic-collection'
 RULE = 'freight-live-shadow-v1'
 OPTIMISTIC_RULE = 'freight-optimistic-concrete-v1'
+MAPPING_RULE = 'freight-optimistic-mapping-v1'
 OBSERVATION_GAPS = {
     'trace-binding-mismatch', 'invalid-observer-receipt', 'kernel-attach-unverified',
     'unexpected-collector-profile', 'observer-not-armed', 'invalid-observer-clock',
@@ -84,7 +85,7 @@ def decode(raw):
     return value, files
 
 
-def assess(binding, row, *, scoped=False, carried=False, optimistic=False):
+def assess(binding, row, *, scoped=False, carried=False, optimistic=False, rule=OPTIMISTIC_RULE):
     result = dict(status='trace_unknown', effect_status='unknown', effects={}, gaps=[],
                   candidate=False, reuse_authorized=False)
     if any(row.get(key) != binding[key] for key in (
@@ -104,15 +105,19 @@ def assess(binding, row, *, scoped=False, carried=False, optimistic=False):
         gaps = [*gaps, 'carried-live-effects']
     if optimistic:
         concrete = row.get('concrete_effects')
-        qualified = (status != 'trace_missing' and row.get('observer_drained') is True
+        possible_writes = row.get('possible_writes') if rule == MAPPING_RULE else {}
+        qualified = (rule in (OPTIMISTIC_RULE, MAPPING_RULE)
+                     and status != 'trace_missing' and row.get('observer_drained') is True
                      and row.get('residue_removed') is True and bool(row.get('terminal'))
                      and row.get('coverage', {}).get('exit_comparison') == 'match'
-                     and isinstance(concrete, dict)
+                     and isinstance(concrete, dict) and isinstance(possible_writes, dict)
                      and not OBSERVATION_GAPS.intersection(gaps))
         reason = ('unqualified_observation' if not qualified else 'concrete_effect' if concrete else
+                   'possible_write' if possible_writes else
                   'carried_live_effects' if carried else 'no_concrete_effect_observed')
         return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
-                             effects=effects, gaps=gaps, concrete_effects=concrete or {},
+                              effects=effects, gaps=gaps, concrete_effects=concrete or {},
+                              **({'possible_writes': possible_writes or {}} if rule == MAPPING_RULE else {}),
                              candidate=reason == 'no_concrete_effect_observed', candidate_reason=reason)
     return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
                          effects=effects, gaps=gaps,
@@ -244,7 +249,7 @@ def before(pilot, bind, *, diagnostic_identity=False):
     return dict(nonce=row['nonce'])
 
 
-def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None):
+def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None, rule=OPTIMISTIC_RULE):
     def read_file(name, maximum):
         if name not in files:
             raise FileNotFoundError
@@ -255,8 +260,9 @@ def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None):
 
     nonce = row['nonce']
     concrete = Counter() if optimistic else None
+    possible_writes = Counter() if optimistic and rule == MAPPING_RULE else None
     gaps, effects, coverage = observe(None, None, nonce, exit_code, read_file=read_file,
-                                     concrete=concrete, sentinel=sentinel)
+                                      concrete=concrete, sentinel=sentinel, possible_writes=possible_writes)
     if row.get('evidence_limited') is True:
         gaps.add('trace-file-limit')
     if row['status'] == 'trace_missing' and not files:
@@ -285,10 +291,12 @@ def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None):
                effects=dict(effects), gaps=sorted(gaps.union(SCOPE_GAPS)), coverage=coverage)
     if optimistic:
         row['concrete_effects'] = dict(concrete)
+    if possible_writes is not None:
+        row['possible_writes'] = dict(possible_writes)
 
 
 def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, sentinel=None,
-             diagnostic_exports=False):
+             diagnostic_exports=False, rule=OPTIMISTIC_RULE):
     a = pilot.a
     path = a.output/f'freight-trace-before-{a.step}.json'
     _check('trace-receipt-read')
@@ -331,13 +339,13 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, s
     _check('unknown')
     row.pop('terminal', None)
     begin = time.monotonic_ns()
-    classify_frame(row, files, reply['exit_code'], optimistic=optimistic, sentinel=sentinel)
+    classify_frame(row, files, reply['exit_code'], optimistic=optimistic, sentinel=sentinel, rule=rule)
     if optimistic and row['status'] != 'trace_missing' and 'terminal' not in row:
         raise ValueError('exported trace observer exit is unverified')
     row.update({k: current[k] for k in ('sandbox_id', 'parent_snapshot_id', 'generation', 'vmm_pid', 'vmm_ticks')})
-    result = assess(prior, row, carried=carried, optimistic=optimistic)
+    result = assess(prior, row, carried=carried, optimistic=optimistic, rule=rule)
     classification_ns = time.monotonic_ns()-begin
-    result.update(rule=OPTIMISTIC_RULE if optimistic else RULE, sequence=reply['sequence'], call_id=prior['call_id'],
+    result.update(rule=rule if optimistic else RULE, sequence=reply['sequence'], call_id=prior['call_id'],
                   argv_sha256=prior['argv_sha256'], nonce=prior['nonce'],
                   dispatch_ns=dispatch['monotonic_ns'], first_reply_ns=reply['monotonic_ns'],
                   observer_drained=True, residue_removed=True, export_ns=cost,

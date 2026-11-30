@@ -19,7 +19,7 @@ NONCE = 'a'*64
 class OptimisticRuleTest(unittest.TestCase):
     def test_bound_current_trace_vetoes_only_decoded_successful_mutation(self):
         from classify import FILE_LIMIT, RULES
-        from live_boundary import assess, boundary, classify_frame
+        from live_boundary import MAPPING_RULE, OPTIMISTIC_RULE, assess, boundary, classify_frame
 
         boot = 'c8c72add-b37a-4d42-ae14-0f215d2a6948'
         binding = dict(nonce=NONCE, boot_id=boot, sandbox_id='vm', parent_snapshot_id='parent',
@@ -35,7 +35,7 @@ class OptimisticRuleTest(unittest.TestCase):
                  'diagnostics': b'strace: Process 10 attached\n'}
 
         def decision(syscall, *, row_changes=None, exit_code=0, carried=False, frame_files=files, sentinel=None,
-                     publish=False):
+                     publish=False, rule=OPTIMISTIC_RULE):
             row = binding | dict(status='trace_exported', observer_drained=True, residue_removed=True)
             row.update(row_changes or {})
             body = {'syscalls': ('10 1.000001 execve("/bin/tool", [], []) = 0\n'
@@ -55,14 +55,34 @@ class OptimisticRuleTest(unittest.TestCase):
                     with patch('live_boundary.export', return_value=(row, body, 1)), patch(
                         'live_boundary.identity', return_value=current,
                     ):
-                        boundary(pilot, None, dispatch, reply, optimistic=True, sentinel=sentinel)
+                        boundary(pilot, None, dispatch, reply, optimistic=True, sentinel=sentinel, rule=rule)
                     return json.loads((pilot.a.output/'freight-trace-boundary-4.json').read_text())
-            classify_frame(row, body, exit_code, optimistic=True, sentinel=sentinel)
+            classify_frame(row, body, exit_code, optimistic=True, sentinel=sentinel, rule=rule)
             if not row_changes and frame_files is files and exit_code == 0:
                 self.assertEqual(row['coverage']['exit_comparison'], 'match')
-            return assess(binding, row, optimistic=True, carried=carried) | {
+            return assess(binding, row, optimistic=True, carried=carried, rule=rule) | {
                 'sentinel_mutation': row.get('coverage', {}).get('sentinel_mutation', False),
             }
+
+        for protection, flags, fd, returned, veto in (
+            ('PROT_READ|PROT_WRITE', 'MAP_SHARED', '5</work/canary>', '0x1000', True),
+            ('PROT_WRITE', 'MAP_SHARED_VALIDATE|MAP_FIXED', '5</work/canary>', '0x1000', True),
+            ('PROT_WRITE', 'MAP_SHARED|MAP_ANONYMOUS', '-1', '0x1000', True),
+            ('PROT_WRITE', 'MAP_SHARED', '5</work/canary>', '-1 EACCES (Permission denied)', False),
+            ('PROT_WRITE', 'MAP_PRIVATE', '5</work/MAP_SHARED>', '0x1000', False),
+            ('PROT_READ', 'MAP_SHARED', '5</work/PROT_WRITE>', '0x1000', False),
+        ):
+            syscall = f'mmap(NULL, 4096, {protection}, {flags}, {fd}, 0) = {returned}'
+            with self.subTest(syscall=syscall):
+                result = decision(syscall, publish=True, rule=MAPPING_RULE)
+                self.assertEqual(result['rule'], MAPPING_RULE)
+                self.assertEqual(result['candidate'], not veto)
+                self.assertEqual(result['possible_writes'], {'writable-shared-mapping': 1} if veto else {})
+                self.assertEqual(result['candidate_reason'],
+                                 'possible_write' if veto else 'no_concrete_effect_observed')
+                self.assertFalse(result['concrete_effects'])
+                self.assertNotIn('/work', json.dumps(result))
+                self.assertTrue(decision(syscall)['candidate'])
 
         for syscall in (
             'write(5</work/log>, ""..., 12) = 12',

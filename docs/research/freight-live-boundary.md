@@ -185,6 +185,19 @@ attributed feed progress, external effects, shared mappings, or async work.
 It cannot separate all runtime setup from workload file changes. These
 limitations can cause false candidates or false vetoes.
 
+### Local rule: `freight-optimistic-mapping-v1`
+
+This separate rule retains the frozen capture and adds one possible-write
+veto. A successful `mmap` or `mmap2` with `PROT_WRITE` and `MAP_SHARED` or
+`MAP_SHARED_VALIDATE` vetoes. This includes shared anonymous mappings.
+Failed, private, and read-only mappings do not trigger this veto. Report
+the count as `possible_writes.writable-shared-mapping`, not as a data
+change. Use the same explicit pin in both comparison arms. The frozen
+runner does not select this rule.
+
+This rule does not track existing mappings, later protection changes, or
+stores to memory after a mapping succeeds.
+
 ### Pause, release, and inspection
 
 Both modes use the same observer, classifier and measurement hooks. The
