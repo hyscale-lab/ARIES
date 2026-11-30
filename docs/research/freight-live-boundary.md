@@ -198,6 +198,39 @@ runner does not select this rule.
 This rule does not track existing mappings, later protection changes, or
 stores to memory after a mapping succeeds.
 
+### Local attachment control: `freight-optimistic-tool-v1`
+
+`guest-trace --live-tool` is a local attachment control. It starts the
+existing observer on the task that will exec the tool. It does not trace
+the invoking command. The tool does not exec without a positive attach
+acknowledgment backed by the kernel's tracer PID. The observer follows
+descendants. The parser checks the capture from attachment but starts
+effect classification at the same task's successful exec. It does not
+filter processes by executable name. The short gate tail is outside the
+tool's effect scope.
+
+Bind the rule pin before dispatch. Require its distinct collector profile,
+a successful exec, and complete, attributable terminal evidence. Retain
+counts for well-formed unknown and restart results without vetoing on
+those results alone. Keep the concrete and possible-write vetoes. A
+malformed record, unknown lineage, missing terminal record, or incomplete
+capture still cannot nominate. No result authorizes production reuse.
+
+The local control does not establish a usable `runc exec` path. Do not
+mount the private trace root into the workload. Qualification must first
+establish an executable gate inside the container and a private evidence
+channel to an observer with unchanged permissions. Verify task and tracer
+identity across the PID namespace and independent drain outside the
+container. Both arms must use the same explicit rule pin; the frozen
+runner does not select it. No pause, release, or restore check changes.
+
+Runc, the launcher, the event feed, and independent effects are not in
+the tool trace. The absence of a traced write says nothing about their
+effects. Existing mappings, changes to protection on an existing mapping,
+and memory stores are not tracked. Ptrace can also change exec behavior
+for a credential-changing executable; do not infer equivalence from a
+local ordinary executable.
+
 ### Pause, release, and inspection
 
 Both modes use the same observer, classifier and measurement hooks. The

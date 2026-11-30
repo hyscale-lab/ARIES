@@ -85,6 +85,13 @@ static bool kernel_attach_matches(pid_t root, pid_t tracer)
     return current == tracer;
 }
 
+static bool self_pid_matches_proc(void)
+{
+    char path[32], expected[32];
+    int length = snprintf(expected, sizeof(expected), "%d", getpid());
+    return readlink("/proc/self", path, sizeof(path)) == length && memcmp(path, expected, length) == 0;
+}
+
 static long long start_ticks(pid_t pid)
 {
     char path[64], line[4096];
@@ -105,7 +112,7 @@ static long long start_ticks(pid_t pid)
 }
 
 static void observe(int fd, pid_t root, const char *strace, const char *dir,
-                    const char *binding, long long until, bool live)
+                    const char *binding, long long until, bool live, bool tool)
 {
     long long begin = now_ms(), armed_ms = -1, armed_unix_ns = -1;
     char pid[32], attached[80], message[512];
@@ -206,14 +213,15 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
     getrusage(RUSAGE_SELF, &supervisor);
     FILE *out = fopen("observer.pending", "wx");
     if (out != NULL) {
-        fprintf(out, "{\"collector_profile\":\"e2.1-strace-6.8-v3\","
+        fprintf(out, "{\"collector_profile\":\"%s\","
                 "\"binding\":\"%s\",\"boot_id\":\"%s\",\"root_pid\":%d,\"armed\":%s,\"expired\":%s,\"exit\":%d,"
                 "\"ptracer_errno\":%d,\"attach_outcome\":\"%s\",\"verified_tracer_pid\":%d,"
                 "\"signal\":%d,\"begin_ms\":%lld,\"armed_ms\":%lld,\"end_ms\":%lld,\"armed_unix_ns\":%lld,"
                 "\"cpu_us\":%lld,\"max_rss_kib\":%ld,\"supervisor_cpu_us\":%lld,"
                  "\"supervisor_max_rss_kib\":%ld,\"file_limit_bytes\":%d,"
                  "\"tracer_pid\":%d,\"tracer_ticks\":%lld}\n",
-                binding, boot, root, armed_ms >= 0 ? "true" : "false", expired ? "true" : "false",
+                 tool ? "freight-tool-strace-6.8-v1" : "e2.1-strace-6.8-v3",
+                 binding, boot, root, armed_ms >= 0 ? "true" : "false", expired ? "true" : "false",
                 status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1,
                 ptracer_errno, outcome, verified_tracer,
                 status >= 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0,
@@ -228,14 +236,14 @@ static void observe(int fd, pid_t root, const char *strace, const char *dir,
 
 /* This waiter is the supervisor's real parent. It never owns tool descriptors. */
 static void witness(pid_t root, const char *strace, const char *dir,
-                    const char *binding, long long until)
+                    const char *binding, long long until, bool tool)
 {
     umask(077);
     if (mkdir(dir, 0700) < 0 || chdir(dir) < 0)
         _exit(1);
     pid_t actor = fork();
     if (actor == 0)
-        observe(3, root, strace, dir, binding, until, true);
+        observe(3, root, strace, dir, binding, until, true, tool);
     close(3);
     if (actor < 0)
         _exit(1);
@@ -258,12 +266,14 @@ static void witness(pid_t root, const char *strace, const char *dir,
     _exit(0);
 }
 
-static void start_observer(const char *strace, const char *dir, const char *binding, int activity)
+static bool start_observer(const char *strace, const char *dir, const char *binding, int activity, bool tool)
 {
     int socks[2];
-    if (fcntl(0, F_GETFD) < 0 || fcntl(1, F_GETFD) < 0 || fcntl(2, F_GETFD) < 0 ||
+    if ((tool && !self_pid_matches_proc()) || fcntl(0, F_GETFD) < 0 ||
+        fcntl(1, F_GETFD) < 0 || fcntl(2, F_GETFD) < 0 ||
         socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, socks) < 0)
-        return;
+        return false;
+    bool armed = false;
     pid_t root = getpid();
     long long until = now_ms() + arm_ms;
     pid_t child = fork();
@@ -279,8 +289,8 @@ static void start_observer(const char *strace, const char *dir, const char *bind
         close(null);
         if (fork() == 0) {
             if (activity >= 0)
-                witness(root, strace, dir, binding, until);
-            observe(3, root, strace, dir, binding, until, false);
+                witness(root, strace, dir, binding, until, tool);
+            observe(3, root, strace, dir, binding, until, false, false);
         }
         _exit(0);
     }
@@ -300,20 +310,24 @@ static void start_observer(const char *strace, const char *dir, const char *bind
             if (prctl(PR_SET_PTRACER, (unsigned long)observer, 0L, 0L, 0L) < 0)
                 ptracer_errno = errno;
             if (send_exact(socks[0], &ptracer_errno, sizeof(ptracer_errno)) && can_try_attach(ptracer_errno))
-                receive(socks[0], &ack, 1, until);
+                armed = receive(socks[0], &ack, 1, until) && ack == 'a';
             if (!ptracer_errno)
                 prctl(PR_SET_PTRACER, 0L, 0L, 0L, 0L);
         }
     }
     close(socks[0]);
+    return armed;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc < 5 || (argv[1][0] != '/' && strcmp(argv[1], "--live") != 0) || argv[2][0] != '/' || !argv[3][0] ||
+    if (argc < 5 ||
+        (argv[1][0] != '/' && strcmp(argv[1], "--live") != 0 && strcmp(argv[1], "--live-tool") != 0) ||
+        argv[2][0] != '/' || !argv[3][0] ||
         strlen(argv[3]) > 86 || strspn(argv[3], "0123456789abcdef:") != strlen(argv[3]))
         return 2;
-    if (strcmp(argv[1], "--live") == 0) {
+    bool tool = strcmp(argv[1], "--live-tool") == 0;
+    if (tool || strcmp(argv[1], "--live") == 0) {
         char lock[4096], tracer[4096], dir[4096];
         if (argv[2][0] != '/' || strlen(argv[2]) > 3900 || strlen(argv[3]) != 64 ||
             strspn(argv[3], "0123456789abcdef") != 64)
@@ -327,10 +341,12 @@ int main(int argc, char **argv)
             close(file);
         if (activity < 0 || flock(activity, LOCK_SH | LOCK_NB) < 0)
             return 125;
-        start_observer(tracer, dir, argv[3], activity);
+        bool armed = start_observer(tracer, dir, argv[3], activity, tool);
         close(activity);
+        if (tool && !armed)
+            return 125;
     } else
-        start_observer(argv[1], argv[2], argv[3], -1);
+        start_observer(argv[1], argv[2], argv[3], -1, false);
     execvp(argv[4], &argv[4]);
     int error = errno;
     perror(argv[4]);

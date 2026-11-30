@@ -23,6 +23,8 @@ DIAGNOSTIC_COLLECTION = '--diagnostic-collection'
 RULE = 'freight-live-shadow-v1'
 OPTIMISTIC_RULE = 'freight-optimistic-concrete-v1'
 MAPPING_RULE = 'freight-optimistic-mapping-v1'
+TOOL_RULE = 'freight-optimistic-tool-v1'
+MAPPING_RULES = (MAPPING_RULE, TOOL_RULE)
 OBSERVATION_GAPS = {
     'trace-binding-mismatch', 'invalid-observer-receipt', 'kernel-attach-unverified',
     'unexpected-collector-profile', 'observer-not-armed', 'invalid-observer-clock',
@@ -30,6 +32,10 @@ OBSERVATION_GAPS = {
     'exec-before-observer-arm', 'root-exit-before-exec', 'missing-trace', 'trace-file-limit',
     'unreadable-or-oversize-trace', 'unverified-terminal-observer', 'ambiguous-pid-lifetime', 'partial-record',
     'unsupported-trace-record', 'unavailable-syscall-result', 'unpaired-syscall', 'unfinished-syscall',
+}
+TOOL_OBSERVATION_GAPS = OBSERVATION_GAPS | {
+    'observer-diagnostics', 'ambiguous-descendant-lineage', 'unattributed-tracee',
+    'missing-descendant-exit', 'descendant-observed-after-root-exit',
 }
 _failure_state = ContextVar('freight_trace_failure', default=None)
 
@@ -105,19 +111,20 @@ def assess(binding, row, *, scoped=False, carried=False, optimistic=False, rule=
         gaps = [*gaps, 'carried-live-effects']
     if optimistic:
         concrete = row.get('concrete_effects')
-        possible_writes = row.get('possible_writes') if rule == MAPPING_RULE else {}
-        qualified = (rule in (OPTIMISTIC_RULE, MAPPING_RULE)
+        possible_writes = row.get('possible_writes') if rule in MAPPING_RULES else {}
+        observation_gaps = TOOL_OBSERVATION_GAPS if rule == TOOL_RULE else OBSERVATION_GAPS
+        qualified = (rule in (OPTIMISTIC_RULE, *MAPPING_RULES)
                      and status != 'trace_missing' and row.get('observer_drained') is True
                      and row.get('residue_removed') is True and bool(row.get('terminal'))
                      and row.get('coverage', {}).get('exit_comparison') == 'match'
                      and isinstance(concrete, dict) and isinstance(possible_writes, dict)
-                     and not OBSERVATION_GAPS.intersection(gaps))
+                     and not observation_gaps.intersection(gaps))
         reason = ('unqualified_observation' if not qualified else 'concrete_effect' if concrete else
                    'possible_write' if possible_writes else
                   'carried_live_effects' if carried else 'no_concrete_effect_observed')
         return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
                               effects=effects, gaps=gaps, concrete_effects=concrete or {},
-                              **({'possible_writes': possible_writes or {}} if rule == MAPPING_RULE else {}),
+                               **({'possible_writes': possible_writes or {}} if rule in MAPPING_RULES else {}),
                              candidate=reason == 'no_concrete_effect_observed', candidate_reason=reason)
     return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
                          effects=effects, gaps=gaps,
@@ -236,12 +243,14 @@ def probe(pilot, bind, phase):
                     vmm_pid=pid, vmm_ticks=ticks, completion_confirmed=ok)
 
 
-def before(pilot, bind, *, diagnostic_identity=False):
+def before(pilot, bind, *, diagnostic_identity=False, rule=OPTIMISTIC_RULE):
     a = pilot.a
     row = identity(pilot, bind, diagnostic_identity=diagnostic_identity)
     _check('unknown')
     row.update(nonce=secrets.token_hex(32), call_id=a.trace_call_id, argv_sha256=a.trace_argv_sha256,
                host_ns=time.monotonic_ns())
+    if rule in MAPPING_RULES:
+        row['rule'] = rule
     _check('trace-receipt-write')
     write_receipt(a.output/f'freight-trace-before-{a.step}.json', row)
     _check('trace-event-append')
@@ -260,9 +269,10 @@ def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None, ru
 
     nonce = row['nonce']
     concrete = Counter() if optimistic else None
-    possible_writes = Counter() if optimistic and rule == MAPPING_RULE else None
+    possible_writes = Counter() if optimistic and rule in MAPPING_RULES else None
     gaps, effects, coverage = observe(None, None, nonce, exit_code, read_file=read_file,
-                                      concrete=concrete, sentinel=sentinel, possible_writes=possible_writes)
+                                      concrete=concrete, sentinel=sentinel, possible_writes=possible_writes,
+                                      tool_only=optimistic and rule == TOOL_RULE)
     if row.get('evidence_limited') is True:
         gaps.add('trace-file-limit')
     if row['status'] == 'trace_missing' and not files:
@@ -277,6 +287,8 @@ def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None, ru
         if (terminal['binding'] != nonce or observer['binding'] != nonce or observer['boot_id'] != row['boot_id']
                 or any(type(terminal.get(k)) is not int or terminal[k] <= 0
                        for k in ('supervisor_pid', 'supervisor_ticks'))
+                or (rule == TOOL_RULE and any(type(terminal.get(k)) is not int
+                                              for k in ('supervisor_exit', 'supervisor_signal')))
                 or terminal['supervisor_exit'] != 0 or terminal['supervisor_signal'] != 0
                 or type(observer.get('tracer_pid')) is not int
                 or observer['tracer_pid'] <= 0
@@ -287,8 +299,12 @@ def classify_frame(row, files, exit_code, *, optimistic=False, sentinel=None, ru
         row['terminal'].update({k: observer[k] for k in ('tracer_pid', 'tracer_ticks')})
     except (OSError, ValueError, KeyError, TypeError):
         gaps.add('unverified-terminal-observer')
+    scope_gaps = SCOPE_GAPS
+    if optimistic and rule == TOOL_RULE:
+        scope_gaps = [*SCOPE_GAPS, 'runtime-and-launcher-outside-lineage',
+                      'existing-or-changed-mappings-unverified']
     row.update(status='trace_received' if not gaps else status,
-               effects=dict(effects), gaps=sorted(gaps.union(SCOPE_GAPS)), coverage=coverage)
+               effects=dict(effects), gaps=sorted(gaps.union(scope_gaps)), coverage=coverage)
     if optimistic:
         row['concrete_effects'] = dict(concrete)
     if possible_writes is not None:
@@ -310,6 +326,8 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, s
     if optimistic and (not SHA256.fullmatch(prior['nonce']) or not SHA256.fullmatch(prior['argv_sha256'])
                        or reply['step_id'] != a.step):
         raise ValueError('trace binding lacks the current command identity')
+    if (rule in MAPPING_RULES or 'rule' in prior) and (not optimistic or prior.get('rule') != rule):
+        raise ValueError('trace binding differs from the current rule pin')
     # The activity lock covers the current and all earlier observer processes.
     diagnostic = _failure_state.get() if diagnostic_exports else None
     if diagnostic is not None:

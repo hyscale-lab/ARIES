@@ -16,6 +16,8 @@
   [local and operator gates](../docs/research/freight-live-boundary.md#optimistic-live-skip).
   Do not treat a local test or an observed candidate as native clearance.
   Use the same explicit rule pin in both arms.
+  Do not use the tool-only rule until the in-container attachment and
+  private observer drain pass qualification in an approved scope.
 - Paid runs require authorization. Use the existing
   `profiles/{hermes,openclaw}-tb2-fix-git-deepseek.json` smoke profiles when relevant.
   Inspect `runs/<run-id>/run-result.json`: harness outcome, evaluation score,

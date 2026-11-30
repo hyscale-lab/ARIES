@@ -35,7 +35,7 @@ class OptimisticRuleTest(unittest.TestCase):
                  'diagnostics': b'strace: Process 10 attached\n'}
 
         def decision(syscall, *, row_changes=None, exit_code=0, carried=False, frame_files=files, sentinel=None,
-                     publish=False, rule=OPTIMISTIC_RULE):
+                     publish=False, rule=OPTIMISTIC_RULE, bound_rule=None):
             row = binding | dict(status='trace_exported', observer_drained=True, residue_removed=True)
             row.update(row_changes or {})
             body = {'syscalls': ('10 1.000001 execve("/bin/tool", [], []) = 0\n'
@@ -48,6 +48,8 @@ class OptimisticRuleTest(unittest.TestCase):
                     pilot = Mock()
                     pilot.a.output, pilot.a.step = Path(d), 4
                     prior = binding | dict(host_ns=1, call_id='call_fixture', argv_sha256='b'*64)
+                    if rule != OPTIMISTIC_RULE:
+                        prior['rule'] = bound_rule or rule
                     (pilot.a.output/'freight-trace-before-4.json').write_text(json.dumps(prior))
                     dispatch = dict(source_call_id='call_fixture', monotonic_ns=2, sequence=1, step_id=4)
                     reply = dispatch | dict(monotonic_ns=3, exit_code=exit_code)
@@ -193,6 +195,57 @@ class OptimisticRuleTest(unittest.TestCase):
                 })
         incomplete = decision('write(5</tmp/canary>, ""..., 12 <unfinished ...>', publish=True)
         self.assertIn('unfinished-syscall', incomplete['gaps'])
+
+        from classify import TOOL_PROFILE
+        from live_boundary import TOOL_RULE
+
+        tool_files = files | {'observer.json': json.dumps(observer | {'collector_profile': TOOL_PROFILE}).encode()}
+        unknown = ('getuid() = ? <unavailable>\n10 1.000002 '
+                   'read(5<pipe:[124]>, 0x12, 1) = ? ERESTARTSYS (To be restarted if SA_RESTART is set)')
+        result = decision(unknown, frame_files=tool_files, rule=TOOL_RULE, publish=True)
+        self.assertTrue(result['candidate'])
+        self.assertEqual(result['rule'], TOOL_RULE)
+        self.assertEqual(result['coverage']['unavailable_syscall_result'], {
+            'counts': {'unknown-return': 1, 'restart-pseudo-result': 1}, 'saturated': False,
+        })
+        with self.assertRaisesRegex(ValueError, 'rule pin'):
+            decision(unknown, frame_files=tool_files, rule=TOOL_RULE, publish=True, bound_rule=MAPPING_RULE)
+        self.assertFalse(decision(unknown, rule=TOOL_RULE, publish=True)['candidate'])
+        no_exec = tool_files | {'syscalls': b'10 1.000002 getuid() = ?\n10 1.000003 +++ exited with 0 +++\n'}
+        result = decision(unknown, frame_files=no_exec, rule=TOOL_RULE, publish=True)
+        self.assertFalse(result['candidate'])
+        self.assertIn('missing-initial-exec', result['gaps'])
+        bad_exec = no_exec | {'syscalls': b'10 1.000002 execve() = 0\n10 1.000003 +++ exited with 0 +++\n'}
+        self.assertFalse(decision(unknown, frame_files=bad_exec, rule=TOOL_RULE, publish=True)['candidate'])
+        gate = tool_files | {'syscalls': (b'10 1.000000 getuid() = ?\n'
+                                          b'10 1.000001 execve("/bin/tool", [], []) = 0\n'
+                                          b'10 1.000003 +++ exited with 0 +++\n')}
+        result = decision(unknown, frame_files=gate, rule=TOOL_RULE, publish=True)
+        self.assertTrue(result['candidate'])
+        self.assertNotIn('unavailable_syscall_result', result['coverage'])
+        result = decision(unknown, frame_files=tool_files, rule=TOOL_RULE, row_changes={'vmm_ticks': 7})
+        self.assertFalse(result['candidate'])
+        for syscall, reason in (
+            ('mmap(NULL, 4096, PROT_WRITE, MAP_SHARED_VALIDATE, 5</work/canary>, 0) = 0x1000',
+             'possible_write'),
+            ('write(5</work/canary>, ""..., 12) = 12', 'concrete_effect'),
+            ('read((0x123, 1) = ?', 'unqualified_observation'),
+            ('read(0x123, , 1) = ?', 'unqualified_observation'),
+            ('getuid() extra) = ?', 'unqualified_observation'),
+            ('getuid() = ? ERESTARTSYS invalid', 'unqualified_observation'),
+            ('getuid() = ? ERESTARTSYS (invalid)', 'unqualified_observation'),
+            ('getuid() = 0 invalid', 'unqualified_observation'),
+            ('getuid(\x00) = ?', 'unqualified_observation'),
+            ('<... read resumed>0x123, 1) = ?', 'unqualified_observation'),
+            ('corrupt\nbad record', 'unqualified_observation'),
+            ('clone(child_stack=NULL, flags=SIGCHLD) = 11', 'unqualified_observation'),
+        ):
+            with self.subTest(syscall=syscall):
+                result = decision(f'{unknown}\n10 1.000002 {syscall}',
+                                  frame_files=tool_files, rule=TOOL_RULE, publish=True)
+                self.assertFalse(result['candidate'])
+                self.assertEqual(result['candidate_reason'], reason)
+                self.assertNotIn('canary', json.dumps(result))
         self.assertNotIn('unavailable_syscall_result', incomplete['coverage'])
         self.assertFalse(incomplete['candidate'])
 
@@ -676,6 +729,64 @@ sys.exit(17 if mode == "nonzero" else 0)
             self.assertGreater(row['coverage']['trace_bytes'], 0)
             self.assertEqual(row['coverage']['exit_comparison'], 'match')
             self.assertNotIn(secret, json.dumps(row))
+
+    @unittest.skipUnless(shutil.which('strace'), 'requires local strace')
+    def test_tool_runs_only_after_verified_attach_and_retains_descendant_effects(self):
+        from live_boundary import FILES, TOOL_RULE, assess, classify_frame
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = root/'guest-trace'
+            subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                            HERE/'guest-trace.c', '-o', launcher], check=True)
+            (root/'calls').mkdir()
+            (root/'activity').touch(mode=0o600)
+            target = root/'tool-canary'
+            argv = [launcher, '--live-tool', root, NONCE, '/bin/sh', '-c',
+                    '(/bin/sh -c \'printf data >"$1"\' sh "$1") & wait; printf original; exit 17',
+                    'sh', target]
+            failed = subprocess.run(argv, capture_output=True, timeout=3)
+            self.assertEqual((failed.returncode, failed.stdout, failed.stderr), (125, b'', b''))
+            self.assertFalse(target.exists())
+
+            shutil.copyfile(shutil.which('strace'), root/'strace')
+            (root/'strace').chmod(0o700)
+            argv[3] = 'b'*64
+            result = subprocess.run(argv, capture_output=True, timeout=3)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (17, b'original', b''))
+            self.assertEqual(target.read_bytes(), b'data')
+            deadline = time.monotonic()+2
+            call = root/'calls'/argv[3]
+            while not (call/'terminal.json').exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            files = {name: (call/name).read_bytes() for name in FILES}
+            boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+            # This local seam checks classification, not independent guest drain.
+            row = dict(nonce=argv[3], boot_id=boot, status='trace_exported',
+                       observer_drained=True, residue_removed=True)
+            classify_frame(row, files, result.returncode, optimistic=True, rule=TOOL_RULE)
+            self.assertGreater(row['coverage']['descendants'], 0)
+            self.assertEqual(row['coverage']['exit_comparison'], 'match')
+            decision = assess({}, row, optimistic=True, rule=TOOL_RULE)
+            self.assertEqual(decision['candidate_reason'], 'concrete_effect', row['gaps'])
+            self.assertTrue(decision['concrete_effects']['file-data-change'])
+            self.assertNotIn('tool-canary', json.dumps(decision))
+
+            nonce = 'c'*64
+            result = subprocess.run([launcher, '--live-tool', root, nonce, '/bin/true'],
+                                    capture_output=True, timeout=3)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
+            deadline = time.monotonic()+2
+            call = root/'calls'/nonce
+            while not (call/'terminal.json').exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            files = {name: (call/name).read_bytes() for name in FILES}
+            row = dict(nonce=nonce, boot_id=boot, status='trace_exported',
+                       observer_drained=True, residue_removed=True)
+            classify_frame(row, files, 0, optimistic=True, rule=TOOL_RULE)
+            decision = assess({}, row, optimistic=True, rule=TOOL_RULE)
+            self.assertTrue(decision['candidate'], row['gaps'])
+            self.assertFalse(decision['reuse_authorized'])
 
 
 if __name__ == '__main__':

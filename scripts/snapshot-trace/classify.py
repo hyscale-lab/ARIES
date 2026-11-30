@@ -12,6 +12,7 @@ import stat
 
 
 RULES = "e2.1-strace-6.8-v3"
+TOOL_PROFILE = "freight-tool-strace-6.8-v1"
 FREIGHT_TRIAL = "fa1d8385-d7d0-4701-b73e-024703e6b34a"
 FREIGHT_STEPS = (4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 20)
 FREIGHT_MAP_SHA256 = "e964f6f302221ea3e501ef2c1e0185b546d75c56465b0b4839fb91aea07105d8"
@@ -75,6 +76,36 @@ PATH_DIR = re.compile(r'(?:\d+|AT_FDCWD)<(/[a-zA-Z0-9_./+ -]+)>')
 RESULT_COUNT_LIMIT = 255
 FD_RESULT_SEPARATOR = re.compile(r"\)\s+=\s+\d+<[^<>]* = [^<>]*>\s*\Z")
 RESTART_RESULT = re.compile(r"\? ERESTART(?:SYS|NOINTR|NOHAND|_RESTARTBLOCK)(?=\s|\Z)")
+TOOL_RESTART_RESULT = re.compile(
+    r"\? ERESTART(?:SYS(?: \(To be restarted if SA_RESTART is set\))?"
+    r"|NOINTR(?: \(To be restarted\))?|NOHAND(?: \(To be restarted if no handler\))?"
+    r"|_RESTARTBLOCK(?: \(Interrupted by signal\))?)"
+)
+TOOL_RESULT_SUFFIX = re.compile(r"(?:<.+>| (?:E[A-Z0-9_]+ )?\([^\r\n]*\))?")
+STRACE_SYNTAX = re.compile(r'"(?:[^"\\]|\\.)*"|<(?:[^<>]|<[^<>]*>)*>|[\[\]{}(),"]')
+
+
+def complete_arguments(args):
+    """Check the outer call and nesting without interpreting argument values."""
+    stack = [")"]
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    start = 0
+    for token in STRACE_SYNTAX.finditer(args):
+        text = token[0]
+        if len(text) != 1:
+            continue
+        if text == ",":
+            if len(stack) == 1:
+                if not args[start:token.start()].strip():
+                    return False
+                start = token.end()
+        elif text in pairs:
+            stack.append(pairs[text])
+        elif not stack or text != stack.pop():
+            return False
+        if not stack:
+            return token.end() == len(args) and (not start or bool(args[start:token.start()].strip()))
+    return False
 
 
 def unavailable_result_reason(call, args, separator, value):
@@ -208,7 +239,8 @@ def effect(name, args, value):
     return "unsupported-or-unresolved-syscall"
 
 
-def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possible_writes=None):
+def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possible_writes=None,
+                tool_only=False):
     gaps, effects = set(), Counter()
     unavailable, saturated = Counter(), False
     pending, terminals = {}, {}
@@ -218,6 +250,8 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
     sentinel_mutation = False
     if raw and not raw.endswith("\n"):
         gaps.add("partial-record")
+    if tool_only and re.search(r"[^\t\n -~]", raw):
+        gaps.add("unsupported-trace-record")
     for line in raw.splitlines():
         row = LINE.fullmatch(line)
         if not row:
@@ -237,6 +271,8 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
                 root_end = timestamp
             continue
         if record.startswith("--- SIG") and record.endswith(" ---"):
+            if tool_only and not re.fullmatch(r"--- SIG[A-Z0-9]+ \{.*\} ---", record):
+                gaps.add("unsupported-trace-record")
             if exec_time is not None:
                 effects["signal"] += 1
             continue
@@ -247,6 +283,8 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
                 gaps.add("unpaired-syscall")
                 continue
             record = start + resumed[2]
+        elif tool_only and pid in pending:
+            gaps.add("unpaired-syscall")
         if record.endswith("<unfinished ...>"):
             if pid in pending:
                 gaps.add("unpaired-syscall")
@@ -256,10 +294,17 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         args, sep, value = call[2].rpartition(" = ") if call else ("", "", "")
         args, value = args.rstrip(), value.lstrip()
         number = re.match(r"(0x[0-9a-f]+|-?\d+)(?=\s|<|\Z)", value)
-        if not sep or not args.endswith(")") or not (number or (call[1] in {"exit", "exit_group"} and value == "?")):
-            gaps.add("unavailable-syscall-result")
-            if concrete is not None:
-                reason = unavailable_result_reason(call, args, sep, value)
+        complete = sep and args.endswith(")") and (not tool_only or complete_arguments(args))
+        if tool_only and number and not TOOL_RESULT_SUFFIX.fullmatch(value[number.end():]):
+            number = None
+        if not complete or not (number or (call[1] in {"exit", "exit_group"} and value == "?")):
+            reason = unavailable_result_reason(call, args, sep, value)
+            tolerated = tool_only and complete and (reason == "unknown-return" or TOOL_RESTART_RESULT.fullmatch(value))
+            if not tolerated:
+                gaps.add("unavailable-syscall-result")
+            if tool_only and call and call[1] in FORKS:
+                gaps.add("ambiguous-descendant-lineage")
+            if concrete is not None and (exec_time is not None or not tolerated):
                 if unavailable[reason] < RESULT_COUNT_LIMIT:
                     unavailable[reason] += 1
                 else:
@@ -269,11 +314,13 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         result = int(number[0], 16 if number[0].startswith("0x") else 10) if number else None
         if name in FORKS and result is not None and result > 0:
             child = result
-            if child == root or child in children or "CLONE_UNTRACED" in args:
+            if child == root or child in children or "CLONE_UNTRACED" in args or (tool_only and exec_time is None):
                 gaps.add("ambiguous-descendant-lineage")
             children.add(child)
         if exec_time is None:
             if pid == root and name == "execve" and result == 0:
+                if tool_only and not re.match(r'"(?:[^"\\]|\\.)*", ', args):
+                    gaps.add("unsupported-trace-record")
                 exec_time = timestamp
             else:
                 continue  # Handshake syscalls are not tool evidence.
@@ -285,7 +332,9 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         if possible_writes is not None and name in {"mmap", "mmap2"} and result is not None and result >= 0:
             # Protection and flags are before the descriptor annotation.
             fields = args.split(", ", 4)
-            if (len(fields) == 5 and "PROT_WRITE" in fields[2].split("|")
+            if tool_only and len(fields) != 5:
+                gaps.add("unsupported-trace-record")
+            elif (len(fields) == 5 and "PROT_WRITE" in fields[2].split("|")
                     and {"MAP_SHARED", "MAP_SHARED_VALIDATE"}.intersection(fields[3].split("|"))):
                 possible_writes["writable-shared-mapping"] += 1
         if concrete is not None and (found := concrete_effect(name, args.removesuffix(")"), result, value)):
@@ -320,7 +369,8 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
     }
 
 
-def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sentinel=None, possible_writes=None):
+def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sentinel=None, possible_writes=None,
+            tool_only=False):
     gaps, effects = set(), Counter()
     coverage = {"trace_bytes": None, "diagnostic_bytes": None, "descendants": None,
                 "first_guest_event": None, "last_guest_event": None, "observer": None,
@@ -355,7 +405,7 @@ def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sent
             gaps.add("kernel-attach-unverified")
             if outcome != "attached":
                 gaps.add(outcome)
-        if observer.get("collector_profile") == RULES:
+        if observer.get("collector_profile") == (TOOL_PROFILE if tool_only else RULES):
             coverage["collector_profile_matches"] = True
         else:
             gaps.add("unexpected-collector-profile")
@@ -383,14 +433,14 @@ def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None, sent
         coverage["trace_bytes"] = len(raw)
         if FILE_LIMIT in (len(raw), len(diagnostic_bytes)) or observer["file_limit_bytes"] != FILE_LIMIT:
             gaps.add("trace-file-limit")
-        text = raw.decode("ascii", "replace")
+        text = raw.decode("ascii", "strict" if tool_only else "replace")
         first = LINE.fullmatch(text.partition("\n")[0])
         last = LINE.fullmatch(text.rstrip("\n").rpartition("\n")[-1])
         for key, match in (("first_guest_event", first), ("last_guest_event", last)):
             if match:
                 coverage[key] = match[2]
         parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply, concrete=concrete,
-                                               sentinel=sentinel, possible_writes=possible_writes)
+                                               sentinel=sentinel, possible_writes=possible_writes, tool_only=tool_only)
         coverage.update(lineage)
         exec_at = lineage["initial_exec_unix"]
         root_exit_at = lineage["root_exit_unix"]
