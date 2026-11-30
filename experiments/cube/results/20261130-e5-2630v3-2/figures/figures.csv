@@ -1,0 +1,557 @@
+figure,harness,task,setup,measure,value
+end-to-end,hermes,mb-noop,k8s,"cold: Sandbox, bridge and harness container",2.455
+end-to-end,hermes,mb-noop,k8s,cold: Harness start,11.735
+end-to-end,hermes,mb-noop,k8s,cold: Model (replayed),0.922
+end-to-end,hermes,mb-noop,k8s,cold: Tool execution,0.0
+end-to-end,hermes,mb-noop,k8s,cold: Harness logic,9.479
+end-to-end,hermes,mb-noop,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-noop,k8s,warm: Harness start,0.0
+end-to-end,hermes,mb-noop,k8s,warm: Model (replayed),1.283
+end-to-end,hermes,mb-noop,k8s,warm: Tool execution,0.0
+end-to-end,hermes,mb-noop,k8s,warm: Harness logic,0.364
+end-to-end,hermes,mb-noop,k8s-cube,"cold: Sandbox, bridge and harness container",1.978
+end-to-end,hermes,mb-noop,k8s-cube,cold: Harness start,12.273
+end-to-end,hermes,mb-noop,k8s-cube,cold: Model (replayed),0.923
+end-to-end,hermes,mb-noop,k8s-cube,cold: Tool execution,0.0
+end-to-end,hermes,mb-noop,k8s-cube,cold: Harness logic,8.855
+end-to-end,hermes,mb-noop,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-noop,k8s-cube,warm: Harness start,0.0
+end-to-end,hermes,mb-noop,k8s-cube,warm: Model (replayed),1.283
+end-to-end,hermes,mb-noop,k8s-cube,warm: Tool execution,0.0
+end-to-end,hermes,mb-noop,k8s-cube,warm: Harness logic,0.36
+end-to-end,hermes,mb-one-call,k8s,"cold: Sandbox, bridge and harness container",2.289
+end-to-end,hermes,mb-one-call,k8s,cold: Harness start,12.701
+end-to-end,hermes,mb-one-call,k8s,cold: Model (replayed),2.403
+end-to-end,hermes,mb-one-call,k8s,cold: Tool execution,1.233
+end-to-end,hermes,mb-one-call,k8s,cold: Harness logic,9.359
+end-to-end,hermes,mb-one-call,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-one-call,k8s,warm: Harness start,0.0
+end-to-end,hermes,mb-one-call,k8s,warm: Model (replayed),2.07
+end-to-end,hermes,mb-one-call,k8s,warm: Tool execution,1.222
+end-to-end,hermes,mb-one-call,k8s,warm: Harness logic,0.386
+end-to-end,hermes,mb-one-call,k8s-cube,"cold: Sandbox, bridge and harness container",1.803
+end-to-end,hermes,mb-one-call,k8s-cube,cold: Harness start,12.453
+end-to-end,hermes,mb-one-call,k8s-cube,cold: Model (replayed),2.403
+end-to-end,hermes,mb-one-call,k8s-cube,cold: Tool execution,0.515
+end-to-end,hermes,mb-one-call,k8s-cube,cold: Harness logic,9.149
+end-to-end,hermes,mb-one-call,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-one-call,k8s-cube,warm: Harness start,0.0
+end-to-end,hermes,mb-one-call,k8s-cube,warm: Model (replayed),2.07
+end-to-end,hermes,mb-one-call,k8s-cube,warm: Tool execution,0.418
+end-to-end,hermes,mb-one-call,k8s-cube,warm: Harness logic,0.424
+end-to-end,hermes,mb-ten-calls,k8s,"cold: Sandbox, bridge and harness container",2.33
+end-to-end,hermes,mb-ten-calls,k8s,cold: Harness start,11.604
+end-to-end,hermes,mb-ten-calls,k8s,cold: Model (replayed),13.932
+end-to-end,hermes,mb-ten-calls,k8s,cold: Tool execution,4.332
+end-to-end,hermes,mb-ten-calls,k8s,cold: Harness logic,10.323
+end-to-end,hermes,mb-ten-calls,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-ten-calls,k8s,warm: Harness start,0.0
+end-to-end,hermes,mb-ten-calls,k8s,warm: Model (replayed),13.721
+end-to-end,hermes,mb-ten-calls,k8s,warm: Tool execution,4.276
+end-to-end,hermes,mb-ten-calls,k8s,warm: Harness logic,0.788
+end-to-end,hermes,mb-ten-calls,k8s-cube,"cold: Sandbox, bridge and harness container",1.786
+end-to-end,hermes,mb-ten-calls,k8s-cube,cold: Harness start,11.788
+end-to-end,hermes,mb-ten-calls,k8s-cube,cold: Model (replayed),13.931
+end-to-end,hermes,mb-ten-calls,k8s-cube,cold: Tool execution,2.017
+end-to-end,hermes,mb-ten-calls,k8s-cube,cold: Harness logic,9.419
+end-to-end,hermes,mb-ten-calls,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-ten-calls,k8s-cube,warm: Harness start,0.0
+end-to-end,hermes,mb-ten-calls,k8s-cube,warm: Model (replayed),13.723
+end-to-end,hermes,mb-ten-calls,k8s-cube,warm: Tool execution,1.892
+end-to-end,hermes,mb-ten-calls,k8s-cube,warm: Harness logic,0.789
+end-to-end,hermes,mb-cpu,k8s,"cold: Sandbox, bridge and harness container",2.255
+end-to-end,hermes,mb-cpu,k8s,cold: Harness start,12.059
+end-to-end,hermes,mb-cpu,k8s,cold: Model (replayed),2.656
+end-to-end,hermes,mb-cpu,k8s,cold: Tool execution,4.993
+end-to-end,hermes,mb-cpu,k8s,cold: Harness logic,9.58
+end-to-end,hermes,mb-cpu,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-cpu,k8s,warm: Harness start,0.0
+end-to-end,hermes,mb-cpu,k8s,warm: Model (replayed),2.717
+end-to-end,hermes,mb-cpu,k8s,warm: Tool execution,4.875
+end-to-end,hermes,mb-cpu,k8s,warm: Harness logic,0.425
+end-to-end,hermes,mb-cpu,k8s-cube,"cold: Sandbox, bridge and harness container",2.14
+end-to-end,hermes,mb-cpu,k8s-cube,cold: Harness start,12.065
+end-to-end,hermes,mb-cpu,k8s-cube,cold: Model (replayed),2.656
+end-to-end,hermes,mb-cpu,k8s-cube,cold: Tool execution,4.652
+end-to-end,hermes,mb-cpu,k8s-cube,cold: Harness logic,9.241
+end-to-end,hermes,mb-cpu,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-cpu,k8s-cube,warm: Harness start,0.0
+end-to-end,hermes,mb-cpu,k8s-cube,warm: Model (replayed),2.717
+end-to-end,hermes,mb-cpu,k8s-cube,warm: Tool execution,4.428
+end-to-end,hermes,mb-cpu,k8s-cube,warm: Harness logic,0.4
+end-to-end,hermes,mb-output,k8s,"cold: Sandbox, bridge and harness container",2.152
+end-to-end,hermes,mb-output,k8s,cold: Harness start,12.11
+end-to-end,hermes,mb-output,k8s,cold: Model (replayed),2.325
+end-to-end,hermes,mb-output,k8s,cold: Tool execution,1.24
+end-to-end,hermes,mb-output,k8s,cold: Harness logic,9.462
+end-to-end,hermes,mb-output,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-output,k8s,warm: Harness start,0.0
+end-to-end,hermes,mb-output,k8s,warm: Model (replayed),2.391
+end-to-end,hermes,mb-output,k8s,warm: Tool execution,1.21
+end-to-end,hermes,mb-output,k8s,warm: Harness logic,0.387
+end-to-end,hermes,mb-output,k8s-cube,"cold: Sandbox, bridge and harness container",2.154
+end-to-end,hermes,mb-output,k8s-cube,cold: Harness start,12.161
+end-to-end,hermes,mb-output,k8s-cube,cold: Model (replayed),2.325
+end-to-end,hermes,mb-output,k8s-cube,cold: Tool execution,0.574
+end-to-end,hermes,mb-output,k8s-cube,cold: Harness logic,9.306
+end-to-end,hermes,mb-output,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,hermes,mb-output,k8s-cube,warm: Harness start,0.0
+end-to-end,hermes,mb-output,k8s-cube,warm: Model (replayed),2.391
+end-to-end,hermes,mb-output,k8s-cube,warm: Tool execution,0.419
+end-to-end,hermes,mb-output,k8s-cube,warm: Harness logic,0.404
+end-to-end,openclaw,mb-noop,k8s,"cold: Sandbox, bridge and harness container",3.469
+end-to-end,openclaw,mb-noop,k8s,cold: Harness start,14.734
+end-to-end,openclaw,mb-noop,k8s,cold: Model (replayed),1.186
+end-to-end,openclaw,mb-noop,k8s,cold: Tool execution,0.0
+end-to-end,openclaw,mb-noop,k8s,cold: Harness logic,3.659
+end-to-end,openclaw,mb-noop,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-noop,k8s,warm: Harness start,0.0
+end-to-end,openclaw,mb-noop,k8s,warm: Model (replayed),0.735
+end-to-end,openclaw,mb-noop,k8s,warm: Tool execution,0.0
+end-to-end,openclaw,mb-noop,k8s,warm: Harness logic,1.959
+end-to-end,openclaw,mb-noop,k8s-cube,"cold: Sandbox, bridge and harness container",3.008
+end-to-end,openclaw,mb-noop,k8s-cube,cold: Harness start,14.801
+end-to-end,openclaw,mb-noop,k8s-cube,cold: Model (replayed),1.187
+end-to-end,openclaw,mb-noop,k8s-cube,cold: Tool execution,0.0
+end-to-end,openclaw,mb-noop,k8s-cube,cold: Harness logic,4.088
+end-to-end,openclaw,mb-noop,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-noop,k8s-cube,warm: Harness start,0.0
+end-to-end,openclaw,mb-noop,k8s-cube,warm: Model (replayed),0.735
+end-to-end,openclaw,mb-noop,k8s-cube,warm: Tool execution,0.0
+end-to-end,openclaw,mb-noop,k8s-cube,warm: Harness logic,1.735
+end-to-end,openclaw,mb-one-call,k8s,"cold: Sandbox, bridge and harness container",3.402
+end-to-end,openclaw,mb-one-call,k8s,cold: Harness start,14.488
+end-to-end,openclaw,mb-one-call,k8s,cold: Model (replayed),2.354
+end-to-end,openclaw,mb-one-call,k8s,cold: Tool execution,1.186
+end-to-end,openclaw,mb-one-call,k8s,cold: Harness logic,4.106
+end-to-end,openclaw,mb-one-call,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-one-call,k8s,warm: Harness start,0.0
+end-to-end,openclaw,mb-one-call,k8s,warm: Model (replayed),2.454
+end-to-end,openclaw,mb-one-call,k8s,warm: Tool execution,1.013
+end-to-end,openclaw,mb-one-call,k8s,warm: Harness logic,1.785
+end-to-end,openclaw,mb-one-call,k8s-cube,"cold: Sandbox, bridge and harness container",3.622
+end-to-end,openclaw,mb-one-call,k8s-cube,cold: Harness start,14.487
+end-to-end,openclaw,mb-one-call,k8s-cube,cold: Model (replayed),2.354
+end-to-end,openclaw,mb-one-call,k8s-cube,cold: Tool execution,0.638
+end-to-end,openclaw,mb-one-call,k8s-cube,cold: Harness logic,3.949
+end-to-end,openclaw,mb-one-call,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-one-call,k8s-cube,warm: Harness start,0.0
+end-to-end,openclaw,mb-one-call,k8s-cube,warm: Model (replayed),2.455
+end-to-end,openclaw,mb-one-call,k8s-cube,warm: Tool execution,0.345
+end-to-end,openclaw,mb-one-call,k8s-cube,warm: Harness logic,1.883
+end-to-end,openclaw,mb-ten-calls,k8s,"cold: Sandbox, bridge and harness container",3.226
+end-to-end,openclaw,mb-ten-calls,k8s,cold: Harness start,14.693
+end-to-end,openclaw,mb-ten-calls,k8s,cold: Model (replayed),14.9
+end-to-end,openclaw,mb-ten-calls,k8s,cold: Tool execution,6.663
+end-to-end,openclaw,mb-ten-calls,k8s,cold: Harness logic,4.193
+end-to-end,openclaw,mb-ten-calls,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-ten-calls,k8s,warm: Harness start,0.0
+end-to-end,openclaw,mb-ten-calls,k8s,warm: Model (replayed),15.788
+end-to-end,openclaw,mb-ten-calls,k8s,warm: Tool execution,6.057
+end-to-end,openclaw,mb-ten-calls,k8s,warm: Harness logic,2.76
+end-to-end,openclaw,mb-ten-calls,k8s-cube,"cold: Sandbox, bridge and harness container",3.604
+end-to-end,openclaw,mb-ten-calls,k8s-cube,cold: Harness start,14.022
+end-to-end,openclaw,mb-ten-calls,k8s-cube,cold: Model (replayed),14.9
+end-to-end,openclaw,mb-ten-calls,k8s-cube,cold: Tool execution,2.618
+end-to-end,openclaw,mb-ten-calls,k8s-cube,cold: Harness logic,4.124
+end-to-end,openclaw,mb-ten-calls,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-ten-calls,k8s-cube,warm: Harness start,0.0
+end-to-end,openclaw,mb-ten-calls,k8s-cube,warm: Model (replayed),15.788
+end-to-end,openclaw,mb-ten-calls,k8s-cube,warm: Tool execution,2.077
+end-to-end,openclaw,mb-ten-calls,k8s-cube,warm: Harness logic,2.668
+end-to-end,openclaw,mb-cpu,k8s,"cold: Sandbox, bridge and harness container",3.282
+end-to-end,openclaw,mb-cpu,k8s,cold: Harness start,14.691
+end-to-end,openclaw,mb-cpu,k8s,cold: Model (replayed),4.901
+end-to-end,openclaw,mb-cpu,k8s,cold: Tool execution,5.083
+end-to-end,openclaw,mb-cpu,k8s,cold: Harness logic,3.907
+end-to-end,openclaw,mb-cpu,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-cpu,k8s,warm: Harness start,0.0
+end-to-end,openclaw,mb-cpu,k8s,warm: Model (replayed),3.856
+end-to-end,openclaw,mb-cpu,k8s,warm: Tool execution,4.497
+end-to-end,openclaw,mb-cpu,k8s,warm: Harness logic,2.308
+end-to-end,openclaw,mb-cpu,k8s-cube,"cold: Sandbox, bridge and harness container",3.592
+end-to-end,openclaw,mb-cpu,k8s-cube,cold: Harness start,14.727
+end-to-end,openclaw,mb-cpu,k8s-cube,cold: Model (replayed),4.902
+end-to-end,openclaw,mb-cpu,k8s-cube,cold: Tool execution,4.557
+end-to-end,openclaw,mb-cpu,k8s-cube,cold: Harness logic,3.492
+end-to-end,openclaw,mb-cpu,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-cpu,k8s-cube,warm: Harness start,0.0
+end-to-end,openclaw,mb-cpu,k8s-cube,warm: Model (replayed),3.856
+end-to-end,openclaw,mb-cpu,k8s-cube,warm: Tool execution,4.21
+end-to-end,openclaw,mb-cpu,k8s-cube,warm: Harness logic,2.091
+end-to-end,openclaw,mb-output,k8s,"cold: Sandbox, bridge and harness container",3.281
+end-to-end,openclaw,mb-output,k8s,cold: Harness start,13.527
+end-to-end,openclaw,mb-output,k8s,cold: Model (replayed),2.965
+end-to-end,openclaw,mb-output,k8s,cold: Tool execution,1.475
+end-to-end,openclaw,mb-output,k8s,cold: Harness logic,3.651
+end-to-end,openclaw,mb-output,k8s,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-output,k8s,warm: Harness start,0.0
+end-to-end,openclaw,mb-output,k8s,warm: Model (replayed),3.081
+end-to-end,openclaw,mb-output,k8s,warm: Tool execution,1.019
+end-to-end,openclaw,mb-output,k8s,warm: Harness logic,1.931
+end-to-end,openclaw,mb-output,k8s-cube,"cold: Sandbox, bridge and harness container",3.54
+end-to-end,openclaw,mb-output,k8s-cube,cold: Harness start,14.437
+end-to-end,openclaw,mb-output,k8s-cube,cold: Model (replayed),2.965
+end-to-end,openclaw,mb-output,k8s-cube,cold: Tool execution,0.962
+end-to-end,openclaw,mb-output,k8s-cube,cold: Harness logic,3.583
+end-to-end,openclaw,mb-output,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+end-to-end,openclaw,mb-output,k8s-cube,warm: Harness start,0.0
+end-to-end,openclaw,mb-output,k8s-cube,warm: Model (replayed),3.081
+end-to-end,openclaw,mb-output,k8s-cube,warm: Tool execution,0.423
+end-to-end,openclaw,mb-output,k8s-cube,warm: Harness logic,2.003
+after-answer,hermes,all tasks,k8s,Collect artifacts,3.085
+after-answer,hermes,all tasks,k8s,"Stop harness, revoke bridge access",1.915
+after-answer,hermes,all tasks,k8s,Evaluate,1.678
+after-answer,hermes,all tasks,k8s,Clean up,3.449
+after-answer,hermes,all tasks,k8s-cube,Collect artifacts,3.104
+after-answer,hermes,all tasks,k8s-cube,"Stop harness, revoke bridge access",1.822
+after-answer,hermes,all tasks,k8s-cube,Evaluate,0.22
+after-answer,hermes,all tasks,k8s-cube,Clean up,0.452
+after-answer,openclaw,all tasks,k8s,Collect artifacts,0.568
+after-answer,openclaw,all tasks,k8s,"Stop harness, revoke bridge access",2.901
+after-answer,openclaw,all tasks,k8s,Evaluate,1.657
+after-answer,openclaw,all tasks,k8s,Clean up,3.372
+after-answer,openclaw,all tasks,k8s-cube,Collect artifacts,0.568
+after-answer,openclaw,all tasks,k8s-cube,"Stop harness, revoke bridge access",2.817
+after-answer,openclaw,all tasks,k8s-cube,Evaluate,0.228
+after-answer,openclaw,all tasks,k8s-cube,Clean up,0.448
+task-breakdown,hermes,mb-noop,k8s,"cold: Sandbox, bridge and harness container",2.455
+task-breakdown,hermes,mb-noop,k8s,cold: Harness start,11.735
+task-breakdown,hermes,mb-noop,k8s,cold: Model (replayed),0.922
+task-breakdown,hermes,mb-noop,k8s,cold: Tool execution,0.0
+task-breakdown,hermes,mb-noop,k8s,cold: Harness logic,9.479
+task-breakdown,hermes,mb-noop,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-noop,k8s,warm: Harness start,0.0
+task-breakdown,hermes,mb-noop,k8s,warm: Model (replayed),1.283
+task-breakdown,hermes,mb-noop,k8s,warm: Tool execution,0.0
+task-breakdown,hermes,mb-noop,k8s,warm: Harness logic,0.364
+task-breakdown,hermes,mb-noop,k8s,after: Collect artifacts,3.114
+task-breakdown,hermes,mb-noop,k8s,"after: Stop harness, revoke bridge access",1.802
+task-breakdown,hermes,mb-noop,k8s,after: Evaluate,1.678
+task-breakdown,hermes,mb-noop,k8s,after: Clean up,3.507
+task-breakdown,hermes,mb-noop,k8s-cube,"cold: Sandbox, bridge and harness container",1.978
+task-breakdown,hermes,mb-noop,k8s-cube,cold: Harness start,12.273
+task-breakdown,hermes,mb-noop,k8s-cube,cold: Model (replayed),0.923
+task-breakdown,hermes,mb-noop,k8s-cube,cold: Tool execution,0.0
+task-breakdown,hermes,mb-noop,k8s-cube,cold: Harness logic,8.855
+task-breakdown,hermes,mb-noop,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-noop,k8s-cube,warm: Harness start,0.0
+task-breakdown,hermes,mb-noop,k8s-cube,warm: Model (replayed),1.283
+task-breakdown,hermes,mb-noop,k8s-cube,warm: Tool execution,0.0
+task-breakdown,hermes,mb-noop,k8s-cube,warm: Harness logic,0.36
+task-breakdown,hermes,mb-noop,k8s-cube,after: Collect artifacts,3.058
+task-breakdown,hermes,mb-noop,k8s-cube,"after: Stop harness, revoke bridge access",1.893
+task-breakdown,hermes,mb-noop,k8s-cube,after: Evaluate,0.221
+task-breakdown,hermes,mb-noop,k8s-cube,after: Clean up,0.45
+task-breakdown,openclaw,mb-noop,k8s,"cold: Sandbox, bridge and harness container",3.469
+task-breakdown,openclaw,mb-noop,k8s,cold: Harness start,14.734
+task-breakdown,openclaw,mb-noop,k8s,cold: Model (replayed),1.186
+task-breakdown,openclaw,mb-noop,k8s,cold: Tool execution,0.0
+task-breakdown,openclaw,mb-noop,k8s,cold: Harness logic,3.659
+task-breakdown,openclaw,mb-noop,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-noop,k8s,warm: Harness start,0.0
+task-breakdown,openclaw,mb-noop,k8s,warm: Model (replayed),0.735
+task-breakdown,openclaw,mb-noop,k8s,warm: Tool execution,0.0
+task-breakdown,openclaw,mb-noop,k8s,warm: Harness logic,1.959
+task-breakdown,openclaw,mb-noop,k8s,after: Collect artifacts,0.56
+task-breakdown,openclaw,mb-noop,k8s,"after: Stop harness, revoke bridge access",2.799
+task-breakdown,openclaw,mb-noop,k8s,after: Evaluate,1.658
+task-breakdown,openclaw,mb-noop,k8s,after: Clean up,3.276
+task-breakdown,openclaw,mb-noop,k8s-cube,"cold: Sandbox, bridge and harness container",3.008
+task-breakdown,openclaw,mb-noop,k8s-cube,cold: Harness start,14.801
+task-breakdown,openclaw,mb-noop,k8s-cube,cold: Model (replayed),1.187
+task-breakdown,openclaw,mb-noop,k8s-cube,cold: Tool execution,0.0
+task-breakdown,openclaw,mb-noop,k8s-cube,cold: Harness logic,4.088
+task-breakdown,openclaw,mb-noop,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-noop,k8s-cube,warm: Harness start,0.0
+task-breakdown,openclaw,mb-noop,k8s-cube,warm: Model (replayed),0.735
+task-breakdown,openclaw,mb-noop,k8s-cube,warm: Tool execution,0.0
+task-breakdown,openclaw,mb-noop,k8s-cube,warm: Harness logic,1.735
+task-breakdown,openclaw,mb-noop,k8s-cube,after: Collect artifacts,0.562
+task-breakdown,openclaw,mb-noop,k8s-cube,"after: Stop harness, revoke bridge access",2.714
+task-breakdown,openclaw,mb-noop,k8s-cube,after: Evaluate,0.236
+task-breakdown,openclaw,mb-noop,k8s-cube,after: Clean up,0.434
+task-resources,hermes,mb-noop,k8s,"Harness CPU peak (cores), repetition 4.0",1.76
+task-resources,hermes,mb-noop,k8s-cube,"Harness CPU peak (cores), repetition 3.0",1.74
+task-resources,hermes,mb-noop,k8s,"Sandbox CPU peak (cores), repetition 4.0",0.13
+task-resources,hermes,mb-noop,k8s-cube,"Sandbox CPU peak (cores), repetition 3.0",0.24
+task-resources,hermes,mb-noop,k8s,"Harness memory peak (MiB), repetition 4.0",278.68
+task-resources,hermes,mb-noop,k8s-cube,"Harness memory peak (MiB), repetition 3.0",265.0
+task-resources,openclaw,mb-noop,k8s,"Harness CPU peak (cores), repetition 2.0",3.32
+task-resources,openclaw,mb-noop,k8s-cube,"Harness CPU peak (cores), repetition 3.0",2.74
+task-resources,openclaw,mb-noop,k8s,"Sandbox CPU peak (cores), repetition 2.0",0.07
+task-resources,openclaw,mb-noop,k8s-cube,"Sandbox CPU peak (cores), repetition 3.0",0.11
+task-resources,openclaw,mb-noop,k8s,"Harness memory peak (MiB), repetition 2.0",779.16
+task-resources,openclaw,mb-noop,k8s-cube,"Harness memory peak (MiB), repetition 3.0",781.21
+task-breakdown,hermes,mb-one-call,k8s,"cold: Sandbox, bridge and harness container",2.289
+task-breakdown,hermes,mb-one-call,k8s,cold: Harness start,12.701
+task-breakdown,hermes,mb-one-call,k8s,cold: Model (replayed),2.403
+task-breakdown,hermes,mb-one-call,k8s,cold: Tool execution,1.233
+task-breakdown,hermes,mb-one-call,k8s,cold: Harness logic,9.359
+task-breakdown,hermes,mb-one-call,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-one-call,k8s,warm: Harness start,0.0
+task-breakdown,hermes,mb-one-call,k8s,warm: Model (replayed),2.07
+task-breakdown,hermes,mb-one-call,k8s,warm: Tool execution,1.222
+task-breakdown,hermes,mb-one-call,k8s,warm: Harness logic,0.386
+task-breakdown,hermes,mb-one-call,k8s,after: Collect artifacts,3.068
+task-breakdown,hermes,mb-one-call,k8s,"after: Stop harness, revoke bridge access",2.093
+task-breakdown,hermes,mb-one-call,k8s,after: Evaluate,1.676
+task-breakdown,hermes,mb-one-call,k8s,after: Clean up,3.459
+task-breakdown,hermes,mb-one-call,k8s-cube,"cold: Sandbox, bridge and harness container",1.803
+task-breakdown,hermes,mb-one-call,k8s-cube,cold: Harness start,12.453
+task-breakdown,hermes,mb-one-call,k8s-cube,cold: Model (replayed),2.403
+task-breakdown,hermes,mb-one-call,k8s-cube,cold: Tool execution,0.515
+task-breakdown,hermes,mb-one-call,k8s-cube,cold: Harness logic,9.149
+task-breakdown,hermes,mb-one-call,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-one-call,k8s-cube,warm: Harness start,0.0
+task-breakdown,hermes,mb-one-call,k8s-cube,warm: Model (replayed),2.07
+task-breakdown,hermes,mb-one-call,k8s-cube,warm: Tool execution,0.418
+task-breakdown,hermes,mb-one-call,k8s-cube,warm: Harness logic,0.424
+task-breakdown,hermes,mb-one-call,k8s-cube,after: Collect artifacts,3.078
+task-breakdown,hermes,mb-one-call,k8s-cube,"after: Stop harness, revoke bridge access",1.949
+task-breakdown,hermes,mb-one-call,k8s-cube,after: Evaluate,0.215
+task-breakdown,hermes,mb-one-call,k8s-cube,after: Clean up,0.457
+task-breakdown,openclaw,mb-one-call,k8s,"cold: Sandbox, bridge and harness container",3.402
+task-breakdown,openclaw,mb-one-call,k8s,cold: Harness start,14.488
+task-breakdown,openclaw,mb-one-call,k8s,cold: Model (replayed),2.354
+task-breakdown,openclaw,mb-one-call,k8s,cold: Tool execution,1.186
+task-breakdown,openclaw,mb-one-call,k8s,cold: Harness logic,4.106
+task-breakdown,openclaw,mb-one-call,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-one-call,k8s,warm: Harness start,0.0
+task-breakdown,openclaw,mb-one-call,k8s,warm: Model (replayed),2.454
+task-breakdown,openclaw,mb-one-call,k8s,warm: Tool execution,1.013
+task-breakdown,openclaw,mb-one-call,k8s,warm: Harness logic,1.785
+task-breakdown,openclaw,mb-one-call,k8s,after: Collect artifacts,0.566
+task-breakdown,openclaw,mb-one-call,k8s,"after: Stop harness, revoke bridge access",2.686
+task-breakdown,openclaw,mb-one-call,k8s,after: Evaluate,1.653
+task-breakdown,openclaw,mb-one-call,k8s,after: Clean up,3.462
+task-breakdown,openclaw,mb-one-call,k8s-cube,"cold: Sandbox, bridge and harness container",3.622
+task-breakdown,openclaw,mb-one-call,k8s-cube,cold: Harness start,14.487
+task-breakdown,openclaw,mb-one-call,k8s-cube,cold: Model (replayed),2.354
+task-breakdown,openclaw,mb-one-call,k8s-cube,cold: Tool execution,0.638
+task-breakdown,openclaw,mb-one-call,k8s-cube,cold: Harness logic,3.949
+task-breakdown,openclaw,mb-one-call,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-one-call,k8s-cube,warm: Harness start,0.0
+task-breakdown,openclaw,mb-one-call,k8s-cube,warm: Model (replayed),2.455
+task-breakdown,openclaw,mb-one-call,k8s-cube,warm: Tool execution,0.345
+task-breakdown,openclaw,mb-one-call,k8s-cube,warm: Harness logic,1.883
+task-breakdown,openclaw,mb-one-call,k8s-cube,after: Collect artifacts,0.562
+task-breakdown,openclaw,mb-one-call,k8s-cube,"after: Stop harness, revoke bridge access",2.757
+task-breakdown,openclaw,mb-one-call,k8s-cube,after: Evaluate,0.222
+task-breakdown,openclaw,mb-one-call,k8s-cube,after: Clean up,0.456
+task-resources,hermes,mb-one-call,k8s,"Harness CPU peak (cores), repetition 4.0",1.91
+task-resources,hermes,mb-one-call,k8s-cube,"Harness CPU peak (cores), repetition 1.0",1.78
+task-resources,hermes,mb-one-call,k8s,"Sandbox CPU peak (cores), repetition 4.0",0.07
+task-resources,hermes,mb-one-call,k8s-cube,"Sandbox CPU peak (cores), repetition 1.0",0.24
+task-resources,hermes,mb-one-call,k8s,"Harness memory peak (MiB), repetition 4.0",271.25
+task-resources,hermes,mb-one-call,k8s-cube,"Harness memory peak (MiB), repetition 1.0",265.15
+task-resources,openclaw,mb-one-call,k8s,"Harness CPU peak (cores), repetition 1.0",1.98
+task-resources,openclaw,mb-one-call,k8s-cube,"Harness CPU peak (cores), repetition 4.0",1.73
+task-resources,openclaw,mb-one-call,k8s,"Sandbox CPU peak (cores), repetition 1.0",0.11
+task-resources,openclaw,mb-one-call,k8s-cube,"Sandbox CPU peak (cores), repetition 4.0",0.14
+task-resources,openclaw,mb-one-call,k8s,"Harness memory peak (MiB), repetition 1.0",1123.39
+task-resources,openclaw,mb-one-call,k8s-cube,"Harness memory peak (MiB), repetition 4.0",793.7
+task-breakdown,hermes,mb-ten-calls,k8s,"cold: Sandbox, bridge and harness container",2.33
+task-breakdown,hermes,mb-ten-calls,k8s,cold: Harness start,11.604
+task-breakdown,hermes,mb-ten-calls,k8s,cold: Model (replayed),13.932
+task-breakdown,hermes,mb-ten-calls,k8s,cold: Tool execution,4.332
+task-breakdown,hermes,mb-ten-calls,k8s,cold: Harness logic,10.323
+task-breakdown,hermes,mb-ten-calls,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-ten-calls,k8s,warm: Harness start,0.0
+task-breakdown,hermes,mb-ten-calls,k8s,warm: Model (replayed),13.721
+task-breakdown,hermes,mb-ten-calls,k8s,warm: Tool execution,4.276
+task-breakdown,hermes,mb-ten-calls,k8s,warm: Harness logic,0.788
+task-breakdown,hermes,mb-ten-calls,k8s,after: Collect artifacts,3.097
+task-breakdown,hermes,mb-ten-calls,k8s,"after: Stop harness, revoke bridge access",1.901
+task-breakdown,hermes,mb-ten-calls,k8s,after: Evaluate,1.672
+task-breakdown,hermes,mb-ten-calls,k8s,after: Clean up,3.399
+task-breakdown,hermes,mb-ten-calls,k8s-cube,"cold: Sandbox, bridge and harness container",1.786
+task-breakdown,hermes,mb-ten-calls,k8s-cube,cold: Harness start,11.788
+task-breakdown,hermes,mb-ten-calls,k8s-cube,cold: Model (replayed),13.931
+task-breakdown,hermes,mb-ten-calls,k8s-cube,cold: Tool execution,2.017
+task-breakdown,hermes,mb-ten-calls,k8s-cube,cold: Harness logic,9.419
+task-breakdown,hermes,mb-ten-calls,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-ten-calls,k8s-cube,warm: Harness start,0.0
+task-breakdown,hermes,mb-ten-calls,k8s-cube,warm: Model (replayed),13.723
+task-breakdown,hermes,mb-ten-calls,k8s-cube,warm: Tool execution,1.892
+task-breakdown,hermes,mb-ten-calls,k8s-cube,warm: Harness logic,0.789
+task-breakdown,hermes,mb-ten-calls,k8s-cube,after: Collect artifacts,3.134
+task-breakdown,hermes,mb-ten-calls,k8s-cube,"after: Stop harness, revoke bridge access",1.654
+task-breakdown,hermes,mb-ten-calls,k8s-cube,after: Evaluate,0.221
+task-breakdown,hermes,mb-ten-calls,k8s-cube,after: Clean up,0.499
+task-breakdown,openclaw,mb-ten-calls,k8s,"cold: Sandbox, bridge and harness container",3.226
+task-breakdown,openclaw,mb-ten-calls,k8s,cold: Harness start,14.693
+task-breakdown,openclaw,mb-ten-calls,k8s,cold: Model (replayed),14.9
+task-breakdown,openclaw,mb-ten-calls,k8s,cold: Tool execution,6.663
+task-breakdown,openclaw,mb-ten-calls,k8s,cold: Harness logic,4.193
+task-breakdown,openclaw,mb-ten-calls,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-ten-calls,k8s,warm: Harness start,0.0
+task-breakdown,openclaw,mb-ten-calls,k8s,warm: Model (replayed),15.788
+task-breakdown,openclaw,mb-ten-calls,k8s,warm: Tool execution,6.057
+task-breakdown,openclaw,mb-ten-calls,k8s,warm: Harness logic,2.76
+task-breakdown,openclaw,mb-ten-calls,k8s,after: Collect artifacts,0.568
+task-breakdown,openclaw,mb-ten-calls,k8s,"after: Stop harness, revoke bridge access",2.941
+task-breakdown,openclaw,mb-ten-calls,k8s,after: Evaluate,1.658
+task-breakdown,openclaw,mb-ten-calls,k8s,after: Clean up,3.388
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,"cold: Sandbox, bridge and harness container",3.604
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,cold: Harness start,14.022
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,cold: Model (replayed),14.9
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,cold: Tool execution,2.618
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,cold: Harness logic,4.124
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,warm: Harness start,0.0
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,warm: Model (replayed),15.788
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,warm: Tool execution,2.077
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,warm: Harness logic,2.668
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,after: Collect artifacts,0.573
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,"after: Stop harness, revoke bridge access",2.956
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,after: Evaluate,0.225
+task-breakdown,openclaw,mb-ten-calls,k8s-cube,after: Clean up,0.456
+task-resources,hermes,mb-ten-calls,k8s,"Harness CPU peak (cores), repetition 3.0",1.55
+task-resources,hermes,mb-ten-calls,k8s-cube,"Harness CPU peak (cores), repetition 3.0",1.74
+task-resources,hermes,mb-ten-calls,k8s,"Sandbox CPU peak (cores), repetition 3.0",0.12
+task-resources,hermes,mb-ten-calls,k8s-cube,"Sandbox CPU peak (cores), repetition 3.0",0.27
+task-resources,hermes,mb-ten-calls,k8s,"Harness memory peak (MiB), repetition 3.0",257.99
+task-resources,hermes,mb-ten-calls,k8s-cube,"Harness memory peak (MiB), repetition 3.0",277.14
+task-resources,openclaw,mb-ten-calls,k8s,"Harness CPU peak (cores), repetition 1.0",2.28
+task-resources,openclaw,mb-ten-calls,k8s-cube,"Harness CPU peak (cores), repetition 5.0",1.89
+task-resources,openclaw,mb-ten-calls,k8s,"Sandbox CPU peak (cores), repetition 1.0",0.1
+task-resources,openclaw,mb-ten-calls,k8s-cube,"Sandbox CPU peak (cores), repetition 5.0",0.13
+task-resources,openclaw,mb-ten-calls,k8s,"Harness memory peak (MiB), repetition 1.0",956.0
+task-resources,openclaw,mb-ten-calls,k8s-cube,"Harness memory peak (MiB), repetition 5.0",858.17
+task-breakdown,hermes,mb-cpu,k8s,"cold: Sandbox, bridge and harness container",2.255
+task-breakdown,hermes,mb-cpu,k8s,cold: Harness start,12.059
+task-breakdown,hermes,mb-cpu,k8s,cold: Model (replayed),2.656
+task-breakdown,hermes,mb-cpu,k8s,cold: Tool execution,4.993
+task-breakdown,hermes,mb-cpu,k8s,cold: Harness logic,9.58
+task-breakdown,hermes,mb-cpu,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-cpu,k8s,warm: Harness start,0.0
+task-breakdown,hermes,mb-cpu,k8s,warm: Model (replayed),2.717
+task-breakdown,hermes,mb-cpu,k8s,warm: Tool execution,4.875
+task-breakdown,hermes,mb-cpu,k8s,warm: Harness logic,0.425
+task-breakdown,hermes,mb-cpu,k8s,after: Collect artifacts,3.059
+task-breakdown,hermes,mb-cpu,k8s,"after: Stop harness, revoke bridge access",1.927
+task-breakdown,hermes,mb-cpu,k8s,after: Evaluate,1.68
+task-breakdown,hermes,mb-cpu,k8s,after: Clean up,3.498
+task-breakdown,hermes,mb-cpu,k8s-cube,"cold: Sandbox, bridge and harness container",2.14
+task-breakdown,hermes,mb-cpu,k8s-cube,cold: Harness start,12.065
+task-breakdown,hermes,mb-cpu,k8s-cube,cold: Model (replayed),2.656
+task-breakdown,hermes,mb-cpu,k8s-cube,cold: Tool execution,4.652
+task-breakdown,hermes,mb-cpu,k8s-cube,cold: Harness logic,9.241
+task-breakdown,hermes,mb-cpu,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-cpu,k8s-cube,warm: Harness start,0.0
+task-breakdown,hermes,mb-cpu,k8s-cube,warm: Model (replayed),2.717
+task-breakdown,hermes,mb-cpu,k8s-cube,warm: Tool execution,4.428
+task-breakdown,hermes,mb-cpu,k8s-cube,warm: Harness logic,0.4
+task-breakdown,hermes,mb-cpu,k8s-cube,after: Collect artifacts,3.121
+task-breakdown,hermes,mb-cpu,k8s-cube,"after: Stop harness, revoke bridge access",1.866
+task-breakdown,hermes,mb-cpu,k8s-cube,after: Evaluate,0.221
+task-breakdown,hermes,mb-cpu,k8s-cube,after: Clean up,0.431
+task-breakdown,openclaw,mb-cpu,k8s,"cold: Sandbox, bridge and harness container",3.282
+task-breakdown,openclaw,mb-cpu,k8s,cold: Harness start,14.691
+task-breakdown,openclaw,mb-cpu,k8s,cold: Model (replayed),4.901
+task-breakdown,openclaw,mb-cpu,k8s,cold: Tool execution,5.083
+task-breakdown,openclaw,mb-cpu,k8s,cold: Harness logic,3.907
+task-breakdown,openclaw,mb-cpu,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-cpu,k8s,warm: Harness start,0.0
+task-breakdown,openclaw,mb-cpu,k8s,warm: Model (replayed),3.856
+task-breakdown,openclaw,mb-cpu,k8s,warm: Tool execution,4.497
+task-breakdown,openclaw,mb-cpu,k8s,warm: Harness logic,2.308
+task-breakdown,openclaw,mb-cpu,k8s,after: Collect artifacts,0.576
+task-breakdown,openclaw,mb-cpu,k8s,"after: Stop harness, revoke bridge access",3.256
+task-breakdown,openclaw,mb-cpu,k8s,after: Evaluate,1.663
+task-breakdown,openclaw,mb-cpu,k8s,after: Clean up,3.392
+task-breakdown,openclaw,mb-cpu,k8s-cube,"cold: Sandbox, bridge and harness container",3.592
+task-breakdown,openclaw,mb-cpu,k8s-cube,cold: Harness start,14.727
+task-breakdown,openclaw,mb-cpu,k8s-cube,cold: Model (replayed),4.902
+task-breakdown,openclaw,mb-cpu,k8s-cube,cold: Tool execution,4.557
+task-breakdown,openclaw,mb-cpu,k8s-cube,cold: Harness logic,3.492
+task-breakdown,openclaw,mb-cpu,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-cpu,k8s-cube,warm: Harness start,0.0
+task-breakdown,openclaw,mb-cpu,k8s-cube,warm: Model (replayed),3.856
+task-breakdown,openclaw,mb-cpu,k8s-cube,warm: Tool execution,4.21
+task-breakdown,openclaw,mb-cpu,k8s-cube,warm: Harness logic,2.091
+task-breakdown,openclaw,mb-cpu,k8s-cube,after: Collect artifacts,0.577
+task-breakdown,openclaw,mb-cpu,k8s-cube,"after: Stop harness, revoke bridge access",3.121
+task-breakdown,openclaw,mb-cpu,k8s-cube,after: Evaluate,0.225
+task-breakdown,openclaw,mb-cpu,k8s-cube,after: Clean up,0.454
+task-resources,hermes,mb-cpu,k8s,"Harness CPU peak (cores), repetition 5.0",1.68
+task-resources,hermes,mb-cpu,k8s-cube,"Harness CPU peak (cores), repetition 4.0",2.0
+task-resources,hermes,mb-cpu,k8s,"Sandbox CPU peak (cores), repetition 5.0",1.0
+task-resources,hermes,mb-cpu,k8s-cube,"Sandbox CPU peak (cores), repetition 4.0",1.07
+task-resources,hermes,mb-cpu,k8s,"Harness memory peak (MiB), repetition 5.0",244.88
+task-resources,hermes,mb-cpu,k8s-cube,"Harness memory peak (MiB), repetition 4.0",270.05
+task-resources,openclaw,mb-cpu,k8s,"Harness CPU peak (cores), repetition 2.0",1.83
+task-resources,openclaw,mb-cpu,k8s-cube,"Harness CPU peak (cores), repetition 3.0",1.96
+task-resources,openclaw,mb-cpu,k8s,"Sandbox CPU peak (cores), repetition 2.0",1.0
+task-resources,openclaw,mb-cpu,k8s-cube,"Sandbox CPU peak (cores), repetition 3.0",1.05
+task-resources,openclaw,mb-cpu,k8s,"Harness memory peak (MiB), repetition 2.0",930.01
+task-resources,openclaw,mb-cpu,k8s-cube,"Harness memory peak (MiB), repetition 3.0",1091.8
+task-breakdown,hermes,mb-output,k8s,"cold: Sandbox, bridge and harness container",2.152
+task-breakdown,hermes,mb-output,k8s,cold: Harness start,12.11
+task-breakdown,hermes,mb-output,k8s,cold: Model (replayed),2.325
+task-breakdown,hermes,mb-output,k8s,cold: Tool execution,1.24
+task-breakdown,hermes,mb-output,k8s,cold: Harness logic,9.462
+task-breakdown,hermes,mb-output,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-output,k8s,warm: Harness start,0.0
+task-breakdown,hermes,mb-output,k8s,warm: Model (replayed),2.391
+task-breakdown,hermes,mb-output,k8s,warm: Tool execution,1.21
+task-breakdown,hermes,mb-output,k8s,warm: Harness logic,0.387
+task-breakdown,hermes,mb-output,k8s,after: Collect artifacts,3.085
+task-breakdown,hermes,mb-output,k8s,"after: Stop harness, revoke bridge access",1.85
+task-breakdown,hermes,mb-output,k8s,after: Evaluate,1.682
+task-breakdown,hermes,mb-output,k8s,after: Clean up,3.381
+task-breakdown,hermes,mb-output,k8s-cube,"cold: Sandbox, bridge and harness container",2.154
+task-breakdown,hermes,mb-output,k8s-cube,cold: Harness start,12.161
+task-breakdown,hermes,mb-output,k8s-cube,cold: Model (replayed),2.325
+task-breakdown,hermes,mb-output,k8s-cube,cold: Tool execution,0.574
+task-breakdown,hermes,mb-output,k8s-cube,cold: Harness logic,9.306
+task-breakdown,hermes,mb-output,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,hermes,mb-output,k8s-cube,warm: Harness start,0.0
+task-breakdown,hermes,mb-output,k8s-cube,warm: Model (replayed),2.391
+task-breakdown,hermes,mb-output,k8s-cube,warm: Tool execution,0.419
+task-breakdown,hermes,mb-output,k8s-cube,warm: Harness logic,0.404
+task-breakdown,hermes,mb-output,k8s-cube,after: Collect artifacts,3.127
+task-breakdown,hermes,mb-output,k8s-cube,"after: Stop harness, revoke bridge access",1.749
+task-breakdown,hermes,mb-output,k8s-cube,after: Evaluate,0.222
+task-breakdown,hermes,mb-output,k8s-cube,after: Clean up,0.422
+task-breakdown,openclaw,mb-output,k8s,"cold: Sandbox, bridge and harness container",3.281
+task-breakdown,openclaw,mb-output,k8s,cold: Harness start,13.527
+task-breakdown,openclaw,mb-output,k8s,cold: Model (replayed),2.965
+task-breakdown,openclaw,mb-output,k8s,cold: Tool execution,1.475
+task-breakdown,openclaw,mb-output,k8s,cold: Harness logic,3.651
+task-breakdown,openclaw,mb-output,k8s,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-output,k8s,warm: Harness start,0.0
+task-breakdown,openclaw,mb-output,k8s,warm: Model (replayed),3.081
+task-breakdown,openclaw,mb-output,k8s,warm: Tool execution,1.019
+task-breakdown,openclaw,mb-output,k8s,warm: Harness logic,1.931
+task-breakdown,openclaw,mb-output,k8s,after: Collect artifacts,0.567
+task-breakdown,openclaw,mb-output,k8s,"after: Stop harness, revoke bridge access",2.824
+task-breakdown,openclaw,mb-output,k8s,after: Evaluate,1.653
+task-breakdown,openclaw,mb-output,k8s,after: Clean up,3.343
+task-breakdown,openclaw,mb-output,k8s-cube,"cold: Sandbox, bridge and harness container",3.54
+task-breakdown,openclaw,mb-output,k8s-cube,cold: Harness start,14.437
+task-breakdown,openclaw,mb-output,k8s-cube,cold: Model (replayed),2.965
+task-breakdown,openclaw,mb-output,k8s-cube,cold: Tool execution,0.962
+task-breakdown,openclaw,mb-output,k8s-cube,cold: Harness logic,3.583
+task-breakdown,openclaw,mb-output,k8s-cube,"warm: Sandbox, bridge and harness container",0.0
+task-breakdown,openclaw,mb-output,k8s-cube,warm: Harness start,0.0
+task-breakdown,openclaw,mb-output,k8s-cube,warm: Model (replayed),3.081
+task-breakdown,openclaw,mb-output,k8s-cube,warm: Tool execution,0.423
+task-breakdown,openclaw,mb-output,k8s-cube,warm: Harness logic,2.003
+task-breakdown,openclaw,mb-output,k8s-cube,after: Collect artifacts,0.566
+task-breakdown,openclaw,mb-output,k8s-cube,"after: Stop harness, revoke bridge access",2.537
+task-breakdown,openclaw,mb-output,k8s-cube,after: Evaluate,0.233
+task-breakdown,openclaw,mb-output,k8s-cube,after: Clean up,0.439
+task-resources,hermes,mb-output,k8s,"Harness CPU peak (cores), repetition 3.0",1.74
+task-resources,hermes,mb-output,k8s-cube,"Harness CPU peak (cores), repetition 2.0",1.85
+task-resources,hermes,mb-output,k8s,"Sandbox CPU peak (cores), repetition 3.0",0.08
+task-resources,hermes,mb-output,k8s-cube,"Sandbox CPU peak (cores), repetition 2.0",0.23
+task-resources,hermes,mb-output,k8s,"Harness memory peak (MiB), repetition 3.0",285.87
+task-resources,hermes,mb-output,k8s-cube,"Harness memory peak (MiB), repetition 2.0",259.92
+task-resources,openclaw,mb-output,k8s,"Harness CPU peak (cores), repetition 4.0",4.57
+task-resources,openclaw,mb-output,k8s-cube,"Harness CPU peak (cores), repetition 5.0",1.75
+task-resources,openclaw,mb-output,k8s,"Sandbox CPU peak (cores), repetition 4.0",0.12
+task-resources,openclaw,mb-output,k8s-cube,"Sandbox CPU peak (cores), repetition 5.0",0.16
+task-resources,openclaw,mb-output,k8s,"Harness memory peak (MiB), repetition 4.0",1033.63
+task-resources,openclaw,mb-output,k8s-cube,"Harness memory peak (MiB), repetition 5.0",819.0

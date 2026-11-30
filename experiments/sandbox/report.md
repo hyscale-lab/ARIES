@@ -1,7 +1,7 @@
 # Sandbox backends: report
 
-2026-11-23. Phases 0, 1 and 4 (the cold and warm campaign) are done. Phase 2
-(OpenSandbox) is on hold, and Phase 3 (CubeSandbox) has not started.
+2026-11-30. Phases 0, 1, 3 (CubeSandbox) and 4 (the cold and warm campaign)
+are done. Phase 2 (OpenSandbox) is on hold.
 
 ## Summary
 
@@ -24,9 +24,13 @@
 - **gVisor and Kata must be measured at pod level.** cAdvisor reports zero or
   nothing for their container, so a per-container reading shows a busy
   sandbox as idle.
-- **CubeSandbox fits** through its in-sandbox agent's own API, and creates a
-  KVM microVM sandbox in 0.10 s. Using it needs the harness and sandbox on
-  different deployment backends, which is a contract change.
+- **CubeSandbox works in ARIES** (Phase 3, [its own report](../cube/report.md)).
+  Each sandbox is a KVM microVM restored from a snapshot, with the harness and
+  bridge left on Kubernetes. A sandbox starts in 0.29 s instead of 2.7 s, but
+  start-up is unchanged because the harness start hides it. Each tool call is
+  230–400 ms faster, from envd's HTTP exec against `kubectl exec`, and the
+  time after the answer is 4.3–4.6 s shorter. An idle microVM costs 8–9% of a
+  core, against 1–2% for a pod.
 - **OpenSandbox fits neither harness.** Its command API has no stdin, and both
   harnesses send stdin; its output is text, so binary output is corrupted.
 
@@ -237,6 +241,30 @@ request per call; or adding stdin and byte-safe output to execd upstream.
 Either also needs the sandbox on a different deployment backend from the
 harness and bridge.
 
+## Phase 3: CubeSandbox
+
+The full write-up is [`../cube/report.md`](../cube/report.md). In short:
+- **Mixed backends:** the sandbox runs in Cube while the harness and the
+  bridge stay on Docker or Kubernetes, which was approved for this phase.
+  Commands go to envd over its HTTP process API, made to behave as a Docker
+  exec does: user, directory, image environment, stdin and exit codes.
+- **Measurement:** the sandbox is read from its VMM's cgroup on the Cube
+  node, through `scripts/testbed/cube-exporter.py`.
+- **The campaign** [`../cube/results/20261130-e5-2630v3-2`](../cube/results/20261130-e5-2630v3-2/report.md)
+  compares a plain pod with a Cube sandbox for both harnesses, as in Phase 4.
+  All 20 measured runs succeeded, and 100 of 100 task runs were solved.
+
+![Cold and warm end-to-end time, plain pod against CubeSandbox](../cube/results/20261130-e5-2630v3-2/figures/end-to-end.png)
+
+| Harness | Sandbox start, pod → Cube | Start-up, Cube − pod | Per tool call, pod → Cube | After the answer, Cube − pod | Sandbox idle CPU, pod → Cube |
+| --- | --- | --- | --- | --- | --- |
+| OpenClaw | 2.72 → 0.29 s | +0.21 s | 606 → 208 ms | −4.3 to −4.6 s | 1% → 8% |
+| Hermes | 2.77 → 0.28 s | −0.22 s | 428 → 189 ms | −4.5 to −4.6 s | 1% → 9% |
+
+The OpenClaw image now has its DeepSeek provider plugin preinstalled, which
+cut its start-up from about 60 s to about 18 s. Phase 4's OpenClaw start-up
+predates this and doesn't compare with Phase 3's.
+
 ## Phase 4: cold and warm campaign
 
 The campaign [`results/20261122-e5-2630v3`](results/20261122-e5-2630v3/report.md)
@@ -313,7 +341,6 @@ other. All 70 measured runs succeeded, and all 350 task runs were solved. Its
   workers (`bridge_repository`).
 - Settle OpenClaw's longer harness start under warm pools with an interleaved
   rerun of the plain pod and one warm-pool setup.
-- Phase 3, CubeSandbox: needs agreement to run the harness and the sandbox on
-  different deployment backends.
-- Remove the stopped OpenSandbox server on `node-002`, the CubeSandbox services on
-  the standalone node, and the probe namespace `aries-probe`.
+- Remove the stopped OpenSandbox server on `node-002` and the probe namespace
+  `aries-probe`. Keep the CubeSandbox services and the exporter on the
+  standalone node while Phase 3's follow-ups run.

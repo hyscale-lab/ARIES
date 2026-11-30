@@ -1,0 +1,25 @@
+harness	setup	repetition	mode	variant	status	reason	run_dir	requests	started	finished	worker
+openclaw	k8s	warmup	replay	warm-parallel	superseded	warm-up before measuring: pulls images, fills caches	runs/openclaw/k8s/warmup	runs/openclaw/k8s/warmup/requests.jsonl	2026-11-30T09:22:13Z	2026-11-30T09:23:01Z	pc780
+hermes	k8s	warmup	replay	warm-parallel	superseded	warm-up before measuring: pulls images, fills caches	runs/hermes/k8s/warmup	runs/hermes/k8s/warmup/requests.jsonl	2026-11-30T09:22:27Z	2026-11-30T09:23:17Z	pc762
+openclaw	k8s-cube	warmup	replay	warm-parallel	superseded	warm-up before measuring: pulls images, fills caches	runs/openclaw/k8s-cube/warmup	runs/openclaw/k8s-cube/warmup/requests.jsonl	2026-11-30T09:23:01Z	2026-11-30T09:23:36Z	pc780
+hermes	k8s-cube	warmup	replay	warm-parallel	superseded	warm-up before measuring: pulls images, fills caches	runs/hermes/k8s-cube/warmup	runs/hermes/k8s-cube/warmup/requests.jsonl	2026-11-30T09:23:18Z	2026-11-30T09:23:56Z	pc762
+openclaw	k8s	1	replay	warm-parallel	valid		runs/openclaw/k8s/1	runs/openclaw/k8s/1/requests.jsonl	2026-11-30T09:23:36Z	2026-11-30T09:27:53Z	pc780
+hermes	k8s	1	replay	warm-parallel	valid		runs/hermes/k8s/1	runs/hermes/k8s/1/requests.jsonl	2026-11-30T09:23:56Z	2026-11-30T09:28:11Z	pc762
+openclaw	k8s-cube	1	replay	warm-parallel	valid		runs/openclaw/k8s-cube/1	runs/openclaw/k8s-cube/1/requests.jsonl	2026-11-30T09:27:53Z	2026-11-30T09:31:25Z	pc780
+hermes	k8s-cube	1	replay	warm-parallel	valid		runs/hermes/k8s-cube/1	runs/hermes/k8s-cube/1/requests.jsonl	2026-11-30T09:28:11Z	2026-11-30T09:31:42Z	pc762
+openclaw	k8s	2	replay	warm-parallel	valid		runs/openclaw/k8s/2	runs/openclaw/k8s/2/requests.jsonl	2026-11-30T09:31:25Z	2026-11-30T09:35:41Z	pc780
+hermes	k8s	2	replay	warm-parallel	valid		runs/hermes/k8s/2	runs/hermes/k8s/2/requests.jsonl	2026-11-30T09:31:42Z	2026-11-30T09:35:55Z	pc762
+openclaw	k8s-cube	2	replay	warm-parallel	valid		runs/openclaw/k8s-cube/2	runs/openclaw/k8s-cube/2/requests.jsonl	2026-11-30T09:35:41Z	2026-11-30T09:39:19Z	pc780
+hermes	k8s-cube	2	replay	warm-parallel	valid		runs/hermes/k8s-cube/2	runs/hermes/k8s-cube/2/requests.jsonl	2026-11-30T09:35:55Z	2026-11-30T09:39:29Z	pc762
+openclaw	k8s	3	replay	warm-parallel	valid		runs/openclaw/k8s/3	runs/openclaw/k8s/3/requests.jsonl	2026-11-30T09:39:19Z	2026-11-30T09:43:28Z	pc780
+hermes	k8s	3	replay	warm-parallel	valid		runs/hermes/k8s/3	runs/hermes/k8s/3/requests.jsonl	2026-11-30T09:39:29Z	2026-11-30T09:43:41Z	pc762
+openclaw	k8s-cube	3	replay	warm-parallel	valid		runs/openclaw/k8s-cube/3	runs/openclaw/k8s-cube/3/requests.jsonl	2026-11-30T09:43:28Z	2026-11-30T09:47:02Z	pc780
+hermes	k8s-cube	3	replay	warm-parallel	valid		runs/hermes/k8s-cube/3	runs/hermes/k8s-cube/3/requests.jsonl	2026-11-30T09:43:41Z	2026-11-30T09:47:16Z	pc762
+openclaw	k8s	4	replay	warm-parallel	valid		runs/openclaw/k8s/4	runs/openclaw/k8s/4/requests.jsonl	2026-11-30T09:47:02Z	2026-11-30T09:51:18Z	pc780
+hermes	k8s	4	replay	warm-parallel	valid		runs/hermes/k8s/4	runs/hermes/k8s/4/requests.jsonl	2026-11-30T09:47:16Z	2026-11-30T09:51:30Z	pc762
+openclaw	k8s-cube	4	replay	warm-parallel	valid		runs/openclaw/k8s-cube/4	runs/openclaw/k8s-cube/4/requests.jsonl	2026-11-30T09:51:18Z	2026-11-30T09:54:54Z	pc780
+hermes	k8s-cube	4	replay	warm-parallel	valid		runs/hermes/k8s-cube/4	runs/hermes/k8s-cube/4/requests.jsonl	2026-11-30T09:51:30Z	2026-11-30T09:55:00Z	pc762
+openclaw	k8s	5	replay	warm-parallel	valid		runs/openclaw/k8s/5	runs/openclaw/k8s/5/requests.jsonl	2026-11-30T09:54:54Z	2026-11-30T09:59:06Z	pc780
+hermes	k8s	5	replay	warm-parallel	valid		runs/hermes/k8s/5	runs/hermes/k8s/5/requests.jsonl	2026-11-30T09:55:00Z	2026-11-30T09:59:17Z	pc762
+openclaw	k8s-cube	5	replay	warm-parallel	valid		runs/openclaw/k8s-cube/5	runs/openclaw/k8s-cube/5/requests.jsonl	2026-11-30T09:59:06Z	2026-11-30T10:02:39Z	pc780
+hermes	k8s-cube	5	replay	warm-parallel	valid		runs/hermes/k8s-cube/5	runs/hermes/k8s-cube/5/requests.jsonl	2026-11-30T09:59:17Z	2026-11-30T10:02:51Z	pc762

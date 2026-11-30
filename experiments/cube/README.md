@@ -23,7 +23,7 @@ The CubeSandbox side needs:
   run on the Cube node, at `cube.metrics_url`.
 
 Campaign `20261130-e5-2630v3` ran OpenClaw only, without measuring the
-sandbox; later campaigns run both harnesses and measure it.
+sandbox; later campaigns run both harnesses and measure it. The write-up is [report.md](report.md).
 
 The derived OpenClaw image and the bridge image are loaded onto the worker's
 containerd (`bridge_repository`); no registry is involved.
