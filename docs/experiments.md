@@ -156,7 +156,7 @@ For warm experiments, it then draws the figures with
 - the provenance, from `meta.json`. The `tool-sandbox-comparison` branch's
   history was rewritten on 2026-11-30, so campaigns run from it before then
   cite commits that no longer exist; `experiments/rewritten-commits.tsv`
-  gives each old commit's new one, with the same content;
+  maps each old commit to its new one, with the same content;
 - `notes.md`, copied in verbatim. Write interpretation there, with headings
   from `###` down, never in `report.md`.
 
