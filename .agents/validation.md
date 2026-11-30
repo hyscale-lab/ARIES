@@ -12,6 +12,9 @@
 - Make configures local Go caches; direct Go commands may need
   `GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/go-mod`.
 - Documentation-only edits need content/link/anchor checks and `git diff --check`.
+- Freight optimistic live skip is a disposable overlay. See the
+  [local and operator gates](../docs/research/freight-live-boundary.md#optimistic-live-skip).
+  Do not treat a local test or an observed candidate as native clearance.
 - Paid runs require authorization. Use the existing
   `profiles/{hermes,openclaw}-tb2-fix-git-deepseek.json` smoke profiles when relevant.
   Inspect `runs/<run-id>/run-result.json`: harness outcome, evaluation score,

@@ -13,6 +13,71 @@ HERE = Path(__file__).resolve().parent
 NONCE = 'a'*64
 
 
+class OptimisticRuleTest(unittest.TestCase):
+    def test_bound_current_trace_vetoes_only_decoded_successful_mutation(self):
+        from classify import FILE_LIMIT, RULES
+        from live_boundary import assess, classify_frame
+
+        boot = 'c8c72add-b37a-4d42-ae14-0f215d2a6948'
+        binding = dict(nonce=NONCE, boot_id=boot, sandbox_id='vm', parent_snapshot_id='parent',
+                       generation=2, vmm_pid=88, vmm_ticks=12)
+        observer = dict(binding=NONCE, boot_id=boot, root_pid=10, tracer_pid=55, verified_tracer_pid=55,
+                        tracer_ticks=10, file_limit_bytes=FILE_LIMIT, attach_outcome='attached',
+                        collector_profile=RULES, armed=True, expired=False, begin_ms=1, armed_ms=2, end_ms=3,
+                        armed_unix_ns=1000000000, exit=0, signal=0, ptracer_errno=0, cpu_us=0,
+                        max_rss_kib=0, supervisor_cpu_us=0, supervisor_max_rss_kib=0)
+        terminal = dict(binding=NONCE, supervisor_pid=66, supervisor_ticks=11,
+                        supervisor_exit=0, supervisor_signal=0)
+        files = {'observer.json': json.dumps(observer).encode(), 'terminal.json': json.dumps(terminal).encode(),
+                 'diagnostics': b'strace: Process 10 attached\n'}
+
+        def decision(syscall, *, row_changes=None, exit_code=0, carried=False, frame_files=files):
+            row = binding | dict(status='trace_exported', observer_drained=True, residue_removed=True)
+            row.update(row_changes or {})
+            body = {'syscalls': ('10 1.000001 execve("/bin/tool", [], []) = 0\n'
+                                  f'10 1.000002 {syscall}\n'
+                                  '10 1.000003 +++ exited with 0 +++\n').encode()} | frame_files
+            if row['status'] == 'trace_missing':
+                body = {}
+            classify_frame(row, body, exit_code, optimistic=True)
+            return assess(binding, row, optimistic=True, carried=carried)
+
+        for syscall in (
+            'write(5</work/log>, ""..., 12) = 12',
+            'openat(AT_FDCWD, "relative", O_WRONLY|O_TRUNC) = 5</work/log>',
+            'openat(AT_FDCWD, "relative", O_CREAT|O_EXCL|O_WRONLY, 0600) = 5</work/log>',
+            'renameat(4</work>, "old", 4</work>, "new") = 0',
+            'copy_file_range(4</source>, NULL, 5</work/log>, NULL, 5, 0) = 5',
+        ):
+            with self.subTest(syscall=syscall):
+                result = decision(syscall)
+                self.assertFalse(result['candidate'])
+                self.assertTrue(result['concrete_effects'])
+                self.assertNotIn('/work', json.dumps(result))
+        for syscall in (
+            'write(5</work/log>, ""..., 12) = -1 ENOSPC (No space left on device)',
+            'openat(AT_FDCWD, "/work/log", O_WRONLY|O_CREAT, 0600) = 5</work/log>',
+            'write(5</dev/null<char 1:3>>, ""..., 12) = 12',
+            'read(5<pipe:[124]>, ""..., 1) = 1',
+            'lseek(5</work/log>, 1, SEEK_CUR) = 2',
+            'connect(4<TCP:[101]>, {}, 16) = 0',
+            'unknown_syscall(123) = 0',
+        ):
+            with self.subTest(syscall=syscall):
+                result = decision(syscall)
+                self.assertTrue(result['candidate'])
+                self.assertTrue(result['gaps'])
+                self.assertFalse(result['reuse_authorized'])
+        for controls in (dict(exit_code=1), dict(carried=True),
+                         dict(row_changes={'observer_drained': False}),
+                         dict(row_changes={'nonce': 'b'*64}),
+                         dict(row_changes={'evidence_limited': True}),
+                         dict(row_changes={'vmm_ticks': 9}),
+                         dict(row_changes={'status': 'trace_missing'}),
+                         dict(frame_files={k: v for k, v in files.items() if k != 'terminal.json'})):
+            self.assertFalse(decision('getuid() = 0', **controls)['candidate'])
+
+
 class LiveExportTest(unittest.TestCase):
     def test_control_frame_is_bounded_and_visibility_refuses_host_guard(self):
         from live_boundary import boundary, decode

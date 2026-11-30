@@ -139,3 +139,85 @@ post-oracle hooks for samples outside the replay.
 Keep Consider, call and restore clocks, guest Linux memory and host
 cgroup/PSS/file-cache values separate. Do not wake a suspended VM for a
 sample. Do not use matching final artifacts as proof of equal work.
+
+## Optimistic live skip
+
+This experiment adds two explicit modes. It does not change the historical
+OFF/ON or fixed-skip comparison. Apply `freight-optimistic-live.patch` after
+the two patches in [Build](#build). Copy the host Python files and build the
+runner again. Keep the guest collector and exporter pins unchanged.
+
+Use `--freight-disposable-arm stock --freight-live-trace optimistic-shadow`
+for the control. Use `--freight-disposable-arm stock --freight-live-trace
+optimistic-execute` for the treatment. Create a new private repository,
+service and output for each. Use the pinned original trial and schedule.
+Only the execute mode can use the current trace to release without a save.
+
+### Frozen rule: `freight-optimistic-concrete-v1`
+
+Require a current nonce and command binding, verified independent drain,
+observer exit, cleanup, a valid capture and a matching terminal root exit.
+Missing, clipped, or partial captures cannot nominate. Keep ordinary
+coverage gaps and original effect labels. A gap is not evidence of a change.
+An earlier live boundary keeps its effects unresolved until a publication.
+
+Veto on these affirmative observations:
+
+- Positive byte count from a write or selected transfer to a decoded file
+  descriptor with an absolute filesystem path.
+- Successful open with truncate, `creat`, or exclusive creation, with a
+  decoded returned file descriptor on a filesystem path.
+- Successful file mutation with a decoded pathname or file descriptor.
+  A relative pathname needs a decoded directory descriptor.
+
+Exclude `/dev`, `/proc` and `/sys` from these file rules. A write-capable open,
+an error return, a private pipe or a private offset is not a veto by itself.
+Unresolved pathname syntax, nonexclusive creates, aliases, and file metadata
+updates from reads can escape these tests. The trace does not establish
+cross-call queue or open-file-description holders. It does not prove
+attributed feed progress, external effects, shared mappings, or async work.
+It cannot separate all runtime setup from workload file changes. These
+limitations can cause false candidates or false vetoes.
+
+### Pause, release, and inspection
+
+Both modes use the same observer, classifier and measurement hooks. The
+guard checks tool progress, workload/feed roster, due time and provider
+identity independently. It checks again before a native operation. Known
+late progress or an expired deadline leaves the guest live. Uncertain
+observer lifetime, identities, or catalog lineage stops the run.
+
+Use stock publication if the arm has no verified child. Do not skip the
+final boundary. If stock can pause at that boundary, publish and inspect
+the restored final generation. Otherwise inspect the actual final live
+guest only after the final wait and after terminal progress and binding
+checks. Do not advance inspection on an unverified final guest.
+
+The skip uses the existing DELETE, pidfd exit and GET 404 checks. It records
+each committed catalog record hash before and after release. It does not
+create a pack or advance the arm's latest snapshot. The next request
+restores that same child in a fresh VM before dispatch. No retry, fallback
+restore or re-execution is allowed after ambiguous release or restore.
+
+### Operator qualification
+
+Retain the verified point-v1 and host-cut adapters from the audited control
+kit. Set `POINT_BINDINGS` and `FREIGHT_LIVE_PROBE` identically in both arms.
+The helper uses the existing point-v1 adapter with these settings. Host cuts
+do not contact an absent guest. Do not copy or change an old run directory,
+scope marker or seed repository. Record exact combined kit pins.
+
+After independent tester and reviewer clearance, the operator can run
+`live_native_fixture.py SERVICE VM OUTPUT PINS --optimistic` in the private
+service. It requires an observed file veto, a real publication, a fresh
+restore, an observed candidate, a real no-publication release and a second
+restore of the same child. It checks the original reply streams and retained
+file. An unqualified trace or a missing candidate fails the fixture. Do
+not force a skip or tune the rule to obtain one.
+
+Review the fixture receipts before running the full shadow control. Do not
+run the full treatment if no candidate qualifies. Keep all original waits,
+including the final wait. Compare actual stream hashes, exit status, passive
+completion and both final checks. Report the first difference. Counts and
+costs are diagnostic if work or measurement coverage differs. A skip's zero
+new checkpoint bytes does not imply zero device I/O or a safe reuse.

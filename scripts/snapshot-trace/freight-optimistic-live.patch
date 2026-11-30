@@ -1,0 +1,606 @@
+diff --git a/cmd/aries-agentenv-replay/freight_lifecycle.go b/cmd/aries-agentenv-replay/freight_lifecycle.go
+--- a/cmd/aries-agentenv-replay/freight_lifecycle.go
++++ b/cmd/aries-agentenv-replay/freight_lifecycle.go
+@@ -23 +23 @@
+-var freightLiveTrace = flag.String("freight-live-trace", "", "Freight stock checkpoint comparison: off or on")
++var freightLiveTrace = flag.String("freight-live-trace", "", "isolated Freight trace mode: off, on, optimistic-shadow or optimistic-execute")
+@@ -26,0 +27,4 @@
++func optimisticFreight(mode string) bool {
++	return mode == "optimistic-shadow" || mode == "optimistic-execute"
++}
++
+@@ -38 +42,2 @@
+-		((*freightLiveTrace != "off" && *freightLiveTrace != "on") || arm != "stock" || *freightPrefixOnly) {
++		((*freightLiveTrace != "off" && *freightLiveTrace != "on" && !optimisticFreight(*freightLiveTrace)) ||
++			arm != "stock" || *freightPrefixOnly) {
+@@ -162 +167,2 @@
+-	if msg.Action != action && msg.Action != "live" {
++	if msg.Action != action && msg.Action != "live" &&
++		!(l.liveTrace == "optimistic-execute" && action == "checkpoint" && msg.Action == "skip" && deadline > 0) {
+diff --git a/cmd/aries-agentenv-replay/freight_lifecycle_test.go b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
+--- a/cmd/aries-agentenv-replay/freight_lifecycle_test.go
++++ b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
+@@ -28,0 +29 @@
++		{"stock", "optimistic-deferred", "consider:4 checkpoint:4 restore:5 consider:5 skip:5 consider:6 checkpoint:6 inspection:0 audit:0", "seed-vm vm-5 vm-5"},
+@@ -61,0 +63,6 @@
++    if fault == 'optimistic-deferred' and step == '5':
++        assert proposed == 'checkpoint'
++        assert int(options[options.index('--next-request-ns')+1]) > 0
++        result = {'action': 'skip'}
++    if fault == 'optimistic-deferred' and step == '6':
++        assert '--carried-trace' in options
+@@ -66,0 +74,3 @@
++    if fault == 'optimistic-deferred' and phase == 'skip':
++        print('{"action":"live"}')
++        sys.exit(0)
+@@ -102,0 +113,3 @@
++			}
++			if tc.fault == "optimistic-deferred" {
++				l.liveTrace = "optimistic-execute"
+diff --git a/cmd/aries-agentenv-replay/lifecycle.go b/cmd/aries-agentenv-replay/lifecycle.go
+--- a/cmd/aries-agentenv-replay/lifecycle.go
++++ b/cmd/aries-agentenv-replay/lifecycle.go
+@@ -82,4 +82,3 @@
+-		var msg struct{ Suspended bool }
+-		err = dec.Decode(&msg)
+-		if err == nil && !msg.Suspended {
+-			err = errors.New("missing source VMM exit confirmation")
++		var ack struct {
++			Suspended bool
++			Action    string
+@@ -86,0 +86 @@
++		err = dec.Decode(&ack)
+@@ -88 +88,8 @@
+-			err = suspended()
++			switch {
++			case ack.Suspended && ack.Action == "":
++				err = suspended()
++			case !ack.Suspended && ack.Action == "live" && optimisticFreight(l.liveTrace):
++				msg.Action = "live"
++			default:
++				err = errors.New("missing source VMM exit confirmation")
++			}
+@@ -91 +98 @@
+-	if err == nil {
++	if err == nil && msg.Action != "live" {
+@@ -114,0 +122,4 @@
++	}
++	if (phase == "checkpoint" || phase == "skip") && done.Action == "live" && optimisticFreight(l.liveTrace) {
++		l.carried = true
++		return harbor.ErrCheckpointDeferred
+diff --git a/cmd/aries-agentenv-replay/main.go b/cmd/aries-agentenv-replay/main.go
+--- a/cmd/aries-agentenv-replay/main.go
++++ b/cmd/aries-agentenv-replay/main.go
+@@ -128 +128 @@
+-		if err := enc.Encode(map[string]any{
++		experiment := map[string]any{
+@@ -130,3 +130,12 @@
+-			"selection": "retrospective_trace_schedule", "nominated_sequence": 2, "nominated_step": 5,
+-			"production_release_authorized": false, "live_tracing_enabled": *freightLiveTrace == "on", "prefix_only": *freightPrefixOnly,
+-		}); err != nil {
++			"production_release_authorized": false, "live_tracing_enabled": *freightLiveTrace == "on" || optimisticFreight(*freightLiveTrace),
++			"freight_live_trace_mode": *freightLiveTrace, "prefix_only": *freightPrefixOnly,
++		}
++		switch *freightLiveTrace {
++		case "":
++			experiment["selection"], experiment["nominated_sequence"], experiment["nominated_step"] = "retrospective_trace_schedule", 2, 5
++		case "off", "on":
++			experiment["selection"] = "stock"
++		default:
++			experiment["selection"] = "optimistic_live"
++		}
++		if err := enc.Encode(experiment); err != nil {
+@@ -170 +179 @@
+-				if *freightLiveTrace == "on" {
++				if *freightLiveTrace == "on" || optimisticFreight(*freightLiveTrace) {
+@@ -203,0 +213 @@
++	incomplete := false
+@@ -207,0 +218,4 @@
++		incomplete = incomplete || observation.StatusBasis != "guest_stream_returned"
++	}
++	if optimisticFreight(*freightLiveTrace) && incomplete {
++		return errors.New("Freight final inspection requires terminal process streams")
+diff --git a/pkg/replay/harbor/checkpoint.go b/pkg/replay/harbor/checkpoint.go
+--- a/pkg/replay/harbor/checkpoint.go
++++ b/pkg/replay/harbor/checkpoint.go
+@@ -21,0 +22,3 @@
++// ErrCheckpointDeferred means a final pause check kept the original VM live.
++var ErrCheckpointDeferred = errors.New("checkpoint deferred before suspension")
++
+@@ -141,0 +145,4 @@
++		if p.err == ErrCheckpointDeferred && p.suspended == 0 {
++			p.err = emit(h, Receipt{Event: "checkpoint_deferred", Step: step})
++			return
++		}
+@@ -190,0 +198,4 @@
++		if p.suspended == 0 {
++			h.lifecycle.pending = nil
++			return h.boundary(ctx, "pre-tool", step, ready)
++		}
+@@ -232,0 +244,4 @@
++		return nil
++	}
++	if p.suspended == 0 {
++		h.lifecycle.pending = nil
+diff --git a/pkg/replay/harbor/replay_clock.go b/pkg/replay/harbor/replay_clock.go
+--- a/pkg/replay/harbor/replay_clock.go
++++ b/pkg/replay/harbor/replay_clock.go
+@@ -151,0 +152,3 @@
++			if h.lifecycle.pending.suspended == 0 {
++				h.lifecycle.pending = nil
++			}
+diff --git a/pkg/replay/harbor/run.go b/pkg/replay/harbor/run.go
+--- a/pkg/replay/harbor/run.go
++++ b/pkg/replay/harbor/run.go
+@@ -181 +181,2 @@
+-		} else {
++		}
++		if h.lifecycle == nil || h.lifecycle.pending == nil {
+diff --git a/scripts/zb-trace/stock/checkpoint.py b/scripts/zb-trace/stock/checkpoint.py
+--- a/scripts/zb-trace/stock/checkpoint.py
++++ b/scripts/zb-trace/stock/checkpoint.py
+@@ -3,0 +4 @@
++import fcntl
+@@ -266,0 +268,6 @@
++    def census(self):
++        a = self.a
++        return subprocess.check_output([
++            a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox, 'sh', '-ec', FREIGHT_CENSUS,
++        ], timeout=15, env={**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}).decode().splitlines()
++
+@@ -269,0 +277,2 @@
++        optimistic = live_trace in ('optimistic-shadow', 'optimistic-execute')
++        traced = live_trace == 'on' or optimistic
+@@ -275,0 +285 @@
++        trace = {}
+@@ -286 +296,2 @@
+-            if a.progress == 'eligible' or (live_trace == 'on' and a.progress == 'no_following_work'):
++                self.host_cut('first-reply')
++            if a.progress == 'eligible' or (traced and a.progress == 'no_following_work'):
+@@ -290,6 +301 @@
+-                def census():
+-                    return subprocess.check_output([
+-                        a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox, 'sh', '-ec', FREIGHT_CENSUS,
+-                    ], timeout=15, env={**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')}).decode().splitlines()
+-
+-                current = census()
++                current = self.census()
+@@ -301 +307 @@
+-                    if live_trace == 'on':
++                    if traced:
+@@ -304,2 +310,3 @@
+-                        trace_status = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace)['status']
+-                        current = census()
++                        trace = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace, optimistic=optimistic)
++                        trace_status = trace['status']
++                        current = self.census()
+@@ -310 +317 @@
+-                            current = census()
++                            current = self.census()
+@@ -316,0 +324,10 @@
++                        if optimistic:
++                            nominated = trace['candidate']
++                            if not a.next_request_ns or a.step == FREIGHT_STEPS[-1]:
++                                reason = 'final_oracle_stock'
++                            elif a.snapshot == FREIGHT_SEED:
++                                reason = 'no_own_publication'
++                            elif nominated:
++                                reason = 'optimistic_candidate'
++                                if live_trace == 'optimistic-execute':
++                                    action = 'skip'
+@@ -329 +346,2 @@
+-                       nominated=nominated, nomination_kind='live_shadow' if live_trace else 'retrospective_trace_schedule',
++                        nominated=nominated, nomination_kind='optimistic_live' if optimistic else
++                        'live_shadow' if live_trace else 'retrospective_trace_schedule',
+@@ -332 +350,3 @@
+-                       trace_status=trace_status if trace_status or live_trace != 'on' else 'not_acquired',
++                        trace_status=trace_status if trace_status or not traced else 'not_acquired',
++                        **(dict(mode=live_trace, next_request_ns=a.next_request_ns, trace_nonce=trace.get('nonce'))
++                           if optimistic else {}),
+@@ -337,2 +357,11 @@
+-            from live_boundary import probe
+-            probe(self, bind, phase)
++            if os.environ.get('POINT_BINDINGS'):
++                from probe_adapter import measured
++                measured(self, phase)
++            else:
++                from live_boundary import probe
++                probe(self, bind, phase)
++
++    def host_cut(self, phase, identity=None, snapshot=None):
++        if getattr(self.a, 'freight_live_trace', None) and os.environ.get('POINT_BINDINGS'):
++            from host_cut import edge
++            edge(self, phase, identity, snapshot)
+@@ -347,0 +377,73 @@
++    def latest_freight_catalog(self, rows):
++        """Check this arm's entire publication chain against the private catalog."""
++        parent = FREIGHT_SEED
++        owners = {parent: None}
++        published = [r for r in rows if r['event'] == 'published']
++        built = [r for r in rows if r['event'] == 'pack_built']
++        for pub, pack in zip(published, built, strict=True):
++            child, source = pack['snapshot_id'], pack['source_sandbox_id']
++            if (child in owners or pack['parent_snapshot_id'] != parent or pub['parent_snapshot_id'] != parent
++                    or pub['source_sandbox_id'] != source or pub['snapshot_id'] != child
++                    or pub['phase'] != 'checkpoint' or pack['phase'] != 'checkpoint'
++                    or pub['step'] != pack['step'] or pub['time_ns'] >= pack['time_ns']):
++                raise ValueError('ambiguous Freight publication chain')
++            owners[child], parent = source, child
++        catalog = self.store/'catalog/records'
++        if parent != self.a.snapshot or {p.stem for p in catalog.glob('*.json')} != owners.keys():
++            raise ValueError("Freight catalog differs from this arm's latest publication chain")
++        hashes = {}
++        for snapshot, source in owners.items():
++            record = self.record(snapshot)
++            if source and (record['source']['Sandbox']['source_sandbox_id'] != source
++                           or not record['committed'].get('memory_startup')):
++                raise ValueError('Freight catalog child lacks its committed publication')
++            hashes[snapshot] = hashlib.sha256((catalog/f'{snapshot}.json').read_bytes()).hexdigest()
++        return hashes
++
++    def optimistic_transition(self, proc, pid, ticks):
++        """Check the never-reused boundary and recheck pause before native action."""
++        from live_boundary import OPTIMISTIC_RULE, LIMIT, bounded_file, unique
++
++        a = self.a
++        rows = [json.loads(line) for line in self.events.read_text().splitlines()]
++        decision, = [r for r in rows if r['event'] == 'freight_boundary' and r['step'] == a.step]
++        trace = json.loads(bounded_file(a.output/f'freight-trace-boundary-{a.step}.json', LIMIT),
++                           object_pairs_hook=unique)
++        if (decision['action'] != a.phase or decision['mode'] != a.freight_live_trace
++                or not decision['trace_nonce'] or decision['trace_nonce'] != trace['nonce']
++                or decision['sequence'] != trace['sequence'] or trace['rule'] != OPTIMISTIC_RULE
++                or trace['observer_drained'] is not True or trace['residue_removed'] is not True
++                or (decision['source_sandbox_id'], trace['sandbox_id'], self.work.get('sandbox_id')) != (a.sandbox,)*3
++                or (decision['parent_snapshot_id'], trace['parent_snapshot_id']) != (a.snapshot,)*2
++                or (trace['vmm_pid'], trace['vmm_ticks'], trace['generation']) != (pid, ticks, self.work['generation'])
++                or self.work['allow_zero']
++                or a.phase == 'skip' and (a.freight_live_trace != 'optimistic-execute' or a.snapshot == FREIGHT_SEED
++                    or decision['reason'] != 'optimistic_candidate' or trace['candidate'] is not True
++                    or not decision['next_request_ns'] or a.step == FREIGHT_STEPS[-1])
++                or any(r['step'] == a.step and r['event'] in (
++                    'published', 'source_exit', 'freight_skip_begin', 'freight_transition_deferred',
++                ) for r in rows)):
++            raise ValueError('stale or ambiguous Freight transition binding')
++        start = now()
++        hashes = self.latest_freight_catalog(rows)
++        if a.snapshot != FREIGHT_SEED:
++            ready = next(r for r in reversed(rows) if r['event'] == 'restore_ready')
++            if (ready['sandbox_id'], ready['snapshot_id'], ready['generation'], ready['socket'],
++                    ready['pid'], ready['start_ticks']) != (
++                        a.sandbox, a.snapshot, self.work['generation'], self.work['socket'], pid, ticks):
++                raise ValueError('Freight source differs from the latest fresh restore')
++        self.host_cut('pre-mutation', (pid, ticks))
++        current = self.census()
++        expected = json.loads((a.output/'freight-roster.json').read_text())
++        deadline = decision['next_request_ns']
++        self.detail(a.sandbox, a.snapshot)
++        if process_status(proc)[1] != ticks:
++            raise ValueError('Freight source process identity changed before transition')
++        if not progress_allows_pause(current, expected) or deadline and now() >= deadline:
++            self.event('freight_transition_deferred', next_request_ns=deadline, roster=current, begin_ns=start)
++            return None
++        self.event('freight_transition_checked', begin_ns=start, next_request_ns=deadline, roster=current,
++                   catalog_sha256=hashes, source_sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot,
++                   source_pid=pid, source_start_ticks=ticks, generation=self.work['generation'])
++        return hashes
++
+@@ -401 +503,2 @@
+-        ready = self.freight_skip_source()
++        optimistic = getattr(a, 'freight_live_trace', None) == 'optimistic-execute'
++        ready = None if optimistic else self.freight_skip_source()
+@@ -414 +517 @@
+-                if (ready['pid'], ready['start_ticks']) != (pid, ticks):
++                if ready and (ready['pid'], ready['start_ticks']) != (pid, ticks):
+@@ -415,0 +519,4 @@
++                if optimistic:
++                    hashes = self.optimistic_transition(proc, pid, ticks)
++                    if hashes is None:
++                        return dict(action='live')
+@@ -418 +525,2 @@
+-                           source_pid=pid, source_start_ticks=ticks)
++                            source_pid=pid, source_start_ticks=ticks,
++                            **(dict(catalog_sha256=hashes, generation=self.work['generation']) if optimistic else {}))
+@@ -428,0 +537,4 @@
++        if optimistic:
++            rows = [json.loads(line) for line in self.events.read_text().splitlines()]
++            if self.latest_freight_catalog(rows) != hashes:
++                raise ValueError('Freight catalog record bytes changed during skip release')
+@@ -432 +544,2 @@
+-                   snapshot_id=a.snapshot, source_pid=pid, source_start_ticks=ticks, snapshot_bytes=0, begin_ns=start)
++                    snapshot_id=a.snapshot, source_pid=pid, source_start_ticks=ticks, snapshot_bytes=0, begin_ns=start,
++                    **(dict(catalog_sha256=hashes) if optimistic else {}))
+@@ -433,0 +547,2 @@
++        if optimistic:
++            self.host_cut('after-source-exit', (pid, ticks))
+@@ -450,0 +566,3 @@
++                if getattr(a, 'freight_live_trace', None) in ('optimistic-shadow', 'optimistic-execute'):
++                    if self.optimistic_transition(proc, pid, ticks) is None:
++                        return dict(action='live')
+@@ -480,0 +599 @@
++                self.host_cut('published', (pid, ticks), snapshot)
+@@ -494,0 +614 @@
++        self.host_cut('after-source-exit', (pid, ticks), snapshot)
+@@ -539,0 +660 @@
++        exits = []
+@@ -543,0 +665,15 @@
++            rows = [json.loads(line) for line in self.events.read_text().splitlines()]
++            exits = [r for r in rows if r['event'] == 'source_exit']
++            if getattr(a, 'freight_live_trace', None) and exits:
++                self.host_cut('before-restore-post', (exits[-1]['source_pid'], exits[-1]['source_start_ticks']))
++        if getattr(a, 'freight_live_trace', None) in ('optimistic-shadow', 'optimistic-execute'):
++            release = exits[-1]
++            hashes = self.latest_freight_catalog(rows)
++            if (release['source_sandbox_id'], release['snapshot_id']) != (a.sandbox, a.snapshot):
++                raise ValueError('Freight restore does not match the latest released publication')
++            if release['phase'] == 'skip':
++                complete, = [r for r in rows if r['event'] == 'freight_skip_complete' and r['step'] == release['step']]
++                if (complete['catalog_sha256'] != hashes or complete['time_ns'] <= release['time_ns']
++                        or any(complete[k] != release[k] for k in ('snapshot_id', 'source_sandbox_id',
++                                                                  'source_pid', 'source_start_ticks'))):
++                    raise ValueError('Freight restore lacks the confirmed no-publication release')
+@@ -556,2 +691,0 @@
+-            rows = [json.loads(line) for line in self.events.read_text().splitlines()]
+-            exits = [r for r in rows if r['event'] == 'source_exit']
+@@ -571,0 +706 @@
++            probe_pilot.host_cut('restore-ready', (pid, ticks))
+@@ -575,0 +711,23 @@
++        if getattr(self.a, 'freight_live_trace', None) in ('optimistic-shadow', 'optimistic-execute'):
++            from live_boundary import LIMIT, bounded_file, export, identity
++
++            a = self.a
++            expected = json.loads((a.output/'freight-roster.json').read_text())
++            self.detail(a.sandbox, a.snapshot)
++            if (self.work.get('sandbox_id') != a.sandbox or self.work['allow_zero']
++                    or not progress_allows_pause(self.census(), expected)):
++                raise ValueError('Freight final inspection lacks a bound and idle guest')
++            final = FREIGHT_STEPS[-1]
++            staged = a.output/f'freight-trace-before-{final}.json'
++            if staged.exists() and not (a.output/f'freight-trace-boundary-{final}.json').exists():
++                prior = json.loads(bounded_file(staged, LIMIT))
++                current = identity(self, bind)
++                if any(prior[k] != v for k, v in current.items() if k != 'identity_duration_ns'):
++                    raise ValueError('Freight final guest differs from its unresolved trace binding')
++                row, _, elapsed = export(self, prior['nonce'])
++                if (row.get('nonce') != prior['nonce'] or row.get('boot_id') != prior['boot_id']
++                        or row.get('observer_drained') is not True or row.get('residue_removed') is not True):
++                    raise ValueError('Freight final inspection lacks verified observer drain')
++                self.event('freight_final_trace_drained', export_ns=elapsed, trace_status=row.get('status'))
++            self.event('freight_oracle_ready', sandbox_id=a.sandbox, snapshot_id=a.snapshot,
++                       generation=self.work['generation'])
+@@ -717 +875 @@
+-    p.add_argument('--freight-live-trace', choices=('off', 'on'))
++    p.add_argument('--freight-live-trace', choices=('off', 'on', 'optimistic-shadow', 'optimistic-execute'))
+@@ -730,2 +888,3 @@
+-    if a.freight_live_trace and (a.freight_disposable_arm != 'stock' or a.phase in ('skip', 'prefix-audit')):
+-        p.error('live trace must use the stock checkpoint path and cannot skip')
++    if a.freight_live_trace and (a.freight_disposable_arm != 'stock' or a.phase == 'prefix-audit'
++                                 or a.phase == 'skip' and a.freight_live_trace != 'optimistic-execute'):
++        p.error('live trace requires full disposable Freight; only optimistic-execute can skip')
+@@ -734 +893 @@
+-    if a.phase == 'trace-before' and (a.freight_live_trace != 'on' or a.step not in FREIGHT_STEPS
++    if a.phase == 'trace-before' and (a.freight_live_trace == 'off' or a.step not in FREIGHT_STEPS
+@@ -738,13 +897,12 @@
+-    pilot = Pilot(a)
+-    action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,
+-              'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip, 'prefix-audit': pilot.prefix_audit,
+-              'trace-before': pilot.trace_before, 'trace-probe': pilot.trace_probe}
+-    meter = a.freight_disposable_arm and a.phase != 'consider'
+-    start = now()
+-    if meter:
+-        pilot.event('freight_operation_begin', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start)
+-    ok = False
+-    try:
+-        result = action[a.phase]()
+-        ok = True
+-    finally:
++    from contextlib import nullcontext
++    lock = ((a.output/'freight-optimistic.lock').open('a')
++            if a.freight_live_trace in ('optimistic-shadow', 'optimistic-execute') else nullcontext())
++    with lock as guard:
++        if guard is not None:
++            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
++        pilot = Pilot(a)
++        action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,
++                  'audit': pilot.audit, 'consider': pilot.consider, 'skip': pilot.skip, 'prefix-audit': pilot.prefix_audit,
++                  'trace-before': pilot.trace_before, 'trace-probe': pilot.trace_probe}
++        meter = a.freight_disposable_arm and a.phase != 'consider'
++        start = now()
+@@ -752,2 +910,10 @@
+-            pilot.event('freight_operation_end', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start, ok=ok)
+-    print(json.dumps(result), flush=True)
++            pilot.event('freight_operation_begin', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot, begin_ns=start)
++        ok = False
++        try:
++            result = action[a.phase]()
++            ok = True
++        finally:
++            if meter:
++                pilot.event('freight_operation_end', source_sandbox_id=a.sandbox, snapshot_id=a.snapshot,
++                            begin_ns=start, ok=ok)
++        print(json.dumps(result), flush=True)
+diff --git a/scripts/zb-trace/stock/run-pilot.py b/scripts/zb-trace/stock/run-pilot.py
+--- a/scripts/zb-trace/stock/run-pilot.py
++++ b/scripts/zb-trace/stock/run-pilot.py
+@@ -127,0 +128,11 @@
++
++    def operator_point(phase, vm, parent):
++        from types import SimpleNamespace
++        from checkpoint import Pilot
++        ctx = SimpleNamespace(service=service, output=a.output, sandbox=vm, snapshot=parent,
++                              url=url.rstrip('/'), step=0, phase=phase, freight_live_trace=a.freight_live_trace)
++        Pilot(ctx).live_probe(phase)
++
++    operator_points = getattr(a, 'freight_live_trace', None) and os.environ.get('POINT_BINDINGS')
++    if operator_points:
++        operator_point('staged-ready', sandbox, snapshot_id)
+@@ -232,0 +244,3 @@
++    if operator_points:
++        point = json.loads((Path(operator_points)/(sandbox+'.json')).read_bytes())
++        operator_point('post-artifact-oracle', sandbox, point['live_identity'][1])
+@@ -250 +264 @@
+-    parser.add_argument('--freight-live-trace', choices=('off', 'on'))
++    parser.add_argument('--freight-live-trace', choices=('off', 'on', 'optimistic-shadow', 'optimistic-execute'))
+diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/stock/test_freight_release.py
+--- a/scripts/zb-trace/stock/test_freight_release.py
++++ b/scripts/zb-trace/stock/test_freight_release.py
+@@ -10,0 +11 @@
++import time
+@@ -29,0 +31,157 @@
++    def test_repeated_optimistic_skip_restores_only_own_child(self):
++        from checkpoint import FREIGHT_STEPS
++        from live_boundary import OPTIMISTIC_RULE
++
++        for fault in ('', 'late-progress', 'late-deadline', 'stale-nonce', 'wrong-restore', 'catalog-change'):
++            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as d:
++                root = Path(d)
++                service = root/'service'
++                records = service/'home/snapshot-store/repository/catalog/records'
++                records.mkdir(parents=True)
++                (service/'xdg/aenv').mkdir(parents=True)
++                (service/'server.log').touch()
++                url = 'http://127.0.0.1:1'
++                (service/'xdg/aenv/credentials').write_text(f'url = "{url}"\napi_key = "test"\n')
++                a = argparse.Namespace(
++                    phase='checkpoint', service=service, output=root, url=url, sandbox='seed-vm',
++                    snapshot='our-child', step=4, freight_disposable_arm='stock',
++                    freight_live_trace='optimistic-execute',
++                )
++                for snapshot in (FREIGHT_SEED, a.snapshot):
++                    (records/f'{snapshot}.json').write_text(json.dumps(dict(
++                        id=snapshot, committed={'memory_startup': {'test': 1}},
++                        source={'Sandbox': {'source_sandbox_id': 'seed-vm'}},
++                    )))
++                bindfile = root/'bindings.json'
++                bindfile.write_text(json.dumps({'workload': dict(
++                    sandbox_id='seed-vm', generation=1, socket='/seed.socket', allow_zero=True,
++                )}))
++                (root/'freight-roster.json').write_text(json.dumps(IDLE_ROSTER))
++                pilot = Pilot(a)
++                for event in ('published', 'source_exit', 'pack_built'):
++                    pilot.event(event, snapshot_id=a.snapshot, parent_snapshot_id=FREIGHT_SEED,
++                                source_sandbox_id=a.sandbox, source_pid=81, source_start_ticks=1)
++                wire = []
++                pid = 81
++
++                def native(method, path, body=None):
++                    wire.append((method, path, body))
++                    if method == 'POST':
++                        return dict(sandboxID=f'00000000-0000-0000-0000-{pid:012d}')
++                    if method == 'GET':
++                        if path == '/sandboxes/'+a.sandbox and wire[-2][0] == 'DELETE':
++                            raise HTTPError('', 404, '', {}, None)
++                        return dict(sandboxID=path.split('/')[-1], state='running', envdAccessToken='private',
++                                    templateID='foreign-child' if fault == 'wrong-restore' and pid == 83 else a.snapshot)
++                    if fault == 'catalog-change':
++                        with (records/f'{FREIGHT_SEED}.json').open('a') as dst:
++                            dst.write('\n')
++
++                def binding(_):
++                    return Path('/unused'), os.open(os.devnull, os.O_RDONLY), pid, pid+100
++
++                with patch.object(Pilot, 'api', side_effect=native), patch(
++                    'checkpoint.bind', side_effect=binding,
++                ), patch('checkpoint.process_status', side_effect=lambda _: ('S', pid+100, 1)), patch(
++                    'checkpoint.os.pidfd_open', side_effect=lambda _: os.open(os.devnull, os.O_RDONLY),
++                ), patch('checkpoint.workload_socket', side_effect=lambda *_: f'/vm-{pid}.socket'), patch(
++                    'checkpoint.subprocess.check_output', return_value='\n'.join(
++                        [*IDLE_ROSTER[:2], 'inflight 1'] if fault == 'late-progress' else IDLE_ROSTER,
++                    ).encode(),
++                ), patch('sys.stdout', new_callable=io.StringIO):
++                    for seq, step in enumerate(FREIGHT_STEPS[1:4], 2):
++                        a.step, a.phase = step, 'restore'
++                        pid += 1
++                        if fault == 'wrong-restore' and seq == 3:
++                            with self.assertRaisesRegex(ValueError, 'sandbox identity'):
++                                Pilot(a).restore()
++                            break
++                        replacement = Pilot(a).restore()
++                        self.assertEqual(replacement['snapshot'], 'our-child')
++                        a.sandbox = replacement['sandbox']
++                        if seq == 4:
++                            break
++                        a.phase = 'consider'
++                        pilot = Pilot(a)
++                        nonce = f'{seq:064x}'
++                        trace = dict(nonce=nonce, rule=OPTIMISTIC_RULE, sequence=seq, candidate=True,
++                                     vmm_pid=pid, vmm_ticks=pid+100, generation=seq, observer_drained=True,
++                                     residue_removed=True, sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot)
++                        (root/f'freight-trace-boundary-{step}.json').write_text(json.dumps(trace))
++                        pilot.event('freight_boundary', action='skip', reason='optimistic_candidate',
++                                    mode=a.freight_live_trace, trace_nonce='b'*64 if fault == 'stale-nonce' else nonce,
++                                    sequence=seq, source_sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot,
++                                    next_request_ns=1 if fault == 'late-deadline' else time.monotonic_ns()+60_000_000_000)
++                        a.phase = 'skip'
++                        if fault in ('stale-nonce', 'catalog-change'):
++                            with self.assertRaises(ValueError):
++                                pilot.skip()
++                            break
++                        if fault in ('late-progress', 'late-deadline'):
++                            self.assertEqual(pilot.skip(), dict(action='live'))
++                            self.assertFalse(Pilot(a).work['allow_zero'])
++                            break
++                        self.assertEqual(pilot.skip(), dict(snapshot='our-child'))
++                deletes = [path for method, path, _ in wire if method == 'DELETE']
++                self.assertEqual(deletes, [] if fault in ('stale-nonce', 'late-progress', 'late-deadline') else
++                                 ['/sandboxes/00000000-0000-0000-0000-000000000082'] if fault else [
++                                     '/sandboxes/00000000-0000-0000-0000-000000000082',
++                                     '/sandboxes/00000000-0000-0000-0000-000000000083',
++                                 ])
++                self.assertTrue(all(path == '/v2/sandboxes' and body['templateID'] == 'our-child'
++                                    for method, path, body in wire if method == 'POST'))
++                self.assertEqual({p.stem for p in records.iterdir()}, {FREIGHT_SEED, 'our-child'})
++
++    def test_optimistic_provider_selection_matches_in_both_arms(self):
++        from live_boundary import OPTIMISTIC_RULE
++
++        for mode in ('optimistic-shadow', 'optimistic-execute'):
++            for condition in ('candidate', 'veto', 'missing', 'progress', 'deadline', 'seed', 'final', 'observer'):
++                with self.subTest(mode=mode, condition=condition), tempfile.TemporaryDirectory() as d:
++                    from checkpoint import FREIGHT_STEPS
++
++                    root = Path(d)
++                    service = root/'service'
++                    (service/'xdg/aenv').mkdir(parents=True)
++                    url = 'http://127.0.0.1:1'
++                    (service/'xdg/aenv/credentials').write_text(f'url = "{url}"\napi_key = "test"\n')
++                    (root/'bindings.json').write_text(json.dumps({'workload': dict(
++                        sandbox_id='vm', generation=2, socket='/bound.socket', allow_zero=False,
++                    )}))
++                    (root/'freight-roster.json').write_text(json.dumps(IDLE_ROSTER))
++                    steps = FREIGHT_STEPS if condition == 'final' else FREIGHT_STEPS[:2]
++                    rows = [dict(event=event, step_id=step, sequence=n, exit_code=0)
++                            for n, step in enumerate(steps, 1) for event in ('tool_dispatch', 'tool_reply')]
++                    (root/'events.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows))
++                    a = argparse.Namespace(
++                        phase='consider', service=service, output=root, url=url, sandbox='vm',
++                        snapshot=FREIGHT_SEED if condition == 'seed' else 'our-child',
++                        step=steps[-1], freight_disposable_arm='stock', freight_live_trace=mode,
++                        proposed='checkpoint', progress='eligible', nomination_block='', carried_trace=False,
++                        next_request_ns=1 if condition == 'deadline' else
++                        0 if condition == 'final' else time.monotonic_ns()+60_000_000_000,
++                    )
++                    observed = condition not in ('veto', 'missing')
++                    expected = ('live' if condition in ('progress', 'deadline') else 'skip'
++                                if mode.endswith('execute') and condition == 'candidate' else 'checkpoint')
++                    decision = dict(status='trace_missing' if condition == 'missing' else 'trace_unknown',
++                                    candidate=observed, rule=OPTIMISTIC_RULE, vmm_pid=88, vmm_ticks=25,
++                                    generation=2, nonce='a'*64)
++                    roster = IDLE_ROSTER if condition != 'progress' else [*IDLE_ROSTER[:2], 'inflight 1']
++                    pilot = Pilot(a)
++                    with patch('checkpoint.subprocess.check_output', return_value='\n'.join(roster).encode()), patch(
++                            'live_boundary.boundary', return_value=decision,
++                            side_effect=ValueError('observer drain') if condition == 'observer' else None,
++                    ) as classify:
++                        if condition == 'observer':
++                            with self.assertRaisesRegex(ValueError, 'observer drain'):
++                                pilot.consider()
++                            continue
++                        self.assertEqual(pilot.consider(), {'action': expected})
++                    if condition == 'progress':
++                        classify.assert_not_called()
++                    else:
++                        self.assertTrue(classify.call_args.kwargs['optimistic'])
++                    boundary = json.loads(pilot.events.read_text().splitlines()[-1])
++                    self.assertEqual(boundary['nominated'], observed and condition not in ('progress', 'deadline'))
++

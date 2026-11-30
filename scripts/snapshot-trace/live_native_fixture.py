@@ -1,4 +1,4 @@
-"""Operator-only two-tool native qualification. Never releases without publishing."""
+"""Operator-only native qualification in a fresh disposable service."""
 import argparse
 import contextlib
 import hashlib
@@ -25,6 +25,73 @@ def fixture_reply(command, env):
                 stderr_sha256=hashlib.sha256(result.stderr).hexdigest())
 
 
+def optimistic_fixture(a, pilot, bind, cli, env, roster):
+    """Require a real file veto, then a real candidate and no-publication release."""
+    from checkpoint import Pilot
+
+    a.freight_live_trace = 'optimistic-execute'
+    a.nomination_block, a.carried_trace, a.progress, a.proposed = '', False, 'eligible', 'checkpoint'
+    write_receipt(a.output/'freight-roster.json', roster)
+    suffix = 'printf original; printf diagnostic >&2; exit 17'
+    path = '/tmp/aries-freight-optimistic-control'
+    change = f'(set -C; printf committed > {path})'
+    verify = f'test "$(cat {path})" = committed'
+    runc = ('runc', 'exec', '--cwd', '/workspace', 'zb-workload', '/bin/sh', '-ec')
+    pilot.live_probe('staged-ready')
+    pilot.event('freight_fixture_stage', stage='reference')
+    reference = fixture_reply([cli, 'exec', a.sandbox, *runc, suffix], env)
+    old = None
+    for seq, command in enumerate((change, verify), 1):
+        a.step, a.phase, a.trace_call_id = seq+3, 'trace-before', f'call_control{seq}'
+        argv = (*runc, f'{command}; {suffix}')
+        a.trace_argv_sha256 = hashlib.sha256(json.dumps(argv).encode()).hexdigest()
+        pilot.event('freight_fixture_stage', stage='pre-tool')
+        pilot.live_probe('pre-tool')
+        nonce = before(pilot, bind)['nonce']
+        if old is not None:
+            current = identity(pilot, bind) | {'nonce': nonce}
+            if assess(current, old, optimistic=True)['gaps'] != ['current-trace-identity-mismatch']:
+                raise ValueError('fixture accepted stale trace on the replacement')
+            pilot.event('freight_fixture_stale_rejected', prior_vm=old['sandbox_id'], current_vm=a.sandbox)
+        call = dict(sequence=seq, step_id=a.step, source_call_id=a.trace_call_id)
+        with (a.output/'events.jsonl').open('a') as events:
+            print(json.dumps(dict(event='tool_dispatch', monotonic_ns=time.monotonic_ns(), **call)), file=events, flush=True)
+            reply = fixture_reply([cli, 'exec', a.sandbox, f'{ROOT}/guest-trace', '--live', ROOT, nonce, *argv], env)
+            if reply != reference:
+                raise ValueError('fixture streams or exit differed from the unwrapped command')
+            print(json.dumps(dict(event='tool_reply', monotonic_ns=time.monotonic_ns(), **call, **reply)), file=events)
+        a.phase, a.next_request_ns = 'consider', time.monotonic_ns()+30_000_000_000
+        expected = 'checkpoint' if seq == 1 else 'skip'
+        pilot.event('freight_fixture_stage', stage='consider')
+        # The fixture exercises the actual provider gate. Expected actions do not enter its rule.
+        if pilot.consider() != dict(action=expected):
+            raise ValueError('fixture did not select its required control action')
+        old = json.loads((a.output/f'freight-trace-boundary-{a.step}.json').read_bytes())
+        if (seq == 1 and not old['concrete_effects']) or (seq == 2 and old['candidate'] is not True):
+            raise ValueError('fixture lacks its required concrete veto and observed candidate')
+        a.phase = expected
+        with contextlib.redirect_stdout(io.StringIO()) as ack:
+            result = (pilot.checkpoint if seq == 1 else pilot.skip)()
+        if ack.getvalue().strip() != '{"suspended": true}':
+            raise ValueError('fixture release or pause recheck was not confirmed')
+        prior, a.snapshot = a.snapshot, result['snapshot']
+        if (a.snapshot == prior) != (seq == 2):
+            raise ValueError('fixture changed the wrong publication pointer')
+        a.phase, a.step = 'restore', a.step+1
+        replacement = pilot.restore()
+        a.sandbox = replacement['sandbox']
+        pilot = Pilot(a)
+
+    a.phase, a.step = 'audit', 0
+    pilot.event('freight_fixture_stage', stage='inspect')
+    retained = fixture_reply([cli, 'exec', a.sandbox, *runc, f'{verify}; {suffix}'], env)
+    if retained != reference:
+        raise ValueError('fixture child did not preserve the first change')
+    pilot.audit()
+    write_receipt(a.output/'fixture-result.json', dict(sandbox_id=a.sandbox, snapshot_id=a.snapshot,
+                  actual_tools=2, unwrapped_controls=1, retained_change_verified=True, full_session=False, score=None))
+
+
 def run(a):
     from checkpoint import Pilot, FREIGHT_CENSUS, FREIGHT_SEED, bind, progress_allows_pause
 
@@ -41,6 +108,7 @@ def run(a):
     write_receipt(a.output/'bindings.json', {'workload': dict(
         generation=1, socket=socket, allow_zero=False, sandbox_id=a.sandbox)})
     pilot = Pilot(a)
+    pilot.event('freight_fixture_stage', stage='initial_binding')
     if {p.stem for p in (pilot.store/'catalog/records').glob('*.json')} != {FREIGHT_SEED}:
         raise ValueError('fixture requires a fresh repository with only the seed')
     cli = a.service.parent/'cli-bundle/aenv'
@@ -50,8 +118,11 @@ def run(a):
         return subprocess.check_output([cli, 'exec', a.sandbox, 'sh', '-ec', FREIGHT_CENSUS],
                                        env=env, timeout=5, stderr=subprocess.DEVNULL).decode().splitlines()
 
+    pilot.event('freight_fixture_stage', stage='baseline_census')
     idle = census()
     progress_allows_pause(idle, idle)
+    if a.optimistic:
+        return optimistic_fixture(a, pilot, bind, cli, env, idle)
     argv = ('/bin/sh', '-ec', 'printf original; printf diagnostic >&2; exit 17')
     begin = time.monotonic_ns()
     reference = fixture_reply([cli, 'exec', a.sandbox, *argv], env)
@@ -114,4 +185,11 @@ if __name__ == '__main__':
     p.add_argument('sandbox', type=uid)
     p.add_argument('output', type=Path)
     p.add_argument('pins', type=Path)
-    run(p.parse_args())
+    p.add_argument('--optimistic', action='store_true')
+    args = p.parse_args()
+    try:
+        run(args)
+    except Exception as error:
+        if not args.optimistic:
+            raise
+        p.exit(1, f'Freight optimistic control stopped: {type(error).__name__}\n')

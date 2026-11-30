@@ -1,5 +1,6 @@
 """Host-side adapter for the live Freight checkpoint guard."""
 import json
+from collections import Counter
 import os
 from pathlib import Path
 import secrets
@@ -15,6 +16,14 @@ LIMITS = (4096, 4096, FILE_LIMIT, FILE_LIMIT)
 FRAME_LIMIT = LIMIT + sum(LIMITS)
 HOST_TIMEOUT_S = 2
 RULE = 'freight-live-shadow-v1'
+OPTIMISTIC_RULE = 'freight-optimistic-concrete-v1'
+OBSERVATION_GAPS = {
+    'trace-binding-mismatch', 'invalid-observer-receipt', 'kernel-attach-unverified',
+    'unexpected-collector-profile', 'observer-not-armed', 'invalid-observer-clock',
+    'observer-lease-expired', 'observer-failure', 'root-attach-mismatch', 'missing-initial-exec',
+    'exec-before-observer-arm', 'root-exit-before-exec', 'missing-trace', 'trace-file-limit',
+    'unreadable-or-oversize-trace', 'unverified-terminal-observer', 'ambiguous-pid-lifetime', 'partial-record',
+}
 
 
 def unique(pairs):
@@ -46,7 +55,7 @@ def decode(raw):
     return value, files
 
 
-def assess(binding, row, *, scoped=False, carried=False):
+def assess(binding, row, *, scoped=False, carried=False, optimistic=False):
     result = dict(status='trace_unknown', effect_status='unknown', effects={}, gaps=[],
                   candidate=False, reuse_authorized=False)
     if any(row.get(key) != binding[key] for key in (
@@ -64,6 +73,18 @@ def assess(binding, row, *, scoped=False, carried=False):
         gaps = [*gaps, 'independent-effect-scope-unverified']
     if carried:
         gaps = [*gaps, 'carried-live-effects']
+    if optimistic:
+        concrete = row.get('concrete_effects')
+        qualified = (status != 'trace_missing' and row.get('observer_drained') is True
+                     and row.get('residue_removed') is True and bool(row.get('terminal'))
+                     and row.get('coverage', {}).get('exit_comparison') == 'match'
+                     and isinstance(concrete, dict)
+                     and not OBSERVATION_GAPS.intersection(gaps))
+        reason = ('unqualified_observation' if not qualified else 'concrete_effect' if concrete else
+                  'carried_live_effects' if carried else 'no_concrete_effect_observed')
+        return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
+                             effects=effects, gaps=gaps, concrete_effects=concrete or {},
+                             candidate=reason == 'no_concrete_effect_observed', candidate_reason=reason)
     return result | dict(status=status, effect_status='possible_effect' if effects else 'unknown',
                          effects=effects, gaps=gaps,
                          candidate=status == 'trace_received' and not effects and not gaps)
@@ -170,7 +191,7 @@ def before(pilot, bind):
     return dict(nonce=row['nonce'])
 
 
-def classify_frame(row, files, exit_code):
+def classify_frame(row, files, exit_code, *, optimistic=False):
     def read_file(name, maximum):
         if name not in files:
             raise FileNotFoundError
@@ -180,7 +201,8 @@ def classify_frame(row, files, exit_code):
         return data
 
     nonce = row['nonce']
-    gaps, effects, coverage = observe(None, None, nonce, exit_code, read_file=read_file)
+    concrete = Counter() if optimistic else None
+    gaps, effects, coverage = observe(None, None, nonce, exit_code, read_file=read_file, concrete=concrete)
     if row.get('evidence_limited') is True:
         gaps.add('trace-file-limit')
     if row['status'] == 'trace_missing' and not files:
@@ -197,6 +219,7 @@ def classify_frame(row, files, exit_code):
                        for k in ('supervisor_pid', 'supervisor_ticks'))
                 or terminal['supervisor_exit'] != 0 or terminal['supervisor_signal'] != 0
                 or type(observer.get('tracer_pid')) is not int
+                or observer['tracer_pid'] <= 0
                 or observer['tracer_pid'] != observer['verified_tracer_pid']
                 or type(observer.get('tracer_ticks')) is not int or observer['tracer_ticks'] <= 0):
             raise ValueError('unverified terminal observer')
@@ -206,9 +229,11 @@ def classify_frame(row, files, exit_code):
         gaps.add('unverified-terminal-observer')
     row.update(status='trace_received' if not gaps else status,
                effects=dict(effects), gaps=sorted(gaps.union(SCOPE_GAPS)), coverage=coverage)
+    if optimistic:
+        row['concrete_effects'] = dict(concrete)
 
 
-def boundary(pilot, bind, dispatch, reply, *, carried=False):
+def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False):
     a = pilot.a
     path = a.output/f'freight-trace-before-{a.step}.json'
     prior = json.loads(bounded_file(path, LIMIT), object_pairs_hook=unique)
@@ -217,6 +242,9 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False):
             or not prior['host_ns'] <= dispatch['monotonic_ns'] <= reply['monotonic_ns']
             or dispatch['sequence'] != reply['sequence'] or dispatch['step_id'] != a.step):
         raise ValueError('trace binding differs from current tool receipts')
+    if optimistic and (not SHA256.fullmatch(prior['nonce']) or not SHA256.fullmatch(prior['argv_sha256'])
+                       or reply['step_id'] != a.step):
+        raise ValueError('trace binding lacks the current command identity')
     # The activity lock covers the current and all earlier observer processes.
     row, files, cost = export(pilot, prior['nonce'])
     if (row.get('nonce') != prior['nonce'] or row.get('boot_id') != prior['boot_id']
@@ -230,13 +258,20 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False):
     current = identity(pilot, bind)
     if any(value != current[key] for key, value in prior.items() if key in current and key != 'identity_duration_ns'):
         raise ValueError('live VM changed during trace collection')
-    classify_frame(row, files, reply['exit_code'])
+    # Accept these fields only from the host parser, not the export header.
+    row.pop('terminal', None)
+    begin = time.monotonic_ns()
+    classify_frame(row, files, reply['exit_code'], optimistic=optimistic)
+    if optimistic and row['status'] != 'trace_missing' and 'terminal' not in row:
+        raise ValueError('exported trace observer exit is unverified')
     row.update({k: current[k] for k in ('sandbox_id', 'parent_snapshot_id', 'generation', 'vmm_pid', 'vmm_ticks')})
-    result = assess(prior, row, carried=carried)
-    result.update(rule=RULE, sequence=reply['sequence'], call_id=prior['call_id'],
+    result = assess(prior, row, carried=carried, optimistic=optimistic)
+    classification_ns = time.monotonic_ns()-begin
+    result.update(rule=OPTIMISTIC_RULE if optimistic else RULE, sequence=reply['sequence'], call_id=prior['call_id'],
                   argv_sha256=prior['argv_sha256'], nonce=prior['nonce'],
                   dispatch_ns=dispatch['monotonic_ns'], first_reply_ns=reply['monotonic_ns'],
-                  observer_drained=True, residue_removed=True, export_ns=cost, **current)
+                  observer_drained=True, residue_removed=True, export_ns=cost,
+                  classification_ns=classification_ns, **current)
     coverage = row.get('coverage')
     if isinstance(coverage, dict):
         result['coverage'] = {k: coverage[k] for k in (

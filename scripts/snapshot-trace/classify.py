@@ -68,6 +68,57 @@ SIMPLE = {
     "set_robust_list", "uname", "wait4", "waitid",
 }
 FD = re.compile(r"^-?\d+(?:<(.+?)>(?=,|\Z))?")
+STRACE_ARG = re.compile(r'(?:[^,"<>]|"(?:\\.|[^"\\])*"|<[^,<>]*>)+(?=,|\Z)')
+PATH_ARG = re.compile(r'"([a-zA-Z0-9_./+ -]+)"')
+PATH_FD = re.compile(r'\d+<(/[a-zA-Z0-9_./+ -]+)>')
+
+
+def relevant_path(path):
+    # Do not infer a path through aliases or unresolved mount-relative components.
+    return (path.startswith("/") and not {"..", "."}.intersection(path.split("/"))
+            and path.split("/")[1] not in ("proc", "sys", "dev"))
+
+
+def concrete_effect(name, args, result, value):
+    """Recognize successful changes with a decoded filesystem target."""
+    if result is None or result < 0:
+        return None
+    if name in {"write", "writev", "pwrite64", "pwritev", "pwritev2", "sendfile", "copy_file_range", "splice"}:
+        index = 2 if name in {"copy_file_range", "splice"} else 0
+        target = args.split(", ", index + 1)
+        if result > 0 and len(target) > index and (fd := PATH_FD.fullmatch(target[index])) and relevant_path(fd[1]):
+            return "file-data-change"
+    elif name in {"open", "openat", "openat2", "creat"}:
+        fd = PATH_FD.fullmatch(value.strip())
+        flags = args[args.rfind('"') + 1:]
+        if fd and relevant_path(fd[1]):
+            if name == "creat" or re.search(r'\bO_TRUNC\b', flags):
+                return "file-truncate-or-create"
+            if all(re.search(r'\bO_' + flag + r'\b', flags) for flag in ("CREAT", "EXCL")):
+                return "file-create"
+    elif name in MUTATION and result == 0:
+        # Decode top-level arguments only. Quotes in later xattr values or symlink targets are not paths.
+        positions = ({"renameat": (1, 3), "renameat2": (1, 3), "linkat": (3,), "symlinkat": (2,),
+                      "rename": (0, 1), "link": (1,), "symlink": (1,)}.get(
+                          name, (1,) if name.endswith("at") or name == "fchmodat2" else (0,)))
+        parts = []
+        for _ in range(max(positions) + 1):
+            if not (part := STRACE_ARG.match(args)):
+                break
+            parts.append(part[0])
+            args = args[part.end():].removeprefix(", ")
+        for index in positions:
+            if index >= len(parts):
+                break
+            fd = PATH_FD.fullmatch(parts[index])
+            path = PATH_ARG.fullmatch(parts[index])
+            directory = PATH_FD.fullmatch(parts[index-1]) if index else None
+            target = (fd[1] if fd else path[1] if path and path[1].startswith("/")
+                      else f"{directory[1]}/{path[1]}" if directory and path and not path[1].startswith("/")
+                      else "")
+            if relevant_path(target):
+                return "file-metadata-or-name-change"
+    return None
 
 
 def open_regular(path, limit, dir_fd=None):
@@ -137,7 +188,7 @@ def effect(name, args, value):
     return "unsupported-or-unresolved-syscall"
 
 
-def parse_trace(raw, root, expected_exit):
+def parse_trace(raw, root, expected_exit, *, concrete=None):
     gaps, effects = set(), Counter()
     pending, terminals = {}, {}
     seen, children = set(), set()
@@ -202,6 +253,8 @@ def parse_trace(raw, root, expected_exit):
             gaps.add(found)
         elif found:
             effects[found] += 1
+        if concrete is not None and (found := concrete_effect(name, args.removesuffix(")"), result, value)):
+            concrete[found] += 1
     if exec_time is None:
         gaps.add("missing-initial-exec")
     if pending:
@@ -227,7 +280,7 @@ def parse_trace(raw, root, expected_exit):
     }
 
 
-def observe(root_fd, seq, binding, reply, *, read_file=None):
+def observe(root_fd, seq, binding, reply, *, read_file=None, concrete=None):
     gaps, effects = set(), Counter()
     coverage = {"trace_bytes": None, "diagnostic_bytes": None, "descendants": None,
                 "first_guest_event": None, "last_guest_event": None, "observer": None,
@@ -296,7 +349,7 @@ def observe(root_fd, seq, binding, reply, *, read_file=None):
         for key, match in (("first_guest_event", first), ("last_guest_event", last)):
             if match:
                 coverage[key] = match[2]
-        parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply)
+        parsed, effects, lineage = parse_trace(text, observer["root_pid"], reply, concrete=concrete)
         coverage.update(lineage)
         exec_at = lineage["initial_exec_unix"]
         root_exit_at = lineage["root_exit_unix"]
