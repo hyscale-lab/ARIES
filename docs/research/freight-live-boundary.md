@@ -219,6 +219,19 @@ release and a second restore of the same child. It checks the original reply
 streams and retained file. An unqualified trace or a missing candidate fails
 the fixture. Do not force a skip or tune the rule to obtain one.
 
+The optimistic fixture writes `baseline-census-progress.json` for its
+first census exec. The guest emits fixed nonce-bound markers to stderr.
+The host records marker receipt times, CLI spawn, each pipe EOF, CLI exit,
+and any deadline. The original stdout goes to the existing roster check.
+The 5-second CLI budget and provider lock stay in force. A marker,
+including `end`, does not qualify the census. The fixture requires a
+successful CLI exit, both pipes closed, and valid roster output.
+
+Marker times are host receipt times, not guest execution times. A missing
+marker can mean delivery failed or the CLI buffered stderr. A host
+deadline does not identify a guest stall or prove guest termination.
+No raw output or extra guest probes are retained for this receipt.
+
 Review the fixture receipts before running the full shadow control. Do not
 run the full treatment if no candidate qualifies. Keep all original waits,
 including the final wait. Compare actual stream hashes, exit status, passive

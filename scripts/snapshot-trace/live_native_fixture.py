@@ -7,13 +7,109 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import secrets
+import selectors
 import subprocess
 import time
 import tomllib
 from urllib.parse import urlsplit
 
-from live_boundary import ROOT, assess, before, boundary, identity, write_receipt
+from live_boundary import ROOT, SHA256, assess, before, boundary, identity, write_receipt
 from runpy import run_path
+
+CENSUS_LIMIT = 65536
+CENSUS_STAGES = {'entry', 'ipv4', 'ipv6', 'separate-namespaces', 'end'} | {
+    f'{role}-{stage}' for role in ('zb-workload', 'zb-event-feed')
+    for stage in ('lookup', 'membership', 'counts')
+}
+
+
+def marked_census(census, nonce):
+    if not SHA256.fullmatch(nonce):
+        raise ValueError('invalid census marker nonce')
+    emit = f"""freight_mark() {{ printf 'freight-census-v1 {nonce} %s\\n' "$1" >&2 || :; }}"""
+    for anchor, marker in (
+        ('export LC_ALL=C', f'{emit}\nfreight_mark entry'),
+        ('    test -n "$id"', '    freight_mark "$n-lookup"'),
+        ('    if [ -n "$children" ]; then shape=nonleaf; fi', '    freight_mark "$n-membership"'),
+        ('    threads=$(wc -l <"$root/cgroup.threads")', '    freight_mark "$n-counts"'),
+        ('    tcp=$(tcp_count /proc/$id/net/tcp 8)', '    freight_mark ipv4'),
+        ('    tcp6=$(tcp_count /proc/$id/net/tcp6 32)', '    freight_mark ipv6'),
+        ("    echo 'inflight unchecked'", '    freight_mark separate-namespaces'),
+    ):
+        anchor += '\n'
+        if census.count(anchor) != 1:
+            raise ValueError('baseline census marker anchor changed')
+        census = census.replace(anchor, f'{anchor}{marker}\n')
+    return census + '\nfreight_mark end\n'
+
+
+def read_census(cmd, env, receipt, nonce, *, timeout=5):
+    """Retain host observations and exact marker labels, not command output."""
+    frames = {f'freight-census-v1 {nonce} {stage}'.encode(): stage for stage in CENSUS_STAGES}
+    now = time.monotonic_ns
+    row = dict(nonce=nonce, issue_ns=now(), spawn_ns=None, exit_ns=None, exit_code=None,
+               stdout_eof_ns=None, stderr_eof_ns=None, deadline_ns=None, markers={}, outcome='error')
+    cutoff = row['cutoff_ns'] = row['issue_ns'] + int(timeout * 1e9)
+    stdout, pending, stderr_bytes = bytearray(), b'', 0
+    try:
+        # Use the same bounded selector pattern as the live point diagnostic.
+        with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            row['spawn_ns'] = now()
+            try:
+                with os.fdopen(os.pidfd_open(child.pid), 'rb') as exited, selectors.DefaultSelector() as ready:
+                    for stream, label in ((child.stdout, 'stdout'), (child.stderr, 'stderr'), (exited, 'exit')):
+                        ready.register(stream, selectors.EVENT_READ, label)
+                    while ready.get_map():
+                        remaining = (cutoff - now()) / 1e9
+                        events = ready.select(max(0, remaining))
+                        if not events or now() >= cutoff:
+                            row.update(outcome='deadline', deadline_ns=now())
+                            raise subprocess.TimeoutExpired('Freight baseline census', timeout)
+                        for key, _ in events:
+                            label = key.data
+                            if label == 'exit':
+                                row.update(exit_code=child.wait(), exit_ns=now())
+                                ready.unregister(key.fileobj)
+                                continue
+                            chunk = os.read(key.fd, 4096)
+                            if not chunk:
+                                row[f'{label}_eof_ns'] = now()
+                                ready.unregister(key.fileobj)
+                                continue
+                            if label == 'stdout':
+                                stdout.extend(chunk)
+                                if len(stdout) > CENSUS_LIMIT:
+                                    raise ValueError('baseline census stdout limit')
+                                continue
+                            stderr_bytes += len(chunk)
+                            if stderr_bytes > CENSUS_LIMIT:
+                                raise ValueError('baseline census diagnostic limit')
+                            parts = chunk.split(b'\n')
+                            for index, part in enumerate(parts):
+                                # Discard the entire oversized line, even across reads.
+                                if pending is not None:
+                                    pending = pending + part
+                                    if len(pending) > 128:
+                                        pending = None
+                                if index < len(parts) - 1:
+                                    if pending in frames:
+                                        row['markers'].setdefault(frames[pending], now())
+                                    pending = b''
+                if now() >= cutoff:
+                    row.update(outcome='deadline', deadline_ns=now())
+                    raise subprocess.TimeoutExpired('Freight baseline census', timeout)
+                if row['exit_code'] != 0:
+                    row['outcome'] = 'nonzero'
+                    raise subprocess.CalledProcessError(row['exit_code'], 'Freight baseline census')
+                rows = stdout.decode().splitlines()
+                row['outcome'] = 'success'
+                return rows
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        write_receipt(receipt, row)
 
 
 def fixture_reply(command, env):
@@ -140,7 +236,12 @@ def run_bound(a):
                                        env=env, timeout=5, stderr=subprocess.DEVNULL).decode().splitlines()
 
     pilot.event('freight_fixture_stage', stage='baseline_census')
-    idle = census()
+    if a.optimistic:
+        nonce = secrets.token_hex(32)
+        idle = read_census([cli, 'exec', a.sandbox, 'sh', '-ec', marked_census(FREIGHT_CENSUS, nonce)],
+                           env, a.output/'baseline-census-progress.json', nonce)
+    else:
+        idle = census()
     progress_allows_pause(idle, idle)
     if a.optimistic:
         return optimistic_fixture(a, pilot, bind, cli, env, idle)

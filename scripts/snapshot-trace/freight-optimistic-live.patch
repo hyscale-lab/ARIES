@@ -456,7 +456,7 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +++ b/scripts/zb-trace/stock/test_freight_release.py
 @@ -10,0 +11 @@
 +import time
-@@ -29,0 +31,236 @@
+@@ -29,0 +31,243 @@
 +    def test_optimistic_fixture_excludes_helper_through_release_and_fresh_restore(self):
 +        import live_native_fixture as fixture
 +
@@ -491,6 +491,13 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +                wire.append(('bind', a.sandbox, a.snapshot))
 +                return {'nonce': f'{a.step:064x}'}
 +
++            def baseline(cmd, _, receipt, nonce):
++                check_excluded()
++                self.assertEqual(cmd[1:5], ['exec', seed_vm, 'sh', '-ec'])
++                self.assertIn(nonce, cmd[-1])
++                self.assertEqual(receipt.name, 'baseline-census-progress.json')
++                return IDLE_ROSTER
++
 +            def consider(pilot, *, sentinel=None):
 +                check_excluded()
 +                write = a.step == 4
@@ -516,7 +523,7 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +                return {'sandbox': replacement, 'snapshot': a.snapshot}
 +
 +            with patch.object(fixture, 'run_path', return_value={'binding': lambda *_: '/fixture.socket'}), patch(
-+                'live_native_fixture.subprocess.check_output', return_value='\n'.join(IDLE_ROSTER).encode(),
++                'live_native_fixture.read_census', side_effect=baseline,
 +            ), patch.object(fixture, 'fixture_reply', return_value={'exit_code': 17}), patch.object(
 +                fixture, 'before', side_effect=bind_before,
 +            ), patch.object(fixture, 'identity', side_effect=lambda *_: {'sandbox_id': a.sandbox}), patch.object(
@@ -693,3 +700,35 @@ diff --git a/scripts/zb-trace/stock/test_freight_release.py b/scripts/zb-trace/s
 +                    boundary = json.loads(pilot.events.read_text().splitlines()[-1])
 +                    self.assertEqual(boundary['nominated'], observed and condition not in ('progress', 'deadline'))
 +
+@@ -177,0 +422,27 @@
++            from live_native_fixture import marked_census, read_census
++
++            nonce = 'a'*64
++
++            def compare_census(label):
++                env = {**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}'}
++
++                def invoke(script):
++                    script = script.replace('/proc/', f'{root}/proc/').replace(
++                        '/sys/fs/cgroup', f'{root}/sys/fs/cgroup',
++                    )
++                    return ['sh', '-ec', script]
++
++                original = subprocess.run(invoke(FREIGHT_CENSUS), env=env, capture_output=True, timeout=5)
++                receipt = root/f'{label}.json'
++                command = invoke(marked_census(FREIGHT_CENSUS, nonce))
++                if original.returncode:
++                    with self.assertRaises(subprocess.CalledProcessError) as failure:
++                        read_census(command, env, receipt, nonce)
++                    self.assertEqual(failure.exception.returncode, original.returncode)
++                else:
++                    self.assertEqual(read_census(command, env, receipt, nonce), original.stdout.decode().splitlines())
++                return list(json.loads(receipt.read_text())['markers'])
++
++            roles = [f'{role}-{stage}' for role in ('zb-workload', 'zb-event-feed')
++                     for stage in ('lookup', 'membership', 'counts')]
++            self.assertEqual(compare_census('idle'), ['entry', *roles, 'ipv4', 'ipv6', 'end'])
+@@ -194,0 +466 @@
++                self.assertEqual(compare_census('invalid-ipv6'), ['entry', *roles, 'ipv4'])
+@@ -221,0 +494 @@
++                self.assertEqual(compare_census('different-namespace'), ['entry', *roles, 'separate-namespaces', 'end'])

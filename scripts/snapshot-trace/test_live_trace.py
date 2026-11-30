@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -117,6 +118,64 @@ class OptimisticRuleTest(unittest.TestCase):
 
 
 class LiveExportTest(unittest.TestCase):
+    def test_fixture_census_reader_keeps_markers_separate_from_cli_result(self):
+        from live_native_fixture import read_census
+
+        cli = r'''
+import os, sys, time
+mode = sys.argv[1]
+prefix = b"freight-census-v1 " + b"a" * 64 + b" "
+if mode == "buffered-timeout":
+    sys.stderr.buffer.write(prefix + b"entry\n" + prefix + b"end\n")
+    time.sleep(60)
+if mode == "buffered":
+    sys.stderr.buffer.write(prefix + b"entry\n" + prefix + b"end\n")
+else:
+    os.write(2, b"private stderr canary\n" + prefix[:40])
+    time.sleep(.02)
+    os.write(2, prefix[40:] + b"entry\n" + b"x"*250 + prefix + b"ipv4\n")
+    os.write(2, b"freight-census-v1 " + b"b"*64 + b" ipv6\n" + prefix + b"bad-stage\n" + prefix + b"end\n")
+os.write(1, b"private stdout canary\n")
+if mode == "buffered":
+    sys.exit(0)
+if mode == "open":
+    time.sleep(60)
+os.close(1)
+os.close(2)
+if mode == "closed":
+    time.sleep(60)
+sys.exit(17 if mode == "nonzero" else 0)
+'''
+        outcomes = {
+            'ok': ('success', 0, True, None),
+            'buffered': ('success', 0, True, None),
+            'nonzero': ('nonzero', 17, True, subprocess.CalledProcessError),
+            'open': ('deadline', None, False, subprocess.TimeoutExpired),
+            'closed': ('deadline', None, True, subprocess.TimeoutExpired),
+            'buffered-timeout': ('deadline', None, False, subprocess.TimeoutExpired),
+        }
+        for mode, (outcome, exit_code, eof, error) in outcomes.items():
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
+                path = Path(d)/'receipt.json'
+                timeout = .8 if error is subprocess.TimeoutExpired else 3
+                run = lambda: read_census([sys.executable, '-c', cli, mode], None, path, NONCE, timeout=timeout)
+                if error is None:
+                    self.assertEqual(run(), ['private stdout canary'])
+                else:
+                    with self.assertRaises(error) as raised:
+                        run()
+                    self.assertNotIn('private stderr', str(raised.exception))
+                    self.assertNotIn('private stdout', str(raised.exception))
+                row = json.loads(path.read_text())
+                self.assertEqual((row['outcome'], row['exit_code'], row['nonce']), (outcome, exit_code, NONCE))
+                self.assertEqual(row['stdout_eof_ns'] is not None, eof)
+                self.assertEqual(row['stderr_eof_ns'] is not None, eof)
+                self.assertEqual(row['exit_ns'] is not None, exit_code is not None)
+                self.assertEqual(row['deadline_ns'] is not None, outcome == 'deadline')
+                self.assertEqual(list(row['markers']), [] if mode == 'buffered-timeout' else ['entry', 'end'])
+                self.assertLessEqual(row['issue_ns'], row['spawn_ns'])
+                self.assertNotIn('private', json.dumps(row))
+
     def test_control_frame_is_bounded_and_visibility_refuses_host_guard(self):
         from live_boundary import boundary, decode
 
