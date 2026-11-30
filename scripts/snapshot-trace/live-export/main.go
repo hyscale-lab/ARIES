@@ -339,8 +339,14 @@ func run(args []string, out io.Writer) error {
 }
 
 func main() {
-	time.AfterFunc(time.Second, func() { os.Exit(124) })
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	args := os.Args[1:]
+	watchdog := time.Second
+	if len(args) == 2 && args[1] == "--diagnostic-identity" {
+		args = args[:1]
+		watchdog = 5 * time.Second
+	}
+	time.AfterFunc(watchdog, func() { os.Exit(124) })
+	if err := run(args, os.Stdout); err != nil {
 		// No paths, trace strings, or tool data on stderr.
 		os.Exit(1)
 	}

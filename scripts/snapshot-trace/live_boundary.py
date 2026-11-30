@@ -17,6 +17,7 @@ FILES = ('observer.json', 'terminal.json', 'diagnostics', 'syscalls')
 LIMITS = (4096, 4096, FILE_LIMIT, FILE_LIMIT)
 FRAME_LIMIT = LIMIT + sum(LIMITS)
 HOST_TIMEOUT_S = 2
+DIAGNOSTIC_IDENTITY = '--diagnostic-identity'
 RULE = 'freight-live-shadow-v1'
 OPTIMISTIC_RULE = 'freight-optimistic-concrete-v1'
 OBSERVATION_GAPS = {
@@ -132,7 +133,7 @@ def export(pilot, *args):
         with selectors.DefaultSelector() as ready:
             ready.register(child.stdout, selectors.EVENT_READ)
             raw = bytearray()
-            deadline = time.monotonic()+HOST_TIMEOUT_S
+            deadline = time.monotonic() + (7 if args == (DIAGNOSTIC_IDENTITY,) else HOST_TIMEOUT_S)
             try:
                 while (remaining := deadline-time.monotonic()) > 0 and ready.select(remaining):
                     chunk = os.read(child.stdout.fileno(), min(65536, FRAME_LIMIT+1-len(raw)))
@@ -156,7 +157,7 @@ def export(pilot, *args):
                     child.kill()
 
 
-def identity(pilot, bind):
+def identity(pilot, bind, *, diagnostic_identity=False):
     a = pilot.a
     _check('provider-detail')
     pilot.detail(a.sandbox, a.snapshot)
@@ -168,7 +169,8 @@ def identity(pilot, bind):
     _check('vmm-bind')
     _, fd, pid, ticks = bind(Path(pilot.work['socket']))
     os.close(fd)
-    row, files, cost = export(pilot)
+    args = (DIAGNOSTIC_IDENTITY,) if diagnostic_identity else ()
+    row, files, cost = export(pilot, *args)
     _check('pins-file')
     pins = json.loads(bounded_file(a.output/'freight-live-pins.json', 4096), object_pairs_hook=unique)
     _check('pins-boot')
@@ -224,9 +226,9 @@ def probe(pilot, bind, phase):
                     vmm_pid=pid, vmm_ticks=ticks, completion_confirmed=ok)
 
 
-def before(pilot, bind):
+def before(pilot, bind, *, diagnostic_identity=False):
     a = pilot.a
-    row = identity(pilot, bind)
+    row = identity(pilot, bind, diagnostic_identity=diagnostic_identity)
     _check('unknown')
     row.update(nonce=secrets.token_hex(32), call_id=a.trace_call_id, argv_sha256=a.trace_argv_sha256,
                host_ns=time.monotonic_ns())

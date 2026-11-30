@@ -1,5 +1,6 @@
 """Local controls for the decision-time guest export."""
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -177,12 +178,91 @@ class OptimisticRuleTest(unittest.TestCase):
 
 
 class LiveExportTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('strace') and shutil.which('go'), 'requires local strace and Go')
+    def test_diagnostic_identity_watchdog_leaves_standard_and_collection_bounds(self):
+        nonce = 'a'*64
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            root.chmod(0o700)
+            tool = root/'live-export'
+            subprocess.run(['go', 'build', '-trimpath', '-o', tool, './scripts/snapshot-trace/live-export'],
+                           cwd=HERE.parent.parent, check=True, timeout=30)
+            for name in ('guest-trace', 'strace', 'activity'):
+                (root/name).write_bytes(b'fixture')
+            (root/'activity').chmod(0o600)
+            (root/'calls').mkdir(mode=0o700)
+            expected = {name: hashlib.sha256((root/name).read_bytes()).hexdigest()
+                        for name in ('guest-trace', 'strace', 'live-export')}
+            base = ['strace', '-f', '-o', os.devnull]
+
+            def capture(delay, *args):
+                return subprocess.run([*base, '-P', root/'guest-trace', '-e', 'trace=openat',
+                                       '-e', f'inject=openat:delay_enter={delay}', tool, root, *args],
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+
+            standard = capture('1500ms')
+            self.assertEqual((standard.returncode, standard.stdout), (124, b''))
+            diagnostic = capture('1500ms', '--diagnostic-identity')
+            self.assertEqual(diagnostic.returncode, 0)
+            report = json.loads(diagnostic.stdout)
+            self.assertEqual(report['pins'], expected)
+            self.assertEqual(report['boot_id'], Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+            self.assertGreater(report['guest_elapsed_ns'], 1_000_000_000)
+            watchdog = capture('6s', '--diagnostic-identity')
+            self.assertEqual((watchdog.returncode, watchdog.stdout), (124, b''))
+            collection = subprocess.run([*base, '-e', 'trace=write', '-e',
+                                         'inject=write:delay_enter=1500ms:when=1', tool, root, nonce],
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+            self.assertEqual((collection.returncode, collection.stdout), (124, b''))
+            invalid = subprocess.run([tool, root, nonce, '--diagnostic-identity'], capture_output=True, timeout=3)
+            self.assertEqual((invalid.returncode, invalid.stdout, invalid.stderr), (1, b'', b''))
+
+    def test_only_explicit_pre_capture_identity_extends_host_export_wait(self):
+        import live_boundary as live
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            pilot = Mock()
+            pilot.a.output, pilot.a.service = root, root/'service'
+            pilot.a.sandbox, pilot.a.snapshot = 'vm', 'parent'
+            pilot.a.step, pilot.a.trace_call_id, pilot.a.trace_argv_sha256 = 4, 'call_test', 'b'*64
+            pilot.work = dict(sandbox_id='vm', generation=1, allow_zero=False, socket='/unused')
+            pins = {name: 'b'*64 for name in ('guest-trace', 'strace', 'live-export')}
+            (root/'freight-live-pins.json').write_text(json.dumps(pins))
+            frame = json.dumps(dict(pins=pins, boot_id='c8c72add-b37a-4d42-ae14-0f215d2a6948'))
+            popen = subprocess.Popen
+            calls = []
+
+            def spawn(argv, **kwargs):
+                child = popen([sys.executable, '-c', f'print({frame!r})'], **kwargs)
+                wait = child.wait
+
+                def record(timeout=None):
+                    if timeout is not None:
+                        calls.append((argv[5:], timeout))
+                    return wait(timeout=timeout)
+
+                child.wait = record
+                return child
+
+            def bind(_):
+                return None, os.open(os.devnull, os.O_RDONLY), 12, 34
+
+            with patch('live_boundary.subprocess.Popen', side_effect=spawn), patch(
+                'live_boundary.time.monotonic', return_value=1,
+            ):
+                self.assertEqual(set(live.before(pilot, bind, diagnostic_identity=True)), {'nonce'})
+                live.identity(pilot, bind)
+                live.export(pilot, NONCE)
+            self.assertEqual(calls, [(['--diagnostic-identity'], 7), ([], 2), ([NONCE], 2)])
+
     def test_pre_capture_reports_only_fixed_checks_and_observed_export_exit(self):
         import live_boundary as live
 
         cases = (
             ('provider-detail', None), ('snapshot-catalog', None), ('workload-binding', None),
             ('vmm-bind', None), ('exporter-spawn', None), ('exporter-eof-wait', 17),
+            ('exporter-eof-wait', 124),
             ('exporter-eof-wait', None), ('exporter-read', None), ('exporter-frame', 0),
             ('pins-file', 0), ('pins-boot', 0), ('trace-receipt-write', 0), ('trace-event-append', 0),
             ('success', 0),
