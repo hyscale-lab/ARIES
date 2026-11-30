@@ -46,6 +46,6 @@ it.
 # on a worker, from the ARIES checkout, with the harness's recording installed
 experiments/harness-start/sweep.sh --harness openclaw --address NODE_IP \
   --prometheus URL --bridge-repository aries-local/aries-bridge --reps 5 --out ~/hs-sweep
-# back on the runner, with sweep.tsv and runs/ copied into DIR
+# back on the runner, with sweep.tsv and the worker's aries/runs/<run> copied into DIR/runs/
 python3 experiments/harness-start/analyze.py DIR
 ```

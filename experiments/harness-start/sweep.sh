@@ -41,7 +41,8 @@ for repetition in $(seq "$reps"); do
       --tasks mb-noop --address "$address" --prometheus "$prometheus" "${bridge[@]}" \
       --harness-cpus "$cpus" --harness-memory "$memory" >"$log" 2>&1
     status=$?
-    run_dir=$(grep -o '/[^ ]*/runs/[^ ]*' "$log" | tail -1)
+    # Only the run's name is listed: the full path names the worker's user.
+    run_dir=runs/$(basename "$(grep -o '/[^ ]*/runs/[^ ]*' "$log" | tail -1)")
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$harness" "$cpus" "$memory" "$repetition" "$status" "$run_dir" "$started" >>"$list"
     echo "$harness ${cpus}cpu ${memory}MiB rep $repetition: exit $status"
   done
