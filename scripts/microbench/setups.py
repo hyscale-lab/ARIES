@@ -4,6 +4,8 @@ Each setup has a short name for tables, a longer one for figure legends, a
 description for the report, and the scripts/microbench/run.sh arguments that
 select it. The Kubernetes variants differ only in how the sandbox pod is made:
 under a RuntimeClass, through agent-sandbox, or claimed from a warm pool.
+k8s-cube is no pod at all: the harness and bridge stay Kubernetes pods while the
+sandbox is a CubeSandbox microVM outside the cluster.
 """
 
 SETUPS = [
@@ -30,7 +32,7 @@ SETUPS = [
      "A warm-pool claim under the gVisor RuntimeClass."),
     ("k8s-warm-pool-kata", "Warm pool Kata", "Warm pool, Kata",
      "A warm-pool claim under the Kata RuntimeClass."),
-    ("k8s-cube", "K8s CubeSandbox", "ARIES + K8s, CubeSandbox",
+    ("k8s-cube", "Cube microVM", "K8s harness, Cube microVM sandbox",
      "Kubernetes harness and bridge pods, the sandbox a CubeSandbox microVM on a separate node."),
 ]
 KEYS = [key for key, _, _, _ in SETUPS]

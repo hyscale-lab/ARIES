@@ -9,7 +9,7 @@ Cold and warm end-to-end latency and resource use of the microbenchmark tasks fo
 | Setup | How tools run |
 |---|---|
 | **ARIES K8s** | The same, with the harness, sandbox and bridge as Kubernetes pods. |
-| **K8s CubeSandbox** | Kubernetes harness and bridge pods, the sandbox a CubeSandbox microVM on a separate node. |
+| **Cube microVM** | Kubernetes harness and bridge pods, the sandbox a CubeSandbox microVM on a separate node. |
 
 **Controls**
 - **Hardware:** Intel(R) Xeon(R) CPU E5-2630 v3 @ 2.40GHz, 16 CPUs, SMT off, turbo off. Each harness runs on a worker of its own, and every setup of a harness on that worker.
@@ -55,7 +55,7 @@ Means over valid runs, in seconds. Each task's full breakdown is in its own repo
 
 ### OpenClaw
 
-| Task | ARIES K8s cold | K8s CubeSandbox cold | ARIES K8s warm | K8s CubeSandbox warm |
+| Task | ARIES K8s cold | Cube microVM cold | ARIES K8s warm | Cube microVM warm |
 |---|---|---|---|---|
 | [`mb-noop`](tasks/mb-noop.md) | 23.05 | 23.08 | 2.69 | 2.47 |
 | [`mb-one-call`](tasks/mb-one-call.md) | 25.54 | 25.05 | 5.25 | 4.68 |
@@ -65,7 +65,7 @@ Means over valid runs, in seconds. Each task's full breakdown is in its own repo
 
 ### Hermes
 
-| Task | ARIES K8s cold | K8s CubeSandbox cold | ARIES K8s warm | K8s CubeSandbox warm |
+| Task | ARIES K8s cold | Cube microVM cold | ARIES K8s warm | Cube microVM warm |
 |---|---|---|---|---|
 | [`mb-noop`](tasks/mb-noop.md) | 24.59 | 24.03 | 1.65 | 1.64 |
 | [`mb-one-call`](tasks/mb-one-call.md) | 27.99 | 26.32 | 3.68 | 2.91 |
@@ -80,9 +80,9 @@ Each ARIES setup's mean minus ARIES K8s's, averaged over the tasks. Per tool cal
 | Harness | Setup | Start-up | Cold latency | Warm latency | Per tool call (ms) | Warm harness logic |
 |---|---|---|---|---|---|---|
 | OpenClaw | ARIES K8s | 17.76 |  |  | 606 | 2.15 |
-| OpenClaw | K8s CubeSandbox | +0.21 | -0.97 | -1.18 | 208 | 2.08 |
+| OpenClaw | Cube microVM | +0.21 | -0.97 | -1.18 | 208 | 2.08 |
 | Hermes | ARIES K8s | 14.34 |  |  | 428 | 0.47 |
-| Hermes | K8s CubeSandbox | -0.22 | -1.47 | -0.88 | 189 | 0.48 |
+| Hermes | Cube microVM | -0.22 | -1.47 | -0.88 | 189 | 0.48 |
 
 The ARIES K8s row's start-up column is ARIES K8s's own start-up; the other rows are differences from it. Per tool call and warm harness logic are absolute values in every row.
 
@@ -103,9 +103,9 @@ Runs per harness and setup, by status. Only valid runs are analysed.
 | Harness | Setup | Valid | Failed | Superseded | Task runs solved |
 |---|---|---|---|---|---|
 | OpenClaw | ARIES K8s | 5 | 0 | 1 | 25/25 |
-| OpenClaw | K8s CubeSandbox | 5 | 0 | 1 | 25/25 |
+| OpenClaw | Cube microVM | 5 | 0 | 1 | 25/25 |
 | Hermes | ARIES K8s | 5 | 0 | 1 | 25/25 |
-| Hermes | K8s CubeSandbox | 5 | 0 | 1 | 25/25 |
+| Hermes | Cube microVM | 5 | 0 | 1 | 25/25 |
 
 Runs left out:
 
@@ -176,10 +176,12 @@ The whole saving is in the bridge's commands. On the pod each is a
   9 ms on Cube.
 - **Hermes:** 5 commands per call, about 57 ms each on the pod and 8 ms on
   Cube. Why its pod commands take half as long as OpenClaw's was not
-  examined. Warm `mb-ten-calls` takes 20.5 s instead of
-24.6 s for OpenClaw and 16.4 s instead of 18.8 s for Hermes.
+  examined.
 
-### After the answer: 4.4–4.6 s faster
+Warm `mb-ten-calls` takes 20.5 s instead of 24.6 s for OpenClaw, and 16.4 s
+instead of 18.8 s for Hermes.
+
+### After the answer: 4.3–4.6 s faster
 
 Evaluation runs its commands in the sandbox and takes 0.22–0.24 s instead of
 1.66–1.68 s. Clean-up removes a microVM in 0.43–0.45 s, where a runc pod's

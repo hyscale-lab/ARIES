@@ -33,9 +33,9 @@ Each setup's run with the median cold latency, timed from the start of its cold 
 
 ## OpenClaw
 
-Runs: ARIES K8s 5, K8s CubeSandbox 5.
+Runs: ARIES K8s 5, Cube microVM 5.
 
-| Measure | ARIES K8s | K8s CubeSandbox | K8s CubeSandbox − ARIES K8s |
+| Measure | ARIES K8s | Cube microVM | Cube microVM − ARIES K8s |
 |---|---|---|---|
 | ***Start-up, until the first request*** | | | |
 | Sandbox reservation (`sandbox_reserve`) | 0.29 ± 0.00 | 0.30 ± 0.00 | +0.00 |
@@ -63,7 +63,7 @@ Runs: ARIES K8s 5, K8s CubeSandbox 5.
 
 ### Tool calls
 
-| Measure | ARIES K8s | K8s CubeSandbox | K8s CubeSandbox − ARIES K8s |
+| Measure | ARIES K8s | Cube microVM | Cube microVM − ARIES K8s |
 |---|---|---|---|
 | ***Tool calls, cold run*** | | | |
 | Agent tool calls | 1.0 ± 0.0 | 1.0 ± 0.0 | +0.0 |
@@ -80,7 +80,7 @@ Runs: ARIES K8s 5, K8s CubeSandbox 5.
 
 ### After the answer and resources
 
-| Measure | ARIES K8s | K8s CubeSandbox | K8s CubeSandbox − ARIES K8s |
+| Measure | ARIES K8s | Cube microVM | Cube microVM − ARIES K8s |
 |---|---|---|---|
 | ***After the answer*** | | | |
 | Collect the harness's artifacts (`harness_collect`) | 0.57 ± 0.01 | 0.56 ± 0.02 | -0.00 |
@@ -98,7 +98,7 @@ Runs: ARIES K8s 5, K8s CubeSandbox 5.
 
 ### Each repetition (latency, seconds)
 
-| Repetition | ARIES K8s cold | ARIES K8s warm | K8s CubeSandbox cold | K8s CubeSandbox warm |
+| Repetition | ARIES K8s cold | ARIES K8s warm | Cube microVM cold | Cube microVM warm |
 |---|---|---|---|---|
 | 1 | 25.55 | 5.35 | 25.39 | 4.97 |
 | 2 | 24.79 | 5.41 | 24.93 | 4.90 |
@@ -108,9 +108,9 @@ Runs: ARIES K8s 5, K8s CubeSandbox 5.
 
 ## Hermes
 
-Runs: ARIES K8s 5, K8s CubeSandbox 5.
+Runs: ARIES K8s 5, Cube microVM 5.
 
-| Measure | ARIES K8s | K8s CubeSandbox | K8s CubeSandbox − ARIES K8s |
+| Measure | ARIES K8s | Cube microVM | Cube microVM − ARIES K8s |
 |---|---|---|---|
 | ***Start-up, until the first request*** | | | |
 | Sandbox reservation (`sandbox_reserve`) | 0.29 ± 0.00 | 0.29 ± 0.00 | -0.00 |
@@ -138,7 +138,7 @@ Runs: ARIES K8s 5, K8s CubeSandbox 5.
 
 ### Tool calls
 
-| Measure | ARIES K8s | K8s CubeSandbox | K8s CubeSandbox − ARIES K8s |
+| Measure | ARIES K8s | Cube microVM | Cube microVM − ARIES K8s |
 |---|---|---|---|
 | ***Tool calls, cold run*** | | | |
 | Agent tool calls | 1.0 ± 0.0 | 1.0 ± 0.0 | +0.0 |
@@ -153,7 +153,7 @@ Runs: ARIES K8s 5, K8s CubeSandbox 5.
 
 ### After the answer and resources
 
-| Measure | ARIES K8s | K8s CubeSandbox | K8s CubeSandbox − ARIES K8s |
+| Measure | ARIES K8s | Cube microVM | Cube microVM − ARIES K8s |
 |---|---|---|---|
 | ***After the answer*** | | | |
 | Collect the harness's artifacts (`harness_collect`) | 3.07 ± 0.04 | 3.08 ± 0.07 | +0.01 |
@@ -171,7 +171,7 @@ Runs: ARIES K8s 5, K8s CubeSandbox 5.
 
 ### Each repetition (latency, seconds)
 
-| Repetition | ARIES K8s cold | ARIES K8s warm | K8s CubeSandbox cold | K8s CubeSandbox warm |
+| Repetition | ARIES K8s cold | ARIES K8s warm | Cube microVM cold | Cube microVM warm |
 |---|---|---|---|---|
 | 1 | 28.67 | 3.70 | 26.56 | 2.88 |
 | 2 | 27.24 | 3.71 | 25.10 | 3.00 |

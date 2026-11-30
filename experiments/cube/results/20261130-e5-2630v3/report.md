@@ -9,7 +9,7 @@ Cold and warm end-to-end latency of the microbenchmark tasks for OpenClaw, with 
 | Setup | How tools run |
 |---|---|
 | **ARIES K8s** | The same, with the harness, sandbox and bridge as Kubernetes pods. |
-| **K8s CubeSandbox** | Kubernetes harness and bridge pods, the sandbox a CubeSandbox microVM on a separate node. |
+| **Cube microVM** | Kubernetes harness and bridge pods, the sandbox a CubeSandbox microVM on a separate node. |
 
 **Controls**
 - **Hardware:** Intel(R) Xeon(R) CPU E5-2630 v3 @ 2.40GHz, 16 CPUs, SMT off, turbo off. Each harness runs on a worker of its own, and every setup of a harness on that worker.
@@ -55,7 +55,7 @@ Means over valid runs, in seconds. Each task's full breakdown is in its own repo
 
 ### OpenClaw
 
-| Task | ARIES K8s cold | K8s CubeSandbox cold | ARIES K8s warm | K8s CubeSandbox warm |
+| Task | ARIES K8s cold | Cube microVM cold | ARIES K8s warm | Cube microVM warm |
 |---|---|---|---|---|
 | [`mb-noop`](tasks/mb-noop.md) | 22.77 | 22.74 | 2.58 | 2.69 |
 | [`mb-one-call`](tasks/mb-one-call.md) | 25.35 | 24.47 | 5.49 | 4.62 |
@@ -70,7 +70,7 @@ Each ARIES setup's mean minus ARIES K8s's, averaged over the tasks. Per tool cal
 | Harness | Setup | Start-up | Cold latency | Warm latency | Per tool call (ms) | Warm harness logic |
 |---|---|---|---|---|---|---|
 | OpenClaw | ARIES K8s | 17.81 |  |  | 609 | 2.10 |
-| OpenClaw | K8s CubeSandbox | +0.12 | -1.07 | -1.13 | 207 | 2.10 |
+| OpenClaw | Cube microVM | +0.12 | -1.07 | -1.13 | 207 | 2.10 |
 
 The ARIES K8s row's start-up column is ARIES K8s's own start-up; the other rows are differences from it. Per tool call and warm harness logic are absolute values in every row.
 
@@ -91,7 +91,7 @@ Runs per harness and setup, by status. Only valid runs are analysed.
 | Harness | Setup | Valid | Failed | Superseded | Task runs solved |
 |---|---|---|---|---|---|
 | OpenClaw | ARIES K8s | 5 | 0 | 1 | 25/25 |
-| OpenClaw | K8s CubeSandbox | 5 | 0 | 1 | 25/25 |
+| OpenClaw | Cube microVM | 5 | 0 | 1 | 25/25 |
 
 Runs left out:
 
