@@ -30,6 +30,8 @@ SETUPS = [
      "A warm-pool claim under the gVisor RuntimeClass."),
     ("k8s-warm-pool-kata", "Warm pool Kata", "Warm pool, Kata",
      "A warm-pool claim under the Kata RuntimeClass."),
+    ("k8s-cube", "K8s CubeSandbox", "ARIES + K8s, CubeSandbox",
+     "Kubernetes harness and bridge pods, the sandbox a CubeSandbox microVM on a separate node."),
 ]
 KEYS = [key for key, _, _, _ in SETUPS]
 NAME = {key: name for key, name, _, _ in SETUPS}
@@ -64,6 +66,9 @@ def run_arguments(key):
         raise ValueError("no run.sh arguments for setup %r" % key)
     arguments = ["--backend", "k8s"]
     rest = key[len("k8s-"):]
+    if rest == "cube":
+        # Where Cube is comes from the experiment (run.py adds --cube).
+        return arguments
     for mode, flags in (("agent-sandbox", ["--agent-sandbox"]), ("warm-pool", ["--warm-pool", "1"])):
         if rest == mode or rest.startswith(mode + "-"):
             arguments += flags

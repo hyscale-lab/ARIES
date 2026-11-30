@@ -1,0 +1,16 @@
+{
+  "name": "cube",
+  "description": "Cold and warm end-to-end latency of the microbenchmark tasks for OpenClaw, with the sandbox as a plain Kubernetes pod or as a CubeSandbox microVM on a separate node, the harness and bridge as Kubernetes pods in both, and the DeepSeek provider plugin preinstalled in the OpenClaw image; the model held constant by replaying the 20261115-e5-2630v3 recordings.",
+  "harnesses": ["openclaw"],
+  "setups": ["k8s", "k8s-cube"],
+  "tasks": ["mb-noop", "mb-one-call", "mb-ten-calls", "mb-cpu", "mb-output"],
+  "repetitions": 5,
+  "warm": true,
+  "record_warm": true,
+  "bridge_repository": "aries-local/aries-bridge",
+  "cube": {
+    "api_url": "http://10.0.1.5:3000",
+    "ca_file": "~/cube-root-ca.pem",
+    "template": "aries-python-2c4g"
+  }
+}

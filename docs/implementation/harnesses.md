@@ -37,6 +37,30 @@ no client identity or password. OpenClaw emits `StrictHostKeyChecking no`,
 known-hosts file is staged. Model and Gateway credentials retain their separate
 native roles.
 
+### OpenClaw provider plugins
+
+With `DEEPSEEK_API_KEY` set, OpenClaw's start-up doctor installs the DeepSeek
+provider plugin from npm unless its installed-plugin index lists it. ARIES
+gives each harness fresh state, so with the stock image every start downloads
+it again: about 38 s of a 50 s start, and a start that fails without the npm
+registry. ARIES's own model provider serves the agent, so the plugin is
+installed but never loaded.
+
+`openclaw.provider_plugins` in the version catalog lists npm packages at
+exact versions, such as `@openclaw/deepseek-provider@2026.7.1`. Preparation
+then derives `aries-local/openclaw:<tag>-plugins-<hash>` from the pinned image
+with `openclaw.PluginDockerfile`, which runs `openclaw plugins install` for
+each. That records them in the image's own state under `/home/node/.openclaw`,
+which ARIES adds to without replacing, and the harness runs that tag. The hash
+covers the base, the plugins and the recipe. In a test with the campaigns'
+configuration, the gateway was ready in 12 s instead of 60 s, with the same
+plugins loaded.
+
+Both version catalogs pin the DeepSeek plugin, so every OpenClaw run uses the
+derived image. OpenClaw start-up measured before this pin (the `coldwarm` and
+`sandbox` campaigns) includes the download and is not comparable with later
+runs.
+
 ## Hermes
 
 Hermes is the second supported harness and runs a local image built from the
@@ -149,6 +173,8 @@ literal key cannot reach the retained `config.yaml` or the request bodies. The `
 `HERMES_WRITE_SAFE_ROOT=/opt/data`, which makes `write_file` and `patch` refuse
 every sandbox path; the harness clears it, because the sandbox is the isolation
 boundary and the tools act on it over SSH.
+
+### Hermes telemetry plugin
 
 Every run enables the `hermes_otel` plugin. After images are pulled,
 preparation derives `aries-local/hermes:<tag>-otel<version>-<hash>` from the

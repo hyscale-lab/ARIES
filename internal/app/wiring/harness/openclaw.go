@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -12,15 +13,37 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// PrepareOpenClawImage builds the image OpenClaw runs when the version catalog
+// pins provider plugins; without any, the pinned image runs as it is.
+func PrepareOpenClawImage(ctx context.Context, cfg config.Config, build func(ctx context.Context, image, dockerfile string, buildArgs map[string]string) error) error {
+	plugins := cfg.Versions.OpenClaw.ProviderPlugins
+	if len(plugins) == 0 {
+		return nil
+	}
+	image, err := openclawharness.Image(cfg.Versions.OpenClaw.Image, plugins)
+	if err != nil {
+		return err
+	}
+	args, err := openclawharness.PluginBuildArgs(cfg.Versions.OpenClaw.Image, plugins)
+	if err != nil {
+		return err
+	}
+	return build(ctx, image, openclawharness.PluginDockerfile, args)
+}
+
 // NewOpenClaw takes ownership of transport, including closing it on construction failure.
 func NewOpenClaw(cfg config.Config, outputRoot string, lookup func(string) ([]byte, bool), logger *logrus.Logger, transport deployment.Deployment) (app.HarnessInstance, error) {
 	if err := ValidateMCPServers(cfg.Harness); err != nil {
 		return app.HarnessInstance{}, errors.Join(err, transport.Close())
 	}
+	image, err := openclawharness.Image(cfg.Versions.OpenClaw.Image, cfg.Versions.OpenClaw.ProviderPlugins)
+	if err != nil {
+		return app.HarnessInstance{}, errors.Join(err, transport.Close())
+	}
 	options := openclawharness.Options{
 		Runtime: harnesscommon.RuntimeOptions{
 			Deployment:   transport,
-			Image:        cfg.Versions.OpenClaw.Image,
+			Image:        image,
 			OutputDir:    outputRoot,
 			APIKeyLookup: lookup,
 			Logger:       logger,

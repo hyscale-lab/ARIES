@@ -76,6 +76,7 @@ fi
 if [ -n "$cube" ] || [ -n "$cube_ca" ] || [ -n "$cube_template" ]; then
   [ -n "$cube" ] && [ -n "$cube_ca" ] && [ -n "$cube_template" ] || { echo "--cube needs --cube-ca and --cube-template" >&2; exit 2; }
   [ -z "$runtime_class" ] && [ "$agent_sandbox" = false ] || { echo "--cube replaces the Kubernetes sandbox options" >&2; exit 2; }
+  cube_ca=${cube_ca/#\~\//$HOME/}
   [ -f "$cube_ca" ] || { echo "--cube-ca $cube_ca is not a file" >&2; exit 2; }
   cube_ca=$(cd "$(dirname "$cube_ca")" && pwd)/$(basename "$cube_ca")
   setup=$setup-cube

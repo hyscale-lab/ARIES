@@ -356,7 +356,10 @@ func pullImages(ctx context.Context, cfg config.Config, images []string) error {
 // the pinned one: Hermes runs its pinned image plus hermes-otel. It uses the
 // daemon pullImages prepared the base on.
 func buildHarnessImage(ctx context.Context, cfg config.Config) error {
-	if cfg.Harness.Type != "hermes" {
+	prepare := map[string]func(context.Context, config.Config, func(context.Context, string, string, map[string]string) error) error{
+		"hermes": harnesswiring.PrepareHermesImage, "openclaw": harnesswiring.PrepareOpenClawImage,
+	}[cfg.Harness.Type]
+	if prepare == nil {
 		return nil
 	}
 	if err := validateDeployment(&cfg); err != nil {
@@ -364,12 +367,13 @@ func buildHarnessImage(ctx context.Context, cfg config.Config) error {
 	}
 	switch run := cfg.RunDeployment(); run.Backend {
 	case "docker":
-		return harnesswiring.PrepareHermesImage(ctx, cfg, func(ctx context.Context, image, dockerfile string, buildArgs map[string]string) error {
+		return prepare(ctx, cfg, func(ctx context.Context, image, dockerfile string, buildArgs map[string]string) error {
 			return deploymentwiring.BuildDockerImage(ctx, *run, image, dockerfile, buildArgs)
 		})
 	case "kubernetes":
-		// The derived Hermes image must already be in a registry the cluster
-		// pulls from; harness.deployment.kubernetes.images names it.
+		// A derived harness image must already be on the nodes or in a
+		// registry the cluster pulls from; harness.deployment.kubernetes.images
+		// can name it.
 		return nil
 	default:
 		return fmt.Errorf("unsupported image preparation backend %q", cfg.RunDeployment().Backend)

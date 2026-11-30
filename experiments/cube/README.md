@@ -1,0 +1,29 @@
+# CubeSandbox
+
+Whether OpenClaw's tool sandbox can be a
+[CubeSandbox](https://github.com/tencentcloud/CubeSandbox) microVM, and what
+that changes end to end, compared with a plain Kubernetes pod. Only the
+sandbox moves: the harness and the bridge are Kubernetes pods in both setups,
+and the replayed model, the tasks and the bridge are those of
+[`coldwarm`](../coldwarm/README.md) and [`sandbox`](../sandbox/README.md).
+
+The OpenClaw image has the DeepSeek provider plugin preinstalled
+(`openclaw.provider_plugins` in the version catalogs). The stock
+image's start-up doctor downloads it from npm on every start, about 38 s of a
+50 s start. This campaign's OpenClaw start-up is therefore not comparable with
+the earlier campaigns', only with its own baseline.
+
+The CubeSandbox side needs:
+- Cube on a node the cluster can reach (`cube.api_url`), with CubeProxy on
+  port 443 of the same host;
+- CubeProxy's root CA at `cube.ca_file` on each worker;
+- the template `cube.template`, built from the tasks' image with the sandbox
+  resources (2 CPUs, 4096 MB) by `scripts/testbed/cube-template.sh`.
+
+The derived OpenClaw image and the bridge image are loaded onto the worker's
+containerd (`bridge_repository`); no registry is involved.
+
+```sh
+python3 scripts/experiment/run.py start experiments/cube --campaign <date>-<hardware> \
+  --recordings-from experiments/coldwarm/results/20261115-e5-2630v3
+```

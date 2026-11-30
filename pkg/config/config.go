@@ -556,6 +556,10 @@ type BridgeVersions struct {
 
 type OpenClawVersions struct {
 	Image string `json:"image"`
+	// ProviderPlugins are npm packages at exact versions that ARIES installs
+	// into a derived image during preparation, so OpenClaw's start-up doctor
+	// does not download them on every start.
+	ProviderPlugins []string `json:"provider_plugins,omitempty"`
 }
 
 type HermesVersions struct {

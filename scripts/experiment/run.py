@@ -60,7 +60,8 @@ STATUSES = ("valid", "failed", "superseded")
 # Harnesses always start alongside their sandboxes, and recordings are always
 # made on Docker, so neither is a key.
 SPEC_KEYS = ("name", "description", "harnesses", "setups", "tasks", "repetitions", "warm", "record_warm",
-             "bridge_repository")
+             "bridge_repository", "cube")
+CUBE_KEYS = ("api_url", "ca_file", "template")
 COLUMNS = ["harness", "setup", "repetition", "mode", "variant", "status", "reason", "run_dir", "requests",
            "started", "finished", "worker"]
 REMOTE_ARIES = "aries"
@@ -106,6 +107,12 @@ def load_spec(path):
     spec.setdefault("warm", False)
     spec.setdefault("record_warm", spec["warm"])
     spec.setdefault("bridge_repository", "")
+    # A CubeSandbox setup needs where Cube is, the CA file on the workers and
+    # the template built from the tasks' image.
+    if any(setup.endswith("-cube") for setup in spec["setups"]):
+        cube = spec.get("cube")
+        if not isinstance(cube, dict) or set(cube) != set(CUBE_KEYS) or not all(isinstance(cube[k], str) and cube[k] for k in CUBE_KEYS):
+            fail("a cube setup needs \"cube\": {%s}" % ", ".join('"%s": ...' % k for k in CUBE_KEYS))
     for key in ("warm", "record_warm"):
         if not isinstance(spec[key], bool):
             fail("%s must be true or false" % key)
@@ -279,8 +286,11 @@ def chain_body(spec, harnesses, address, prometheus, port):
             bridge = ""
             if setup.startswith("k8s") and spec["bridge_repository"]:
                 bridge = " --bridge-repository " + shlex.quote(spec["bridge_repository"])
-            return "scripts/microbench/run.sh --harness %s %s --mode replay --runs 1%s%s %s %s --port %d" % (
-                harness, " ".join(setup_table.run_arguments(setup)), warm, bridge, selected, common, port)
+            cube = ""
+            if setup.endswith("-cube"):
+                cube = " --cube %s --cube-ca %s --cube-template %s" % tuple(shlex.quote(spec["cube"][k]) for k in CUBE_KEYS)
+            return "scripts/microbench/run.sh --harness %s %s --mode replay --runs 1%s%s%s %s %s --port %d" % (
+                harness, " ".join(setup_table.run_arguments(setup)), warm, bridge, cube, selected, common, port)
 
         # One unmeasured run of the first task per setup pulls every image the
         # setup uses, whatever ARIES names them, before anything is measured.
