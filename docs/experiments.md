@@ -147,7 +147,8 @@ For warm experiments, it then draws the figures with
 - the setup: setups, controls (hardware, resources, model replay, resource
   measurement) and tasks;
 - the stages of a task;
-- the figures;
+- the figures: cold and warm end-to-end time, what follows the answer, and,
+  when any sandbox was measured, each setup's sandbox CPU and memory per task;
 - the results: cold and warm latency per task, and each ARIES setup's
   overhead against native (start-up, cold and warm latency, cost per tool
   call, warm harness logic);
@@ -161,7 +162,7 @@ mean ± standard deviation with each ARIES setup's difference from native.
 It opens with figures from `figures/tasks/`:
 
 - the task's cold and warm stages, with what follows the answer;
-- harness CPU, sandbox CPU and harness memory over time for each setup's run
+- harness and sandbox CPU and memory over time for each setup's run
   with the median cold latency, timed from the start of the cold run. These are
   drawn from the raw runs' `monitor/resources.jsonl`, so they need a local
   copy of the runs.

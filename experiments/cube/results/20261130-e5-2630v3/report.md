@@ -49,6 +49,12 @@ PDFs and every plotted number (`figures.csv`) are beside the PNGs in `figures/`.
 
 ![Time after the answer per setup](figures/after-answer.png)
 
+### Sandbox CPU and memory
+
+Each setup's sandbox, per task: CPU as the mean over the whole task, memory as its peak; bars are means over the repetitions, lines one standard deviation.
+
+![Sandbox CPU and memory per setup and task](figures/sandbox-resources.png)
+
 ## Results
 
 Means over valid runs, in seconds. Each task's full breakdown is in its own report (below).

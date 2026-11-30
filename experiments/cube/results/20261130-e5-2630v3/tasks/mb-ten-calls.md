@@ -29,7 +29,7 @@ PDFs are beside the PNGs in `../figures/tasks/`.
 
 Each setup's run with the median cold latency, timed from the start of its cold run, so start-up is to the left of zero. CPU is the rate of the container's CPU counter over one-second bins.
 
-![Harness and sandbox CPU and harness memory over time, per setup, for the median run](../figures/tasks/mb-ten-calls-resources.png)
+![Harness and sandbox CPU and memory over time, per setup, for the median run](../figures/tasks/mb-ten-calls-resources.png)
 
 ## OpenClaw
 

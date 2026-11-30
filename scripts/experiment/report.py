@@ -337,6 +337,11 @@ def main():
         out += ["## Figures", "", "PDFs and every plotted number (`figures.csv`) are beside the PNGs in `figures/`.", "",
                 "### End-to-end time, cold and warm", "", "![Cold and warm end-to-end time per setup and task](figures/end-to-end.png)", "",
                 "### After the answer", "", "![Time after the answer per setup](figures/after-answer.png)", ""]
+    if plotted and os.path.exists(os.path.join(campaign, "figures", "sandbox-resources.png")):
+        out += ["### Sandbox CPU and memory", "",
+                "Each setup's sandbox, per task: CPU as the mean over the whole task, memory as its peak; "
+                "bars are means over the repetitions, lines one standard deviation.", "",
+                "![Sandbox CPU and memory per setup and task](figures/sandbox-resources.png)", ""]
     out += results_section(tasks, spec)
     out += ["## Per-task reports", "",
             "Every start-up phase, the cold and warm runs split into model, tool execution and harness logic, the "

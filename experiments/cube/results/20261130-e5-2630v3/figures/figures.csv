@@ -107,6 +107,16 @@ after-answer,openclaw,all tasks,k8s-cube,Collect artifacts,0.567
 after-answer,openclaw,all tasks,k8s-cube,"Stop harness, revoke bridge access",2.868
 after-answer,openclaw,all tasks,k8s-cube,Evaluate,0.231
 after-answer,openclaw,all tasks,k8s-cube,Clean up,0.482
+sandbox-resources,openclaw,mb-noop,k8s,"Sandbox CPU, mean over the task (% of one core)",0.93
+sandbox-resources,openclaw,mb-one-call,k8s,"Sandbox CPU, mean over the task (% of one core)",1.06
+sandbox-resources,openclaw,mb-ten-calls,k8s,"Sandbox CPU, mean over the task (% of one core)",1.51
+sandbox-resources,openclaw,mb-cpu,k8s,"Sandbox CPU, mean over the task (% of one core)",17.26
+sandbox-resources,openclaw,mb-output,k8s,"Sandbox CPU, mean over the task (% of one core)",1.06
+sandbox-resources,openclaw,mb-noop,k8s,"Sandbox memory, peak (MiB)",0.65
+sandbox-resources,openclaw,mb-one-call,k8s,"Sandbox memory, peak (MiB)",0.78
+sandbox-resources,openclaw,mb-ten-calls,k8s,"Sandbox memory, peak (MiB)",2.01
+sandbox-resources,openclaw,mb-cpu,k8s,"Sandbox memory, peak (MiB)",8.15
+sandbox-resources,openclaw,mb-output,k8s,"Sandbox memory, peak (MiB)",1.17
 task-breakdown,openclaw,mb-noop,k8s,"cold: Sandbox, bridge and harness container",3.481
 task-breakdown,openclaw,mb-noop,k8s,cold: Harness start,14.473
 task-breakdown,openclaw,mb-noop,k8s,cold: Model (replayed),1.187
@@ -140,6 +150,7 @@ task-resources,openclaw,mb-noop,k8s-cube,"Harness CPU peak (cores), repetition 1
 task-resources,openclaw,mb-noop,k8s,"Sandbox CPU peak (cores), repetition 5.0",0.11
 task-resources,openclaw,mb-noop,k8s,"Harness memory peak (MiB), repetition 5.0",782.07
 task-resources,openclaw,mb-noop,k8s-cube,"Harness memory peak (MiB), repetition 1.0",777.76
+task-resources,openclaw,mb-noop,k8s,"Sandbox memory peak (MiB), repetition 5.0",0.75
 task-breakdown,openclaw,mb-one-call,k8s,"cold: Sandbox, bridge and harness container",3.354
 task-breakdown,openclaw,mb-one-call,k8s,cold: Harness start,14.596
 task-breakdown,openclaw,mb-one-call,k8s,cold: Model (replayed),2.354
@@ -173,6 +184,7 @@ task-resources,openclaw,mb-one-call,k8s-cube,"Harness CPU peak (cores), repetiti
 task-resources,openclaw,mb-one-call,k8s,"Sandbox CPU peak (cores), repetition 2.0",0.1
 task-resources,openclaw,mb-one-call,k8s,"Harness memory peak (MiB), repetition 2.0",1061.59
 task-resources,openclaw,mb-one-call,k8s-cube,"Harness memory peak (MiB), repetition 2.0",1090.26
+task-resources,openclaw,mb-one-call,k8s,"Sandbox memory peak (MiB), repetition 2.0",1.64
 task-breakdown,openclaw,mb-ten-calls,k8s,"cold: Sandbox, bridge and harness container",3.415
 task-breakdown,openclaw,mb-ten-calls,k8s,cold: Harness start,13.756
 task-breakdown,openclaw,mb-ten-calls,k8s,cold: Model (replayed),14.9
@@ -206,6 +218,7 @@ task-resources,openclaw,mb-ten-calls,k8s-cube,"Harness CPU peak (cores), repetit
 task-resources,openclaw,mb-ten-calls,k8s,"Sandbox CPU peak (cores), repetition 4.0",0.1
 task-resources,openclaw,mb-ten-calls,k8s,"Harness memory peak (MiB), repetition 4.0",1056.71
 task-resources,openclaw,mb-ten-calls,k8s-cube,"Harness memory peak (MiB), repetition 2.0",854.28
+task-resources,openclaw,mb-ten-calls,k8s,"Sandbox memory peak (MiB), repetition 4.0",0.7
 task-breakdown,openclaw,mb-cpu,k8s,"cold: Sandbox, bridge and harness container",3.298
 task-breakdown,openclaw,mb-cpu,k8s,cold: Harness start,14.855
 task-breakdown,openclaw,mb-cpu,k8s,cold: Model (replayed),4.901
@@ -239,6 +252,7 @@ task-resources,openclaw,mb-cpu,k8s-cube,"Harness CPU peak (cores), repetition 2.
 task-resources,openclaw,mb-cpu,k8s,"Sandbox CPU peak (cores), repetition 4.0",1.41
 task-resources,openclaw,mb-cpu,k8s,"Harness memory peak (MiB), repetition 4.0",790.74
 task-resources,openclaw,mb-cpu,k8s-cube,"Harness memory peak (MiB), repetition 2.0",950.12
+task-resources,openclaw,mb-cpu,k8s,"Sandbox memory peak (MiB), repetition 4.0",8.22
 task-breakdown,openclaw,mb-output,k8s,"cold: Sandbox, bridge and harness container",3.228
 task-breakdown,openclaw,mb-output,k8s,cold: Harness start,14.572
 task-breakdown,openclaw,mb-output,k8s,cold: Model (replayed),2.965
@@ -272,3 +286,4 @@ task-resources,openclaw,mb-output,k8s-cube,"Harness CPU peak (cores), repetition
 task-resources,openclaw,mb-output,k8s,"Sandbox CPU peak (cores), repetition 3.0",0.12
 task-resources,openclaw,mb-output,k8s,"Harness memory peak (MiB), repetition 3.0",1284.27
 task-resources,openclaw,mb-output,k8s-cube,"Harness memory peak (MiB), repetition 1.0",1246.96
+task-resources,openclaw,mb-output,k8s,"Sandbox memory peak (MiB), repetition 3.0",0.66

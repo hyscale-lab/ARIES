@@ -9,9 +9,10 @@ writes, as PNG and PDF, to OUT_DIR:
 
   end-to-end     cold and warm latency for every setup, split into stages
   after-answer   what follows the answer: collection, stop, evaluation, cleanup
+  sandbox-resources   the sandbox's mean CPU and peak memory per task and setup
   tasks/<task>-breakdown    one task: cold and warm stages, and what follows the answer
-  tasks/<task>-resources    one task: harness and sandbox CPU and harness memory over
-                            time, per setup, for the run with the median cold latency
+  tasks/<task>-resources    one task: harness and sandbox CPU and memory over time,
+                            per setup, for the run with the median cold latency
 
 and figures.csv, every plotted number. Uses plot.py's palette and styling.
 The resource figures read each run's monitor/resources.jsonl through the
@@ -175,6 +176,54 @@ def plot_after(rows, out, table, record):
     save(figure, out, "after-answer", record)
 
 
+SANDBOX_MEASURES = [
+    ("sandbox_cpu_mean", "Sandbox CPU, mean over the task", "% of one core", "%.0f"),
+    ("sandbox_memory_peak_mib", "Sandbox memory, peak", "MiB", "%.0f"),
+]
+
+
+def plot_sandbox_resources(rows, out, table, record):
+    """Each setup's sandbox CPU and memory, per task: the mean over
+    repetitions, with their standard deviation. Setups whose sandbox was not
+    measured have no bar."""
+    def values(harness, backend, task, key):
+        return [row[key] for row in rows if (row["harness"], row["backend"], row["task"]) == (harness, backend, task)
+                and row.get(key) is not None]
+    if not any(row.get(key) is not None for row in rows for key, _, _, _ in SANDBOX_MEASURES):
+        return
+    figure, axes = plt.subplots(len(SANDBOX_MEASURES), len(HARNESSES), figsize=(13 * len(HARNESSES) / 2, 6.2),
+                                sharey="row", squeeze=False)
+    width = 0.8 / len(SETUPS)
+    for c, (harness, harness_label) in enumerate(HARNESSES):
+        for r, (key, title, unit, fmt) in enumerate(SANDBOX_MEASURES):
+            axis = axes[r][c]
+            style(axis, "y")
+            for index, (backend, _) in enumerate(SETUPS):
+                for position, task in enumerate(TASKS):
+                    found = values(harness, backend, task, key)
+                    if not found:
+                        continue
+                    centre = position - 0.4 + width * (index + 0.5)
+                    average = sum(found) / len(found)
+                    spread = (sum((v - average) ** 2 for v in found) / (len(found) - 1)) ** 0.5 if len(found) > 1 else 0
+                    # A 2px surface gap keeps neighbouring bars apart.
+                    axis.bar(centre, average, width, color=SETUP_COLOR[backend], edgecolor=SURFACE, linewidth=1)
+                    axis.errorbar(centre, average, yerr=spread, color=INK_2, linewidth=0.8, capsize=2)
+                    axis.text(centre, average + spread, " " + fmt % average, ha="center", va="bottom", fontsize=6.5,
+                              color=INK, rotation=90)
+                    table.append(["sandbox-resources", harness, task, backend, "%s (%s)" % (title, unit), round(average, 2)])
+            axis.set_xticks(range(len(TASKS)))
+            axis.set_xticklabels(TASKS)
+            axis.set_title("%s: %s" % (harness_label, title), loc="left")
+            if c == 0:
+                axis.set_ylabel(unit)
+            axis.set_ylim(bottom=0)
+            axis.margins(y=0.25)
+    figure.tight_layout(h_pad=2)
+    setup_legend(figure, 1.04 + 0.04 * ((len(SETUPS) - 1) // 4))
+    save(figure, out, "sandbox-resources", record)
+
+
 def stacked_panel(axis, per, bars, stages, unit, fmt):
     """Horizontal stacked bars at bars' positions, from per-run stage lists;
     returns the longest bar."""
@@ -314,6 +363,7 @@ def resource_series(entry, task):
     return {"harness_cpu": cpu_rate(by_component.get("harness", {}), origin),
             "sandbox_cpu": cpu_rate(by_component.get("sandbox", {}), origin),
             "harness_memory": memory_mib(by_component.get("harness", {}), origin),
+            "sandbox_memory": memory_mib(by_component.get("sandbox", {}), origin),
             "warm": warm}
 
 
@@ -321,6 +371,7 @@ RESOURCE_PANELS = [
     ("harness_cpu", "Harness CPU", "CPU, cores", CPU_LIMIT, "2-CPU limit"),
     ("sandbox_cpu", "Sandbox CPU", "CPU, cores", CPU_LIMIT, "2-CPU limit"),
     ("harness_memory", "Harness memory", "memory, MiB", None, None),
+    ("sandbox_memory", "Sandbox memory", "memory, MiB", None, None),
 ]
 
 
@@ -339,7 +390,7 @@ def plot_resources(rows, entries, task, out, table, record):
                     series[(harness, backend)] = (repetition, found)
     if not series:
         return
-    figure, axes = plt.subplots(len(RESOURCE_PANELS), len(HARNESSES), figsize=(13 * len(HARNESSES) / 2, 7.4), sharex="col", sharey="row", squeeze=False)
+    figure, axes = plt.subplots(len(RESOURCE_PANELS), len(HARNESSES), figsize=(13 * len(HARNESSES) / 2, 2.45 * len(RESOURCE_PANELS) + 0.05), sharex="col", sharey="row", squeeze=False)
     for c, (harness, harness_label) in enumerate(HARNESSES):
         for r, (key, title, ylabel, limit, limit_label) in enumerate(RESOURCE_PANELS):
             axis = axes[r][c]
@@ -353,7 +404,7 @@ def plot_resources(rows, entries, task, out, table, record):
                 if found["warm"] is not None:
                     axis.axvline(found["warm"], color=SETUP_COLOR[backend], linewidth=0.8, linestyle=(0, (1, 2)))
                 if values:
-                    unit = " (MiB)" if key == "harness_memory" else " (cores)"
+                    unit = " (MiB)" if key.endswith("_memory") else " (cores)"
                     table.append(["task-resources", harness, task, backend,
                                   "%s peak%s, repetition %s" % (title, unit, repetition), round(max(values), 2)])
             axis.axvline(0, color=MUTED, linewidth=0.9)
@@ -394,6 +445,7 @@ def main():
     table, record = [], []
     plot_end_to_end(rows, out, table, record)
     plot_after(rows, out, table, record)
+    plot_sandbox_resources(rows, out, table, record)
     tasks = os.path.join(out, "tasks")
     os.makedirs(tasks, exist_ok=True)
     for task in TASKS:

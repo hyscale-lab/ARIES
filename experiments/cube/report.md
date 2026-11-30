@@ -201,13 +201,22 @@ seconds; per tool call is from warm `mb-ten-calls`:
 | CPU, peak in `mb-cpu` | 107% | 106% | 113% | 107% |
 | Memory, peak | 1–8 MiB | 17–31 MiB | 1–8 MiB | 21–33 MiB |
 
-![mb-cpu's harness and sandbox CPU and harness memory over time](results/20261130-e5-2630v3-2/figures/tasks/mb-cpu-resources.png)
+![Sandbox CPU and memory per setup and task](results/20261130-e5-2630v3-2/figures/sandbox-resources.png)
+
+The sandbox's CPU and memory over time in `mb-cpu`, for the run with the
+median cold latency. The bottom row is the sandbox's memory:
+
+![mb-cpu's harness and sandbox CPU and memory over time](results/20261130-e5-2630v3-2/figures/tasks/mb-cpu-resources.png)
 
 - **Idle cost:** a microVM idles at about 0.08 cores: the guest kernel, envd
   and the VMM. A pod's `sleep` costs nothing. This is the same overhead Kata
   showed in Phase 1, where its VM held about 335 MiB; Cube's sandbox holds far
   less, because it resumes from a snapshot instead of booting.
 - **Under load:** `mb-cpu`'s command reads as one core in both.
+- **A microVM's memory only grows.** Over a task, the Cube sandbox's working
+  set climbs from about 3 MiB to 28–34 MiB and stays there. The pod's rises
+  only while a command runs, to 8 MiB under `mb-cpu`, and drops back to under
+  1 MiB.
 - **Memory is a lower bound for Cube.** The working set counts the pages the
   microVM touched after it was restored. Snapshot pages it only reads are
   shared page cache, not charged to it.

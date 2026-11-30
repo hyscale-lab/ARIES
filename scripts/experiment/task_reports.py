@@ -210,7 +210,7 @@ def figures(campaign, task):
     for name, title, alt in (
             ("breakdown", "Time breakdown", "Cold and warm stages, and what follows the answer, per setup"),
             ("resources", "Resources over time",
-             "Harness and sandbox CPU and harness memory over time, per setup, for the median run")):
+             "Harness and sandbox CPU and memory over time, per setup, for the median run")):
         path = "figures/tasks/%s-%s.png" % (task, name)
         if os.path.exists(os.path.join(campaign, path)):
             out += ["### %s" % title, "", "![%s](../%s)" % (alt, path), ""]
