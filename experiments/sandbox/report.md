@@ -337,7 +337,8 @@ other. All 70 measured runs succeeded, and all 350 task runs were solved. Its
 ## Open items
 
 - The bridge for this branch is now published as
-  `ghcr.io/hyscale-lab/aries-bridge:v1-61da2d749c30`, with the warm-pool and
+  `ghcr.io/hyscale-lab/aries-bridge:v1-460e7d39e130` (first pushed as
+  `v1-61da2d749c30`, before the branch's history was rewritten), with the warm-pool and
   cube changes. The campaigns used images built from their commits and loaded
   onto the workers (`bridge_repository`).
 - Settle OpenClaw's longer harness start under warm pools with an interleaved

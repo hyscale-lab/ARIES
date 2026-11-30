@@ -153,7 +153,10 @@ For warm experiments, it then draws the figures with
   overhead against native (start-up, cold and warm latency, cost per tool
   call, warm harness logic);
 - links to the per-task reports, the run counts and the runs left out;
-- the provenance, from `meta.json`;
+- the provenance, from `meta.json`. The `tool-sandbox-comparison` branch's
+  history was rewritten on 2026-11-30, so campaigns run from it before then
+  cite commits that no longer exist; `experiments/rewritten-commits.tsv`
+  gives each old commit's new one, with the same content;
 - `notes.md`, copied in verbatim. Write interpretation there, with headings
   from `###` down, never in `report.md`.
 

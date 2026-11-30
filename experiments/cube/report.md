@@ -261,7 +261,9 @@ median cold latency. The bottom row is the sandbox's memory:
 - **Bridge image:** the campaign's bridge was built from commit `8b70db0` and
   loaded onto both workers, as `aries-local/aries-bridge:v1-61da2d749c30`.
   The same revision has since been published as
-  `ghcr.io/hyscale-lab/aries-bridge:v1-61da2d749c30`, which later runs pull.
+  `ghcr.io/hyscale-lab/aries-bridge:v1-61da2d749c30`. After the branch's
+  history was rewritten, the same image also carries the new revision's tag,
+  `v1-460e7d39e130`, which later runs pull.
 
 ## Code changes
 
