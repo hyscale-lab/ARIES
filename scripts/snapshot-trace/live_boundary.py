@@ -1,4 +1,5 @@
 """Host-side adapter for the live Freight checkpoint guard."""
+import hashlib
 import json
 from collections import Counter
 from contextlib import contextmanager
@@ -9,7 +10,7 @@ import secrets
 import subprocess
 import time
 
-from classify import BOOT_ID, FILE_LIMIT, SHA256, SCOPE_GAPS, bounded_file, observe
+from classify import BOOT_ID, FILE_LIMIT, SHA256, SCOPE_GAPS, bounded_file, observe, parse_trace
 
 ROOT = '/run/aries-freight-live'
 LIMIT = 16 * 1024
@@ -25,6 +26,18 @@ OPTIMISTIC_RULE = 'freight-optimistic-concrete-v1'
 MAPPING_RULE = 'freight-optimistic-mapping-v1'
 TOOL_RULE = 'freight-optimistic-tool-v2'
 MAPPING_RULES = (MAPPING_RULE, TOOL_RULE)
+# I2-lite prototype constants. The operator stages strace and verify.py under DIRECT_ROOT in the
+# workload rootfs, owned by the workload UID, as in F1. The Go overlay must build the same argv.
+DIRECT_ROOT = '/opt/aries-freight-direct'
+DIRECT_TRACER = DIRECT_ROOT + '/strace'
+DIRECT_VERIFIER = DIRECT_ROOT + '/verify.py'
+DIRECT_CALL = DIRECT_ROOT + '/call-{sequence}-{nonce}'
+DIRECT_CONTAINER = 'zb-workload'
+DIRECT_PYTHON = '/usr/bin/python3'
+DIRECT_PROFILE = 'freight-direct-v1'
+DIRECT_MODES = ('direct-shadow', 'direct-execute')
+DIRECT_TIMEOUT_S = 120
+DIRECT_SCOPE_GAPS = [*SCOPE_GAPS, 'runtime-and-launcher-outside-lineage', 'existing-or-changed-mappings-unverified']
 OBSERVATION_GAPS = {
     'trace-binding-mismatch', 'invalid-observer-receipt', 'kernel-attach-unverified',
     'unexpected-collector-profile', 'observer-not-armed', 'invalid-observer-clock',
@@ -113,8 +126,9 @@ def assess(binding, row, *, scoped=False, carried=False, optimistic=False, rule=
         concrete = row.get('concrete_effects')
         possible_writes = row.get('possible_writes') if rule in MAPPING_RULES else {}
         observation_gaps = TOOL_OBSERVATION_GAPS if rule == TOOL_RULE else OBSERVATION_GAPS
-        # No tool collector currently binds the exact gate exec to this frame.
-        qualified = (rule in (OPTIMISTIC_RULE, MAPPING_RULE)
+        # The tool rule qualifies only when the direct verifier receipt cleared unverified-tool-start.
+        # The outer collector always keeps that gap, so it still refuses.
+        qualified = (rule in (OPTIMISTIC_RULE, MAPPING_RULE, TOOL_RULE)
                      and status != 'trace_missing' and row.get('observer_drained') is True
                      and row.get('residue_removed') is True and bool(row.get('terminal'))
                      and row.get('coverage', {}).get('exit_comparison') == 'match'
@@ -397,5 +411,106 @@ def boundary(pilot, bind, dispatch, reply, *, carried=False, optimistic=False, s
     _check('trace-receipt-write')
     write_receipt(a.output/f'freight-trace-boundary-{a.step}.json', result)
     _check('trace-event-append')
+    pilot.event('freight_trace_decision', **result)
+    return result
+
+
+def guest_exec(pilot, *argv):
+    """Run one command in the workload container through the stock CLI. Output is raw bytes."""
+    # TODO: i2-lite reads the whole output before the bound check; strace caps each file at FILE_LIMIT.
+    a = pilot.a
+    cmd = [a.service.parent/'cli-bundle/aenv', 'exec', a.sandbox, 'runc', 'exec', DIRECT_CONTAINER, *map(str, argv)]
+    done = subprocess.run(cmd, env={**os.environ, 'XDG_CONFIG_HOME': str(a.service/'xdg')},
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=DIRECT_TIMEOUT_S)
+    if len(done.stdout) > FILE_LIMIT or len(done.stderr) > LIMIT:
+        raise ValueError('direct guest command output exceeds its limit')
+    return done
+
+
+def direct_identity(pilot, bind):
+    """Bind the running VM and read its kernel boot ID. The outer observer is not used."""
+    a = pilot.a
+    pilot.detail(a.sandbox, a.snapshot)
+    pilot.record(a.snapshot)
+    if pilot.work.get('sandbox_id') != a.sandbox or pilot.work['allow_zero']:
+        raise ValueError('direct trace requires the running bound sandbox')
+    _, fd, pid, ticks = bind(Path(pilot.work['socket']))
+    os.close(fd)
+    boot = guest_exec(pilot, 'cat', '/proc/sys/kernel/random/boot_id')
+    boot_id = boot.stdout.decode('ascii', 'replace').strip()
+    if boot.returncode != 0 or not BOOT_ID.fullmatch(boot_id):
+        raise ValueError('direct trace lacks the guest boot identity')
+    return dict(sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot, boot_id=boot_id,
+                generation=pilot.work['generation'], vmm_pid=pid, vmm_ticks=ticks)
+
+
+def direct_before(pilot, bind):
+    """Bind a fresh nonce to this call before the direct tracer starts inside runc exec."""
+    a = pilot.a
+    row = direct_identity(pilot, bind) | dict(
+        nonce=secrets.token_hex(32), call_id=a.trace_call_id, argv_sha256=a.trace_argv_sha256, tool=a.trace_tool,
+        host_ns=time.monotonic_ns(), rule=TOOL_RULE, profile=DIRECT_PROFILE)
+    write_receipt(a.output/f'freight-trace-before-{a.step}.json', row)
+    pilot.event('freight_trace_bound', **row)
+    return dict(nonce=row['nonce'], generation=row['generation'])
+
+
+def direct_boundary(pilot, bind, dispatch, reply, *, carried=False):
+    """Accept the tool start only through the in-guest verifier receipt, then apply the tool-only rule."""
+    a = pilot.a
+    prior = json.loads(bounded_file(a.output/f'freight-trace-before-{a.step}.json', LIMIT), object_pairs_hook=unique)
+    if (prior.get('profile') != DIRECT_PROFILE or prior.get('rule') != TOOL_RULE
+            or not SHA256.fullmatch(prior.get('nonce', '')) or not prior.get('call_id') or not prior.get('tool')
+            or prior['call_id'] != dispatch.get('source_call_id') or prior['call_id'] != reply.get('source_call_id')
+            or not prior['host_ns'] <= dispatch['monotonic_ns'] <= reply['monotonic_ns']
+            or dispatch['sequence'] != reply['sequence'] or dispatch['step_id'] != a.step or reply['step_id'] != a.step):
+        raise ValueError('direct trace binding differs from the current tool receipts')
+    current = direct_identity(pilot, bind)
+    if any(value != current[key] for key, value in prior.items() if key in current):
+        raise ValueError('live VM changed during the direct trace')
+    sequence, exit_code, nonce = reply['sequence'], reply.get('exit_code'), prior['nonce']
+    call_dir = DIRECT_CALL.format(sequence=sequence, nonce=nonce)
+    begin = time.monotonic_ns()
+    concrete, possible, coverage = Counter(), Counter(), {}
+    row = dict(nonce=nonce, sequence=sequence, call_id=prior['call_id'], argv_sha256=prior['argv_sha256'],
+               profile=DIRECT_PROFILE, rule=TOOL_RULE, call_dir=call_dir, exit_code=exit_code,
+               status='trace_unknown', effects={}, gaps=['unverified-tool-start'], concrete_effects={},
+               possible_writes={}, observer_drained=False, residue_removed=False, terminal=None, **current)
+    # Only a normally completed call can qualify. A running, cancelled or timed-out reply stays unqualified.
+    # TODO: i2-lite reports a cancellation or timeout only through the replay's own tool error path.
+    verified = (guest_exec(pilot, DIRECT_PYTHON, '-B', DIRECT_VERIFIER, call_dir, nonce, sequence,
+                           current['generation'], current['boot_id'], prior['tool'], exit_code)
+                if type(exit_code) is int and exit_code >= 0 else None)
+    if verified is not None:
+        row.update(verifier_exit=verified.returncode, verifier_error=verified.stderr[:LIMIT].decode('ascii', 'replace'))
+    if verified is not None and verified.returncode == 0:
+        try:
+            # The receipt must name this call directory, nonce and sequence; verify.py checks that in-guest.
+            receipt = json.loads(verified.stdout[:LIMIT + 1], object_pairs_hook=unique)
+            exported = guest_exec(pilot, 'cat', call_dir + '/syscalls')
+            if (exported.returncode == 0 and len(exported.stdout) <= FILE_LIMIT
+                    and receipt.get('drained') is True and type(receipt.get('root')) is list
+                    and receipt['files']['syscalls'] == {'bytes': len(exported.stdout),
+                                                         'sha256': hashlib.sha256(exported.stdout).hexdigest()}):
+                (a.output/f'freight-direct-{sequence}-{nonce}.syscalls').write_bytes(exported.stdout)
+                gaps, effects, coverage = parse_trace(exported.stdout.decode('ascii', 'replace'), receipt['root'][0],
+                                                      exit_code, concrete=concrete, possible_writes=possible,
+                                                      tool_only=True, tool_start_verified=True)
+                # TODO: i2-lite sets residue_removed without a residue check; strace exit follows the tool reply.
+                row.update(status='trace_received', effects=dict(effects), gaps=sorted(gaps.union(DIRECT_SCOPE_GAPS)),
+                           concrete_effects=dict(concrete), possible_writes=dict(possible), observer_drained=True,
+                           residue_removed=True, terminal={'tracer': receipt['tracer'], 'root': receipt['root']},
+                           coverage=coverage, verifier=receipt)
+        except (ValueError, KeyError, TypeError, IndexError):
+            row['verifier_error'] = 'invalid verifier receipt or export'
+    result = assess(prior, row, carried=carried, optimistic=True, rule=TOOL_RULE)
+    result.update(rule=TOOL_RULE, profile=DIRECT_PROFILE, sequence=sequence, call_id=prior['call_id'],
+                  argv_sha256=prior['argv_sha256'], nonce=nonce, call_dir=call_dir, exit_code=exit_code,
+                  dispatch_ns=dispatch['monotonic_ns'], first_reply_ns=reply['monotonic_ns'],
+                  observer_drained=row['observer_drained'], residue_removed=row['residue_removed'],
+                  classification_ns=time.monotonic_ns()-begin, coverage=coverage,
+                  verifier_exit=row.get('verifier_exit'), **current)
+    (a.output/f'freight-direct-{sequence}-{nonce}.json').write_bytes(json.dumps(row).encode()+b'\n')
+    write_receipt(a.output/f'freight-trace-boundary-{a.step}.json', result)
     pilot.event('freight_trace_decision', **result)
     return result

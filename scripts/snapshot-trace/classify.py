@@ -256,7 +256,7 @@ def effect(name, args, value):
 
 
 def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possible_writes=None,
-                tool_only=False):
+                tool_only=False, tool_start_verified=False):
     gaps, effects = set(), Counter()
     unavailable, saturated = Counter(), False
     pending, terminals = {}, {}
@@ -264,8 +264,9 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
     exec_time, root_end = None, None
     after_root = set()
     sentinel_mutation = False
-    if tool_only:
-        # The current collector cannot attest the exact exec at the gate.
+    if tool_only and not tool_start_verified:
+        # The outer collector cannot attest the exact exec at the gate.
+        # Only the direct verifier receipt of the same call directory, nonce and sequence may clear this gap.
         gaps.add("unverified-tool-start")
     if raw and not raw.endswith("\n"):
         gaps.add("partial-record")
