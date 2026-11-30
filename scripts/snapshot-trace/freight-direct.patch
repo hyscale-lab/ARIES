@@ -1,0 +1,347 @@
+--- a/cmd/aries-agentenv-replay/guest.go
++++ b/cmd/aries-agentenv-replay/guest.go
+@@ -24,6 +24,7 @@
+ 	shell                                   string
+ 	client                                  *http.Client
+ 	traceNonce, traceCallID                 string
++	traceGeneration                         int
+ }
+ 
+ type processConfig struct {
+--- a/cmd/aries-agentenv-replay/freight_lifecycle.go
++++ b/cmd/aries-agentenv-replay/freight_lifecycle.go
+@@ -12,6 +12,7 @@
+ 	"net/url"
+ 	"os"
+ 	"path/filepath"
++	"slices"
+ 	"strconv"
+ 
+ 	"github.com/hyscale-lab/aries/pkg/replay"
+@@ -24,14 +25,42 @@
+ 
+ const freightTraceRoot = "/run/aries-freight-live"
+ 
++// I2-lite prototype constants. They must match DIRECT_ROOT, DIRECT_TRACER and DIRECT_CALL in live_boundary.py.
++const (
++	freightDirectRoot   = "/opt/aries-freight-direct"
++	freightDirectTracer = freightDirectRoot + "/strace"
++	freightDirectCall   = freightDirectRoot + "/call-%d-%s"
++)
++
++func directFreight(mode string) bool {
++	return mode == "direct-shadow" || mode == "direct-execute"
++}
++
+ func optimisticFreight(mode string) bool {
+-	return mode == "optimistic-shadow" || mode == "optimistic-execute"
++	return mode == "optimistic-shadow" || mode == "optimistic-execute" || directFreight(mode)
++}
++
++func executeFreight(mode string) bool {
++	return mode == "optimistic-execute" || mode == "direct-execute"
+ }
+ 
+ func (g *guest) traceProcess(p processConfig, c replay.Call) (processConfig, error) {
+ 	if c.ToolCallID != g.traceCallID {
+ 		return processConfig{}, errors.New("live trace nonce is bound to a different call")
+ 	}
++	if directFreight(*freightLiveTrace) {
++		// runc exec [--cwd C] CONTAINER TOOL ARGS... becomes
++		// runc exec [--cwd C] CONTAINER TRACER --freight-evidence CALL_DIR NONCE SEQ GEN -- TOOL ARGS...
++		// TODO: i2-lite adds no check here; the tracer itself refuses a non-absolute tool path.
++		container := slices.Index(p.Args, g.container)
++		if p.Command != g.runtime || container < 0 {
++			return processConfig{}, errors.New("direct trace requires the container command")
++		}
++		p.Args = slices.Insert(p.Args, container+1, freightDirectTracer, "--freight-evidence",
++			fmt.Sprintf(freightDirectCall, c.Sequence, g.traceNonce), g.traceNonce,
++			strconv.FormatUint(c.Sequence, 10), strconv.Itoa(g.traceGeneration), "--")
++		return p, nil
++	}
+ 	p.Args = append([]string{"--live", freightTraceRoot, g.traceNonce, p.Command}, p.Args...)
+ 	p.Command = freightTraceRoot + "/guest-trace"
+ 	return p, nil
+@@ -108,8 +137,12 @@
+ 		if err != nil {
+ 			return err
+ 		}
++		tool := p.Command
++		if container := slices.Index(p.Args, l.g.container); container >= 0 {
++			tool = p.Args[container+1]
++		}
+ 		reply, err := l.exchange(ctx, "trace-before", step, nil, "--trace-call-id", call.ToolCallID,
+-			"--trace-argv-sha256", fmt.Sprintf("%x", sha256.Sum256(raw)))
++			"--trace-argv-sha256", fmt.Sprintf("%x", sha256.Sum256(raw)), "--trace-tool", tool)
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -117,7 +150,7 @@
+ 		if err != nil || len(nonce) != 32 {
+ 			return errors.New("missing fresh live trace nonce")
+ 		}
+-		l.g.traceNonce, l.g.traceCallID = reply.Nonce, call.ToolCallID
++		l.g.traceNonce, l.g.traceCallID, l.g.traceGeneration = reply.Nonce, call.ToolCallID, reply.Generation
+ 		return nil
+ 	}
+ 	return errors.New("no live trace call at the pre-tool boundary")
+@@ -165,7 +198,7 @@
+ 		return false, err
+ 	}
+ 	if msg.Action != action && msg.Action != "live" &&
+-		!(l.liveTrace == "optimistic-execute" && action == "checkpoint" && msg.Action == "skip" && deadline > 0) {
++		!(executeFreight(l.liveTrace) && action == "checkpoint" && msg.Action == "skip" && deadline > 0) {
+ 		return false, errors.New("provider returned an unexpected boundary action")
+ 	}
+ 	l.action, l.carried = msg.Action, msg.Action == "live"
+--- a/cmd/aries-agentenv-replay/lifecycle.go
++++ b/cmd/aries-agentenv-replay/lifecycle.go
+@@ -113,7 +113,10 @@
+ 	return msg, nil
+ }
+ 
+-type lifecycleReply struct{ Snapshot, Sandbox, Token, Action, Nonce string }
++type lifecycleReply struct {
++	Snapshot, Sandbox, Token, Action, Nonce string
++	Generation                              int
++}
+ 
+ func (l *stockLifecycle) invoke(ctx context.Context, phase string, step int, suspended func() error) error {
+ 	done, err := l.exchange(ctx, phase, step, suspended)
+--- a/cmd/aries-agentenv-replay/freight_lifecycle_test.go
++++ b/cmd/aries-agentenv-replay/freight_lifecycle_test.go
+@@ -5,6 +5,7 @@
+ 	"fmt"
+ 	"os"
+ 	"path/filepath"
++	"slices"
+ 	"strings"
+ 	"testing"
+ 	"time"
+@@ -282,3 +283,21 @@
+ 		t.Fatal("stale binding wrapped a different tool")
+ 	}
+ }
++
++func TestDirectTraceInsertsTracerBeforeUnchangedToolArgv(t *testing.T) {
++	*freightLiveTrace = "direct-shadow"
++	t.Cleanup(func() { *freightLiveTrace = "" })
++	nonce := strings.Repeat("b", 64)
++	g := guest{container: "zb-workload", runtime: "runc", traceNonce: nonce, traceCallID: "current", traceGeneration: 2}
++	wrapped, err := g.traceProcess(processConfig{"runc", []string{"exec", "--cwd", "/workspace", "zb-workload", "/bin/bash", "-c", "echo canary"}, ""},
++		replay.Call{ToolCallID: "current", Sequence: 3})
++	want := []string{"exec", "--cwd", "/workspace", "zb-workload", freightDirectTracer, "--freight-evidence",
++		freightDirectRoot + "/call-3-" + nonce, nonce, "3", "2", "--", "/bin/bash", "-c", "echo canary"}
++	if err != nil || wrapped.Command != "runc" || wrapped.CWD != "" || !slices.Equal(wrapped.Args, want) {
++		t.Fatalf("direct launch changed the tool argv: %v (%v)", wrapped, err)
++	}
++	if _, err := g.traceProcess(processConfig{"runc", []string{"exec", "zb-workload", "/bin/bash"}, ""},
++		replay.Call{ToolCallID: "old", Sequence: 3}); err == nil {
++		t.Fatal("stale binding wrapped a different tool")
++	}
++}
+--- a/scripts/zb-trace/stock/checkpoint.py
++++ b/scripts/zb-trace/stock/checkpoint.py
+@@ -26,6 +26,11 @@
+ FREIGHT_STEPS = (4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 20)
+ FREIGHT_SEED = '01a22655-3ec1-79b1-bdff-6e8f54771b9b'
+ FREIGHT_ARMS = ('stock', 'release-pin-unsafe')
++# I2-lite prototype: the direct tracer runs inside runc exec (live_boundary.DIRECT_MODES). It reuses the
++# optimistic Consider, release and restore path with its own trace source.
++DIRECT_MODES = ('direct-shadow', 'direct-execute')
++OPTIMISTIC_MODES = ('optimistic-shadow', 'optimistic-execute', *DIRECT_MODES)
++EXECUTE_MODES = ('optimistic-execute', 'direct-execute')
+ FREIGHT_CENSUS = r'''set -eu
+ export LC_ALL=C
+ tcp_count() {
+@@ -210,7 +215,7 @@
+ 
+ @contextmanager
+ def provider_lock(a):
+-    if a.freight_live_trace not in ('optimistic-shadow', 'optimistic-execute'):
++    if a.freight_live_trace not in OPTIMISTIC_MODES:
+         yield
+         return
+     with (a.output/'freight-optimistic.lock').open('a') as guard:
+@@ -285,7 +290,7 @@
+     def consider(self, *, sentinel=None):
+         a = self.a
+         live_trace = getattr(a, 'freight_live_trace', None)
+-        optimistic = live_trace in ('optimistic-shadow', 'optimistic-execute')
++        optimistic = live_trace in OPTIMISTIC_MODES
+         traced = live_trace == 'on' or optimistic
+         start = now()
+         sequence = FREIGHT_STEPS.index(a.step) + 1
+@@ -316,10 +321,13 @@
+                     reason = 'first_reply_running'
+                 elif allowed:
+                     if traced:
+-                        from live_boundary import boundary
++                        from live_boundary import boundary, direct_boundary
+                         dispatch, = [r for r in rows if r['event'] == 'tool_dispatch' and r['sequence'] == sequence]
+-                        trace = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace,
+-                                         optimistic=optimistic, sentinel=sentinel)
++                        if live_trace in DIRECT_MODES:
++                            trace = direct_boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace)
++                        else:
++                            trace = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace,
++                                             optimistic=optimistic, sentinel=sentinel)
+                         trace_status = trace['status']
+                         current = self.census()
+                         allowed = progress_allows_pause(current, expected)
+@@ -341,7 +349,7 @@
+                                 reason = 'no_own_publication'
+                             elif nominated:
+                                 reason = 'optimistic_candidate'
+-                                if live_trace == 'optimistic-execute':
++                                if live_trace in EXECUTE_MODES:
+                                     action = 'skip'
+                     elif not allowed:
+                         reason = 'workload_or_feed_progress'
+@@ -379,6 +387,9 @@
+             edge(self, phase, identity, snapshot)
+ 
+     def trace_before(self):
++        if self.a.freight_live_trace in DIRECT_MODES:
++            from live_boundary import direct_before
++            return direct_before(self, bind)
+         from live_boundary import before
+         return before(self, bind)
+ 
+@@ -414,7 +425,7 @@
+ 
+     def optimistic_transition(self, proc, pid, ticks):
+         """Check the never-reused boundary and recheck pause before native action."""
+-        from live_boundary import OPTIMISTIC_RULE, LIMIT, bounded_file, unique
++        from live_boundary import OPTIMISTIC_RULE, TOOL_RULE, LIMIT, bounded_file, unique
+ 
+         a = self.a
+         rows = [json.loads(line) for line in self.events.read_text().splitlines()]
+@@ -423,13 +434,14 @@
+                            object_pairs_hook=unique)
+         if (decision['action'] != a.phase or decision['mode'] != a.freight_live_trace
+                 or not decision['trace_nonce'] or decision['trace_nonce'] != trace['nonce']
+-                or decision['sequence'] != trace['sequence'] or trace['rule'] != OPTIMISTIC_RULE
++                or decision['sequence'] != trace['sequence']
++                or trace['rule'] != (TOOL_RULE if a.freight_live_trace in DIRECT_MODES else OPTIMISTIC_RULE)
+                 or trace['observer_drained'] is not True or trace['residue_removed'] is not True
+                 or (decision['source_sandbox_id'], trace['sandbox_id'], self.work.get('sandbox_id')) != (a.sandbox,)*3
+                 or (decision['parent_snapshot_id'], trace['parent_snapshot_id']) != (a.snapshot,)*2
+                 or (trace['vmm_pid'], trace['vmm_ticks'], trace['generation']) != (pid, ticks, self.work['generation'])
+                 or self.work['allow_zero']
+-                or a.phase == 'skip' and (a.freight_live_trace != 'optimistic-execute' or a.snapshot == FREIGHT_SEED
++                or a.phase == 'skip' and (a.freight_live_trace not in EXECUTE_MODES or a.snapshot == FREIGHT_SEED
+                     or decision['reason'] != 'optimistic_candidate' or trace['candidate'] is not True
+                     or not decision['next_request_ns'] or a.step == FREIGHT_STEPS[-1])
+                 or any(r['step'] == a.step and r['event'] in (
+@@ -512,7 +524,7 @@
+ 
+     def skip(self):
+         a = self.a
+-        optimistic = getattr(a, 'freight_live_trace', None) == 'optimistic-execute'
++        optimistic = getattr(a, 'freight_live_trace', None) in EXECUTE_MODES
+         ready = None if optimistic else self.freight_skip_source()
+         target = '/sandboxes/' + a.sandbox
+         self.detail(a.sandbox, a.snapshot)
+@@ -575,7 +587,7 @@
+             try:
+                 if process_status(proc)[1] != ticks:
+                     raise ValueError('source process changed before checkpoint')
+-                if getattr(a, 'freight_live_trace', None) in ('optimistic-shadow', 'optimistic-execute'):
++                if getattr(a, 'freight_live_trace', None) in OPTIMISTIC_MODES:
+                     if self.optimistic_transition(proc, pid, ticks) is None:
+                         return dict(action='live')
+                 self.roles['recording'] = dict(generation=self.work['generation'], socket=None, allow_zero=False)
+@@ -678,7 +690,7 @@
+             exits = [r for r in rows if r['event'] == 'source_exit']
+             if getattr(a, 'freight_live_trace', None) and exits:
+                 self.host_cut('before-restore-post', (exits[-1]['source_pid'], exits[-1]['source_start_ticks']))
+-        if getattr(a, 'freight_live_trace', None) in ('optimistic-shadow', 'optimistic-execute'):
++        if getattr(a, 'freight_live_trace', None) in OPTIMISTIC_MODES:
+             release = exits[-1]
+             hashes = self.latest_freight_catalog(rows)
+             if (release['source_sandbox_id'], release['snapshot_id']) != (a.sandbox, a.snapshot):
+@@ -720,7 +732,7 @@
+         return dict(snapshot=a.snapshot, sandbox=sandbox, token=detail['envdAccessToken'])
+ 
+     def audit(self):
+-        if getattr(self.a, 'freight_live_trace', None) in ('optimistic-shadow', 'optimistic-execute'):
++        if getattr(self.a, 'freight_live_trace', None) in OPTIMISTIC_MODES:
+             from live_boundary import LIMIT, bounded_file, export, identity
+ 
+             a = self.a
+@@ -731,7 +743,9 @@
+                 raise ValueError('Freight final inspection lacks a bound and idle guest')
+             final = FREIGHT_STEPS[-1]
+             staged = a.output/f'freight-trace-before-{final}.json'
+-            if staged.exists() and not (a.output/f'freight-trace-boundary-{final}.json').exists():
++            # TODO: i2-lite has no outer observer to drain; the tracer exits with the tool reply.
++            if (a.freight_live_trace not in DIRECT_MODES and staged.exists()
++                    and not (a.output/f'freight-trace-boundary-{final}.json').exists()):
+                 prior = json.loads(bounded_file(staged, LIMIT))
+                 current = identity(self, bind)
+                 if any(prior[k] != v for k, v in current.items() if k != 'identity_duration_ns'):
+@@ -884,8 +898,9 @@
+     p.add_argument('--progress', choices=('eligible', 'tool_progress', 'no_following_work'))
+     p.add_argument('--proposed', choices=('checkpoint', 'skip', 'live'))
+     p.add_argument('--nomination-block', choices=('', 'carried_live_progress', 'no_call_one_publication'), default='')
+-    p.add_argument('--freight-live-trace', choices=('off', 'on', 'optimistic-shadow', 'optimistic-execute'))
++    p.add_argument('--freight-live-trace', choices=('off', 'on', *OPTIMISTIC_MODES))
+     p.add_argument('--trace-call-id')
++    p.add_argument('--trace-tool')
+     p.add_argument('--trace-argv-sha256')
+     p.add_argument('--next-request-ns', type=int, default=0)
+     p.add_argument('--carried-trace', action='store_true')
+@@ -898,13 +913,14 @@
+     if a.phase == 'consider' and (not a.progress or not a.proposed or a.step not in FREIGHT_STEPS):
+         p.error('Freight boundary requires the frozen step and actual progress decision')
+     if a.freight_live_trace and (a.freight_disposable_arm != 'stock' or a.phase == 'prefix-audit'
+-                                 or a.phase == 'skip' and a.freight_live_trace != 'optimistic-execute'):
++                                 or a.phase == 'skip' and a.freight_live_trace not in EXECUTE_MODES):
+         p.error('live trace requires full disposable Freight; only optimistic-execute can skip')
+     if a.phase in ('trace-before', 'trace-probe') and not a.freight_live_trace:
+         p.error('live trace boundary phase requires an explicit comparison arm')
+     if a.phase == 'trace-before' and (a.freight_live_trace == 'off' or a.step not in FREIGHT_STEPS
+             or not re.fullmatch(r'call_[A-Za-z0-9]{1,128}', a.trace_call_id or '')
+-            or not re.fullmatch(r'[0-9a-f]{64}', a.trace_argv_sha256 or '')):
++            or not re.fullmatch(r'[0-9a-f]{64}', a.trace_argv_sha256 or '')
++            or a.freight_live_trace in DIRECT_MODES and not re.fullmatch(r'/[a-zA-Z0-9_./+-]+', a.trace_tool or '')):
+         p.error('invalid current trace call binding')
+     with provider_lock(a):
+         pilot = Pilot(a)
+--- a/scripts/zb-trace/stock/run-pilot.py
++++ b/scripts/zb-trace/stock/run-pilot.py
+@@ -15,7 +15,7 @@
+ from urllib.parse import urlsplit
+ import urllib.request
+ 
+-from checkpoint import FREIGHT_ARMS, FREIGHT_SEED, managed_layers, progress_allows_pause
++from checkpoint import DIRECT_MODES, FREIGHT_ARMS, FREIGHT_SEED, OPTIMISTIC_MODES, managed_layers, progress_allows_pause
+ 
+ FREIGHT_OUTPUT = '/workspace/dispatch'
+ FREIGHT_SHA256 = 'c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363'
+@@ -105,10 +105,11 @@
+             raise ValueError('disposable Freight must start from its own restore of the pinned seed')
+         cmd += ['-freight-disposable-arm', a.freight_disposable_arm]
+         if getattr(a, 'freight_live_trace', None):
+-            pins = (prep/'freight-live-pins.json').read_bytes()
+-            if len(pins) > 4096:
+-                raise ValueError('live observer pin document too large')
+-            (a.output/'freight-live-pins.json').write_bytes(pins)
++            if a.freight_live_trace not in DIRECT_MODES:  # the direct tracer has no outer observer pins
++                pins = (prep/'freight-live-pins.json').read_bytes()
++                if len(pins) > 4096:
++                    raise ValueError('live observer pin document too large')
++                (a.output/'freight-live-pins.json').write_bytes(pins)
+             cmd += ['-freight-live-trace', a.freight_live_trace]
+         if a.freight_prefix_only:
+             cmd += ['-freight-prefix-only']
+@@ -261,7 +262,7 @@
+     parser.add_argument('--freight-disposable-arm', choices=FREIGHT_ARMS)
+     parser.add_argument('--freight-prefix-only', action='store_true',
+                         help='sacrificial Freight preflight, no fourth tool or full-session oracle')
+-    parser.add_argument('--freight-live-trace', choices=('off', 'on', 'optimistic-shadow', 'optimistic-execute'))
++    parser.add_argument('--freight-live-trace', choices=('off', 'on', *OPTIMISTIC_MODES))
+     parser.add_argument('--socket',type=Path,help='restored VMM API socket verified independently for this sandbox')
+     args = parser.parse_args()
+     if args.freight_disposable_arm and (not args.checkpoint or args.deep or not args.tb41_dir or args.socket):
