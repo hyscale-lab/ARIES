@@ -110,7 +110,7 @@ what checkpoint and restore cost.
 | | Idle Python pod | OpenClaw gateway | Hermes harness (ARIES pod) |
 | --- | --- | --- | --- |
 | How it ran | Standalone | Standalone, same image, config and limits as ARIES | Created by ARIES mid-run |
-| Checkpoint call | 1.3 s | 16.9 s (CRIU's dump: 1.3 s) | 21.7 and 22.1 s |
+| Checkpoint call | 1.3 s | 16.9 s (CRIU's dump: 1.3 s) | 21.9 s (mean of 2) |
 | Archive | 4.2 MB | 291 MB (290 MB memory) | 237 MB (218 MB memory, 19 MB of files written) |
 | Package as an image, then import | — | 20.6 s, then 6.2 s; 51 MB compressed | 18.0 s, then 6.8 s; 77 MB compressed |
 | **Restored pod Ready** | 2.0 s | **3.8 s** | **4.3 s** |
