@@ -83,7 +83,9 @@ TOOL_RESTART_RESULT = re.compile(
 )
 ANGLE_ANNOTATION = r"<(?:[^<>]|<[^<>]*>)+>"
 TOOL_RESULT_SUFFIX = re.compile(rf"(?:{ANGLE_ANNOTATION}| (?:E[A-Z0-9_]+ )?\([^\r\n]*\))?")
-STRACE_SYNTAX = re.compile(rf'"(?:[^"\\]|\\.)*"|{ANGLE_ANNOTATION}|[\[\]{{}}(),"><]')
+# "=>" is the strace "value => returned value" arrow (clone3({...} => {...}), [128 => 16]). split_arguments
+# skips it like any non-single-character token, so the delimiter checks stay as strict as before.
+STRACE_SYNTAX = re.compile(rf'"(?:[^"\\]|\\.)*"|{ANGLE_ANNOTATION}|=>|[\[\]{{}}(),"><]')
 MMAP_ADDRESS = re.compile(r"NULL|0x[0-9a-f]+")
 MMAP_NUMBER = re.compile(r"0x[0-9a-f]+|\d+")
 # The tracer prints flag bits it cannot name as 0x8 /* MAP_??? */. The comment is decoration.

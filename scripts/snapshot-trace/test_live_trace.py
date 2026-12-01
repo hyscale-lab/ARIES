@@ -952,6 +952,21 @@ class DirectTraceTest(unittest.TestCase):
         self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, 0x8 /* MAP_??? */|MAP_ANONYMOUS, -1) = 0x7f0000000000'),
                          (['unsupported-trace-record'], {}, False))
 
+    def test_real_arrow_rows_parse_without_an_unavailable_result(self):
+        from classify import parse_trace
+
+        rows = ('10 1730000000.000001 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|'
+                'CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f98f5608990, parent_tid=0x7f98f5608990,'
+                ' exit_signal=0, stack=0x7f98f4e08000, stack_size=0x7fff40, tls=0x7f98f56086c0} => {parent_tid=[11]}, 88) = 11\n'
+                '10 1730000000.000002 getsockname(3<TCP:[19283123]>, <unfinished ...>\n'
+                '11 1730000000.000003 +++ exited with 0 +++\n'
+                '10 1730000000.000004 <... getsockname resumed>{sa_family=AF_INET, sin_port=htons(42221), '
+                'sin_addr=inet_addr("127.0.0.1")}, [128 => 16]) = 0\n'
+                '10 1730000000.000005 +++ exited with 0 +++\n')
+        gaps, _, coverage = parse_trace(self.HEAD + rows, 10, 0, tool_only=True, tool_start_verified=True)
+        self.assertNotIn('unavailable-syscall-result', gaps)
+        self.assertEqual((coverage['descendants'], coverage['exit_comparison']), (1, 'match'))
+
 
 if __name__ == '__main__':
     unittest.main()
