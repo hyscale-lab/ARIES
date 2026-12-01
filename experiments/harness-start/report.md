@@ -23,10 +23,14 @@ it (Part B, first feasibility results). Nothing here is built into ARIES yet.
     can't save, and holds file locks.
   - **What it took:** the runtime's default seccomp profile, and CRIU's
     `file-locks` option.
-- **Hermes can be checkpointed, but only with its live connection.** Its SSH
-  session to the bridge is open when it is ready, so CRIU needs
-  `tcp-established`. With that, the checkpoint succeeded mid-run and the run
-  still solved its task. The restore is not tested yet.
+- **Hermes can be checkpointed and restored, with its live connection.** Its
+  SSH session to the bridge is open when it is ready, so CRIU needs
+  `tcp-established` to save it and `tcp-close` to restore it closed.
+  - **Checkpoint:** succeeded mid-run, and the run still solved its task.
+  - **Restore:** Ready in **4.3 s**, and the gateway answered ARIES's
+    readiness request.
+  - **Not yet shown:** that it survives its closed SSH session at the next
+    tool call.
 - **Snapshots are expensive to make.** A checkpoint took 17–22 s, and
   packaging it as an image another 27 s for OpenClaw, against a start of
   12–14 s. A snapshot pays off only if it is restored many times.
@@ -106,11 +110,11 @@ what checkpoint and restore cost.
 | | Idle Python pod | OpenClaw gateway | Hermes harness (ARIES pod) |
 | --- | --- | --- | --- |
 | How it ran | Standalone | Standalone, same image, config and limits as ARIES | Created by ARIES mid-run |
-| Checkpoint call | 1.3 s | 16.9 s (CRIU's dump: 1.3 s) | 21.7 s |
-| Archive | 4.2 MB | 291 MB (290 MB memory) | 235 MB (216 MB memory, 19 MB of files written) |
-| Package as an image, then import | — | 20.6 s, then 6.2 s; 51 MB compressed | not done |
-| **Restored pod Ready** | 2.0 s | **3.8 s** | not tested |
-| Works after restore | yes, carried on counting | `/readyz` says ready | — |
+| Checkpoint call | 1.3 s | 16.9 s (CRIU's dump: 1.3 s) | 21.7 and 22.1 s |
+| Archive | 4.2 MB | 291 MB (290 MB memory) | 237 MB (218 MB memory, 19 MB of files written) |
+| Package as an image, then import | — | 20.6 s, then 6.2 s; 51 MB compressed | 18.0 s, then 6.8 s; 77 MB compressed |
+| **Restored pod Ready** | 2.0 s | **3.8 s** | **4.3 s** |
+| Works after restore | yes, carried on counting | `/readyz` says ready | `GET /v1/models` with the gateway key answers 200, as ARIES's readiness check expects |
 | Fresh start, for comparison | — | 12–14 s | about 12 s |
 
 - **Where the checkpoint's time goes:** CRIU's dump of OpenClaw took 1.3 s of
@@ -118,6 +122,15 @@ what checkpoint and restore cost.
   its content store, then exporting the archive.
 - **The run carried on.** The Hermes checkpoint froze its harness during a
   live ARIES run, which still finished and solved its task.
+- **The Hermes snapshot was mid-task, not at readiness.** It was taken 15 s
+  after the pod started, and ARIES sends the task the moment the harness is
+  ready, so Hermes had already begun the agent's conversation.
+  - **After restore:** it resumed that conversation and retried its model
+    call, refused because the replay server had stopped with the run.
+  - **The SSH session:** Hermes logged no error about its closed session,
+    because nothing used it before the probe ended.
+  - **What a same-task snapshot needs:** only ARIES can take it at the exact
+    point of readiness, before it sends the task.
 
 ### What had to change
 
@@ -125,15 +138,15 @@ what checkpoint and restore cost.
 | --- | --- | --- | --- |
 | `io_uring` mappings, which CRIU can't save | OpenClaw | The runtime's default seccomp profile (`RuntimeDefault`) blocks `io_uring`, and Node falls back without it. Node's own switch (`UV_USE_IO_URING=0`) had no effect | ARIES sets no seccomp profile today; harness pods would need one. The start time was unchanged, about 12 s |
 | File locks held | OpenClaw (SQLite state database) | CRIU's `file-locks`, in `/etc/criu/runc.conf` on the node | Node configuration |
-| A live TCP connection | Hermes (its SSH session to the bridge) | CRIU's `tcp-established` | The connection can't come back as it was: the restored pod has a new IP. It would be restored closed (`tcp-close`), and whether Hermes recovers is the open question |
+| A live TCP connection | Hermes (its SSH session to the bridge) | CRIU's `tcp-established` | The connection can't come back as it was: the restored pod has a new IP. It is restored closed (`tcp-close`); the restore works, and whether Hermes recovers at its next tool call is the open question |
 | Mounts | Both | The restored pod needs exactly the original's volumes, or CRIU refuses | ARIES would create the restored pod from the same manifest |
 
 ### Open issues
 
-- **Hermes restore:** not tested yet. Two probes were lost when the watcher
-  missed the harness pod. The question is whether Hermes survives its SSH
-  session coming back closed, or whether the snapshot must be taken before it
-  connects.
+- **Hermes after restore:** the restore works, but a tool call after it is
+  untested. The run's bridge was gone by then, so there was nothing to call.
+  Testing it needs the bridge and the replay server still running, which
+  means ARIES taking the snapshot itself.
 - **An ARIES-created OpenClaw pod:** only a standalone pod was snapshotted.
   ARIES's own pods would first need the seccomp profile.
 - **Secrets in the snapshot:** the Hermes checkpoint's files include
@@ -157,8 +170,11 @@ what checkpoint and restore cost.
 
 ## Decisions needed
 
-1. **Continue with Hermes:** test restoring with its SSH session closed, or
-   snapshot before it connects. Restoring it closed is the cheaper test.
+1. **Next step for both harnesses:** the restores work, but only ARIES can
+   take a snapshot at readiness and then use the restored harness with a live
+   bridge. Testing a tool call after restore, Hermes's closed SSH session
+   included, therefore needs a prototype inside ARIES. That needs your
+   agreement, since it changes the deployment contract.
 2. **Seccomp for harness pods:** setting `RuntimeDefault` on ARIES's harness
    pods is needed for OpenClaw snapshots. It is also a reasonable hardening
    on its own, but it changes how every harness runs.
@@ -167,14 +183,14 @@ what checkpoint and restore cost.
    tasks needs the harness to load its configuration after the snapshot,
    which neither harness does today.
 4. **Overhead campaign:** whether to run 10 checkpoint-and-restore cycles per
-   harness for a proper table, once Hermes restores.
+   harness for a proper table.
 
 ## Changes made for this work
 
 | Where | What |
 | --- | --- |
-| `node-002` | CRIU 4.3 and `buildah` installed; `/etc/criu/runc.conf` holds `file-locks`, `tcp-established`, a log file and verbosity 4 (for debugging; revert before measuring) |
-| `node-002` containerd | Checkpoint images `localhost/aries-ckpt/idle:1` and `localhost/aries-ckpt/openclaw:1`; archives in `/var/lib/kubelet/checkpoints/`, including the Hermes one with its task's keys |
+| `node-002` | CRIU 4.3 and `buildah` installed; `/etc/criu/runc.conf` holds `file-locks`, `tcp-established`, `tcp-close`, a log file and verbosity 4 (for debugging; revert before measuring) |
+| `node-002` containerd | Checkpoint images `localhost/aries-ckpt/idle:1`, `localhost/aries-ckpt/openclaw:1` and `localhost/aries-ckpt/hermes:1`; archives in `/var/lib/kubelet/checkpoints/`, including the Hermes one with its task's keys |
 | Repository | `scripts/microbench/run.sh --harness-cpus --harness-memory`; `experiments/harness-start/` (sweep, analysis, results) |
 
 The Hermes checkpoint archive holds a task's model and gateway keys. In
