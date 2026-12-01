@@ -172,7 +172,7 @@
          traced = live_trace == 'on' or optimistic
          start = now()
          sequence = FREIGHT_STEPS.index(a.step) + 1
-@@ -316,10 +321,13 @@
+@@ -316,19 +321,22 @@
                      reason = 'first_reply_running'
                  elif allowed:
                      if traced:
@@ -189,6 +189,16 @@
                          trace_status = trace['status']
                          current = self.census()
                          allowed = progress_allows_pause(current, expected)
+                     if live_trace and allowed and a.progress == 'eligible':
+                         self.live_probe('pre-publish')
+                         if os.environ.get('FREIGHT_LIVE_PROBE'):
+                             current = self.census()
+                             allowed = progress_allows_pause(current, expected)
+-                    if live_trace and a.next_request_ns and now() >= a.next_request_ns:
++                    if live_trace and live_trace not in DIRECT_MODES and a.next_request_ns and now() >= a.next_request_ns:
+                         reason = 'next_request_already_due'
+                     elif allowed and a.progress == 'eligible':
+                         action = a.proposed
 @@ -341,7 +349,7 @@
                                  reason = 'no_own_publication'
                              elif nominated:
@@ -234,6 +244,15 @@
                      or decision['reason'] != 'optimistic_candidate' or trace['candidate'] is not True
                      or not decision['next_request_ns'] or a.step == FREIGHT_STEPS[-1])
                  or any(r['step'] == a.step and r['event'] in (
+@@ -451,7 +463,7 @@
+         self.detail(a.sandbox, a.snapshot)
+         if process_status(proc)[1] != ticks:
+             raise ValueError('Freight source process identity changed before transition')
+-        if not progress_allows_pause(current, expected) or deadline and now() >= deadline:
++        if not progress_allows_pause(current, expected) or a.freight_live_trace not in DIRECT_MODES and deadline and now() >= deadline:
+             self.event('freight_transition_deferred', next_request_ns=deadline, roster=current, begin_ns=start)
+             return None
+         self.event('freight_transition_checked', begin_ns=start, next_request_ns=deadline, roster=current,
 @@ -512,7 +524,7 @@
  
      def skip(self):
