@@ -886,11 +886,12 @@ class DirectTraceTest(unittest.TestCase):
 
         refused = run(clean, 1)
         self.assertIs(refused['candidate'], False)
+        # The tracer exited with the normal reply, so the stock transition continues after a refusal.
         self.assertEqual((refused['candidate_reason'], refused['verifier_exit'], refused['observer_drained']),
-                         ('unqualified_observation', 1, False))
+                         ('unqualified_observation', 1, True))
         self.assertIn('unverified-tool-start', refused['gaps'])
         running = run(clean, 0, exit_code=-1)
-        self.assertIs(running['candidate'], False)
+        self.assertEqual((running['candidate'], running['observer_drained']), (False, False))
         self.assertIn('unverified-tool-start', running['gaps'])
         candidate = run(clean, 0)
         self.assertEqual((candidate['candidate'], candidate['candidate_reason'], candidate['rule'], candidate['profile'],

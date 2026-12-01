@@ -472,37 +472,40 @@ def direct_boundary(pilot, bind, dispatch, reply, *, carried=False):
     call_dir = DIRECT_CALL.format(sequence=sequence, nonce=nonce)
     begin = time.monotonic_ns()
     concrete, possible, coverage = Counter(), Counter(), {}
+    # The tracer is the root of runc exec. A normal reply proves that it exited, whatever the verifier says.
+    # A verifier refusal makes the call unqualified evidence; it must not stop the stock transition.
+    # TODO: i2-lite keeps the call directory in the guest as evidence; residue_removed names the tracer process only.
+    # TODO: i2-lite reports a cancellation or timeout only through the replay's own tool error path.
+    tracer_gone = type(exit_code) is int and exit_code >= 0
     row = dict(nonce=nonce, sequence=sequence, call_id=prior['call_id'], argv_sha256=prior['argv_sha256'],
                profile=DIRECT_PROFILE, rule=TOOL_RULE, call_dir=call_dir, exit_code=exit_code,
                status='trace_unknown', effects={}, gaps=['unverified-tool-start'], concrete_effects={},
-               possible_writes={}, observer_drained=False, residue_removed=False, terminal=None, **current)
-    # Only a normally completed call can qualify. A running, cancelled or timed-out reply stays unqualified.
-    # TODO: i2-lite reports a cancellation or timeout only through the replay's own tool error path.
-    verified = (guest_exec(pilot, DIRECT_PYTHON, '-B', DIRECT_VERIFIER, call_dir, nonce, sequence,
-                           current['generation'], current['boot_id'], prior['tool'], exit_code)
-                if type(exit_code) is int and exit_code >= 0 else None)
-    if verified is not None:
-        row.update(verifier_exit=verified.returncode, verifier_error=verified.stderr[:LIMIT].decode('ascii', 'replace'))
-    if verified is not None and verified.returncode == 0:
+               possible_writes={}, observer_drained=tracer_gone, residue_removed=tracer_gone, terminal=None,
+               evidence_retained_in_guest=True, **current)
+    if tracer_gone:
         try:
-            # The receipt must name this call directory, nonce and sequence; verify.py checks that in-guest.
-            receipt = json.loads(verified.stdout[:LIMIT + 1], object_pairs_hook=unique)
-            exported = guest_exec(pilot, 'cat', call_dir + '/syscalls')
-            if (exported.returncode == 0 and len(exported.stdout) <= FILE_LIMIT
-                    and receipt.get('drained') is True and type(receipt.get('root')) is list
-                    and receipt['files']['syscalls'] == {'bytes': len(exported.stdout),
-                                                         'sha256': hashlib.sha256(exported.stdout).hexdigest()}):
-                (a.output/f'freight-direct-{sequence}-{nonce}.syscalls').write_bytes(exported.stdout)
-                gaps, effects, coverage = parse_trace(exported.stdout.decode('ascii', 'replace'), receipt['root'][0],
-                                                      exit_code, concrete=concrete, possible_writes=possible,
-                                                      tool_only=True, tool_start_verified=True)
-                # TODO: i2-lite sets residue_removed without a residue check; strace exit follows the tool reply.
-                row.update(status='trace_received', effects=dict(effects), gaps=sorted(gaps.union(DIRECT_SCOPE_GAPS)),
-                           concrete_effects=dict(concrete), possible_writes=dict(possible), observer_drained=True,
-                           residue_removed=True, terminal={'tracer': receipt['tracer'], 'root': receipt['root']},
-                           coverage=coverage, verifier=receipt)
-        except (ValueError, KeyError, TypeError, IndexError):
-            row['verifier_error'] = 'invalid verifier receipt or export'
+            verified = guest_exec(pilot, DIRECT_PYTHON, '-B', DIRECT_VERIFIER, call_dir, nonce, sequence,
+                                  current['generation'], current['boot_id'], prior['tool'], exit_code)
+            row.update(verifier_exit=verified.returncode, verifier_error=verified.stderr[:LIMIT].decode('ascii', 'replace'))
+            if verified.returncode == 0:
+                # The receipt must name this call directory, nonce and sequence; verify.py checks that in-guest.
+                receipt = json.loads(verified.stdout[:LIMIT + 1], object_pairs_hook=unique)
+                exported = guest_exec(pilot, 'cat', call_dir + '/syscalls')
+                if (exported.returncode == 0 and len(exported.stdout) <= FILE_LIMIT
+                        and receipt.get('drained') is True and type(receipt.get('root')) is list
+                        and receipt['files']['syscalls'] == {'bytes': len(exported.stdout),
+                                                             'sha256': hashlib.sha256(exported.stdout).hexdigest()}):
+                    (a.output/f'freight-direct-{sequence}-{nonce}.syscalls').write_bytes(exported.stdout)
+                    gaps, effects, coverage = parse_trace(exported.stdout.decode('ascii', 'replace'), receipt['root'][0],
+                                                          exit_code, concrete=concrete, possible_writes=possible,
+                                                          tool_only=True, tool_start_verified=True)
+                    row.update(status='trace_received', effects=dict(effects), gaps=sorted(gaps.union(DIRECT_SCOPE_GAPS)),
+                               concrete_effects=dict(concrete), possible_writes=dict(possible),
+                               terminal={'tracer': receipt['tracer'], 'root': receipt['root']},
+                               coverage=coverage, verifier=receipt)
+        except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as error:
+            # A failed, unreadable or late verifier or export leaves the call unqualified. The replay continues.
+            row['verifier_error'] = f'{type(error).__name__}: verifier receipt or export unusable'
     result = assess(prior, row, carried=carried, optimistic=True, rule=TOOL_RULE)
     result.update(rule=TOOL_RULE, profile=DIRECT_PROFILE, sequence=sequence, call_id=prior['call_id'],
                   argv_sha256=prior['argv_sha256'], nonce=nonce, call_dir=call_dir, exit_code=exit_code,
