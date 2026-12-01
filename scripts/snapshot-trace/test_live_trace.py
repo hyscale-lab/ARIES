@@ -925,6 +925,33 @@ class DirectTraceTest(unittest.TestCase):
         self.assertEqual(row['syscalls_export'], {'bytes': len(exported), 'verifier_bound': False,
                                                   'sha256': hashlib.sha256(exported).hexdigest()})
 
+    def test_unknown_mmap_flag_bits_parse_numerically(self):
+        from classify import parse_trace
+
+        def verdict(row):
+            possible = Counter()
+            gaps, _, coverage = parse_trace(self.HEAD + '10 1730000000.000001 ' + row + '\n'
+                                            '10 1730000000.000002 +++ exited with 0 +++\n', 10, 0,
+                                            possible_writes=possible, tool_only=True, tool_start_verified=True)
+            return sorted(gaps), dict(possible), coverage.get('unknown_mmap_flags', False)
+
+        self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, 0x8 /* MAP_??? */|MAP_ANONYMOUS, -1, 0) = 0x7fa8f5e8c000'),
+                         ([], {}, True))
+        self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|0x100000 /* MAP_??? */, -1, 0) = 0x7f0000000000'),
+                         ([], {}, True))
+        self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_SHARED|MAP_ANONYMOUS, -1, 0) = 0x7f0000000000'),
+                         ([], {'writable-shared-mapping': 1}, False))
+        self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, 0x1 /* MAP_??? */|MAP_ANONYMOUS, -1, 0) = 0x7f0000000000'),
+                         ([], {'writable-shared-mapping': 1}, True))
+        self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_SHARED_VALIDATE|MAP_ANONYMOUS|0x8 /* MAP_??? */, -1, 0) = 0x7f0000000000'),
+                         ([], {'writable-shared-mapping': 1}, True))
+        self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_SHARED|MAP_ANONYMOUS, -1, 0) = -1 ENOMEM (Cannot allocate memory)'),
+                         ([], {}, False))
+        self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_SHARED|MAP_ANONYMOUS|MAP_FROBNICATE, -1, 0) = 0x7f0000000000'),
+                         (['unsupported-trace-record'], {}, False))
+        self.assertEqual(verdict('mmap(NULL, 4096, PROT_READ|PROT_WRITE, 0x8 /* MAP_??? */|MAP_ANONYMOUS, -1) = 0x7f0000000000'),
+                         (['unsupported-trace-record'], {}, False))
+
 
 if __name__ == '__main__':
     unittest.main()

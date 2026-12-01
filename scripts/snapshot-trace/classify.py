@@ -86,8 +86,21 @@ TOOL_RESULT_SUFFIX = re.compile(rf"(?:{ANGLE_ANNOTATION}| (?:E[A-Z0-9_]+ )?\([^\
 STRACE_SYNTAX = re.compile(rf'"(?:[^"\\]|\\.)*"|{ANGLE_ANNOTATION}|[\[\]{{}}(),"><]')
 MMAP_ADDRESS = re.compile(r"NULL|0x[0-9a-f]+")
 MMAP_NUMBER = re.compile(r"0x[0-9a-f]+|\d+")
-MMAP_FLAGS = re.compile(r"(?:[A-Z][A-Z_0-9]*|0x[0-9a-f]+|0)(?:\|(?:[A-Z][A-Z_0-9]*|0x[0-9a-f]+|0))*")
+# The tracer prints flag bits it cannot name as 0x8 /* MAP_??? */. The comment is decoration.
+MMAP_FLAGS = re.compile(r"(?:[A-Z][A-Z_0-9]*|(?:0x[0-9a-f]+|\d+)(?: /\*.*?\*/)?|0)"
+                        r"(?:\|(?:[A-Z][A-Z_0-9]*|(?:0x[0-9a-f]+|\d+)(?: /\*.*?\*/)?|0))*")
 MMAP_DESCRIPTOR = re.compile(rf"-?\d+(?:{ANGLE_ANNOTATION})?")
+# Linux x86-64 values. Shared is bit 0x1: MAP_SHARED and MAP_SHARED_VALIDATE. Write is bit 0x2 of the protection.
+MAP_VALUES = {
+    "MAP_SHARED": 0x01, "MAP_PRIVATE": 0x02, "MAP_SHARED_VALIDATE": 0x03, "MAP_TYPE": 0x0F, "MAP_FIXED": 0x10,
+    "MAP_ANONYMOUS": 0x20, "MAP_32BIT": 0x40, "MAP_GROWSDOWN": 0x0100, "MAP_DENYWRITE": 0x0800,
+    "MAP_EXECUTABLE": 0x1000, "MAP_LOCKED": 0x2000, "MAP_NORESERVE": 0x4000, "MAP_POPULATE": 0x8000,
+    "MAP_NONBLOCK": 0x10000, "MAP_STACK": 0x20000, "MAP_HUGETLB": 0x40000, "MAP_SYNC": 0x80000,
+    "MAP_FIXED_NOREPLACE": 0x100000, "MAP_UNINITIALIZED": 0x4000000, "MAP_DROPPABLE": 0x8000000,
+}
+PROT_VALUES = {"PROT_NONE": 0x0, "PROT_READ": 0x1, "PROT_WRITE": 0x2, "PROT_EXEC": 0x4, "PROT_SEM": 0x8,
+               "PROT_GROWSDOWN": 0x01000000, "PROT_GROWSUP": 0x02000000}
+MAP_HUGE = re.compile(r"MAP_HUGE_(\d+)([KMG])B")
 
 
 def split_arguments(args):
@@ -122,6 +135,32 @@ def split_arguments(args):
 def mapping_arguments(fields):
     patterns = (MMAP_ADDRESS, MMAP_NUMBER, MMAP_FLAGS, MMAP_FLAGS, MMAP_DESCRIPTOR, MMAP_NUMBER)
     return len(fields) == len(patterns) and all(p.fullmatch(s) for p, s in zip(patterns, fields))
+
+
+def flag_tokens(field):
+    return [token.strip() for token in re.sub(r"/\*.*?\*/", "", field).split("|")]
+
+
+def flag_bits(field, table):
+    """Return the numeric value of a strace flag field, or None when a token has no known value."""
+    value = 0
+    for token in flag_tokens(field):
+        huge = MAP_HUGE.fullmatch(token)
+        if MMAP_NUMBER.fullmatch(token):
+            value |= int(token, 16 if token.startswith("0x") else 10)
+        elif token in table:
+            value |= table[token]
+        elif huge:
+            value |= (int(huge[1]) * {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30}[huge[2]]).bit_length() - 1 << 26
+        else:
+            return None
+    return value
+
+
+def unknown_flag_bits(field):
+    """True when the tracer printed a nonzero numeric flag token, which is a bit it could not name."""
+    return any(MMAP_NUMBER.fullmatch(token) and int(token, 16 if token.startswith("0x") else 10)
+               for token in flag_tokens(field))
 
 
 def unavailable_result_reason(call, args, separator, value):
@@ -264,6 +303,7 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
     exec_time, root_end = None, None
     after_root = set()
     sentinel_mutation = False
+    unknown_flags = False
     if tool_only and not tool_start_verified:
         # The outer collector cannot attest the exact exec at the gate.
         # Only the direct verifier receipt of the same call directory, nonce and sequence may clear this gap.
@@ -316,9 +356,14 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         number = re.match(r"(0x[0-9a-f]+|-?\d+)(?=\s|<|\Z)", value)
         fields = split_arguments(args) if tool_only and sep else None
         complete = sep and args.endswith(")") and (not tool_only or fields is not None)
-        if tool_only and complete and call[1] in {"mmap", "mmap2"} and not mapping_arguments(fields):
-            gaps.add("unsupported-trace-record")
-            continue
+        bits = None
+        if tool_only and complete and call[1] in {"mmap", "mmap2"}:
+            # Validate all six arguments, then read the protection and flag bits. An unparsable value stays a gap.
+            bits = (flag_bits(fields[2], PROT_VALUES), flag_bits(fields[3], MAP_VALUES)) if mapping_arguments(fields) else None
+            if bits is None or None in bits:
+                gaps.add("unsupported-trace-record")
+                continue
+            unknown_flags = unknown_flags or unknown_flag_bits(fields[3])
         if tool_only and number and not TOOL_RESULT_SUFFIX.fullmatch(value[number.end():]):
             number = None
         if not complete or not (number or (call[1] in {"exit", "exit_group"} and value == "?")):
@@ -356,10 +401,15 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         elif found:
             effects[found] += 1
         if possible_writes is not None and name in {"mmap", "mmap2"} and result is not None and result >= 0:
-            # Protection and flags are before the descriptor annotation.
-            fields = fields if tool_only else args.split(", ", 4)
-            if (len(fields) >= 5 and "PROT_WRITE" in fields[2].split("|")
-                    and {"MAP_SHARED", "MAP_SHARED_VALIDATE"}.intersection(fields[3].split("|"))):
+            if tool_only:
+                # A failed mmap never reaches here. Unknown extra bits do not matter without the shared bit.
+                writable, shared = bits[0] & 0x2, bits[1] & 0x1
+            else:
+                # Protection and flags are before the descriptor annotation.
+                fields = args.split(", ", 4)
+                writable = len(fields) >= 5 and "PROT_WRITE" in fields[2].split("|")
+                shared = len(fields) >= 5 and bool({"MAP_SHARED", "MAP_SHARED_VALIDATE"}.intersection(fields[3].split("|")))
+            if writable and shared:
                 possible_writes["writable-shared-mapping"] += 1
         if concrete is not None and (found := concrete_effect(name, args.removesuffix(")"), result, value)):
             label, target = found
@@ -392,6 +442,7 @@ def parse_trace(raw, root, expected_exit, *, concrete=None, sentinel=None, possi
         "exit_comparison": comparison,
         **({"sentinel_mutation": sentinel_mutation} if sentinel is not None else {}),
         **({"unavailable_syscall_result": {"counts": dict(unavailable), "saturated": saturated}} if unavailable else {}),
+        **({"unknown_mmap_flags": True} if unknown_flags else {}),
     }
 
 
