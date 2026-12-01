@@ -484,18 +484,23 @@ def direct_boundary(pilot, bind, dispatch, reply, *, carried=False):
                evidence_retained_in_guest=True, **current)
     if tracer_gone:
         try:
+            # Export before the verifier runs. A refusal keeps the raw rows in the run directory, marked unqualified.
+            exported = guest_exec(pilot, 'cat', call_dir + '/syscalls')
+            if exported.returncode != 0 or len(exported.stdout) > FILE_LIMIT:
+                row['syscalls_export'] = {'error': 'export failed or exceeds the limit'}
+                raise ValueError('syscall export failed or exceeds its limit')
+            (a.output/f'freight-direct-{sequence}-{nonce}.syscalls').write_bytes(exported.stdout)
+            row['syscalls_export'] = {'bytes': len(exported.stdout), 'verifier_bound': False,
+                                      'sha256': hashlib.sha256(exported.stdout).hexdigest()}
             verified = guest_exec(pilot, DIRECT_PYTHON, '-B', DIRECT_VERIFIER, call_dir, nonce, sequence,
                                   current['generation'], current['boot_id'], prior['tool'], exit_code)
             row.update(verifier_exit=verified.returncode, verifier_error=verified.stderr[:LIMIT].decode('ascii', 'replace'))
             if verified.returncode == 0:
                 # The receipt must name this call directory, nonce and sequence; verify.py checks that in-guest.
                 receipt = json.loads(verified.stdout[:LIMIT + 1], object_pairs_hook=unique)
-                exported = guest_exec(pilot, 'cat', call_dir + '/syscalls')
-                if (exported.returncode == 0 and len(exported.stdout) <= FILE_LIMIT
-                        and receipt.get('drained') is True and type(receipt.get('root')) is list
-                        and receipt['files']['syscalls'] == {'bytes': len(exported.stdout),
-                                                             'sha256': hashlib.sha256(exported.stdout).hexdigest()}):
-                    (a.output/f'freight-direct-{sequence}-{nonce}.syscalls').write_bytes(exported.stdout)
+                if (receipt.get('drained') is True and type(receipt.get('root')) is list
+                        and receipt['files']['syscalls'] == {k: row['syscalls_export'][k] for k in ('bytes', 'sha256')}):
+                    row['syscalls_export']['verifier_bound'] = True
                     gaps, effects, coverage = parse_trace(exported.stdout.decode('ascii', 'replace'), receipt['root'][0],
                                                           exit_code, concrete=concrete, possible_writes=possible,
                                                           tool_only=True, tool_start_verified=True)
@@ -503,6 +508,8 @@ def direct_boundary(pilot, bind, dispatch, reply, *, carried=False):
                                concrete_effects=dict(concrete), possible_writes=dict(possible),
                                terminal={'tracer': receipt['tracer'], 'root': receipt['root']},
                                coverage=coverage, verifier=receipt)
+                else:
+                    row['verifier_error'] = 'receipt is not drained or differs from the exported syscalls file'
         except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as error:
             # A failed, unreadable or late verifier or export leaves the call unqualified. The replay continues.
             row['verifier_error'] = f'{type(error).__name__}: verifier receipt or export unusable'
@@ -513,7 +520,8 @@ def direct_boundary(pilot, bind, dispatch, reply, *, carried=False):
                   observer_drained=row['observer_drained'], residue_removed=row['residue_removed'],
                   classification_ns=time.monotonic_ns()-begin, coverage=coverage,
                   verifier_exit=row.get('verifier_exit'), **current)
-    (a.output/f'freight-direct-{sequence}-{nonce}.json').write_bytes(json.dumps(row).encode()+b'\n')
     write_receipt(a.output/f'freight-trace-boundary-{a.step}.json', result)
+    row['candidate'] = result['candidate']
+    (a.output/f'freight-direct-{sequence}-{nonce}.json').write_bytes(json.dumps(row).encode()+b'\n')
     pilot.event('freight_trace_decision', **result)
     return result

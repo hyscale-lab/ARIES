@@ -840,68 +840,90 @@ sys.exit(17 if mode == "nonzero" else 0)
 
 
 class DirectTraceTest(unittest.TestCase):
+    BOOT = 'c8c72add-b37a-4d42-ae14-0f215d2a6948'
+    IDENTITY = dict(sandbox_id='vm', parent_snapshot_id='parent', boot_id=BOOT, generation=2, vmm_pid=88, vmm_ticks=12)
+    HEAD = '10 1730000000.000000 execve("/bin/bash", ["...", "...", "..."], 0x7ffc0000 /* 3 vars */) = 0\n'
+    CLEAN = HEAD + ('10 1730000000.000001 write(1<pipe:[1]>, "...", 5) = 5\n'
+                    '10 1730000000.000002 +++ exited with 0 +++\n')
+    VETO = HEAD + ('10 1730000000.000001 open("/tmp/x", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</tmp/x>\n'
+                   '10 1730000000.000002 +++ exited with 0 +++\n')
+
+    def direct(self, syscalls, verifier_exit, *, call_id='call_x', exit_code=0):
+        """Run direct_before and direct_boundary against a mocked guest.
+
+        Return the verdict, the exported row, the guest command list and the exported syscalls bytes.
+        """
+        from live_boundary import DIRECT_CALL, DIRECT_PYTHON, DIRECT_VERIFIER, direct_before, direct_boundary
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch('live_boundary.direct_identity', return_value=self.IDENTITY), \
+                patch('live_boundary.guest_exec') as guest:
+            root = Path(directory)
+            a = Mock(output=root, step=5, sandbox='vm', snapshot='parent', trace_call_id=call_id,
+                     trace_argv_sha256='b'*64, trace_tool='/bin/bash')
+            pilot = Mock(a=a, work={'generation': 2})
+            raw = syscalls.encode()
+            receipt = {'tracer': [9, 1], 'root': [10, 2], 'exit': 0, 'drained': True,
+                       'files': {'syscalls': {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}}}
+
+            def in_guest(_pilot, *argv):
+                if argv[:2] == (DIRECT_PYTHON, '-B'):
+                    # The proof must name this call directory, nonce and sequence.
+                    self.assertEqual(argv[2:7], (DIRECT_VERIFIER, DIRECT_CALL.format(sequence=1, nonce=nonce),
+                                                 nonce, 1, 2))
+                    failed = verifier_exit != 0
+                    return subprocess.CompletedProcess(argv, verifier_exit, b'' if failed else json.dumps(receipt).encode(),
+                                                       b'Malformed syscall delimiter' if failed else b'')
+                return subprocess.CompletedProcess(argv, 0, (self.BOOT+'\n' if argv[1].endswith('boot_id') else syscalls).encode(), b'')
+            guest.side_effect = in_guest
+            nonce = direct_before(pilot, None)['nonce']
+            moment = time.monotonic_ns()+10**9
+            dispatch = dict(source_call_id='call_x', sequence=1, step_id=5, monotonic_ns=moment)
+            reply = dict(source_call_id='call_x', sequence=1, step_id=5, monotonic_ns=moment, exit_code=exit_code)
+            if call_id != 'call_x':
+                with self.assertRaises(ValueError):
+                    direct_boundary(pilot, None, dispatch, reply)
+                return None, None, [], None
+            verdict = direct_boundary(pilot, None, dispatch, reply)
+            exported = root/f'freight-direct-1-{nonce}.syscalls'
+            row = json.loads((root/f'freight-direct-1-{nonce}.json').read_bytes())
+            return (verdict, row, [c.args[1:] for c in guest.call_args_list],
+                    exported.read_bytes() if exported.exists() else None)
+
     def test_direct_verdict_needs_the_call_receipt_and_keeps_every_veto(self):
-        from live_boundary import DIRECT_CALL, DIRECT_PROFILE, DIRECT_PYTHON, DIRECT_VERIFIER, TOOL_RULE, \
-            direct_before, direct_boundary
+        from live_boundary import DIRECT_PROFILE, TOOL_RULE
 
-        boot = 'c8c72add-b37a-4d42-ae14-0f215d2a6948'
-        identity = dict(sandbox_id='vm', parent_snapshot_id='parent', boot_id=boot, generation=2, vmm_pid=88, vmm_ticks=12)
-        head = '10 1730000000.000000 execve("/bin/bash", ["...", "...", "..."], 0x7ffc0000 /* 3 vars */) = 0\n'
-        clean = head + ('10 1730000000.000001 write(1<pipe:[1]>, "...", 5) = 5\n'
-                        '10 1730000000.000002 +++ exited with 0 +++\n')
-        veto = head + ('10 1730000000.000001 open("/tmp/x", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</tmp/x>\n'
-                       '10 1730000000.000002 +++ exited with 0 +++\n')
-
-        def run(syscalls, verifier_exit, *, call_id='call_x', exit_code=0):
-            with tempfile.TemporaryDirectory() as directory, \
-                    patch('live_boundary.direct_identity', return_value=identity), \
-                    patch('live_boundary.guest_exec') as guest:
-                root = Path(directory)
-                a = Mock(output=root, step=5, sandbox='vm', snapshot='parent', trace_call_id=call_id,
-                         trace_argv_sha256='b'*64, trace_tool='/bin/bash')
-                pilot = Mock(a=a, work={'generation': 2})
-                receipt = {'tracer': [9, 1], 'root': [10, 2], 'exit': 0, 'drained': True,
-                           'files': {'syscalls': {'bytes': len(syscalls.encode()),
-                                                  'sha256': hashlib.sha256(syscalls.encode()).hexdigest()}}}
-
-                def in_guest(_pilot, *argv):
-                    if argv[:2] == (DIRECT_PYTHON, '-B'):
-                        # The proof must name this call directory, nonce and sequence.
-                        self.assertEqual(argv[2:7], (DIRECT_VERIFIER, DIRECT_CALL.format(sequence=1, nonce=nonce),
-                                                     nonce, 1, 2))
-                        failed = verifier_exit != 0
-                        return subprocess.CompletedProcess(argv, verifier_exit, b'' if failed else json.dumps(receipt).encode(),
-                                                           b'Wrong call identity' if failed else b'')
-                    return subprocess.CompletedProcess(argv, 0, (boot+'\n' if argv[1].endswith('boot_id') else syscalls).encode(), b'')
-                guest.side_effect = in_guest
-                nonce = direct_before(pilot, None)['nonce']
-                moment = time.monotonic_ns()+10**9
-                dispatch = dict(source_call_id='call_x', sequence=1, step_id=5, monotonic_ns=moment)
-                reply = dict(source_call_id='call_x', sequence=1, step_id=5, monotonic_ns=moment, exit_code=exit_code)
-                if call_id != 'call_x':
-                    with self.assertRaises(ValueError):
-                        direct_boundary(pilot, None, dispatch, reply)
-                    return None
-                return direct_boundary(pilot, None, dispatch, reply)
-
-        refused = run(clean, 1)
+        refused, _, _, _ = self.direct(self.CLEAN, 1)
         self.assertIs(refused['candidate'], False)
         # The tracer exited with the normal reply, so the stock transition continues after a refusal.
         self.assertEqual((refused['candidate_reason'], refused['verifier_exit'], refused['observer_drained']),
                          ('unqualified_observation', 1, True))
         self.assertIn('unverified-tool-start', refused['gaps'])
-        running = run(clean, 0, exit_code=-1)
-        self.assertEqual((running['candidate'], running['observer_drained']), (False, False))
+        running, _, calls, _ = self.direct(self.CLEAN, 0, exit_code=-1)
+        self.assertEqual((running['candidate'], running['observer_drained'], calls), (False, False, []))
         self.assertIn('unverified-tool-start', running['gaps'])
-        candidate = run(clean, 0)
+        candidate, row, _, _ = self.direct(self.CLEAN, 0)
         self.assertEqual((candidate['candidate'], candidate['candidate_reason'], candidate['rule'], candidate['profile'],
                           candidate['effects'], candidate['observer_drained']),
                          (True, 'no_concrete_effect_observed', TOOL_RULE, DIRECT_PROFILE, {'pipe-write': 1}, True))
         self.assertNotIn('unverified-tool-start', candidate['gaps'])
-        self.assertIsNone(run(clean, 0, call_id='call_stale'))
-        blocked = run(veto, 0)
+        self.assertEqual((row['candidate'], row['syscalls_export']['verifier_bound']), (True, True))
+        self.assertIsNone(self.direct(self.CLEAN, 0, call_id='call_stale')[0])
+        blocked, _, _, _ = self.direct(self.VETO, 0)
         self.assertEqual((blocked['candidate'], blocked['candidate_reason'], blocked['concrete_effects']),
                          (False, 'concrete_effect', {'file-truncate-or-create': 1}))
+
+    def test_direct_export_precedes_the_verifier_and_keeps_a_refused_trace(self):
+        from live_boundary import DIRECT_CALL, DIRECT_PYTHON
+
+        verdict, row, calls, exported = self.direct(self.CLEAN, 1)
+        call_dir = DIRECT_CALL.format(sequence=1, nonce=verdict['nonce'])
+        self.assertEqual(exported, self.CLEAN.encode())
+        self.assertEqual((calls[0], calls[1][:2]), (('cat', call_dir+'/syscalls'), (DIRECT_PYTHON, '-B')))
+        self.assertEqual((row['status'], row['candidate'], row['verifier_exit'], row['verifier_error']),
+                         ('trace_unknown', False, 1, 'Malformed syscall delimiter'))
+        self.assertEqual(row['syscalls_export'], {'bytes': len(exported), 'verifier_bound': False,
+                                                  'sha256': hashlib.sha256(exported).hexdigest()})
 
 
 if __name__ == '__main__':
