@@ -1,0 +1,139 @@
+--- a/scripts/zb-trace/stock/checkpoint.py
++++ b/scripts/zb-trace/stock/checkpoint.py
+@@ -290,6 +290,7 @@
+     def consider(self, *, sentinel=None):
+         a = self.a
+         live_trace = getattr(a, 'freight_live_trace', None)
++        policy = os.environ.get('FREIGHT_POLICY')  # five-arm set: 'resident' or 'no-deadline'; unset changes nothing
+         optimistic = live_trace in OPTIMISTIC_MODES
+         traced = live_trace == 'on' or optimistic
+         start = now()
+@@ -299,6 +300,7 @@
+         action, current, reason = 'live', None, a.progress
+         trace_status = 'off' if live_trace == 'off' else None
+         trace = {}
++        removed = None  # FREIGHT_REMOVE_CALL_DIR=1: the guest call directories deleted after this decision
+         ok = False
+         try:
+             rows = [json.loads(line) for line in (a.output/'events.jsonl').read_text().splitlines()]
+@@ -310,7 +312,16 @@
+             if live_trace:
+                 self.live_probe('first-reply')
+                 self.host_cut('first-reply')
+-            if a.progress == 'eligible' or (traced and a.progress == 'no_following_work'):
++            if policy == 'resident':
++                # The observation work before any transition, then live: no pre-publish probe, no pause census.
++                # A first reply that still runs keeps the reason of the control kit, in every mode, so reports can tell the two apart.
++                reason = 'first_reply_running' if replies[-1]['exit_code'] < 0 else 'resident_policy'
++                if live_trace in DIRECT_MODES and replies[-1]['exit_code'] >= 0:
++                    from live_boundary import direct_boundary
++                    dispatch, = [r for r in rows if r['event'] == 'tool_dispatch' and r['sequence'] == sequence]
++                    trace = direct_boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace)
++                    trace_status = trace['status']
++            elif a.progress == 'eligible' or (traced and a.progress == 'no_following_work'):
+                 if (a.proposed not in ('checkpoint', 'skip') or
+                         a.proposed == 'skip' and (not nominated or a.freight_disposable_arm != 'release-pin-unsafe')) and a.progress == 'eligible':
+                     raise ValueError('invalid Freight boundary action')
+@@ -329,6 +340,8 @@
+                             trace = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace,
+                                              optimistic=optimistic, sentinel=sentinel)
+                         trace_status = trace['status']
++                        if live_trace in DIRECT_MODES and os.environ.get('FREIGHT_REMOVE_CALL_DIR') == '1':
++                            removed = self.remove_call_dirs(rows, sequence, trace)
+                         current = self.census()
+                         allowed = progress_allows_pause(current, expected)
+                     if live_trace and allowed and a.progress == 'eligible':
+@@ -336,7 +349,7 @@
+                         if os.environ.get('FREIGHT_LIVE_PROBE'):
+                             current = self.census()
+                             allowed = progress_allows_pause(current, expected)
+-                    if live_trace and live_trace not in DIRECT_MODES and a.next_request_ns and now() >= a.next_request_ns:
++                    if live_trace and live_trace not in DIRECT_MODES and a.next_request_ns and now() >= a.next_request_ns and policy != 'no-deadline':
+                         reason = 'next_request_already_due'
+                     elif allowed and a.progress == 'eligible':
+                         action = a.proposed
+@@ -370,8 +383,69 @@
+                         trace_status=trace_status if trace_status or not traced else 'not_acquired',
+                         **(dict(mode=live_trace, next_request_ns=a.next_request_ns, trace_nonce=trace.get('nonce'))
+                            if optimistic else {}),
++                        **(dict(call_dirs_removed=removed) if removed is not None else {}),
+                        begin_ns=start, source_sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot)
+ 
++    def remove_call_dirs(self, rows, sequence, trace):
++        """FREIGHT_REMOVE_CALL_DIR=1: after the decision, delete the guest call directories that are complete. The host copies stay.
++        A directory stays as evidence when its export failed (freight_call_dir_remove_skipped). A removal that fails or raises
++        is an event (freight_call_dir_remove_failed); the decision of the boundary does not change, and a later boundary tries again."""
++        from live_boundary import DIRECT_CALL, guest_exec
++        a = self.a
++
++        def exported(call, nonce):
++            """None: no export was attempted. False: the export was attempted and failed. True: the syscalls file reached the host.
++            direct_boundary writes the decision file after the export step. No file: no boundary ran for the call (for example
++            the tracer still ran at its boundary), so no export was attempted. A file without syscalls_export (the export step
++            raised), or with an error in it: the export failed and the directory is the only copy of the trace."""
++            path = a.output/f'freight-direct-{call}-{nonce}.json'
++            if not path.exists():
++                return None
++            return 'bytes' in json.loads(path.read_bytes()).get('syscalls_export', {})
++
++        # (a) The current call, only when its syscalls file reached the host. A failed export keeps the directory as evidence.
++        current_dir = DIRECT_CALL.format(sequence=sequence, nonce=trace['nonce'])
++        current = exported(sequence, trace['nonce'])
++        targets = {sequence: current_dir} if current else {}
++        if current is False:
++            self.event('freight_call_dir_remove_skipped', sequence=sequence, call_dir=current_dir, reason='export_failed')
++        # (b) An earlier bound call with a recorded normal completion: the first reply or the passive completion.
++        # A call whose export failed keeps its directory as evidence. A call without an export attempt (no decision file,
++        # because the tracer still ran at its boundary) is deleted here, as D4 says.
++        life = [json.loads(line) for line in self.events.read_text().splitlines()]
++        done = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_removed'}
++        skipped = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_remove_skipped'}
++        for r in life:
++            if r['event'] != 'freight_trace_bound':
++                continue
++            earlier = FREIGHT_STEPS.index(r['step']) + 1
++            if earlier >= sequence or not any(x['event'] in ('tool_reply', 'passive_process_completion')
++                                              and x.get('sequence') == earlier and type(x.get('exit_code')) is int
++                                              and x['exit_code'] >= 0 for x in rows):
++                continue
++            call_dir = DIRECT_CALL.format(sequence=earlier, nonce=r['nonce'])
++            if exported(earlier, r['nonce']) is False:
++                if call_dir not in skipped:
++                    self.event('freight_call_dir_remove_skipped', sequence=earlier, call_dir=call_dir, reason='export_failed')
++                continue
++            targets.setdefault(earlier, call_dir)
++        deleted = []
++        for call, call_dir in sorted(targets.items()):
++            if call_dir in done:
++                continue
++            try:
++                status = guest_exec(self, 'rm', '-rf', call_dir).returncode
++            except (subprocess.SubprocessError, OSError, ValueError) as error:
++                # Arm 5 stops nowhere where arm 4 continues: the guest command failed, the replay does not.
++                self.event('freight_call_dir_remove_failed', sequence=call, call_dir=call_dir, error=type(error).__name__)
++                continue
++            if status != 0:
++                self.event('freight_call_dir_remove_failed', sequence=call, call_dir=call_dir, status=status)
++                continue
++            self.event('freight_call_dir_removed', sequence=call, call_dir=call_dir)
++            deleted.append(call_dir)
++        return deleted
++
+     def live_probe(self, phase):
+         if self.a.freight_live_trace and os.environ.get('FREIGHT_LIVE_PROBE'):
+             if os.environ.get('POINT_BINDINGS'):
+@@ -922,6 +996,14 @@
+             or not re.fullmatch(r'[0-9a-f]{64}', a.trace_argv_sha256 or '')
+             or a.freight_live_trace in DIRECT_MODES and not re.fullmatch(r'/[a-zA-Z0-9_./+-]+', a.trace_tool or '')):
+         p.error('invalid current trace call binding')
++    # Five-arm set: FREIGHT_POLICY selects the helper policy; FREIGHT_REMOVE_CALL_DIR is for the direct modes only.
++    policy, remove = os.environ.get('FREIGHT_POLICY') or None, os.environ.get('FREIGHT_REMOVE_CALL_DIR') or None
++    if policy not in (None, 'resident', 'no-deadline') or remove not in (None, '1'):
++        p.error('invalid FREIGHT_POLICY or FREIGHT_REMOVE_CALL_DIR')
++    if remove and (a.freight_live_trace not in DIRECT_MODES or policy == 'resident'):
++        p.error('FREIGHT_REMOVE_CALL_DIR=1 requires a direct mode and no resident policy')
++    if policy == 'resident' and a.phase not in ('trace-probe', 'trace-before', 'consider', 'audit'):
++        p.error('the resident policy refuses a mutating phase')  # before Pilot(): no file, guest or provider access
+     with provider_lock(a):
+         pilot = Pilot(a)
+         action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,
