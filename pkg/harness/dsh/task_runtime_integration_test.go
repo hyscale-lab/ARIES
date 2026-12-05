@@ -70,7 +70,7 @@ func TestDSHDrainerStartupAndReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := provider.Exec(ctx, id, core.Command{Path: "/bin/sh", Args: []string{"-c",
-		"mkdir /tmp/aries-dsh-runtime && tar -xzf /opt/aries/dsh-helper.tar.gz -C /tmp/aries-dsh-runtime && cp /tmp/task-runtime.test.mjs /tmp/aries-dsh-runtime/node_modules/@deepseek-ai/dsh-ssh/lib/ && /tmp/aries-dsh-runtime/node --test /tmp/aries-dsh-runtime/node_modules/@deepseek-ai/dsh-ssh/lib/task-runtime.test.mjs",
+		"mkdir /tmp/aries-dsh-runtime && tar -xzf /opt/aries/dsh-helper.tar.gz -C /tmp/aries-dsh-runtime && cp /tmp/task-runtime.test.mjs /tmp/aries-dsh-runtime/ && /tmp/aries-dsh-runtime/node --test /tmp/aries-dsh-runtime/task-runtime.test.mjs",
 	}})
 	t.Log(result.Stdout)
 	if err != nil || result.ExitCode != 0 {

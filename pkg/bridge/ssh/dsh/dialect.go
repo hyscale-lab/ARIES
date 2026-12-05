@@ -23,7 +23,7 @@ func (Dialect) Prepare(encoded, workdir string) (ssh.Prepared, *ssh.Refusal) {
 	if encoded != HelperCommand {
 		return ssh.Prepared{}, &ssh.Refusal{OperationClass: "dsh-protocol", Status: "rejected", Message: "expected the pinned DSH helper invocation"}
 	}
-	return ssh.Prepared{Command: core.Command{Path: RuntimeRoot + "/node", Args: []string{"--disable-sigusr1", HelperPath}, Dir: workdir, StreamProtocol: true}, HashInput: encoded, Display: encoded, OperationClass: "dsh-helper", RefusalClass: "dsh-helper"}, nil
+	return ssh.Prepared{Command: core.Command{Path: RuntimeRoot + "/node", Args: []string{"--disable-sigusr1", "--import", RuntimeRoot + "/helper-extension.mjs", HelperPath}, Dir: workdir, StreamProtocol: true}, HashInput: encoded, Display: encoded, OperationClass: "dsh-helper", RefusalClass: "dsh-helper"}, nil
 }
 
 // PrepareStreamLocal keeps native TLS stream authentication inside DSH. The
