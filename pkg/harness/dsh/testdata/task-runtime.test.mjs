@@ -5,9 +5,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import { Context } from "@deepseek-ai/cordis";
-import { LocalSubprocessRuntime } from "./task-runtime.mjs";
+import { LocalSubprocessRuntime, launchId, preserveProcess } from "./task-runtime.mjs";
 
-async function fixture(t, startDrainer, command = "sleep 60") {
+async function fixture(t, startDrainer, command = "sleep 60", signal) {
   const nativeSpawn = childProcess.spawn;
   let child;
   t.mock.method(childProcess, "spawn", (file, args, options) => {
@@ -19,10 +19,10 @@ async function fixture(t, startDrainer, command = "sleep 60") {
   const ctx = new Context();
   await ctx.plugin(LocalSubprocessRuntime);
   const runtime = ctx.subprocess;
-  const handle = runtime.spawn({
-    argv: ["/bin/sh", "-c", command], cwd: "/tmp", graceMs: 100,
+  const handle = launchId.run(signal ? "fixture-job" : undefined, () => runtime.spawn({
+    signal, argv: ["/bin/sh", "-c", command], cwd: "/tmp", graceMs: 100,
     stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-  });
+  }));
   t.after(async () => {
     // A successful handoff deliberately removes native ownership. The fixture
     // still owns this process group and must clean it up itself.
@@ -61,6 +61,20 @@ test("completion propagates a failed handoff and cancels its remaining process r
     "sleep 60 &");
   await assert.rejects(handle.done, startupFailure);
   assert.equal(await handle.waitForExit(), true);
+});
+
+test("helper release reports failed handoff and kills the adopted range", async t => {
+  const controller = new AbortController();
+  const { child, handle } = await fixture(t,
+    (spawn, _file, args, options) => spawn("/aries-missing-output-drainer", args, options),
+    "exec sleep 60", controller.signal);
+  const exited = once(child, "exit");
+  preserveProcess("fixture-job");
+  controller.abort(new Error("SSH process reservation closed"));
+  handle.terminate(); // The stock helper calls this after closing its endpoints.
+  await assert.rejects(handle.waitForExit(), startupFailure);
+  const [, signal] = await exited;
+  assert.equal(signal, "SIGKILL");
 });
 
 test("original output readers remain open until the drainer confirms readiness", async t => {

@@ -258,11 +258,10 @@ source file.
 
 ## DeepSeek Harness (DSH)
 
-DSH is the third supported harness and runs the released headless CLI in a
-local image built from the pinned Node base with DSH and its native SSH
-providers installed. The base image and package version come from `dsh.image`
-and `dsh.version` in `configs/versions.json`. It supports text-agent mode and
-native subagents.
+DSH runs the released headless CLI and its native SSH providers in a local
+image built from the pinned Node base. The base image and package version
+come from `dsh.image` and `dsh.version` in `configs/versions.json`. DSH supports
+text-agent mode and native subagents.
 
 [`dsh.Manager`](../../pkg/harness/dsh/harness.go) composes the shared
 `harness.Runtime` and sends the benchmark instruction unchanged on stdin to one
@@ -289,9 +288,10 @@ Completion requires exit zero, a final root turn ending as `completed` without
 truncation, a `final` event whose text is not blank, and no pending root tool
 calls. Stop uses the shared runtime's ownership and cleanup gates.
 
-Background children of completed commands and Bash jobs with an acknowledged
-handoff remain in the task sandbox through harness teardown. Active foreground
-commands and explicitly cancelled jobs retain native termination behavior.
+Background children of completed commands remain in the task sandbox.
+When the SSH helper closes, it hands over running Bash jobs marked for
+retention. Active foreground commands and explicitly cancelled jobs retain
+native termination behavior.
 ARIES removes the harness and revokes bridge access before evaluation; sandbox
 removal cleans up surviving work. See the
 [DSH SSH bridge](ssh-bridges.md#dsh-ssh-bridge) for process and output handoff.

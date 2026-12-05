@@ -39,7 +39,7 @@ func PrepareDSHImage(ctx context.Context, cfg config.Config, build func(context.
 	if err != nil {
 		return err
 	}
-	return build(ctx, image, dsh.Dockerfile, nil, map[string]string{"BASE": cfg.Versions.DSH.Image, "DSH_VERSION": cfg.Versions.DSH.Version})
+	return build(ctx, image, dsh.Dockerfile, dsh.ImageFiles(), map[string]string{"BASE": cfg.Versions.DSH.Image, "DSH_VERSION": cfg.Versions.DSH.Version})
 }
 
 // DSHBridgeImages supplies the native helper base and its separate bridge tag.

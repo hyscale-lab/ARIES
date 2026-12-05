@@ -56,6 +56,7 @@ func renderConfig(model core.ModelConfig, options harness.Options, endpoint core
 		// A patch's name asserts identity; changing it skips the row. Disable
 		// the local providers and insert their native SSH replacements instead.
 		{"id": "subprocess", "disabled": true},
+		{"id": "jobs", "disabled": true},
 		{"id": "sandbox", "disabled": true},
 		{"id": "fs-sandbox", "disabled": true},
 		// ARIES supplies the process and filesystem isolation. Avoid nested
@@ -65,8 +66,8 @@ func renderConfig(model core.ModelConfig, options harness.Options, endpoint core
 		{"id": "credentials", "config": map[string]any{"path": "/run/aries/dsh/home/.credentials.yaml"}},
 		{"id": "session-persistence-jsonl", "config": map[string]any{"root": "/run/aries/dsh/sessions", "compression": "none"}},
 		// Native headless can otherwise run with failed tool plugins. Require
-		// the remote execution services before admitting the benchmark turn.
-		{"id": "headless-runner", "inject": []string{"headlessStartup", "fs", "subprocess", "sandbox", "shell", "ptcRuntime"}},
+		// the remote execution and job services before admitting the benchmark turn.
+		{"id": "headless-runner", "inject": []string{"headlessStartup", "fs", "subprocess", "sandbox", "shell", "ptcRuntime", "jobs"}},
 		{"id": "storage-json", "config": map[string]any{"root": "/run/aries/dsh/storages"}},
 		{"id": "tool-web", "config": map[string]any{"search": false, "fetch": true}},
 		{"id": "ptc-runtime", "config": map[string]any{
@@ -82,7 +83,8 @@ func renderConfig(model core.ModelConfig, options harness.Options, endpoint core
 					"helperHash": helperHash, "workspace": endpoint.Workdir,
 				},
 			},
-			{"id": "subprocess-ssh", "name": "@deepseek-ai/dsh-subprocess-ssh"},
+			{"id": "aries-jobs", "name": "/opt/dsh/lifecycle.mjs"},
+			{"id": "subprocess-ssh", "name": "/opt/dsh/subprocess-extension.mjs"},
 			{"id": "sandbox-ssh", "name": "@deepseek-ai/dsh-sandbox-ssh"},
 			{"id": "fs-ssh", "name": "@deepseek-ai/dsh-fs-ssh"},
 		}},

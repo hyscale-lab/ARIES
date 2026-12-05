@@ -140,28 +140,39 @@ connections execute inside the same sandbox, never on the bridge host. DSH
 retains authentication of individual forwarded streams and its native helper
 heartbeat/lease; the ARIES control plane adds no assignment lease.
 
-The helper uses a [task-side subclass](../../pkg/harness/dsh/task-runtime.mjs)
-of the pinned subprocess provider. Ordinary commands keep their native argv,
-output and cancellation. A private helper operation acknowledges the native Bash
-job handoff before the model receives its job ID, including timeout promotion;
-it carries no model credentials or new connection. During teardown, these jobs
-release their harness registration without a fabricated terminal outcome.
-Helper closure leaves their work and completed commands' background children in
-the task sandbox. Explicit `job_kill` retains native process-range termination.
-Remaining foreground or explicitly cancelled ranges use native host-exit
-termination before the transport disappears, so shutdown cannot interrupt
-delayed TERM-to-KILL escalation and leave a command running.
+The image ships separate ARIES extensions without rewriting the installed DSH
+packages. Before the Bash tool returns a background job ID, the
+[DSH extension](../../pkg/harness/dsh/lifecycle.mjs) asks the helper to mark
+the process for retention. This includes jobs promoted to the background
+after a timeout. The reply confirms the mark, not the handoff. The request
+uses the existing helper connection and carries no model credentials.
 
-Output handoff transfers open pipes to a task-owned drainer, including when a
-descendant uses `setsid` and outlives the original process group. The drainer
-confirms its readers are ready before the helper releases the original readers;
-a startup failure propagates and leaves the helper responsible for cleanup.
+The SSH helper does not load the harness's extension configuration, so the
+bridge preloads a [helper adapter](../../pkg/harness/dsh/helper-extension.mjs)
+with Node's `--import` flag. The adapter installs the
+[task-side subprocess provider](../../pkg/harness/dsh/task-runtime.mjs).
+During helper shutdown, that provider leaves marked jobs running in the task
+sandbox and passes any open output pipes to a task-owned drainer. Background
+children of completed commands also stay in the sandbox. The harness
+releases job registrations without reporting that those jobs exited.
+
+Ordinary commands keep their native arguments, output, and cancellation.
+Explicit `job_kill` still terminates the process range. On helper shutdown,
+remaining foreground or explicitly cancelled ranges use native host-exit
+termination so transport closure cannot interrupt cleanup. The adapters use
+internal interfaces from DSH `0.2.0-rc.2`. Recheck the handoff when upgrading
+DSH.
+
+Output pipes can stay open even when a descendant uses `setsid` and outlives
+the original process group. The drainer confirms its readers are ready before
+the helper releases the original readers. A startup failure propagates and
+leaves the helper responsible for cleanup.
 After harness teardown, output from surviving processes is drained without
 producing further harness session events. The drainer's resource use belongs
 to the sandbox.
 
-The image build checks the pinned source substitutions and includes the adapter
-in its image identity; an unmatched substitution fails preparation for review.
+The image identity includes the extension files. The helper handshake still
+verifies the original, unmodified helper digest.
 
 Helper transfers and protocol streams use `StreamProtocol`, preserving the
 native frame limits without a cumulative exec byte cap. For oversized streaming
