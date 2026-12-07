@@ -16,13 +16,20 @@ var ErrNotFound = errors.New("sandbox path not found")
 
 // Benchmark owns task discovery and evaluation. Evaluate receives the task
 // sandbox the agent used and may start fresh evaluation sandboxes when the
-// benchmark's original methodology evaluates in a clean environment. It also
-// receives the harness's recorded spoken response, nil when none was recorded;
-// a benchmark whose answer lives in the sandbox ignores it.
+// benchmark's original methodology evaluates in a clean environment.
 type Benchmark interface {
 	Tasks(context.Context) ([]core.Task, error)
 	PrepareSandbox(context.Context, core.Task, Sandbox) error
-	Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes, *core.Response) (core.Evaluation, error)
+	Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes) (core.Evaluation, error)
+}
+
+// ResponseEvaluator is an optional Benchmark extension for benchmarks whose
+// answer is the agent's speech rather than sandbox state. When a Benchmark
+// implements it, Runner calls EvaluateResponse instead of Evaluate, with the
+// same arguments plus the harness's recorded spoken response (nil when none
+// was recorded).
+type ResponseEvaluator interface {
+	EvaluateResponse(context.Context, core.Task, Sandbox, EvaluationSandboxes, *core.Response) (core.Evaluation, error)
 }
 
 // EvaluationSandboxes starts fresh sandboxes from a task environment for one

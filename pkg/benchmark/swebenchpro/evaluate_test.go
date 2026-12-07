@@ -29,7 +29,7 @@ func TestEvaluateCapturesPatchThenRunsUpstreamEntryScriptInFreshSandbox(t *testi
 		testResult: core.CommandResult{ExitCode: 7, Stdout: "test stdout\n", Stderr: "test stderr\n"},
 	}
 	sandboxes := &sandboxesFake{fresh: fresh}
-	evaluation, err := benchmark.Evaluate(context.Background(), task, agent, sandboxes, nil)
+	evaluation, err := benchmark.Evaluate(context.Background(), task, agent, sandboxes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestEvaluateUnresolvedAndDuplicateParserResultsAreCompatible(t *testing.T) 
 		`{"name":"tests.regression_test::test_fix","status":"FAILED"},` +
 		`{"name":"tests.regression_test::test_fix","status":"PASSED"},` +
 		`{"name":"tests.existing_test::test_ok","status":"SKIPPED"}]}`}
-	evaluation, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: fresh}, nil)
+	evaluation, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: fresh})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestEvaluateRunsTestsAfterCandidateApplyFailureLikeUpstream(t *testing.T) {
 		output:      `{"tests":[{"name":"tests.existing_test::test_ok","status":"PASSED"}]}`,
 		applyResult: core.CommandResult{ExitCode: 1, Stderr: "does not apply"},
 	}
-	evaluation, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: fresh}, nil)
+	evaluation, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: fresh})
 	if err != nil {
 		t.Fatalf("candidate apply failure returned plumbing error: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestEvaluateUsesEmptyPatchWhenCaptureFails(t *testing.T) {
 	benchmark, task, _ := newEvaluationFixture(t)
 	agent := &agentSandboxFake{candidate: evaluationCandidatePatch, stageResult: core.CommandResult{ExitCode: 128, Stderr: "not a git repository"}}
 	fresh := &freshSandboxFake{output: evaluationPassingOutput}
-	evaluation, err := benchmark.Evaluate(context.Background(), task, agent, &sandboxesFake{fresh: fresh}, nil)
+	evaluation, err := benchmark.Evaluate(context.Background(), task, agent, &sandboxesFake{fresh: fresh})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestEvaluateRejectsMalformedParserOutput(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			benchmark, task, _ := newEvaluationFixture(t)
 			fresh := &freshSandboxFake{output: test.output}
-			if _, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: fresh}, nil); err == nil {
+			if _, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: fresh}); err == nil {
 				t.Fatal("malformed parser output accepted")
 			}
 		})
@@ -188,7 +188,7 @@ func TestEvaluateRejectsMalformedParserOutput(t *testing.T) {
 func TestEvaluateFailsParserErrorAsEvaluatorError(t *testing.T) {
 	benchmark, task, _ := newEvaluationFixture(t)
 	fresh := &freshSandboxFake{output: evaluationPassingOutput, parserResult: core.CommandResult{ExitCode: 1}}
-	if _, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: fresh}, nil); err == nil ||
+	if _, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: fresh}); err == nil ||
 		!strings.Contains(err.Error(), "run SWE-bench Pro parser: exit code 1") {
 		t.Fatalf("parser failure error = %v", err)
 	}
@@ -198,19 +198,19 @@ func TestEvaluateFailsBeforeSandboxesForInvalidInputsAndSources(t *testing.T) {
 	benchmark, task, _ := newEvaluationFixture(t)
 	agent := &agentSandboxFake{}
 	sandboxes := &sandboxesFake{fresh: &freshSandboxFake{}}
-	if _, err := benchmark.Evaluate(context.Background(), task, nil, sandboxes, nil); err == nil {
+	if _, err := benchmark.Evaluate(context.Background(), task, nil, sandboxes); err == nil {
 		t.Fatal("nil task sandbox accepted")
 	}
-	if _, err := benchmark.Evaluate(context.Background(), task, agent, nil, nil); err == nil {
+	if _, err := benchmark.Evaluate(context.Background(), task, agent, nil); err == nil {
 		t.Fatal("missing evaluation sandboxes accepted")
 	}
-	if _, err := benchmark.Evaluate(context.Background(), core.Task{ID: "missing"}, agent, sandboxes, nil); err == nil {
+	if _, err := benchmark.Evaluate(context.Background(), core.Task{ID: "missing"}, agent, sandboxes); err == nil {
 		t.Fatal("unloaded task accepted")
 	}
 	if err := os.WriteFile(filepath.Join(benchmark.datasetRoot(), "dirty"), []byte("dirty"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := benchmark.Evaluate(context.Background(), task, agent, sandboxes, nil); err == nil {
+	if _, err := benchmark.Evaluate(context.Background(), task, agent, sandboxes); err == nil {
 		t.Fatal("dirty source accepted")
 	}
 	if len(agent.commands) != 0 || len(sandboxes.environments) != 0 {
@@ -221,7 +221,7 @@ func TestEvaluateFailsBeforeSandboxesForInvalidInputsAndSources(t *testing.T) {
 func TestEvaluateReportsFreshSandboxStartFailure(t *testing.T) {
 	benchmark, task, _ := newEvaluationFixture(t)
 	failure := errors.New("image pull failed")
-	_, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{err: failure}, nil)
+	_, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{err: failure})
 	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "start fresh SWE-bench Pro evaluation sandbox") {
 		t.Fatalf("start failure error = %v", err)
 	}
@@ -231,11 +231,11 @@ func TestEvaluateRequiresSandboxCapabilities(t *testing.T) {
 	benchmark, task, _ := newEvaluationFixture(t)
 	basic := &basicSandboxFake{}
 	sandboxes := &sandboxesFake{fresh: &freshSandboxFake{}}
-	if _, err := benchmark.Evaluate(context.Background(), task, basic, sandboxes, nil); err == nil || !strings.Contains(err.Error(), "streaming sandbox execution") || basic.calls != 0 {
+	if _, err := benchmark.Evaluate(context.Background(), task, basic, sandboxes); err == nil || !strings.Contains(err.Error(), "streaming sandbox execution") || basic.calls != 0 {
 		t.Fatalf("basic task sandbox error = %v, calls = %d", err, basic.calls)
 	}
 	freshBasic := &basicSandboxFake{}
-	if _, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: freshBasic}, nil); err == nil ||
+	if _, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: freshBasic}); err == nil ||
 		!strings.Contains(err.Error(), "bounded sandbox downloads") || freshBasic.calls != 0 {
 		t.Fatalf("basic fresh sandbox error = %v, calls = %d", err, freshBasic.calls)
 	}
@@ -252,7 +252,7 @@ func TestEvaluateClearsStaleArtifacts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	evaluation, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: &freshSandboxFake{output: evaluationPassingOutput}}, nil)
+	evaluation, err := benchmark.Evaluate(context.Background(), task, &agentSandboxFake{candidate: evaluationCandidatePatch}, &sandboxesFake{fresh: &freshSandboxFake{output: evaluationPassingOutput}})
 	if err != nil {
 		t.Fatal(err)
 	}

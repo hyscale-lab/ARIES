@@ -13,7 +13,14 @@ The [interface](../../pkg/runner/interfaces.go) has three operations:
 | --- | --- |
 | `Tasks(context.Context) ([]core.Task, error)` | Load task instructions, environment requirements, and timeouts. Keep verifier inputs out of returned agent-visible data. A task may carry a benchmark-owned spoken instruction in `Audio` instead of, or besides, text. |
 | `PrepareSandbox(context.Context, core.Task, Sandbox) error` | Prepare and sanitize the started sandbox before bridge access. Confirm private or stale output paths are absent; fail closed if preparation cannot establish its conditions. |
-| `Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes, *core.Response) (core.Evaluation, error)` | Evaluate after confirmed harness termination and bridge revocation, in the live task sandbox or in fresh sandboxes started through `EvaluationSandboxes` when the original evaluator uses a clean environment. The `Response` argument is the agent's recorded speech, or nil; benchmarks that grade sandbox state ignore it. Preserve benchmark scoring semantics and return infrastructure errors separately from ordinary failed outcomes. |
+| `Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes) (core.Evaluation, error)` | Evaluate after confirmed harness termination and bridge revocation, in the live task sandbox or in fresh sandboxes started through `EvaluationSandboxes` when the original evaluator uses a clean environment. Preserve benchmark scoring semantics and return infrastructure errors separately from ordinary failed outcomes. |
+
+A benchmark that grades the agent's speech also implements the optional
+`ResponseEvaluator` interface; Runner then calls
+`EvaluateResponse(context.Context, core.Task, Sandbox, EvaluationSandboxes, *core.Response)`
+instead of `Evaluate`, with the same meaning plus the recorded response (see
+[spoken tasks and responses](#spoken-tasks-and-responses)). Other benchmarks
+are unaffected.
 
 Concrete implementations own their loaded task metadata, pinned input validation,
 private verifier files, judge credentials, and evaluation artifacts. Runner owns
@@ -59,8 +66,9 @@ When the answer is the agent's speech rather than sandbox state, the harness's
 simulated user records that speech on the instruction audio's timeline and
 returns it as `HarnessResult.Response`: a mono WAV whose first sample coincides
 with `StreamStart`, plus an optional event log. The recorder is ARIES code
-outside the agent's reach. Runner passes the response to `Evaluate` only after
-both isolation gates, exactly as it exposes the sandbox. The benchmark treats
+outside the agent's reach. Runner passes the response to `EvaluateResponse`
+only after both isolation gates, exactly as it exposes the sandbox; a benchmark
+without that method never receives it. The benchmark treats
 it as untrusted candidate output: it bounds and copies the files, never executes
 them, and applies its own methodology, such as a fixed response window. Because
 evaluation is independent of harness success, the response may be partial or
