@@ -912,14 +912,9 @@ preparation derives a further image from the ARIES Hermes image with the
 | `quiet_duration` | Silence that ends the session once nothing is playing and every delegated Task is final and announced (default 5s). |
 
 The frontend key, the TTS key, and the model key are separate; none belongs in
-profile JSON. `profiles/hermes-tb2-fix-git-voice-frontend-deepseek.json` runs
-the Terminal-Bench 2 smoke task in this mode:
-
-```sh
-export OPENAI_API_KEY
-./bin/aries setup profiles/hermes-tb2-fix-git-voice-frontend-deepseek.json
-./bin/aries profiles/hermes-tb2-fix-git-voice-frontend-deepseek.json
-```
+profile JSON. The checked-in profiles for this mode run
+[Full-Duplex-Bench v3](benchmarks/full-duplex-bench-v3.md), whose tasks are
+recorded speech.
 
 ## Benchmark settings
 
