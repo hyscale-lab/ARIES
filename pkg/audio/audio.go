@@ -66,12 +66,17 @@ func ReadWAVFilePCM16Mono(path string) ([]byte, int, error) {
 const (
 	wavFormatIEEEFloat  = 3
 	wavFormatExtensible = 0xfffe
+
+	wavMaskFrontLeftRight = 0x3
+	wavMaskFrontCenter    = 0x4
 )
 
 // ReadWAVFileAsPCM16Mono reads integer PCM (16, 24 or 32 bit) or 32-bit float
-// WAV with any number of channels and returns PCM16 mono at the file's rate,
-// matching ffmpeg's "-ac 1 -acodec pcm_s16le" conversion. Benchmark recordings use these
-// formats; synthesized speech is already PCM16 mono.
+// mono or stereo WAV and returns PCM16 mono at the file's rate, matching
+// ffmpeg's "-ac 1 -acodec pcm_s16le" conversion. Benchmark recordings use these
+// formats; synthesized speech is already PCM16 mono. More channels are
+// refused: ffmpeg's default downmix weights them by layout (it drops LFE, for
+// example), which an equal average would not reproduce.
 func ReadWAVFileAsPCM16Mono(path string) ([]byte, int, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -113,9 +118,18 @@ func ReadWAVFileAsPCM16Mono(path string) ([]byte, int, error) {
 		if len(fmtChunk) < 26 {
 			return nil, 0, errors.New("WAV extensible fmt chunk is too short")
 		}
+		// Only the plain layouts are mixed as ffmpeg mixes them: mono
+		// (front centre) and stereo (front left and right), or no mask.
+		mask := binary.LittleEndian.Uint32(fmtChunk[20:24])
+		if mask != 0 && !(channels == 1 && mask == wavMaskFrontCenter) && !(channels == 2 && mask == wavMaskFrontLeftRight) {
+			return nil, 0, fmt.Errorf("WAV channel mask %#x for %d channel(s) is unsupported; use mono or stereo", mask, channels)
+		}
 		format = binary.LittleEndian.Uint16(fmtChunk[24:26])
 	}
-	if channels < 1 || channels > 32 || rate <= 0 || rate > MaxSampleRate {
+	if channels > 2 {
+		return nil, 0, fmt.Errorf("WAV with %d channels is unsupported; use mono or stereo", channels)
+	}
+	if channels < 1 || rate <= 0 || rate > MaxSampleRate {
 		return nil, 0, errors.New("WAV channel count or sample rate is invalid")
 	}
 	// sample returns one sample at full precision on the PCM16 scale.
@@ -148,8 +162,8 @@ func ReadWAVFileAsPCM16Mono(path string) ([]byte, int, error) {
 			offset := frame*frameBytes + channel*bits/8
 			sum += sample(data[offset : offset+bits/8])
 		}
-		// Like ffmpeg: one channel is truncated to its top 16 bits; mixed
-		// channels are averaged at full precision and rounded to nearest even.
+		// Like ffmpeg: one channel is truncated to its top 16 bits; stereo is
+		// averaged at full precision and rounded to nearest even.
 		value := math.Floor(sum)
 		if channels > 1 {
 			value = math.RoundToEven(sum / float64(channels))
