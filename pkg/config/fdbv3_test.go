@@ -31,6 +31,7 @@ func TestFDBv3RequiresVoiceFrontendAndUpstreamJudge(t *testing.T) {
 	}
 	for name, testCase := range map[string]struct{ profile, want string }{
 		"agent mode":                {fdbv3Profile(t, `"harness":{"type":"hermes"}`, fdbv3Judge), `requires harness.mode "voice-frontend", not "agent"`},
+		"backend-direct":            {fdbv3Profile(t, strings.Replace(fdbv3VoiceHarness, `"voice_frontend":{`, `"voice_frontend":{"condition":"backend-direct",`, 1), fdbv3Judge), `"backend-direct" cannot run fdbv3`},
 		"no judge":                  {fdbv3Profile(t, fdbv3VoiceHarness, ""), "benchmark.judge is required for fdbv3"},
 		"other judge model":         {fdbv3Profile(t, fdbv3VoiceHarness, strings.Replace(fdbv3Judge, `"gpt-4o"`, `"gpt-5"`, 1)), `must be "gpt-4o"`},
 		"judge temperature":         {fdbv3Profile(t, fdbv3VoiceHarness, strings.Replace(fdbv3Judge, `}`, `,"temperature":0.5}`, 1)), "upstream fixes them"},
