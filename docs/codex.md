@@ -153,4 +153,6 @@ catalog's `codex.node` (with `codex.node_sha256` per architecture),
 Codex through a private `CODEX_HOME/.env`, so `model.api_key_env` must not
 start with `CODEX_` in any letter case (Codex drops such names from `.env`) and
 the key must not contain quotes or line breaks.
-Differences from `codex exec` are listed in [voice modes](voice_mode.md#voice-frontend-per-harness).
+Codex runs only for a Gateway Task, so a run in which the frontend answered
+without delegating has no rollout. Differences from `codex exec` are listed in
+[voice modes](voice_mode.md#voice-frontend-per-harness).
