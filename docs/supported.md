@@ -26,6 +26,7 @@ This page summarizes capabilities and limitations. Use the
 | Benchmark | **SWE-Atlas QA** — codebase Q&A with host-side rubric grading; grading can be disabled; only the QA track is implemented | [Benchmark guide](benchmarks/swe-atlas-qa.md) |
 | Benchmark | **SWE-bench Pro** — public issue-resolution split with pinned task scripts and parser | [Benchmark guide](benchmarks/swe-bench-pro.md) |
 | Benchmark | **Toolathlon** — tool-use tasks over MCP servers that are local, public, or backed by Toolathlon's self-hosted applications (Canvas, poste.io, WooCommerce), and, given your account credentials, by third-party services; the `k8s` tasks are not supported | [Benchmark guide](benchmarks/toolathlon.md) |
+| Benchmark | **Full-Duplex-Bench v3** — recorded spoken requests to a voice agent with 12 mock tools; scores tool calls, the spoken reply, and latencies in a fresh sandbox with pinned upstream scripts and offline ASR; the gpt-4o judge can be disabled; Hermes, OpenClaw, or Codex voice-frontend on Docker only | [Benchmark guide](benchmarks/full-duplex-bench-v3.md) |
 | Tool sandbox and deployment | **Docker** — local containers managed through the Moby Go SDK | [Deployment configuration](configuration.md#deployment-configuration), [Docker implementation](implementation/docker.md) |
 | Tool sandbox and deployment | **Kubernetes** — one pod per runtime, driven through `kubectl`; Terminal-Bench 2, SWE-bench Pro and Deep Research Bench with OpenClaw or Hermes in text mode | [Kubernetes deployment](configuration.md#kubernetes-deployment), [Kubernetes implementation](implementation/kubernetes.md), [cluster setup](../k8s/README.md) |
 | Tool sandbox and deployment | **Apptainer** 1.5 or newer — unprivileged instances for hosts without Docker, such as HPC clusters; harness, sandbox and bridge all on Apptainer, one task at a time | [Apptainer placement](configuration.md#apptainer-placement), [Apptainer implementation](implementation/apptainer.md) |
@@ -88,7 +89,8 @@ guides above.
   [portable plugins](implementation/harnesses.md#portable-plugins).
 - Voice-frontend mode is Hermes, OpenClaw, and Codex only, Docker-only, and needs a realtime-frontend
   credential; with the OpenAI provider it accepts only `gpt-realtime-2.1`. It is
-  the only mode that accepts benchmark audio. See [voice modes](voice_mode.md#voice-frontend).
+  the only mode that accepts benchmark audio, which Full-Duplex-Bench v3
+  requires. See [voice modes](voice_mode.md#voice-frontend).
 - Realtime mode is OpenClaw-only and needs a separate TTS credential. See the
   [realtime setup](configuration.md#realtime-openclaw-mode).
 - External model servers are operated separately from ARIES. ARIES does not

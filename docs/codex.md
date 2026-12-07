@@ -136,8 +136,9 @@ for custom Responses providers.
 
 ## Task MCP servers and tasks without sandbox tools
 
-A benchmark's task MCP servers (streamable HTTP URLs in the sandbox) render as
-Codex's native `[mcp_servers.<name>]` entries with `required = true`, so Codex fails the turn
+A benchmark's task MCP servers (streamable HTTP URLs in the sandbox, such as
+Full-Duplex-Bench v3's tool server) render as Codex's native
+`[mcp_servers.<name>]` entries with `required = true`, so Codex fails the turn
 rather than run without them; SSE and command servers are refused before
 anything starts. A task that withholds sandbox tools gets an
 `environments.toml` with `include_local = false` and no environment, so Codex

@@ -635,6 +635,7 @@ type Versions struct {
 	SWEAtlas          SWEAtlasVersions          `json:"sweatlasqa"`
 	SWEbenchPro       SWEbenchProVersions       `json:"swebenchpro"`
 	Toolathlon        ToolathlonVersions        `json:"toolathlon,omitempty"`
+	FDBv3             FDBv3Versions             `json:"fdbv3,omitempty"`
 	OpenClaw          OpenClawVersions          `json:"openclaw"`
 	Hermes            HermesVersions            `json:"hermes"`
 	Codex             CodexVersions             `json:"codex,omitempty"`
@@ -693,6 +694,58 @@ type PluginVersions struct {
 type ToolathlonVersions struct {
 	RepositoryURL string `json:"repository_url"`
 	Revision      string `json:"revision"`
+}
+
+// FDBv3Versions pins Full-Duplex-Bench v3: the upstream code archive and
+// data archive by SHA-256, and what its two derived images install. Like
+// the Toolathlon pin, it is required only when a profile selects fdbv3.
+type FDBv3Versions struct {
+	CodeURL          string `json:"code_url"`
+	CodeRevision     string `json:"code_revision"`
+	CodeSHA256       string `json:"code_sha256"`
+	DataURL          string `json:"data_url"`
+	DataSHA256       string `json:"data_sha256"`
+	BaseImage        string `json:"base_image"`
+	MCP              string `json:"mcp"`
+	Torch            string `json:"torch"`
+	NeMoToolkit      string `json:"nemo_toolkit"`
+	OpenAI           string `json:"openai"`
+	Pydub            string `json:"pydub"`
+	PythonDotenv     string `json:"python_dotenv"`
+	ASRModel         string `json:"asr_model"`
+	ASRModelRevision string `json:"asr_model_revision"`
+	ASRModelSHA256   string `json:"asr_model_sha256"`
+}
+
+func (v FDBv3Versions) validate() error {
+	for name, value := range map[string]string{"code_url": v.CodeURL, "data_url": v.DataURL} {
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+			return fmt.Errorf("fdbv3.%s must be a credential-free HTTPS URL", name)
+		}
+	}
+	for name, value := range map[string]string{"code_revision": v.CodeRevision, "asr_model_revision": v.ASRModelRevision} {
+		if !isHex(value, 40) || strings.ToLower(value) != value {
+			return fmt.Errorf("fdbv3.%s must be a full 40-character lowercase commit SHA", name)
+		}
+	}
+	for name, value := range map[string]string{"code_sha256": v.CodeSHA256, "data_sha256": v.DataSHA256, "asr_model_sha256": v.ASRModelSHA256} {
+		if !isHex(value, 64) || strings.ToLower(value) != value {
+			return fmt.Errorf("fdbv3.%s must be a lowercase SHA-256 hex digest", name)
+		}
+	}
+	if err := containerimage.ValidatePinnedTagOnly(v.BaseImage); err != nil {
+		return fmt.Errorf("fdbv3.base_image: %w", err)
+	}
+	for name, value := range map[string]string{"mcp": v.MCP, "torch": v.Torch, "nemo_toolkit": v.NeMoToolkit, "openai": v.OpenAI, "pydub": v.Pydub, "python_dotenv": v.PythonDotenv} {
+		if !validPluginVersion(value) {
+			return fmt.Errorf("fdbv3.%s must be a dotted release number", name)
+		}
+	}
+	if owner, model, ok := strings.Cut(v.ASRModel, "/"); !ok || owner == "" || model == "" || strings.ContainsAny(v.ASRModel, " \t\r\n\x00") || strings.Count(v.ASRModel, "/") != 1 {
+		return errors.New("fdbv3.asr_model must be a Hugging Face repository ID owner/name")
+	}
+	return nil
 }
 
 type TerminalBench2Versions struct {
@@ -770,6 +823,11 @@ func Load(path string) (Config, error) {
 	// so the optional Toolathlon pin is required here, once both are loaded.
 	if cfg.Benchmark.Type == "toolathlon" {
 		if err := validateRepositoryPin("toolathlon", versions.Toolathlon.RepositoryURL, versions.Toolathlon.Revision); err != nil {
+			return Config{}, fmt.Errorf("load version pins: %w", err)
+		}
+	}
+	if cfg.Benchmark.Type == "fdbv3" {
+		if err := versions.FDBv3.validate(); err != nil {
 			return Config{}, fmt.Errorf("load version pins: %w", err)
 		}
 	}
@@ -1248,10 +1306,46 @@ func (c *Config) validateBenchmarkType() error {
 			}
 		}
 		return nil
+	case "fdbv3":
+		// FDB-v3 tasks are human recordings the harness must play, and only
+		// the voice-frontend mode records the spoken reply FDB-v3 scores.
+		if c.Harness.Mode != "voice-frontend" {
+			return fmt.Errorf("benchmark type \"fdbv3\" requires harness.mode \"voice-frontend\", not %q: its tasks are audio recordings and its score needs the recorded spoken response", c.Harness.Mode)
+		}
+		judge := c.Benchmark.Judge
+		if judge == nil {
+			return errors.New("benchmark.judge is required for fdbv3 (set enabled false to score without upstream's LLM judge)")
+		}
+		if err := judge.validate(); err != nil {
+			return err
+		}
+		if judge.Enabled == nil || *judge.Enabled {
+			// Upstream's scripts call gpt-4o through the OpenAI client with
+			// fixed temperature and max_tokens; only the endpoint and key vary.
+			if judge.ID != FDBv3JudgeModel {
+				return fmt.Errorf("benchmark.judge.id must be %q for fdbv3: upstream's judge model is fixed", FDBv3JudgeModel)
+			}
+			if judge.ReasoningEffort != "" || judge.MaxTokens != 0 || judge.Temperature != nil {
+				return errors.New("benchmark.judge reasoning_effort, max_tokens and temperature must be unset for fdbv3: upstream fixes them")
+			}
+		}
+		if c.Benchmark.Environment != nil {
+			return errors.New("benchmark.environment must not be set for fdbv3")
+		}
+		if c.Benchmark.Fact != nil {
+			return errors.New("fact must not be set for fdbv3")
+		}
+		if c.Benchmark.Toolathlon != nil {
+			return errors.New("benchmark.toolathlon must not be set for fdbv3")
+		}
+		return nil
 	default:
 		return nil
 	}
 }
+
+// FDBv3JudgeModel is the judge model FDB-v3's evaluation scripts call.
+const FDBv3JudgeModel = "gpt-4o"
 
 // validateHermesBlocks rejects the Hermes-only blocks under another harness
 // and checks their values. Empty blocks are rejected rather than ignored so a
@@ -1664,6 +1758,11 @@ func (c Versions) validate() error {
 	}
 	if c.Toolathlon != (ToolathlonVersions{}) {
 		if err := validateRepositoryPin("toolathlon", c.Toolathlon.RepositoryURL, c.Toolathlon.Revision); err != nil {
+			return err
+		}
+	}
+	if c.FDBv3 != (FDBv3Versions{}) {
+		if err := c.FDBv3.validate(); err != nil {
 			return err
 		}
 	}
