@@ -3,6 +3,8 @@ package audio
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -205,4 +207,80 @@ func testWAVWithUnknownSizes(t *testing.T, rate int, pcm []byte) []byte {
 	_ = binary.Write(&out, binary.LittleEndian, uint32(wavUnknownSize))
 	out.Write(pcm)
 	return out.Bytes()
+}
+
+func TestEncodeWAVPCM16MonoRoundTrips(t *testing.T) {
+	pcm := []byte{1, 0, 0xff, 0x7f, 0, 0x80}
+	encoded, err := EncodeWAVPCM16Mono(pcm, 24000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, rate, err := readWAVPCM16Mono(bytes.NewReader(encoded))
+	if err != nil || rate != 24000 || !bytes.Equal(decoded, pcm) {
+		t.Fatalf("round trip = %v, %d, %v", decoded, rate, err)
+	}
+	if _, err := EncodeWAVPCM16Mono([]byte{1}, 24000); err == nil {
+		t.Fatal("odd-length PCM was accepted")
+	}
+}
+
+func writeWAV(t *testing.T, format uint16, channels, rate, bits int, data []byte) string {
+	t.Helper()
+	var out bytes.Buffer
+	le := func(v any) { _ = binary.Write(&out, binary.LittleEndian, v) }
+	out.WriteString("RIFF")
+	le(uint32(36 + len(data)))
+	out.WriteString("WAVEfmt ")
+	le(uint32(16))
+	le(format)
+	le(uint16(channels))
+	le(uint32(rate))
+	le(uint32(rate * channels * bits / 8))
+	le(uint16(channels * bits / 8))
+	le(uint16(bits))
+	out.WriteString("data")
+	le(uint32(len(data)))
+	out.Write(data)
+	path := filepath.Join(t.TempDir(), "in.wav")
+	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestReadWAVFileAsPCM16MonoConvertsBenchmarkFormats(t *testing.T) {
+	pcm16 := func(values ...int16) []byte {
+		out := make([]byte, 2*len(values))
+		for i, v := range values {
+			binary.LittleEndian.PutUint16(out[2*i:], uint16(v))
+		}
+		return out
+	}
+	// 32-bit stereo: frames (0x10000000, 0x30000000) and (-0x10000000, -0x10000000).
+	s32 := new(bytes.Buffer)
+	for _, v := range []int32{0x10000000, 0x30000000, -0x10000000, -0x10000000} {
+		_ = binary.Write(s32, binary.LittleEndian, v)
+	}
+	float := new(bytes.Buffer)
+	for _, v := range []float32{0.5, -1} {
+		_ = binary.Write(float, binary.LittleEndian, v)
+	}
+	for name, tc := range map[string]struct {
+		path string
+		want []byte
+		rate int
+	}{
+		"pcm16 mono":   {writeWAV(t, 1, 1, 16000, 16, pcm16(1, -2)), pcm16(1, -2), 16000},
+		"pcm32 stereo": {writeWAV(t, 1, 2, 48000, 32, s32.Bytes()), pcm16(0x2000, -0x1000), 48000},
+		"pcm24 mono":   {writeWAV(t, 1, 1, 48000, 24, []byte{0x00, 0x34, 0x12, 0x00, 0x00, 0x80}), pcm16(0x1234, -0x8000), 48000},
+		"float32 mono": {writeWAV(t, 3, 1, 24000, 32, float.Bytes()), pcm16(16384, -32768), 24000},
+	} {
+		got, rate, err := ReadWAVFileAsPCM16Mono(tc.path)
+		if err != nil || rate != tc.rate || !bytes.Equal(got, tc.want) {
+			t.Errorf("%s: got %v at %d, %v; want %v", name, got, rate, err, tc.want)
+		}
+	}
+	if _, _, err := ReadWAVFileAsPCM16Mono(writeWAV(t, 1, 1, 16000, 8, []byte{1, 2})); err == nil {
+		t.Error("8-bit PCM was accepted")
+	}
 }
