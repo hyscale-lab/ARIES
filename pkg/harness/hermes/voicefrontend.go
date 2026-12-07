@@ -128,7 +128,10 @@ func hermesDotenv(environment []string) ([]byte, error) {
 // 1.2.2, which expands ${NAME} even inside single quotes and has no escape
 // for it, so such a value, like a quote or line break, cannot be carried.
 func dotenvLiteral(value []byte) bool {
-	return !bytes.ContainsAny(value, "'\x00\r\n") && !bytes.Contains(value, []byte("${"))
+	// Inside single quotes python-dotenv also turns \\ into \, and a final
+	// backslash escapes the closing quote.
+	return !bytes.ContainsAny(value, "'\x00\r\n") && !bytes.Contains(value, []byte("${")) &&
+		!bytes.Contains(value, []byte(`\\`)) && !bytes.HasSuffix(value, []byte(`\`))
 }
 
 // dotenvLauncherLines installs Hermes's .env: the rendered settings, then each
@@ -143,6 +146,13 @@ cp ` + hermesDotenvBasePath + ` ` + hermesDotenvPath + `
 `
 	}
 	return []byte(script)
+}
+
+// frontendWorkdirReachable reports whether the Gateway, running as the
+// unprivileged runtime user unless keepRoot, can start Hermes in workdir:
+// that user cannot traverse /root.
+func frontendWorkdirReachable(keepRoot bool, workdir string) bool {
+	return keepRoot || (workdir != "/root" && !strings.HasPrefix(workdir, "/root/"))
 }
 
 // frontendCommand starts the launcher as the unprivileged hermes user, so the

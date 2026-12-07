@@ -2,6 +2,7 @@ package qwenaudio
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,6 +83,15 @@ func (options *Options) Validate(label string) error {
 	}
 	if options.TTS.APIKeyEnv == "" {
 		options.TTS.APIKeyEnv = "OPENAI_API_KEY"
+	}
+	return nil
+}
+
+// RejectAudio refuses a recording for backend-direct, which submits the text
+// instruction and plays nothing.
+func (options Options) RejectAudio(label string, request core.HarnessRequest) error {
+	if request.Audio != nil && options.Condition == BackendDirect {
+		return fmt.Errorf("%s voice-frontend condition %q does not accept audio task input", label, BackendDirect)
 	}
 	return nil
 }
@@ -238,8 +248,8 @@ func Run(ctx context.Context, session Session) Outcome {
 		session.Artifacts.Add(eventsPath)
 	}
 	// Response is nil when nothing was heard: a text session, or an audio
-	// session the frontend never answered. A partial reply is kept.
-	if result.InputKind == "audio" && !result.StreamStart.IsZero() && len(result.Recording) != 0 {
+	// session whose frontend audio never played. A partial reply is kept.
+	if result.InputKind == "audio" && !result.StreamStart.IsZero() && result.HeardSamples > 0 {
 		rate := result.OutputSampleRate
 		if rate == 0 {
 			rate = defaultOutputRate
@@ -323,12 +333,15 @@ func (session Session) writeResult(result user.Result) error {
 		Condition string `json:"condition"`
 		user.Result
 	}{Condition: session.Options.Condition, Result: result}
-	content, err := json.MarshalIndent(payload, "", "  ")
+	content, err := json.Marshal(payload)
+	if err == nil {
+		content, err = redactJSON(content, session.Redact, true)
+	}
 	if err != nil {
 		return fmt.Errorf("encode frontend result: %w", err)
 	}
 	path := filepath.Join(session.ArtifactDir, "frontend-result.json")
-	if err := privatefiles.WriteArtifact(path, append(session.Redact(content), '\n')); err != nil {
+	if err := privatefiles.WriteArtifact(path, append(content, '\n')); err != nil {
 		return fmt.Errorf("write frontend result: %w", err)
 	}
 	session.Artifacts.Add(path)
@@ -368,10 +381,13 @@ func (l *eventLog) write(event frontendgateway.Event) {
 		entry["truncated_bytes"] = len(event.Raw)
 	}
 	line, err := json.Marshal(entry)
+	if err == nil {
+		line, err = redactJSON(line, l.redact, false)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err == nil {
-		_, err = l.writer.Write(append(l.redact(line), '\n'))
+		_, err = l.writer.Write(append(line, '\n'))
 	}
 	if err != nil && l.err == nil {
 		l.err = err
@@ -382,4 +398,46 @@ func (l *eventLog) close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return errors.Join(l.err, l.writer.Flush(), l.file.Close())
+}
+
+// redactJSON redacts the strings, object keys and numbers of a JSON document
+// and encodes it again, so the result stays valid JSON: byte substitution
+// would leave an unquoted marker where a secret appeared as a number. A
+// number that contained a secret becomes the redacted string.
+func redactJSON(document []byte, redact func([]byte) []byte, indent bool) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(document))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, fmt.Errorf("redact JSON: %w", err)
+	}
+	var walk func(any) any
+	walk = func(node any) any {
+		switch typed := node.(type) {
+		case string:
+			return string(redact([]byte(typed)))
+		case json.Number:
+			if redacted := redact([]byte(typed)); !bytes.Equal(redacted, []byte(typed)) {
+				return string(redacted)
+			}
+			return typed
+		case []any:
+			for index, item := range typed {
+				typed[index] = walk(item)
+			}
+			return typed
+		case map[string]any:
+			out := make(map[string]any, len(typed))
+			for key, item := range typed {
+				out[string(redact([]byte(key)))] = walk(item)
+			}
+			return out
+		}
+		return node
+	}
+	value = walk(value)
+	if indent {
+		return json.MarshalIndent(value, "", "  ")
+	}
+	return json.Marshal(value)
 }

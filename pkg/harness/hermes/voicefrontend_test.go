@@ -322,9 +322,24 @@ func TestDotenvLiteralRefusesValuesHermesWouldChange(t *testing.T) {
 		"line\nbreak":      false,
 		"carriage\rreturn": false,
 		"nul\x00byte":      false,
+		`double\\slash`:    false,
+		`trailing\`:        false,
 	} {
 		if got := dotenvLiteral([]byte(value)); got != want {
 			t.Errorf("dotenvLiteral(%q) = %v, want %v", value, got, want)
+		}
+	}
+}
+
+func TestFrontendWorkdirReachableRefusesRootForTheRuntimeUser(t *testing.T) {
+	for _, workdir := range []string{"/root", "/root/app"} {
+		if frontendWorkdirReachable(false, workdir) || !frontendWorkdirReachable(true, workdir) {
+			t.Errorf("workdir %s: reachable as runtime user %v, as root %v", workdir, frontendWorkdirReachable(false, workdir), frontendWorkdirReachable(true, workdir))
+		}
+	}
+	for _, workdir := range []string{"/workspace", "/app", "/rootless", "/"} {
+		if !frontendWorkdirReachable(false, workdir) {
+			t.Errorf("workdir %s refused", workdir)
 		}
 	}
 }
