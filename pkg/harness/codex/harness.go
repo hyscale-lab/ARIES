@@ -135,6 +135,8 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		if err := harness.RejectAudio("Codex", manager.mode, request); err != nil {
 			return err
 		}
+	} else if err := manager.voice.RejectAudio("Codex", request); err != nil {
+		return err
 	}
 	if request.Timeout < 0 {
 		return errors.New("Codex task timeout must not be negative")
@@ -274,7 +276,7 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	}
 	state := frontend{launch: launch}
 	if voiceFrontend {
-		address, err := manager.runtime.Options.Deployment.Address(ctx, active.ID, qwenaudio.GatewayPort)
+		address, err := manager.runtime.Options.Deployment.Address(startCtx, active.ID, qwenaudio.GatewayPort)
 		if err != nil {
 			return fail(fmt.Errorf("resolve Codex voice frontend: %w", err))
 		}
