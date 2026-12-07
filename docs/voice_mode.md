@@ -101,7 +101,7 @@ Main artifacts:
 
 ## `voice-frontend`
 
-Hermes and OpenClaw support this mode, paired with their usual bridge. Use:
+Hermes, OpenClaw, and Codex support this mode, paired with their usual bridge. Use:
 
 ```json
 "harness": {
@@ -191,3 +191,13 @@ Main artifacts, besides the harness's own:
   (about 1 KB). Set `model.reasoning_effort` explicitly: the text route can send
   a per-request thinking level, which the ACP route cannot. See
   [the implementation](implementation/harnesses.md#openclaw-voice-frontend).
+- **Codex.** The Gateway starts the `codex-acp` adapter (pinned), which runs the
+  staged pinned CLI as `codex app-server` with ARIES's `CODEX_HOME`, so the
+  rendered configuration and the `codex-ssh` remote executor apply unchanged,
+  and a task without sandbox tools gets no shell. The Gateway also gives Codex
+  its coordination tools over MCP. Differences from `codex exec`: `codex-acp`
+  always sends a reasoning effort (the profile's, else `medium`) and reasoning
+  summary `auto`, marks the workdir trusted, and the App Server makes one extra
+  tool-less model request per turn. `codex-acp` 1.13.1 targets Codex 0.156;
+  its use with 0.157.1 rests on ARIES's integration tests. See
+  [the implementation](implementation/harnesses.md#codex-voice-frontend).

@@ -5,7 +5,7 @@
 request, with natural disfluencies, to a voice agent that has 12 mock tools,
 and scores its tool calls, its spoken reply, and three latencies. 100 examples
 cover 79 scenarios, 12 speakers, and four domains; easy, medium, and hard
-examples need one, two, and three tool calls. ARIES runs it with Hermes or OpenClaw in
+examples need one, two, and three tool calls. ARIES runs it with Hermes, OpenClaw, or Codex in
 [`harness.mode: "voice-frontend"`](../voice_mode.md#voice-frontend) on the
 Docker backend; profile validation rejects any other mode before anything starts.
 
@@ -15,8 +15,11 @@ export OPENAI_API_KEY DEEPSEEK_API_KEY
 ./bin/aries profiles/hermes-fdbv3-smoke1-gpt-realtime.json
 ```
 
-`profiles/openclaw-fdbv3-smoke1-gpt-realtime.json` runs the same example with
-OpenClaw; it sets `model.reasoning_effort` explicitly, as that route requires.
+`profiles/openclaw-fdbv3-smoke1-gpt-realtime.json` and
+`profiles/codex-fdbv3-smoke1-gpt-realtime.json` run the same example with
+OpenClaw and Codex. All FDB-v3 profiles set `model.reasoning_effort` to `low`
+explicitly, so the harnesses are compared at the same effort (Codex also needs
+a Responses API endpoint and its [prepared CLI](../codex.md)).
 
 The run is paid: the realtime frontend and the gpt-4o judge use the OpenAI key,
 and the agent uses DeepSeek.

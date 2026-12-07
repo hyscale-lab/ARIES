@@ -19,13 +19,13 @@ This page summarizes capabilities and limitations. Use the
 | --- | --- | --- |
 | Agent harness | **OpenClaw** — text, realtime, voice-transcribe, and voice-frontend (behind qwen-audio-agent over OpenClaw's ACP bridge, Docker only) modes; web tools and configurable subagent spawning | [Harness configuration](configuration.md), [realtime mode](configuration.md#realtime-openclaw-mode), [voice guide](voice_mode.md) |
 | Agent harness | **Hermes** — text and voice-transcribe modes through its native Gateway, and voice-frontend mode behind qwen-audio-agent's realtime voice frontend over ACP (Docker only); web tools, context compaction, and custom request bodies for compatible backends | [Hermes configuration](configuration.md#hermes-context-window-compaction-and-request-extra-body), [voice-frontend mode](configuration.md#voice-frontend-mode), [voice guide](voice_mode.md) |
-| Agent harness | **Codex** — text only; unmodified CLI `0.157.1` with its native remote executor; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
+| Agent harness | **Codex** — text and voice-frontend (behind qwen-audio-agent through `codex-acp` and `codex app-server`, Docker only) modes; unmodified CLI `0.157.1` with its native remote executor; task MCP servers over streamable HTTP; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
 | Benchmark | **Terminal-Bench 2** — verifier-based terminal tasks | [Quick start](quick-start.md) |
 | Benchmark | **Deep Research Bench** — open-ended research reports with RACE grading and optional FACT citation checking; grading can be disabled | [Benchmark guide](benchmarks/deep-research-bench.md) |
 | Benchmark | **SWE-Atlas QA** — codebase Q&A with host-side rubric grading; grading can be disabled; only the QA track is implemented | [Benchmark guide](benchmarks/swe-atlas-qa.md) |
 | Benchmark | **SWE-bench Pro** — public issue-resolution split with pinned task scripts and parser | [Benchmark guide](benchmarks/swe-bench-pro.md) |
 | Benchmark | **Toolathlon** — tool-use tasks over MCP servers that are local, public, or backed by Toolathlon's self-hosted applications (Canvas, poste.io, WooCommerce), and, given your account credentials, by third-party services; the `k8s` tasks are not supported | [Benchmark guide](benchmarks/toolathlon.md) |
-| Benchmark | **Full-Duplex-Bench v3** — recorded spoken requests to a voice agent with 12 mock tools; scores tool calls, the spoken reply, and latencies in a fresh sandbox with pinned upstream scripts and offline ASR; the gpt-4o judge can be disabled; Hermes or OpenClaw voice-frontend on Docker only | [Benchmark guide](benchmarks/full-duplex-bench-v3.md) |
+| Benchmark | **Full-Duplex-Bench v3** — recorded spoken requests to a voice agent with 12 mock tools; scores tool calls, the spoken reply, and latencies in a fresh sandbox with pinned upstream scripts and offline ASR; the gpt-4o judge can be disabled; Hermes, OpenClaw, or Codex voice-frontend on Docker only | [Benchmark guide](benchmarks/full-duplex-bench-v3.md) |
 | Tool sandbox and deployment | **Docker** — local containers managed through the Moby Go SDK | [Deployment configuration](configuration.md#deployment-configuration), [Docker implementation](implementation/docker.md) |
 | Tool sandbox and deployment | **Kubernetes** — one pod per runtime, driven through `kubectl`; Terminal-Bench 2, SWE-bench Pro and Deep Research Bench with OpenClaw or Hermes in text mode | [Kubernetes deployment](configuration.md#kubernetes-deployment), [Kubernetes implementation](implementation/kubernetes.md), [cluster setup](../k8s/README.md) |
 | Tool sandbox and deployment | **Apptainer** 1.5 or newer — unprivileged instances for hosts without Docker, such as HPC clusters; harness, sandbox and bridge all on Apptainer, one task at a time | [Apptainer placement](configuration.md#apptainer-placement), [Apptainer implementation](implementation/apptainer.md) |
@@ -68,9 +68,10 @@ guides above.
   `/v1/responses` with tool calls; `/v1/models` discovery does not establish
   that. Chat Completions-only endpoints, including native DeepSeek, cannot serve
   it. Codex accepts `model.context_length`, `model.reasoning_effort`, and
-  `harness.subagents`, but no other generation, voice, web, MCP, or compaction
-  settings.
-- Voice-frontend mode is Hermes and OpenClaw only, Docker-only, and needs a realtime-frontend
+  `harness.subagents`, but no other generation, realtime or voice-transcribe,
+  web, profile MCP, or compaction settings; it takes task MCP servers and the
+  voice-frontend mode.
+- Voice-frontend mode is Hermes, OpenClaw, and Codex only, Docker-only, and needs a realtime-frontend
   credential; with the OpenAI provider it accepts only `gpt-realtime-2.1`. It is
   the only mode that accepts benchmark audio, which Full-Duplex-Bench v3
   requires. See [voice modes](voice_mode.md#voice-frontend).

@@ -357,11 +357,31 @@ sandbox, one call per bridge record, through the
 [Codex SSH bridge](ssh-bridges.md#codex-ssh-bridge). The harness holds an empty
 matching workdir for CLI path validation, not a copy of the task repository.
 HTTPS endpoints receive the host's validated public CA bundle at the standard
-Linux trust path. Codex rejects task MCP servers rather than ignoring them.
+Linux trust path. Task MCP servers render as required native `mcp_servers`
+entries, and a task without sandbox tools gets no environment, so Codex offers
+no shell, patch, or image tools; see the [Codex guide](../codex.md#task-mcp-servers-and-tasks-without-sandbox-tools).
 Sub-agents use Codex's multi-agent V2 with its bundled proactive delegation
 text as the mode hint, so the profile's reasoning effort is sent unchanged;
 see [sub-agents](../codex.md#sub-agents). See the [Codex guide](../codex.md)
 for setup and model requirements.
+
+### Codex voice-frontend
+
+The derived image (`aries-local/codex-voicefrontend`) adds to the pinned Debian
+image the official Node tarball, verified by SHA-256, and the pinned
+qwen-audio-agent and `codex-acp` releases; the build deletes `codex-acp`'s
+bundled Codex and fails if any `codex` is on PATH, so only the staged CLI can
+run. The start command drops to uid 65532 with `setpriv` before the launcher,
+so the Gateway, `codex-acp`, the App Server, and the SSH helper never run as
+root. The backend settings are `CODEX_ACP_BIN`, `CODEX_PATH` (the staged
+CLI), `CODEX_WORKSPACE` (the workdir), and `CODEX_HOME`; the Gateway passes its
+child only system and `CODEX_*` variables, so the model key is staged as a
+0600 `CODEX_HOME/.env`, which Codex loads itself. Permission mode `full` makes
+`codex-acp` start sessions in `agent-full-access` (approval never,
+danger-full-access), the policy `config.toml` already sets. Readiness checks
+the CLI version, then `/api/health` with backend `READY`. Evidence is the
+voice-frontend files plus Codex's own rollouts from `CODEX_HOME/sessions`; a
+backend run that leaves no rollout fails.
 
 ## Model Context Protocol (`MCP`)
 

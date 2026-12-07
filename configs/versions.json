@@ -57,7 +57,13 @@
   },
   "codex": {
     "image": "docker.io/library/debian:12.12-slim",
-    "version": "0.157.1"
+    "version": "0.157.1",
+    "node": "24.22.3",
+    "node_sha256": {
+      "amd64": "061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2",
+      "arm64": "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8"
+    },
+    "codex_acp": "1.13.1"
   },
   "qwen_audio_agent": "2.2.0"
 }

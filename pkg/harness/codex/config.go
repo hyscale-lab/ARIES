@@ -103,11 +103,38 @@ func renderConfig(model core.ModelConfig, subagents Subagents) ([]byte, error) {
 	return output.Bytes(), nil
 }
 
+// renderMCPServers renders the task's MCP servers as Codex's native
+// mcp_servers entries. Codex 0.157.1 speaks streamable HTTP to a url server;
+// task servers are url servers in the sandbox, so other kinds are refused.
+// Each is required: Codex fails the turn rather than run without the task's
+// tools when one cannot initialize.
+func renderMCPServers(servers []core.MCPServerConfig) ([]byte, error) {
+	var output bytes.Buffer
+	for _, server := range servers {
+		if server.URL == "" || server.Command != "" {
+			return nil, fmt.Errorf("Codex supports only url task MCP servers (%q is not one)", server.Name)
+		}
+		if server.Transport != "" && server.Transport != "streamable-http" {
+			return nil, fmt.Errorf("Codex speaks only streamable HTTP to MCP server %q", server.Name)
+		}
+		fmt.Fprintf(&output, "\n[mcp_servers.%s]\nurl = %s\nrequired = true\n", tomlString(server.Name), tomlString(server.URL))
+		if server.TimeoutSeconds > 0 {
+			fmt.Fprintf(&output, "tool_timeout_sec = %d\n", server.TimeoutSeconds)
+		}
+	}
+	return output.Bytes(), nil
+}
+
 // The shared bridge service accepts unauthenticated clients on the run's
-// private network, so the helper takes only the endpoint address.
-func renderEnvironments(endpoint core.ToolEndpoint) ([]byte, error) {
+// private network, so the helper takes only the endpoint address. A task
+// without sandbox tools gets no environment at all: Codex then offers none
+// of its shell, patch or image-view tools, which act in an environment.
+func renderEnvironments(endpoint core.ToolEndpoint, noSandboxTools bool) ([]byte, error) {
 	if err := validateEndpoint(endpoint); err != nil {
 		return nil, err
+	}
+	if noSandboxTools {
+		return []byte("include_local = false\n"), nil
 	}
 	return []byte("default = \"aries\"\ninclude_local = false\n\n[[environments]]\nid = \"aries\"\nprogram = " + tomlString(endpoint.ClientCommand) + "\nargs = [\"--address\", " + tomlString(endpoint.Address) + "]\ninitialize_timeout_sec = 30\n"), nil
 }

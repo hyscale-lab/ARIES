@@ -55,7 +55,7 @@ func TestConfigUsesResponsesAndRemoteEnvironmentOnly(t *testing.T) {
 		t.Fatal("login shells may replace the task image's PATH")
 	}
 	endpoint := testEndpoint(t)
-	environments, err := renderEnvironments(endpoint)
+	environments, err := renderEnvironments(endpoint, false)
 	if err != nil {
 		t.Fatal(err)
 	}
