@@ -284,3 +284,61 @@ func TestReadWAVFileAsPCM16MonoConvertsBenchmarkFormats(t *testing.T) {
 		t.Error("8-bit PCM was accepted")
 	}
 }
+
+func TestReadWAVFileAsPCM16MonoRefusesLayoutsItCannotMixLikeFFmpeg(t *testing.T) {
+	// 5.1 PCM16: one frame whose only non-zero sample is LFE. ffmpeg's default
+	// mono mix drops LFE; an equal average would not.
+	frame := make([]byte, 12)
+	binary.LittleEndian.PutUint16(frame[6:], 12000)
+	if _, _, err := ReadWAVFileAsPCM16Mono(writeWAV(t, 1, 6, 48000, 16, frame)); err == nil || !strings.Contains(err.Error(), "6 channels") {
+		t.Fatalf("5.1 WAV error %v", err)
+	}
+	stereo := []byte{0x10, 0x00, 0x30, 0x00}
+	for name, tc := range map[string]struct {
+		mask   uint32
+		accept bool
+	}{
+		"stereo front left and right": {0x3, true},
+		"stereo without mask":         {0, true},
+		"front left and LFE":          {0x9, false},
+	} {
+		_, _, err := ReadWAVFileAsPCM16Mono(writeExtensibleWAV(t, 2, tc.mask, 16, stereo))
+		if (err == nil) != tc.accept {
+			t.Errorf("%s: error %v, accept %v", name, err, tc.accept)
+		}
+	}
+	if got, _, err := ReadWAVFileAsPCM16Mono(writeExtensibleWAV(t, 1, 0x4, 16, []byte{0x34, 0x12})); err != nil || !bytes.Equal(got, []byte{0x34, 0x12}) {
+		t.Errorf("mono front centre: %v, %v", got, err)
+	}
+}
+
+// writeExtensibleWAV writes WAVE_FORMAT_EXTENSIBLE integer PCM with a channel mask.
+func writeExtensibleWAV(t *testing.T, channels int, mask uint32, bits int, data []byte) string {
+	t.Helper()
+	var out bytes.Buffer
+	le := func(v any) { _ = binary.Write(&out, binary.LittleEndian, v) }
+	rate := 16000
+	out.WriteString("RIFF")
+	le(uint32(60 + len(data)))
+	out.WriteString("WAVEfmt ")
+	le(uint32(40))
+	le(uint16(0xfffe))
+	le(uint16(channels))
+	le(uint32(rate))
+	le(uint32(rate * channels * bits / 8))
+	le(uint16(channels * bits / 8))
+	le(uint16(bits))
+	le(uint16(22))
+	le(uint16(bits))
+	le(mask)
+	// KSDATAFORMAT_SUBTYPE_PCM
+	out.Write([]byte{0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71})
+	out.WriteString("data")
+	le(uint32(len(data)))
+	out.Write(data)
+	path := filepath.Join(t.TempDir(), "extensible.wav")
+	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
