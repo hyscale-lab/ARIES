@@ -16,11 +16,13 @@ var ErrNotFound = errors.New("sandbox path not found")
 
 // Benchmark owns task discovery and evaluation. Evaluate receives the task
 // sandbox the agent used and may start fresh evaluation sandboxes when the
-// benchmark's original methodology evaluates in a clean environment.
+// benchmark's original methodology evaluates in a clean environment. It also
+// receives the harness's recorded spoken response, nil when none was recorded;
+// a benchmark whose answer lives in the sandbox ignores it.
 type Benchmark interface {
 	Tasks(context.Context) ([]core.Task, error)
 	PrepareSandbox(context.Context, core.Task, Sandbox) error
-	Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes) (core.Evaluation, error)
+	Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes, *core.Response) (core.Evaluation, error)
 }
 
 // EvaluationSandboxes starts fresh sandboxes from a task environment for one
@@ -30,7 +32,8 @@ type EvaluationSandboxes interface {
 	Start(context.Context, core.Environment) (Sandbox, error)
 }
 
-// AgentHarness owns one task-local agent runtime.
+// AgentHarness owns one task-local agent runtime. Run receives the task's
+// text instruction, which may be empty when the request carried audio.
 type AgentHarness interface {
 	Start(context.Context, core.HarnessRequest) error
 	Run(context.Context, string) (core.HarnessResult, error)

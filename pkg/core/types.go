@@ -15,6 +15,17 @@ type Task struct {
 	// a task that lists none of these, to keep to the benchmark (Toolathlon).
 	// False keeps every harness tool.
 	NoSandboxTools bool `json:"no_sandbox_tools,omitempty"`
+	// Audio is a spoken instruction the benchmark supplies, such as a human
+	// recording. Only a harness mode that plays audio accepts it, and it
+	// plays this recording instead of synthesizing Instruction; a task with
+	// Audio may leave Instruction empty.
+	Audio *AudioInput `json:"audio,omitempty"`
+}
+
+// AudioInput is a benchmark-owned WAV file on the Runner host. The harness
+// reads it and never modifies it.
+type AudioInput struct {
+	Path string `json:"path"`
 }
 
 // Environment describes the task sandbox requested by a benchmark.
@@ -183,6 +194,9 @@ type HarnessRequest struct {
 	// NoSandboxTools is the task's Task.NoSandboxTools: the harness renders
 	// none of its own shell, code-execution or file tools.
 	NoSandboxTools bool `json:"no_sandbox_tools,omitempty"`
+	// Audio is the task's Task.Audio. A harness mode that cannot play audio
+	// rejects a request that carries it.
+	Audio *AudioInput `json:"audio,omitempty"`
 }
 
 const (
@@ -205,6 +219,25 @@ type HarnessResult struct {
 	Duration      time.Duration `json:"duration"`
 	LogPaths      []string      `json:"log_paths,omitempty"`
 	Error         string        `json:"error,omitempty"`
+	// Response is the agent's spoken reply as the harness's simulated user
+	// heard it. Only a mode that plays audio records it, including after a
+	// failed or cancelled run; nil means nothing was recorded.
+	Response *Response `json:"response,omitempty"`
+}
+
+// Response is a recording of the agent's speech on the timeline of the
+// instruction audio, written by ARIES code outside the agent's reach. Runner
+// passes it to Benchmark.Evaluate after both isolation gates; the benchmark
+// treats it as untrusted candidate output, like sandbox contents.
+type Response struct {
+	// AudioPath is a mono PCM16 WAV on the Runner host whose first sample
+	// coincides with StreamStart.
+	AudioPath string `json:"audio_path"`
+	// StreamStart is when the first instruction audio chunk was sent.
+	StreamStart time.Time `json:"stream_start"`
+	// EventsPath optionally names a JSON Lines file of the session's events
+	// with their receive times.
+	EventsPath string `json:"events_path,omitempty"`
 }
 
 // IsolationResult records the two positive gates required before evaluation.

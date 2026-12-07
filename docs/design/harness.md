@@ -65,6 +65,13 @@ web, subagent, and MCP inputs use `harness.Options`; each native constructor
 applies its own defaults and supported modes. The consumed `runner.AgentHarness`
 interface remains unchanged.
 
+A request may carry the task's spoken instruction in `HarnessRequest.Audio`.
+Only a mode that plays audio accepts it; every other mode refuses it at `Start`
+through `harness.RejectAudio`, and admission then allows an empty text
+instruction. Such a mode returns the agent's recorded speech in
+`HarnessResult.Response` even when the run fails, so the benchmark can score
+what was said; see [spoken tasks and responses](benchmark.md#spoken-tasks-and-responses).
+
 Native managers retain configuration rendering, protocol readiness, request and
 cancellation behavior, voice handling, and result interpretation. Shared search
 validation lives in `pkg/harness/config.go`; connectivity data stays in `pkg/core`

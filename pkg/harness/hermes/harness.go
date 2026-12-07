@@ -196,6 +196,9 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := harness.ValidateTaskID("Hermes", request.TaskID); err != nil {
 		return err
 	}
+	if err := harness.RejectAudio("Hermes", manager.options.Common.Mode, request); err != nil {
+		return err
+	}
 	if request.Timeout < 0 {
 		return errors.New("Hermes task timeout must not be negative")
 	}
