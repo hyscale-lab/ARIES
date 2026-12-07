@@ -1,6 +1,6 @@
 # Voice Modes
 
-Four voice-oriented harness modes are currently supported. In each voice mode, the task prompt is synthesized into `voice-instruction.wav` at the start of the task run, unless the benchmark supplies a recording (`Task.Audio`), which only `voice-frontend` accepts.
+Four voice-oriented harness modes are currently supported. In each voice mode, the task prompt is synthesized into `voice-instruction.wav` at the start of the task run, unless the benchmark supplies a recording (`Task.Audio`), which only `voice-frontend` accepts. A recording may be 16-, 24- or 32-bit integer or 32-bit float PCM, mono or stereo; stereo is averaged to mono as `ffmpeg -ac 1` does, and files with more channels or another channel mask are refused.
 
 ## OpenClaw `realtime`
 
@@ -139,15 +139,23 @@ Conditions:
   how to delegate it with its `spawn_thinking` tool. The delegated text is the
   frontend's rewording, recorded in `frontend-result.json`.
 - `frontend-direct`: no agent runs; the frontend calls the task's MCP tools
-  itself, through a loopback relay to the sandbox's servers.
+  itself, through a loopback relay to the sandbox's servers. Each call is
+  limited to the server's `timeout_seconds`, capped at 30 s, the most the
+  pinned qwen-audio-agent accepts (30 s when unset); a task may relay at most
+  eight MCP servers with at most 64 tools each.
 - `backend-direct`: a control that skips the frontend: the text instruction is
-  submitted to the agent as a Gateway Task.
+  submitted to the agent as a Gateway Task. Nothing is played or recorded, so
+  the run has no spoken response.
 
-The session ends when the input has been played, nothing is playing, every
-Task is final with its result announced, and the Gateway has been quiet for
-`quiet_duration`; or when `listen_after` has passed since the input ended; or at
-the agent timeout. With a backend, the harness outcome is a success only if a
-Task completed. The Gateway reports a backend model failure as a completed Task
+The session ends when the input has been played, nothing is playing, no
+frontend tool call is running, every Task is final with its result announced,
+and the Gateway has been quiet for `quiet_duration`; or when `listen_after` has
+passed since the input ended; or at the agent timeout. Audio the frontend sent
+that had not played by then is not part of the recording. The session fails if
+the frontend's voice connection stays unavailable for 15 s (the Gateway blocks
+a provider after a fatal error, such as a rejected key, without closing the
+session). With a backend, the harness outcome is a success only if a Task
+completed. The Gateway reports a backend model failure as a completed Task
 whose result is the error, so read the result text as well as the status.
 
 The frontend can only talk and delegate: the Gateway's web search, URL fetch,
@@ -165,7 +173,9 @@ Main artifacts, besides the harness's own:
 - `harness/voice-instruction.{txt,wav,wav.meta.json}` - only when the task had
   no recording and the instruction was synthesized.
 - `harness/response.wav` - what the simulated user heard, mono PCM16 at the
-  frontend's output rate, starting at the first instruction chunk.
+  frontend's output rate, starting at the first instruction chunk; absent when
+  the frontend said nothing. An interrupted response loses only its own
+  audio not yet played; later responses move up as a client's playback queue would.
 - `harness/frontend-events.jsonl` - every Gateway event with its receive time;
   audio payloads are replaced by their size.
 - `harness/frontend-result.json` - the condition, input and output rates, stream
@@ -178,7 +188,8 @@ Main artifacts, besides the harness's own:
 - **Hermes.** The Gateway starts Hermes over ACP (`hermes acp`) with the
   rendered configuration. The image patches the pinned ACP adapter so ACP
   sessions use ARIES's `platform_toolsets` and `disabled_toolsets` instead of
-  its fixed `hermes-acp` set, which keeps the tools those of the text route.
+  its fixed `hermes-acp` set, which keeps the tools those of the text route, and
+  so that ACP agents keep the configured `agent.max_turns` limit.
   The Gateway also gives Hermes its coordination tools (`session_start`,
   `session_send`, and others) over MCP. See
   [the implementation](implementation/harnesses.md#hermes-voice-frontend).

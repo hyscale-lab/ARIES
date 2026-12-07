@@ -293,8 +293,12 @@ the build on a moved pin. The seam makes the pinned ACP adapter advertise HTTP
 and SSE MCP support, which the Gateway requires of a backend, and makes ACP
 sessions resolve `platform_toolsets.api_server` and `agent.disabled_toolsets`
 as the gateway route does, instead of the fixed `hermes-acp` toolset (web,
-browser, memory, delegation). Without it, no-sandbox-tools tasks, disabled
-subagents and disabled web search would not hold under ACP.
+browser, memory, delegation). It also keeps an explicitly empty toolset list
+empty when the Gateway registers its coordination MCP server (the pinned
+adapter would fall back to `hermes-acp`), and gives ACP agents the
+`agent.max_turns` budget the gateway route resolves (the pinned adapter leaves
+it unlimited). Without it, no-sandbox-tools tasks, disabled subagents, disabled
+web search and the turn limit would not hold under ACP.
 
 The Gateway passes its ACP child only system and `HERMES_*` variables, so the
 mode cannot rely on the environment the gateway route uses:
@@ -304,8 +308,9 @@ mode cannot rely on the environment the gateway route uses:
 - Every other non-`HERMES_*` runtime setting is rendered into
   `$HERMES_HOME/aries.env`; the launcher copies it to Hermes's own `.env` and
   appends the staged model, extract, and MCP secrets in single quotes, so
-  secrets never appear in rendered files. Secrets with quotes or line breaks
-  are refused at `Start`.
+  secrets never appear in rendered files. Secrets with quotes, line breaks or
+  `${` are refused at `Start`: `python-dotenv` expands `${NAME}` even inside
+  single quotes.
 - `HERMES_BIN` is absolute, because the Gateway's child PATH lacks
   `/opt/hermes/bin`; `HERMES_WORKSPACE` is the sandbox workdir, which the start
   command creates in the runtime with `mkdir -p` because the Gateway spawns

@@ -1054,8 +1054,8 @@ Codex's adapter sends `medium` when none is set.
 | --- | --- |
 | `condition` | `delegated` (default): the frontend hears the task and delegates to Hermes. `frontend-direct`: the frontend calls the task's MCP tools itself and no agent runs. `backend-direct`: the text instruction goes to Hermes as a Gateway Task, bypassing the frontend (control; needs a text instruction). |
 | `frontend.provider` | `openai` or `dashscope`. The default key variable is `OPENAI_API_KEY` or `DASHSCOPE_API_KEY`. |
-| `frontend.model` | For `openai`, only `gpt-realtime-2.1`: other models get no audio input or function calling in the pinned release, so they are rejected. |
-| `frontend.base_url`, `frontend.voice` | Optional realtime endpoint (`ws`/`wss`) and output voice. |
+| `frontend.model` | For `openai`, only `gpt-realtime-2.1`: other models get no audio input or function calling in the pinned release, so they are rejected. For `dashscope`, a model in the pinned catalog (default `qwen-audio-3.1-realtime-plus`); `qwen-audio-3.1-live` delegates natively and cannot call frontend tools, so it is rejected for `frontend-direct`. |
+| `frontend.base_url`, `frontend.voice` | Optional realtime endpoint (`ws`/`wss`) and output voice. Model, base URL and voice must be single-line values without apostrophes. |
 | `frontend.instructions` | Replaces the frontend persona, for a benchmark that prescribes a system prompt. |
 | `tts` | Synthesizes the text instruction of a task without recorded audio, like the other voice modes. |
 | `listen_after` | How long the session continues after the instruction audio ends (default 2m). The agent timeout bounds the whole session. |
