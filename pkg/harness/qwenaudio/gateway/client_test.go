@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,7 +147,9 @@ func waitEventsClosed(t *testing.T, client *Client) {
 func TestDialNegotiatesSessionWithBearerToken(t *testing.T) {
 	hellos := make(chan map[string]any, 1)
 	unexpected := make(chan map[string]any, 1)
+	handlerDone := make(chan struct{})
 	url := fakeGateway(t, func(conn *websocket.Conn, r *http.Request) {
+		defer close(handlerDone)
 		if got := r.Header.Get("Authorization"); got != "Bearer "+testToken {
 			t.Errorf("authorization header %q", got)
 		}
@@ -198,6 +201,13 @@ func TestDialNegotiatesSessionWithBearerToken(t *testing.T) {
 	}
 	if err := client.Close(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	// Wait until the Gateway's read loop has seen the close, so a frame the
+	// command wrongly sent would already be in unexpected.
+	select {
+	case <-handlerDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fake gateway did not finish reading")
 	}
 	select {
 	case message := <-unexpected:
@@ -579,5 +589,77 @@ func TestHealth(t *testing.T) {
 	}
 	if _, err := Health(context.Background(), server.URL, []byte("wrong")); err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "wrong") {
 		t.Fatalf("unauthorized health error %v", err)
+	}
+}
+
+// cancelledAfterFirstCheck is cancelled from the start, but its first Err call
+// reports nil: send passes its entry check and then finds the write slot and
+// Done ready together, the race a cancellation during the slot wait creates.
+type cancelledAfterFirstCheck struct {
+	context.Context
+	done  chan struct{}
+	calls atomic.Int32
+}
+
+func (c *cancelledAfterFirstCheck) Done() <-chan struct{} { return c.done }
+
+func (c *cancelledAfterFirstCheck) Err() error {
+	if c.calls.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+func TestCancelledSendNeitherWritesNorClosesAfterAcquiringSlot(t *testing.T) {
+	texts := make(chan map[string]any, 1)
+	url := fakeGateway(t, func(conn *websocket.Conn, _ *http.Request) {
+		acceptHello(t, conn, allCapabilities)
+		texts <- readJSON(t, conn)
+		waitClosed(conn)
+	})
+	client, _ := dialTest(t, url, testHello())
+	for range 64 {
+		done := make(chan struct{})
+		close(done)
+		ctx := &cancelledAfterFirstCheck{Context: context.Background(), done: done}
+		if err := client.SendText(ctx, "cancelled"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled send error %v", err)
+		}
+	}
+	if err := client.Err(); err != nil {
+		t.Fatalf("cancelled sends ended the session: %v", err)
+	}
+	if err := client.SendText(context.Background(), "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if text := fmt.Sprint(<-texts); !strings.Contains(text, "kept") || strings.Contains(text, "cancelled") {
+		t.Fatalf("first frame the gateway received %s", text)
+	}
+}
+
+func TestErrIsVisibleAsSoonAsEventsClose(t *testing.T) {
+	for range 20 {
+		url := fakeGateway(t, func(conn *websocket.Conn, _ *http.Request) {
+			acceptHello(t, conn, allCapabilities)
+			_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(CloseReplaced, "client_replaced"))
+			waitClosed(conn)
+		})
+		client, _ := dialTest(t, url, testHello())
+		timeout := time.After(5 * time.Second)
+	drain:
+		for {
+			select {
+			case _, ok := <-client.Events():
+				if !ok {
+					break drain
+				}
+			case <-timeout:
+				t.Fatal("events channel did not close")
+			}
+		}
+		var closed *ClosedError
+		if err := client.Err(); !errors.As(err, &closed) || closed.Code != CloseReplaced {
+			t.Fatalf("Err right after Events closed: %v", err)
+		}
 	}
 }

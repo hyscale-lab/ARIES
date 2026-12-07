@@ -385,13 +385,9 @@ func (c *Client) Events() <-chan Event {
 }
 
 // Err returns why the reader stopped: nil while running or after Close,
-// otherwise a *ClosedError or a protocol error.
+// otherwise a *ClosedError or a protocol error. The cause is published before
+// Events closes, so a consumer that sees Events close can read it at once.
 func (c *Client) Err() error {
-	select {
-	case <-c.readerDone:
-	default:
-		return nil
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.readErr
@@ -691,6 +687,11 @@ func (c *Client) send(ctx context.Context, message any) error {
 		return c.closedErr()
 	}
 	defer func() { <-c.writeSlot }()
+	// The slot and cancellation can become ready together; a cancelled
+	// operation must not start a write or arm the socket-close callback.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case <-c.closing:
 		return c.closedErr()
