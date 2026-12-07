@@ -305,3 +305,22 @@ func TestRunReportsCancellationAndSessionLoss(t *testing.T) {
 		t.Fatalf("end %q, err %v", result.EndReason, err)
 	}
 }
+
+func TestRunSkipsTaskPushesWithoutASnapshotAndRecordsMalformedOnes(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count != 1 {
+			return
+		}
+		fake.push("task.notification.delivered", map[string]any{"message": "no snapshot here"})
+		fake.push(gateway.EventTaskUpdated, map[string]any{"task": map[string]any{"workState": "working"}})
+		fake.push(gateway.EventTaskCompleted, task("t1", "completed", "done"))
+	}
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, fastOptions(), nil)
+	if err != nil || result.CompletedTasks() != 1 {
+		t.Fatalf("result %#v, err %v", result, err)
+	}
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "has no Task") {
+		t.Fatalf("errors = %v, want only the malformed snapshot recorded", result.Errors)
+	}
+}
