@@ -7,7 +7,9 @@ and scores its tool calls, its spoken reply, and three latencies. 100 examples
 cover 79 scenarios, 12 speakers, and four domains; easy, medium, and hard
 examples need one, two, and three tool calls. ARIES runs it with Hermes, OpenClaw, or Codex in
 [`harness.mode: "voice-frontend"`](../voice_mode.md#voice-frontend) on the
-Docker backend; profile validation rejects any other mode before anything starts.
+Docker backend in the `delegated` or `frontend-direct` condition; profile
+validation rejects any other mode, and `backend-direct` (which needs a text
+instruction), before anything starts.
 
 ```sh
 export OPENAI_API_KEY DEEPSEEK_API_KEY

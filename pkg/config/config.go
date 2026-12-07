@@ -1312,6 +1312,11 @@ func (c *Config) validateBenchmarkType() error {
 		if c.Harness.Mode != "voice-frontend" {
 			return fmt.Errorf("benchmark type \"fdbv3\" requires harness.mode \"voice-frontend\", not %q: its tasks are audio recordings and its score needs the recorded spoken response", c.Harness.Mode)
 		}
+		// backend-direct submits a text instruction and plays nothing; FDB-v3
+		// tasks have only a recording.
+		if voice := c.Harness.VoiceFrontend; voice != nil && voice.Condition == "backend-direct" {
+			return errors.New("harness.voice_frontend.condition \"backend-direct\" cannot run fdbv3: its tasks are recordings without a text instruction, and nothing would be played or recorded")
+		}
 		judge := c.Benchmark.Judge
 		if judge == nil {
 			return errors.New("benchmark.judge is required for fdbv3 (set enabled false to score without upstream's LLM judge)")
