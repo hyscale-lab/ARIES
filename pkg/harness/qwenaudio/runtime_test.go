@@ -1,9 +1,13 @@
 package qwenaudio
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
 )
@@ -78,12 +82,12 @@ func TestLauncherTailReadsSecretsFromFilesAndStartsRelaysForFrontendDirect(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct.Forwards, direct.ForwarderPath, direct.MCPScriptPath, direct.MCPConfigPath, direct.ToolTimeoutSecs = forwards, "/run/aries/forward.js", "/run/aries/mcp.js", "/run/aries/qwaudio/mcp.json", 30
+	direct.Forwards, direct.ForwarderPath, direct.MCPScriptPath, direct.MCPConfigPath = forwards, "/run/aries/forward.js", "/run/aries/mcp.js", "/run/aries/qwaudio/mcp.json"
 	tail, err = direct.LauncherTail()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"node '/run/aries/forward.js' 18100=172.18.0.5:8765 &", "node '/run/aries/mcp.js' '/run/aries/qwaudio/mcp.json' 30000 fdbv3=18100/mcp"} {
+	for _, want := range []string{"node '/run/aries/forward.js' '18100=172.18.0.5:8765' &", "node '/run/aries/mcp.js' '/run/aries/qwaudio/mcp.json' 'fdbv3=30000=18100/mcp'"} {
 		if !strings.Contains(string(tail), want) {
 			t.Errorf("frontend-direct tail lacks %q:\n%s", want, tail)
 		}
@@ -91,5 +95,75 @@ func TestLauncherTailReadsSecretsFromFilesAndStartsRelaysForFrontendDirect(t *te
 	environment, err := direct.Environment()
 	if err != nil || !slices.Contains(environment, "QWEN_AUDIO_FRONTEND_MCP_CONFIG=/run/aries/qwaudio/mcp.json") || !slices.Contains(environment, "AGENT_PROTOCOL=none") {
 		t.Fatalf("frontend-direct environment %v, %v", environment, err)
+	}
+}
+
+// The launcher tail runs under /bin/sh: every argument must reach node as one
+// word, even a route the shell would otherwise parse.
+func TestLauncherTailPassesEachArgumentAsOneShellWord(t *testing.T) {
+	dir := t.TempDir()
+	record := filepath.Join(dir, "calls")
+	// One printf per call, so the background relay and discovery stubs
+	// append whole records.
+	stub := "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" -- >> " + shellQuote(record) + "\n"
+	for _, name := range []string{"node", "qwenaudio"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"frontend.key", "gateway.key"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forwards, err := Forwards([]core.MCPServerConfig{{Name: "fdbv3", URL: "http://172.18.0.5:8765/tools(v1)/mcp", TimeoutSeconds: 12}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := delegated()
+	direct.Backend = "none"
+	direct.FrontendKeyPath, direct.AccessTokenPath = filepath.Join(dir, "frontend.key"), filepath.Join(dir, "gateway.key")
+	direct.Forwards, direct.ForwarderPath, direct.MCPScriptPath, direct.MCPConfigPath = forwards, "/run/aries/forward.js", "/run/aries/mcp.js", "/run/aries/qwaudio/mcp.json"
+	tail, err := direct.LauncherTail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", "set -eu\n"+string(tail))
+	cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("launcher failed: %v\n%s\n%s", err, output, tail)
+	}
+	var calls string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		data, _ := os.ReadFile(record)
+		if calls = string(data); strings.Count(calls, "--\n") == 3 {
+			break
+		}
+	}
+	for _, want := range []string{
+		dir + "/node\n/run/aries/forward.js\n18100=172.18.0.5:8765\n--\n",
+		dir + "/node\n/run/aries/mcp.js\n/run/aries/qwaudio/mcp.json\nfdbv3=12000=18100/tools(v1)/mcp\n--\n",
+		dir + "/qwenaudio\ngateway\n--lan\n--\n",
+	} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("calls lack %q:\n%s", want, calls)
+		}
+	}
+}
+
+func TestLauncherTailRefusesATimeoutTheGatewayRejects(t *testing.T) {
+	direct := delegated()
+	direct.Backend = "none"
+	direct.Forwards = []Forward{{Name: "fdbv3", LocalPort: 18100, Target: "h:1", Path: "/mcp", TimeoutMs: 60000}}
+	direct.ForwarderPath, direct.MCPScriptPath, direct.MCPConfigPath = "/f.js", "/m.js", "/c.json"
+	if _, err := direct.LauncherTail(); err == nil {
+		t.Fatal("a 60000 ms tool timeout was accepted")
+	}
+}
+
+func TestShellQuoteKeepsQuotes(t *testing.T) {
+	out, err := exec.Command("/bin/sh", "-c", "printf %s "+shellQuote(`it's $(x) "y"`)).Output()
+	if err != nil || string(out) != `it's $(x) "y"` {
+		t.Fatalf("quoted value = %q, %v", out, err)
 	}
 }

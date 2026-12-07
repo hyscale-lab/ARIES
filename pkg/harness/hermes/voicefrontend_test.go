@@ -304,4 +304,27 @@ func TestHermesDotenvKeepsOnlyStrippedSettings(t *testing.T) {
 	if _, err := hermesDotenv([]string{"X=it's"}); err == nil {
 		t.Fatal("a quote in a .env value was accepted")
 	}
+	// python-dotenv expands ${NAME} even in single quotes, with no escape.
+	if _, err := hermesDotenv([]string{"X=abc${ARIES_UNSET}xyz"}); err == nil {
+		t.Fatal("a ${...} reference in a .env value was accepted")
+	}
+}
+
+func TestDotenvLiteralRefusesValuesHermesWouldChange(t *testing.T) {
+	for value, want := range map[string]bool{
+		"sk-abc123":        true,
+		"a$b":              true,
+		"price $5 {x}":     true,
+		`back\slash`:       true,
+		"abc${UNSET}xyz":   false,
+		"a${b":             false,
+		"it's":             false,
+		"line\nbreak":      false,
+		"carriage\rreturn": false,
+		"nul\x00byte":      false,
+	} {
+		if got := dotenvLiteral([]byte(value)); got != want {
+			t.Errorf("dotenvLiteral(%q) = %v, want %v", value, got, want)
+		}
+	}
 }

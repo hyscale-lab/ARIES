@@ -304,7 +304,7 @@ func TestVoiceFrontendDirectStartsNoOpenClawGateway(t *testing.T) {
 	}
 	files := readArchive(t, fake.archive)
 	launcher := string(files[strings.TrimPrefix(frontendLauncherPath, "/")].content)
-	if strings.Contains(launcher, "openclaw gateway run") || !strings.Contains(launcher, "export AGENT_PROTOCOL='none'") || !strings.Contains(launcher, "node '"+frontendForwarderPath+"' 18100=sandbox:8400") {
+	if strings.Contains(launcher, "openclaw gateway run") || !strings.Contains(launcher, "export AGENT_PROTOCOL='none'") || !strings.Contains(launcher, "node '"+frontendForwarderPath+"' '18100=sandbox:8400'") {
 		t.Fatalf("frontend-direct launcher:\n%s", launcher)
 	}
 	if _, ok := files[strings.TrimPrefix(frontendMCPScriptPath, "/")]; !ok {
