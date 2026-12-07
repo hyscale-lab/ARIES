@@ -887,7 +887,8 @@ preparation derives an image for the harness that adds the catalog's
 `qwen_audio_agent` npm release (for Codex also Node and `codex-acp`; see the
 [Codex guide](codex.md#voice-frontend-mode)). Set `model.reasoning_effort`
 explicitly: over ACP, OpenClaw cannot receive a per-request thinking level and
-Codex's adapter sends `medium` when none is set.
+Codex's adapter sends `medium` when none is set. The checked-in FDB-v3
+profiles use `low`.
 
 ```json
 "harness": {
@@ -915,8 +916,9 @@ Codex's adapter sends `medium` when none is set.
 | `quiet_duration` | Silence that ends the session once nothing is playing and every delegated Task is final and announced (default 5s). |
 
 The frontend key, the TTS key, and the model key are separate; none belongs in
-profile JSON. Benchmarks whose tasks are recorded speech check in their own
-profiles for this mode.
+profile JSON. The checked-in profiles for this mode run
+[Full-Duplex-Bench v3](benchmarks/full-duplex-bench-v3.md), whose tasks are
+recorded speech.
 
 ## Benchmark settings
 
@@ -947,6 +949,12 @@ these guides:
   `credential_files_env`, which map the token fields and key files of the
   account-backed tasks to environment variables; the profile names variables,
   never values.
+- [Full-Duplex-Bench v3](benchmarks/full-duplex-bench-v3.md) (`fdbv3`) supplies
+  recorded speech and scores the agent's spoken reply, so it requires
+  `harness.mode: "voice-frontend"` on Docker. It requires a `judge` block whose
+  `id` is `gpt-4o` with no generation settings, or `{"enabled": false}`; it
+  rejects `environment`, `fact`, `toolathlon`, and a `harness.mcp_servers`
+  entry named `fdbv3`.
 
 ### Judge model settings
 

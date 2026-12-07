@@ -64,6 +64,10 @@ func validateComponents(cfg config.Config) error {
 		if err := benchmarkwiring.ValidateToolathlon(cfg); err != nil {
 			return err
 		}
+	case "fdbv3":
+		if err := benchmarkwiring.ValidateFDBv3(cfg); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("unsupported benchmark type %q", cfg.Benchmark.Type)
 	}
@@ -128,6 +132,8 @@ func benchmarkForTasks(cfg config.Config, outputRoot string, taskIDs, executionI
 		return benchmarkwiring.NewSWEAtlas(cfg, outputRoot, taskIDs, executionIDs, lookup)
 	case "toolathlon":
 		return benchmarkwiring.NewToolathlon(cfg, outputRoot, taskIDs, executionIDs, lookup)
+	case "fdbv3":
+		return benchmarkwiring.NewFDBv3(cfg, outputRoot, taskIDs, executionIDs, lookup)
 	default:
 		return nil, fmt.Errorf("unsupported benchmark type %q", cfg.Benchmark.Type)
 	}
@@ -274,6 +280,14 @@ func setupBenchmark(ctx context.Context, cfg config.Config) error {
 		return benchmarkwiring.SetupSWEbenchPro(ctx, cfg)
 	case "toolathlon":
 		return benchmarkwiring.SetupToolathlon(ctx, cfg)
+	case "fdbv3":
+		// ValidateFDBv3 admits only the Docker backend: both images are built
+		// on its daemon from a base pulled there first.
+		return benchmarkwiring.SetupFDBv3(ctx, cfg, func(ctx context.Context, images []string) error {
+			return deploymentwiring.PullDockerImages(ctx, cfg.Sandbox.Deployment, images)
+		}, func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error {
+			return deploymentwiring.BuildDockerImage(ctx, cfg.Sandbox.Deployment, image, dockerfile, files, buildArgs)
+		})
 	default:
 		return fmt.Errorf("unsupported benchmark type %q", cfg.Benchmark.Type)
 	}

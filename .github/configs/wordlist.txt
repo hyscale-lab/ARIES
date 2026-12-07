@@ -28,11 +28,13 @@ cpu
 cpus
 csv
 ctrf
+cuda
 cwd
 deduplicates
 deepseek
 deepseek's
 disambiguates
+disfluencies
 DNS
 docker
 Docker's
@@ -42,6 +44,8 @@ drb
 durations
 edu
 entrypoint
+fdb
+ffmpeg
 filesystem
 frontend
 frontend's
@@ -69,8 +73,10 @@ json
 jsonl
 kimi
 kondrashov
+latencies
 lfs
 lifecycle
+livekit
 liveness
 llm
 logrus
@@ -84,6 +90,7 @@ moe
 natively
 NativeServer
 NCSpeech
+nemo
 noncanonical
 nousresearch
 npm

@@ -101,5 +101,6 @@ implementation. Do not introduce registration or generic plugin frameworks.
 - SWE-Atlas QA: [usage](../benchmarks/swe-atlas-qa.md), [rubric scoring](../implementation/benchmarks.md#swe-atlas-qa).
 - SWE-bench Pro public split: [usage](../benchmarks/swe-bench-pro.md), [private snapshots and evaluation](../implementation/benchmarks.md#swe-bench-pro).
 - Toolathlon: [usage](../benchmarks/toolathlon.md), [in-sandbox preparation and grading](../implementation/benchmarks.md#toolathlon).
+- Full-Duplex-Bench v3: [usage, evaluation, and differences from upstream](../benchmarks/full-duplex-bench-v3.md); its tasks are spoken and it scores the recorded response.
 
 See [design principles](../design.md) for the obligations shared by all roles.
