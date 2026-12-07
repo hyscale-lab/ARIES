@@ -120,11 +120,10 @@ func (f *fakeBenchmark) Tasks(ctx context.Context) ([]core.Task, error) {
 	return f.tasks, f.tasksErr
 }
 
-func (f *fakeBenchmark) Evaluate(ctx context.Context, task core.Task, _ Sandbox, sandboxes EvaluationSandboxes, response *core.Response) (core.Evaluation, error) {
+func (f *fakeBenchmark) Evaluate(ctx context.Context, task core.Task, _ Sandbox, sandboxes EvaluationSandboxes) (core.Evaluation, error) {
 	f.log.add("benchmark.evaluate", ctx)
 	f.mu.Lock()
 	f.evaluatedTasks = append(f.evaluatedTasks, task)
-	f.responses = append(f.responses, response)
 	f.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return core.Evaluation{}, err
@@ -557,7 +556,28 @@ func TestRunnerPassesTheTaskSandboxToolsToTheHarness(t *testing.T) {
 	}
 }
 
-func TestRunnerPassesTaskAudioToTheHarnessAndItsResponseToEvaluation(t *testing.T) {
+// spokenBenchmark is fakeBenchmark that also evaluates recorded responses.
+type spokenBenchmark struct{ *fakeBenchmark }
+
+func (s spokenBenchmark) EvaluateResponse(ctx context.Context, task core.Task, sandbox Sandbox, sandboxes EvaluationSandboxes, response *core.Response) (core.Evaluation, error) {
+	s.mu.Lock()
+	s.responses = append(s.responses, response)
+	s.mu.Unlock()
+	return s.Evaluate(ctx, task, sandbox, sandboxes)
+}
+
+func newSpokenRunner(t *testing.T, rig *rig) *Runner {
+	t.Helper()
+	run, err := New(spokenBenchmark{rig.benchmark}, rig.harness, rig.factory, rig.bridge, Options{
+		Name: "test", RunID: "test-run", OutputDir: "runs", CleanupTimeout: time.Second, Logger: logrus.New(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func TestRunnerPassesTaskAudioToTheHarnessAndItsResponseToAResponseEvaluator(t *testing.T) {
 	for _, runErr := range []error{nil, errors.New("run failed")} {
 		rig := newRig(t, 1)
 		audio := &core.AudioInput{Path: "/data/task/input.wav"}
@@ -568,12 +588,12 @@ func TestRunnerPassesTaskAudioToTheHarnessAndItsResponseToEvaluation(t *testing.
 		if runErr != nil {
 			rig.harness.runErrors = []error{runErr}
 		}
-		_, _ = rig.runner.Run(context.Background())
+		_, _ = newSpokenRunner(t, rig).Run(context.Background())
 		if got := rig.harness.requests[0].Audio; got != audio {
 			t.Fatalf("harness request Audio = %v, want the task's audio", got)
 		}
-		if len(rig.benchmark.responses) != 1 || rig.benchmark.responses[0] != response {
-			t.Fatalf("Evaluate responses = %v, want the harness's recorded response (run error %v)", rig.benchmark.responses, runErr)
+		if len(rig.benchmark.responses) != 1 || rig.benchmark.responses[0] != response || len(rig.benchmark.evaluatedTasks) != 1 {
+			t.Fatalf("EvaluateResponse responses = %v, want the harness's recorded response (run error %v)", rig.benchmark.responses, runErr)
 		}
 	}
 }
@@ -582,9 +602,18 @@ func TestRunnerPassesNoResponseWhenTheHarnessNeverStarted(t *testing.T) {
 	rig := newRig(t, 1)
 	rig.harness.startErr = errors.New("start failed")
 	rig.harness.response = &core.Response{AudioPath: "unused.wav"}
-	_, _ = rig.runner.Run(context.Background())
+	_, _ = newSpokenRunner(t, rig).Run(context.Background())
 	if len(rig.benchmark.responses) != 1 || rig.benchmark.responses[0] != nil {
-		t.Fatalf("Evaluate responses = %v, want one nil response", rig.benchmark.responses)
+		t.Fatalf("EvaluateResponse responses = %v, want one nil response", rig.benchmark.responses)
+	}
+}
+
+func TestRunnerCallsEvaluateForABenchmarkWithoutResponses(t *testing.T) {
+	rig := newRig(t, 1)
+	rig.harness.response = &core.Response{AudioPath: "ignored.wav"}
+	_, _ = rig.runner.Run(context.Background())
+	if len(rig.benchmark.evaluatedTasks) != 1 || len(rig.benchmark.responses) != 0 {
+		t.Fatalf("evaluated %d tasks with %d responses, want Evaluate only", len(rig.benchmark.evaluatedTasks), len(rig.benchmark.responses))
 	}
 }
 

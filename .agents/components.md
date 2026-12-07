@@ -41,8 +41,9 @@ and [lifecycle](architecture.md#task-lifecycle).
   must retain process/output ownership until handoff succeeds and preserve explicit
   job cancellation. Apply the [cancellation/cleanup distinction](design.md).
 - Only a mode that plays audio accepts `Task.Audio`; other modes refuse it at
-  `Start`. `HarnessResult.Response` is recorded outside agent reach, reaches
-  `Evaluate` only after both isolation gates, and is untrusted candidate output.
+  `Start`. `HarnessResult.Response` is recorded outside agent reach and is
+  untrusted candidate output; only a benchmark implementing `ResponseEvaluator`
+  receives it, in `EvaluateResponse`, after both isolation gates.
 - Preserve benchmark pins, candidate sanitization, verifier privacy, required checks,
   and score meaning. Follow upstream evaluation, including fresh-sandbox methods
   where required; see [benchmark contracts](../docs/design/benchmark.md).

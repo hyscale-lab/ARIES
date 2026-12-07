@@ -44,7 +44,7 @@ func TestPreparedOccurrencesKeepRuntimeVerifierStateSeparate(t *testing.T) {
 		t.Fatal("first occurrence changed another occurrence's private verifier state")
 	}
 	secondSandbox := newFlowSandbox(t, task.ID, true)
-	if _, err := second.Evaluate(context.Background(), secondTask, secondSandbox, nil, nil); err == nil {
+	if _, err := second.Evaluate(context.Background(), secondTask, secondSandbox, nil); err == nil {
 		t.Fatal("unprepared occurrence used another occurrence's verifier")
 	}
 	// Task loading reuses the snapshot and never overwrites an occurrence's stash.
