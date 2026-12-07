@@ -140,11 +140,11 @@ func TestRunnerThroughRealVoiceFrontendBackendDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := preparedImage(t, integrationImage)
-	image, err := VoiceFrontendImage(base, versions.Hermes.QwenAudioAgent)
+	image, err := VoiceFrontendImage(base, versions.QwenAudioAgent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	args, err := VoiceFrontendBuildArgs(base, versions.Hermes.QwenAudioAgent)
+	args, err := VoiceFrontendBuildArgs(base, versions.QwenAudioAgent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,8 +155,8 @@ func TestRunnerThroughRealVoiceFrontendBackendDirect(t *testing.T) {
 	}
 	runHermesBridgeScenarioWith(t, "hermes-ssh", false, 1, false, image, func(options *Options) {
 		options.Common.Mode = ModeVoiceFrontend
-		options.VoiceFrontend = VoiceFrontendOptions{
-			Condition: FrontendBackendDirect,
+		options.VoiceFrontend = qwenaudio.Options{
+			Condition: qwenaudio.BackendDirect,
 			Frontend:  qwenaudio.Frontend{Provider: "openai", URL: "ws://127.0.0.1:9/v1/realtime"},
 			APIKeyEnv: "ARIES_TEST_FRONTEND_KEY", ListenAfter: 80 * time.Second, QuietDuration: 2 * time.Second,
 		}

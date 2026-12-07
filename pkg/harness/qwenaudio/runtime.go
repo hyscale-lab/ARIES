@@ -22,12 +22,17 @@ type Frontend struct {
 // from staged files so they never appear in rendered text.
 type Launch struct {
 	Frontend Frontend
-	// Backend is the ACP backend ("hermes"), or "none" when the frontend
-	// calls the task's tools itself.
+	// Backend is the Gateway's AGENT_PROTOCOL for the harness's agent
+	// ("hermes", "openclaw", "codex"), or "none" when the frontend calls the
+	// task's tools itself.
 	Backend string
-	// HermesBin and Workspace start the backend in the task's workdir.
-	HermesBin string
-	Workspace string
+	// BackendEnv is the harness's own settings for starting its agent, such
+	// as the binary and the task workdir; single-line NAME=value entries.
+	BackendEnv []string
+	// PermissionMode is the Gateway's backend permission mode: "full" where
+	// ARIES already grants the agent everything in its sandbox, "native"
+	// where the backend's own approval policy applies (OpenClaw refuses full).
+	PermissionMode string
 	// DataDir is the Gateway's configuration root (QWAUDIO_CONFIG_DIR): its
 	// config, data, state and cache live under it, outside the task workdir.
 	DataDir string
@@ -62,10 +67,20 @@ func (l Launch) Environment() ([]string, error) {
 	if l.Frontend.Provider != "openai" && l.Frontend.Provider != "dashscope" {
 		return nil, fmt.Errorf("qwen-audio frontend provider %q is unsupported", l.Frontend.Provider)
 	}
-	if l.Backend != "hermes" && l.Backend != "none" {
+	switch l.Backend {
+	case "hermes", "openclaw", "codex", "none":
+	default:
 		return nil, fmt.Errorf("qwen-audio backend %q is unsupported", l.Backend)
 	}
-	if !singleLine(l.Frontend.Model, l.Frontend.URL, l.Frontend.Voice, l.HermesBin, l.Workspace, l.DataDir, l.AssistantPath, l.Home) {
+	if l.Backend != "none" && l.PermissionMode != "full" && l.PermissionMode != "native" {
+		return nil, fmt.Errorf("qwen-audio backend permission mode %q is unsupported", l.PermissionMode)
+	}
+	for _, entry := range l.BackendEnv {
+		if name, _, ok := strings.Cut(entry, "="); !ok || name == "" || !singleLine(entry) {
+			return nil, fmt.Errorf("qwen-audio backend setting %q is invalid", entry)
+		}
+	}
+	if !singleLine(l.Frontend.Model, l.Frontend.URL, l.Frontend.Voice, l.DataDir, l.AssistantPath, l.Home) {
 		return nil, errors.New("qwen-audio settings must be single-line values")
 	}
 	if !strings.HasPrefix(l.DataDir, "/") || !strings.HasPrefix(l.Home, "/") {
@@ -104,17 +119,9 @@ func (l Launch) Environment() ([]string, error) {
 	if l.AssistantPath != "" {
 		environment = append(environment, "QWEN_AUDIO_AGENT_ASSISTANT_PROFILE_PATH="+l.AssistantPath)
 	}
-	if l.Backend == "hermes" {
-		if l.HermesBin == "" || l.Workspace == "" {
-			return nil, errors.New("qwen-audio Hermes backend needs its binary and workspace")
-		}
-		environment = append(environment,
-			"HERMES_BIN="+l.HermesBin,
-			"HERMES_WORKSPACE="+l.Workspace,
-			// The backend runs unattended in a disposable sandbox; ARIES
-			// already gives Hermes full permissions there.
-			"QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=full",
-		)
+	if l.Backend != "none" {
+		environment = append(environment, "QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE="+l.PermissionMode)
+		environment = append(environment, l.BackendEnv...)
 	}
 	if len(l.Forwards) != 0 {
 		environment = append(environment, "QWEN_AUDIO_FRONTEND_MCP_CONFIG="+l.MCPConfigPath)

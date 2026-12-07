@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	harnesscommon "github.com/hyscale-lab/aries/pkg/harness"
 	codexharness "github.com/hyscale-lab/aries/pkg/harness/codex"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/sirupsen/logrus"
 )
 
@@ -36,4 +38,13 @@ func NewCodex(cfg config.Config, outputRoot string, lookup func(string) ([]byte,
 		return app.HarnessInstance{}, errors.Join(fmt.Errorf("construct Codex harness: %w", err), transport.Close())
 	}
 	return app.HarnessInstance{Harness: manager, Close: manager.Close}, nil
+}
+
+// PrepareCodexImage builds the image Codex derives for voice-frontend
+// mode. Other modes run the pinned image as is, so it builds nothing.
+func PrepareCodexImage(_ context.Context, cfg config.Config, _ func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error) error {
+	if cfg.Harness.Mode != qwenaudio.ModeVoiceFrontend {
+		return nil
+	}
+	return errors.New("Codex voice-frontend mode is not implemented yet")
 }

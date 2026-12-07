@@ -1102,7 +1102,6 @@ func TestHermesVoiceFrontendConfigValidationAndResolution(t *testing.T) {
 	}
 
 	for name, input := range map[string]string{
-		"openclaw":           strings.Replace(strings.Replace(voice, `"type":"hermes"`, `"type":"openclaw"`, 1), `"type":"hermes-ssh"`, `"type":"openclaw-ssh"`, 1),
 		"missing block":      strings.Replace(voice, `,"voice_frontend":{"frontend":{"provider":"openai","model":"gpt-realtime-2.1","instructions":"Use the tools.\nNever ask."},"listen_after":"90s","quiet_duration":"4s"}`, ``, 1),
 		"block in agent":     strings.Replace(voice, `"mode":"voice-frontend"`, `"mode":"agent"`, 1),
 		"uncatalogued model": strings.Replace(voice, `"gpt-realtime-2.1"`, `"gpt-realtime-1.5"`, 1),
