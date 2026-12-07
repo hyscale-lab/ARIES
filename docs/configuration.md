@@ -884,7 +884,7 @@ neither belongs in profile JSON.
 frontend in front of Hermes; see [voice modes](voice_mode.md#hermes-voice-frontend)
 for what each condition measures. It runs on the Docker backend only, and
 preparation derives a further image from the ARIES Hermes image with the
-`hermes.qwen_audio_agent` npm release from the version catalog.
+`qwen_audio_agent` npm release from the version catalog.
 
 ```json
 "harness": {

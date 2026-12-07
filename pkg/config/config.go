@@ -596,6 +596,9 @@ type Versions struct {
 	OpenClaw          OpenClawVersions          `json:"openclaw"`
 	Hermes            HermesVersions            `json:"hermes"`
 	Codex             CodexVersions             `json:"codex,omitempty"`
+	// QwenAudioAgent is the qwen-audio-agent npm release every harness's
+	// voice-frontend image adds.
+	QwenAudioAgent string `json:"qwen_audio_agent,omitempty"`
 }
 
 // CodexVersions pins the Codex harness image and the exact CLI release the
@@ -656,9 +659,6 @@ type HermesVersions struct {
 	// GRPCIO is the grpcio release the ARIES Hermes image installs for the
 	// ARIES Hermes plugin.
 	GRPCIO string `json:"grpcio"`
-	// QwenAudioAgent is the qwen-audio-agent npm release the voice-frontend
-	// image adds on top of the ARIES Hermes image.
-	QwenAudioAgent string `json:"qwen_audio_agent,omitempty"`
 }
 
 type HermesOTelPluginVersions struct {
@@ -1258,8 +1258,12 @@ func (h *HarnessConfig) validate() error {
 	}
 	switch h.Mode {
 	case "voice-frontend":
-		if h.Type != "hermes" {
-			return errors.New("harness.mode voice-frontend requires Hermes")
+		switch h.Type {
+		case "hermes", "openclaw", "codex":
+			// Each starts its agent as the frontend's ACP backend; a harness
+			// constructor refuses the mode until it implements it.
+		default:
+			return errors.New("harness.mode voice-frontend requires Hermes, OpenClaw, or Codex")
 		}
 		if h.Realtime != (HarnessRealtimeConfig{}) || h.VoiceTranscribe != (HarnessVoiceTranscribeConfig{}) {
 			return errors.New("harness.realtime and harness.voice_transcribe must be empty in voice-frontend mode")

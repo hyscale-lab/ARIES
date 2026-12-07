@@ -73,7 +73,7 @@ type Options struct {
 	MaxTurns        int
 	TerminalTimeout int
 	VoiceTranscribe VoiceTranscribeOptions
-	VoiceFrontend   VoiceFrontendOptions
+	VoiceFrontend   qwenaudio.Options
 	// Compaction and ExtraBody render optional native config blocks.
 	Compaction *CompactionSettings
 	ExtraBody  []byte
@@ -152,14 +152,14 @@ func New(options Options) (*Manager, error) {
 	}
 	switch options.Common.Mode {
 	case ModeAgent:
-		if options.VoiceTranscribe != (VoiceTranscribeOptions{}) || options.VoiceFrontend != (VoiceFrontendOptions{}) {
+		if options.VoiceTranscribe != (VoiceTranscribeOptions{}) || options.VoiceFrontend != (qwenaudio.Options{}) {
 			return nil, errors.New("Hermes voice options require a voice mode")
 		}
 	case ModeVoiceFrontend:
 		if options.VoiceTranscribe != (VoiceTranscribeOptions{}) {
 			return nil, errors.New("Hermes voice-transcribe options require voice-transcribe mode")
 		}
-		if err := validateVoiceFrontend(&options.VoiceFrontend); err != nil {
+		if err := options.VoiceFrontend.Validate("Hermes"); err != nil {
 			return nil, err
 		}
 	case ModeVoiceTranscribe:
@@ -338,7 +338,7 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 				return errors.New("Hermes voice-frontend credentials must not contain quotes or line breaks")
 			}
 		}
-		if manager.options.VoiceFrontend.needsSpeech(request) {
+		if manager.options.VoiceFrontend.NeedsSpeech(request) {
 			if ok, err := credentials.Load("voice", manager.options.VoiceFrontend.TTS.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
 				return fmt.Errorf("Hermes voice-frontend TTS API key: %w", err)
 			} else if !ok {
@@ -421,7 +421,10 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	readyCtx, cancel := context.WithTimeout(ctx, manager.runtime.Options.StartTimeout)
 	if voiceFrontend {
 		active.frontendAddress = address
-		err = manager.waitFrontendReady(readyCtx, active)
+		active.frontendInputRate, err = qwenaudio.WaitReady(readyCtx, "Hermes", address, active.Credentials.Get("gateway"), active.frontend.Backend,
+			func(ctx context.Context) (bool, error) {
+				return manager.runtime.Options.Deployment.Running(ctx, active.ID)
+			})
 	} else if active.gateway, err = newGatewayExecution("http://"+address, active.Credentials.Get("gateway")); err == nil {
 		err = manager.waitReady(readyCtx, active)
 	}

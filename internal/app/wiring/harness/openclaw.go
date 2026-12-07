@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	harnesscommon "github.com/hyscale-lab/aries/pkg/harness"
 	openclawharness "github.com/hyscale-lab/aries/pkg/harness/openclaw"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/sirupsen/logrus"
 )
 
@@ -63,4 +65,13 @@ func openClawVoiceOptions(harness config.HarnessConfig) openclawharness.Realtime
 		ReasoningEffort:       realtime.ReasoningEffort,
 		IncludeEvents:         realtime.IncludeEvents,
 	}
+}
+
+// PrepareOpenClawImage builds the image OpenClaw derives for voice-frontend
+// mode. Other modes run the pinned image as is, so it builds nothing.
+func PrepareOpenClawImage(_ context.Context, cfg config.Config, _ func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error) error {
+	if cfg.Harness.Mode != qwenaudio.ModeVoiceFrontend {
+		return nil
+	}
+	return errors.New("OpenClaw voice-frontend mode is not implemented yet")
 }

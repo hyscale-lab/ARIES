@@ -150,7 +150,7 @@ func voiceFrontendManager(t *testing.T, fake *frontendDeployment, condition stri
 			},
 		},
 		Common: harnesscommon.Options{Mode: ModeVoiceFrontend},
-		VoiceFrontend: VoiceFrontendOptions{
+		VoiceFrontend: qwenaudio.Options{
 			Condition: condition, Frontend: qwenaudio.Frontend{Provider: "openai", Model: "gpt-realtime-2.1"},
 			APIKeyEnv: "OPENAI_API_KEY", Instructions: "Always use the tools.",
 			ListenAfter: 2 * time.Second, QuietDuration: 300 * time.Millisecond,
@@ -178,7 +178,7 @@ func taskAudio(t *testing.T) *core.AudioInput {
 
 func TestVoiceFrontendPlaysTaskAudioAndReturnsTheRecordedResponse(t *testing.T) {
 	fake := newFrontendDeployment(t)
-	manager := voiceFrontendManager(t, fake, FrontendDelegated)
+	manager := voiceFrontendManager(t, fake, qwenaudio.Delegated)
 	request := testRequest(t)
 	request.Audio = taskAudio(t)
 	if err := manager.Start(context.Background(), request); err != nil {
@@ -252,7 +252,7 @@ func TestVoiceFrontendPlaysTaskAudioAndReturnsTheRecordedResponse(t *testing.T) 
 func TestVoiceFrontendReportsAnUncompletedTaskAsAFailureButKeepsTheResponse(t *testing.T) {
 	fake := newFrontendDeployment(t)
 	fake.completeTask = false
-	manager := voiceFrontendManager(t, fake, FrontendDelegated)
+	manager := voiceFrontendManager(t, fake, qwenaudio.Delegated)
 	request := testRequest(t)
 	request.Audio = taskAudio(t)
 	if err := manager.Start(context.Background(), request); err != nil {
@@ -271,7 +271,7 @@ func TestVoiceFrontendReportsAnUncompletedTaskAsAFailureButKeepsTheResponse(t *t
 func TestVoiceFrontendFailsStartWhenTheBackendCannotStart(t *testing.T) {
 	fake := newFrontendDeployment(t)
 	fake.backendCode = "START_FAILED"
-	manager := voiceFrontendManager(t, fake, FrontendDelegated)
+	manager := voiceFrontendManager(t, fake, qwenaudio.Delegated)
 	request := testRequest(t)
 	request.Audio = taskAudio(t)
 	err := manager.Start(context.Background(), request)
