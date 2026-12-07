@@ -742,7 +742,7 @@ The Hermes profile is the same run with a different harness, so it needs the
 ```
 
 Hermes supports text, [voice-transcribe](voice_mode.md), and
-[voice-frontend](#voice-frontend-hermes-mode). For Docker,
+[voice-frontend](#voice-frontend-mode). For Docker,
 preparation builds the ARIES Hermes image from the pinned upstream image, with
 `hermes-otel`, the ARIES Hermes plugin, pinned `grpcio`, and the file-tool
 seam. The first build needs GitHub and PyPI access. Hermes older than 0.21
@@ -878,10 +878,10 @@ This run can incur charges from both the configured model provider and the TTS
 provider. The realtime profile keeps model and TTS credentials separate;
 neither belongs in profile JSON.
 
-### Voice-frontend Hermes mode
+### Voice-frontend mode
 
 `harness.mode: "voice-frontend"` puts qwen-audio-agent's realtime voice
-frontend in front of Hermes; see [voice modes](voice_mode.md#hermes-voice-frontend)
+frontend in front of Hermes or OpenClaw; see [voice modes](voice_mode.md#voice-frontend)
 for what each condition measures. It runs on the Docker backend only, and
 preparation derives a further image from the ARIES Hermes image with the
 `qwen_audio_agent` npm release from the version catalog.
