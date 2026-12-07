@@ -1,7 +1,7 @@
 """Align the pinned Hermes's ACP adapter with the route ARIES measures.
 
 ARIES's voice-frontend mode lets qwen-audio-agent's Gateway start Hermes over
-ACP (`hermes acp`). Two things in the pinned adapter differ from the
+ACP (`hermes acp`). Three things in the pinned adapter differ from the
 `hermes gateway` route ARIES uses everywhere else:
 
 1. `initialize` does not advertise HTTP or SSE MCP support, although
@@ -12,7 +12,14 @@ ACP (`hermes acp`). Two things in the pinned adapter differ from the
    `platform_toolsets.api_server` and `agent.disabled_toolsets`, which is
    how ARIES withholds sandbox tools, subagents and web search. This makes
    ACP sessions resolve the same settings, keeping `hermes-acp` only when the
-   config names none.
+   config names none. Registering session MCP servers (the Gateway's
+   coordination server) re-expands the agent's toolsets with the same
+   `or ["hermes-acp"]` fallback, which would turn an explicitly empty list
+   back into `hermes-acp`; that fallback now applies only to None too.
+3. ACP builds `AIAgent` without `max_iterations`, so its turn budget is the
+   constructor's unlimited default. The gateway route resolves
+   `agent.max_turns` (bridged through HERMES_MAX_ITERATIONS) with
+   `resolve_turn_limit`; ACP sessions now pass the same value.
 
 Every anchor is checked before anything is written, and a missing anchor
 exits non-zero, so a moved pin fails the build instead of silently changing
@@ -61,7 +68,27 @@ EDITS = (
         '    toolsets = (config.get("platform_toolsets") or {}).get("api_server")\n'
         '    return list(toolsets) if isinstance(toolsets, list) else None\n'
         "\n\n"
+        'def _aries_max_iterations(config):\n'
+        '    """The gateway route\'s turn budget: agent.max_turns, else HERMES_MAX_ITERATIONS."""\n'
+        '    from hermes_cli.config import resolve_turn_limit\n'
+        '    raw = (config.get("agent") or {}).get("max_turns")\n'
+        '    return resolve_turn_limit(os.getenv("HERMES_MAX_ITERATIONS") if raw is None else raw)\n'
+        "\n\n"
         "def _expand_acp_enabled_toolsets(\n",
+    ),
+    (
+        "acp_adapter/session.py",
+        '            "session_db": self._get_db(),\n',
+        '            "max_iterations": _aries_max_iterations(config),\n'
+        '            "session_db": self._get_db(),\n',
+    ),
+    (
+        "acp_adapter/server.py",
+        '                getattr(state.agent, "enabled_toolsets", None) or ["hermes-acp"],\n'
+        "                mcp_server_names=[server.name for server in mcp_servers],\n",
+        '                (["hermes-acp"] if getattr(state.agent, "enabled_toolsets", None) is None\n'
+        "                 else state.agent.enabled_toolsets),\n"
+        "                mcp_server_names=[server.name for server in mcp_servers],\n",
     ),
 )
 
