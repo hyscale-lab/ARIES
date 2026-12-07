@@ -663,3 +663,21 @@ func TestErrIsVisibleAsSoonAsEventsClose(t *testing.T) {
 		}
 	}
 }
+
+func TestUnavailableVoiceConnectionForgetsTheInputRate(t *testing.T) {
+	url := fakeGateway(t, func(conn *websocket.Conn, _ *http.Request) {
+		acceptHello(t, conn, allCapabilities)
+		writeJSON(t, conn, map[string]any{"type": "voice.ready", "event_id": "e1", "inputSampleRate": 24000})
+		writeJSON(t, conn, map[string]any{"type": "voice.connection", "event_id": "e2", "state": "unavailable", "provider": "openai"})
+		waitClosed(conn)
+	})
+	client, _ := dialTest(t, url, testHello())
+	if event := nextEvent(t, client); event.Type != EventVoiceReady {
+		t.Fatalf("first event %s", event.Type)
+	}
+	// The reader records the rate before it delivers each event.
+	event := nextEvent(t, client)
+	if connection, err := event.VoiceConnection(); err != nil || connection.State != "unavailable" || client.InputSampleRate() != 0 {
+		t.Fatalf("connection %#v %v, rate %d after unavailable", connection, err, client.InputSampleRate())
+	}
+}

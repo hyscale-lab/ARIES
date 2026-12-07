@@ -106,6 +106,9 @@ type Result struct {
 	InputsDeclined   int                    `json:"backend_inputs_declined,omitempty"`
 	Permissions      int                    `json:"permissions_granted,omitempty"`
 	Errors           []string               `json:"errors,omitempty"`
+	// HeardSamples counts the frontend audio samples that played, at
+	// OutputSampleRate; Recording also holds silence before and between them.
+	HeardSamples int `json:"heard_samples"`
 
 	// Recording is the agent's speech as heard, PCM16 mono at
 	// OutputSampleRate, whose first sample is StreamStart.
@@ -156,7 +159,8 @@ func (r Result) CompletedTasks() int {
 type EventSink func(gateway.Event)
 
 type responseState struct {
-	started   bool // playback.started sent
+	startAt   time.Time // when its first scheduled sample plays; zero before any audio
+	started   bool      // playback.started sent
 	audioDone bool
 	endAt     time.Time // when its last scheduled sample finishes playing
 	cancelled bool
@@ -197,6 +201,7 @@ type user struct {
 	unavailable   time.Time       // when the voice connection became unavailable; zero when connected
 	lastActivity  time.Time
 	inputDone     bool
+	sending       bool // the audio sender's result has not been received
 }
 
 // Run drives one session to its end and returns the record. The error is
@@ -216,6 +221,9 @@ func Run(ctx context.Context, session Session, input Input, options Options, sin
 	// Audio scheduled after the session ended was never heard.
 	u.speaker.truncate(result.Ended)
 	result.Recording = u.speaker.recording
+	for _, g := range u.speaker.segments {
+		result.HeardSamples += len(g.pcm) / 2
+	}
 	result.OutputSampleRate = u.speaker.rate
 	if err != nil {
 		result.Errors = append(result.Errors, err.Error())
@@ -252,6 +260,9 @@ func withDefaults(options Options) Options {
 
 func (u *user) run(input Input) error {
 	sent := make(chan error, 1)
+	// The sender stops with the session, whichever way it ends.
+	senderCtx, stopSender := context.WithCancel(u.ctx)
+	defer stopSender()
 	switch {
 	case len(input.PCM) != 0:
 		u.result.InputKind = "audio"
@@ -267,7 +278,8 @@ func (u *user) run(input Input) error {
 		u.result.InputDurationMS = int64(len(input.PCM)/2) * 1000 / int64(input.SampleRate)
 		u.result.StreamStart = u.options.Now()
 		u.lastActivity = u.result.StreamStart
-		go func() { sent <- u.stream(prepared.Data, rate) }()
+		u.sending = true
+		go func() { sent <- u.stream(senderCtx, prepared.Data, rate) }()
 	case strings.TrimSpace(input.Text) != "":
 		u.result.InputKind = "text"
 		u.result.StreamStart = u.options.Now()
@@ -284,7 +296,15 @@ func (u *user) run(input Input) error {
 	default:
 		return errors.New("simulated user has no input")
 	}
-	return u.listen(sent)
+	err := u.listen(sent)
+	if u.sending {
+		stopSender()
+		if sendErr := <-sent; sendErr != nil && !errors.Is(sendErr, context.Canceled) && !errors.Is(sendErr, context.DeadlineExceeded) {
+			u.result.Errors = append(u.result.Errors, sendErr.Error())
+		}
+		u.sending = false
+	}
+	return err
 }
 
 // awaitInputRate waits for voice.ready, handling events meanwhile.
@@ -338,7 +358,7 @@ func (u *user) awaitInputRate() (int, error) {
 // stream sends pcm in real time, on an absolute schedule so that send delays
 // do not accumulate, then trailing silence so the frontend's voice activity
 // detection ends the turn.
-func (u *user) stream(pcm []byte, rate int) error {
+func (u *user) stream(ctx context.Context, pcm []byte, rate int) error {
 	chunkBytes := int(int64(rate)*int64(u.options.ChunkDuration)/int64(time.Second)) * 2
 	if chunkBytes <= 0 {
 		return errors.New("chunk duration is too short for the input sample rate")
@@ -351,14 +371,14 @@ func (u *user) stream(pcm []byte, rate int) error {
 		if wait := due.Sub(u.options.Now()); wait > 0 {
 			timer := time.NewTimer(wait)
 			select {
-			case <-u.ctx.Done():
+			case <-ctx.Done():
 				timer.Stop()
-				return u.ctx.Err()
+				return ctx.Err()
 			case <-timer.C:
 			}
 		}
 		end := min(offset+chunkBytes, len(payload))
-		if err := u.session.AppendAudio(u.ctx, payload[offset:end]); err != nil {
+		if err := u.session.AppendAudio(ctx, payload[offset:end]); err != nil {
 			return fmt.Errorf("send instruction audio: %w", err)
 		}
 	}
@@ -378,9 +398,15 @@ func (u *user) listen(sent <-chan error) error {
 			return u.ctx.Err()
 		case err := <-sent:
 			sent = nil
+			u.sending = false
 			if err != nil {
-				u.result.EndReason = EndSessionError
 				u.result.InputEnd = u.options.Now()
+				// The sender stops on the run's own cancellation too.
+				if u.ctx.Err() != nil {
+					u.result.EndReason = EndCanceled
+					return u.ctx.Err()
+				}
+				u.result.EndReason = EndSessionError
 				return err
 			}
 			u.inputDone = true
@@ -398,8 +424,14 @@ func (u *user) listen(sent <-chan error) error {
 				return err
 			}
 		case <-ticker.C:
+			// Apply events already queued (an interruption, a reconnection)
+			// before sending receipts or judging the session.
+			handled, err := u.drain()
+			if err != nil {
+				return err
+			}
 			now := u.options.Now()
-			if err := u.speaker.finishDue(now); err != nil {
+			if err := u.speaker.tick(now); err != nil {
 				return err
 			}
 			if err := u.unavailableTooLong(now); err != nil {
@@ -409,15 +441,7 @@ func (u *user) listen(sent <-chan error) error {
 				}
 				return err
 			}
-			if !u.inputDone {
-				continue
-			}
-			// Take in events that are already queued before deciding the
-			// session is over, so none is dropped by the exit.
-			if handled, err := u.drain(); err != nil || handled {
-				if err != nil {
-					return err
-				}
+			if !u.inputDone || handled {
 				continue
 			}
 			if now.Sub(u.result.InputEnd) >= u.options.ListenAfter {
@@ -690,11 +714,9 @@ func (s *speaker) play(delta gateway.AudioDelta, at time.Time) error {
 		first := s.at(start)
 		u.result.FirstOutputAudio = &first
 	}
-	if !state.started && delta.ResponseID != "" {
-		state.started = true
-		if err := u.session.PlaybackStarted(u.ctx, delta.ResponseID); err != nil {
-			u.result.Errors = append(u.result.Errors, "playback.started: "+err.Error())
-		}
+	if state.startAt.IsZero() {
+		// playback.started goes out when this audio becomes audible (tick).
+		state.startAt = s.at(start)
 	}
 	return nil
 }
@@ -751,6 +773,14 @@ func (s *speaker) interrupt(id string, at time.Time) error {
 			continue
 		}
 		state.cancelled, state.ended = true, true
+		// Audio that became audible before the cut gets its start receipt
+		// first; audio still queued behind another response never played.
+		if !state.started && rid != "" && !state.startAt.IsZero() && !at.Before(state.startAt) {
+			state.started = true
+			if err := u.session.PlaybackStarted(u.ctx, rid); err != nil {
+				u.result.Errors = append(u.result.Errors, "playback.started: "+err.Error())
+			}
+		}
 		if state.started && rid != "" {
 			if err := u.session.PlaybackCancelled(u.ctx, rid, "interrupted"); err != nil {
 				u.result.Errors = append(u.result.Errors, "playback.cancelled: "+err.Error())
@@ -803,23 +833,39 @@ func (s *speaker) relayout(id string, now int) {
 	}
 	s.segments = kept
 	s.playhead = cursor
-	ends := map[string]int{}
+	ends, starts := map[string]int{}, map[string]int{}
 	for _, g := range s.segments {
 		ends[g.response] = max(ends[g.response], g.end())
+		if first, ok := starts[g.response]; !ok || g.start < first {
+			starts[g.response] = g.start
+		}
 	}
 	for rid, end := range ends {
 		if state, ok := s.responses[rid]; ok && rid != id {
 			state.endAt = s.at(end)
+			if !state.started {
+				state.startAt = s.at(starts[rid])
+			}
 		}
 	}
 }
 
-// finishDue acknowledges responses whose audio has finished playing.
-func (s *speaker) finishDue(now time.Time) error {
+// tick acknowledges responses whose audio has become audible
+// (playback.started) or finished playing (playback.ended).
+func (s *speaker) tick(now time.Time) error {
 	u := s.session
 	for _, id := range s.order {
 		state := s.responses[id]
-		if state.ended || !state.audioDone || !state.started || now.Before(state.endAt) {
+		if id == "" || state.ended || state.cancelled {
+			continue
+		}
+		if !state.started && !state.startAt.IsZero() && !now.Before(state.startAt) {
+			state.started = true
+			if err := u.session.PlaybackStarted(u.ctx, id); err != nil {
+				u.result.Errors = append(u.result.Errors, "playback.started: "+err.Error())
+			}
+		}
+		if !state.audioDone || !state.started || now.Before(state.endAt) {
 			continue
 		}
 		state.ended = true
@@ -830,14 +876,14 @@ func (s *speaker) finishDue(now time.Time) error {
 	return nil
 }
 
-// busy reports a response still generating, or played audio not yet
+// busy reports a response still generating, or scheduled audio not yet
 // acknowledged as ended.
 func (s *speaker) busy(now time.Time) bool {
 	for _, state := range s.responses {
 		if state.cancelled || state.ended {
 			continue
 		}
-		if !state.audioDone || state.started {
+		if !state.audioDone || !state.startAt.IsZero() {
 			return true
 		}
 	}
