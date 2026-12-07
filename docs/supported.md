@@ -17,8 +17,8 @@ This page summarizes capabilities and limitations. Use the
 
 | Category | Supported implementation | Guide |
 | --- | --- | --- |
-| Agent harness | **OpenClaw** — text, realtime, and voice-transcribe modes; web tools, configurable subagent spawning, and portable plugins | [Harness configuration](configuration.md), [portable plugins](configuration.md#portable-plugins), [realtime mode](configuration.md#realtime-openclaw-mode), [voice guide](voice_mode.md) |
-| Agent harness | **Hermes** — text and voice-transcribe modes through its native Gateway, and voice-frontend mode behind qwen-audio-agent's realtime voice frontend over ACP (Docker only); web tools, context compaction, custom request bodies for compatible backends, and portable plugins | [Hermes configuration](configuration.md#hermes-context-window-compaction-and-request-extra-body), [portable plugins](configuration.md#portable-plugins), [voice-frontend mode](configuration.md#voice-frontend-hermes-mode), [voice guide](voice_mode.md) |
+| Agent harness | **OpenClaw** — text, realtime, voice-transcribe, and voice-frontend (behind qwen-audio-agent over OpenClaw's ACP bridge, Docker only) modes; web tools, configurable subagent spawning, and portable plugins | [Harness configuration](configuration.md), [portable plugins](configuration.md#portable-plugins), [realtime mode](configuration.md#realtime-openclaw-mode), [voice guide](voice_mode.md) |
+| Agent harness | **Hermes** — text and voice-transcribe modes through its native Gateway, and voice-frontend mode behind qwen-audio-agent's realtime voice frontend over ACP (Docker only); web tools, context compaction, custom request bodies for compatible backends, and portable plugins | [Hermes configuration](configuration.md#hermes-context-window-compaction-and-request-extra-body), [portable plugins](configuration.md#portable-plugins), [voice-frontend mode](configuration.md#voice-frontend-mode), [voice guide](voice_mode.md) |
 | Agent harness | **Codex** — text only; unmodified CLI `0.157.1` with its native remote executor; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
 | Agent harness | **DeepSeek Harness (DSH)** — native headless CLI and matching SSH providers on Docker | [DSH configuration](configuration.md#deepseek-harness-dsh) |
 | Benchmark | **Terminal-Bench 2** — verifier-based terminal tasks | [Quick start](quick-start.md) |
@@ -85,10 +85,9 @@ guides above.
   `PATH`. In ARIES's OpenClaw sessions,
   which run in sandbox mode, a skill is listed but its body cannot be opened. See
   [portable plugins](implementation/harnesses.md#portable-plugins).
-- Voice-frontend mode is Hermes-only, Docker-only, and needs a realtime-frontend
+- Voice-frontend mode is Hermes and OpenClaw only, Docker-only, and needs a realtime-frontend
   credential; with the OpenAI provider it accepts only `gpt-realtime-2.1`. It is
-  the only mode that accepts benchmark audio, which Full-Duplex-Bench v3
-  requires. See [voice modes](voice_mode.md#hermes-voice-frontend).
+  the only mode that accepts benchmark audio. See [voice modes](voice_mode.md#voice-frontend).
 - Realtime mode is OpenClaw-only and needs a separate TTS credential. See the
   [realtime setup](configuration.md#realtime-openclaw-mode).
 - External model servers are operated separately from ARIES. ARIES does not
