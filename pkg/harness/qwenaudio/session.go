@@ -195,7 +195,7 @@ func (o Outcome) Status() string {
 
 // Run drives one session with the simulated user and writes its evidence:
 // frontend-events.jsonl, response.wav (the spoken response, kept even when
-// the run fails), and frontend-result.json.
+// the run fails; absent when nothing was heard), and frontend-result.json.
 func Run(ctx context.Context, session Session) Outcome {
 	var outcome Outcome
 	input, err := session.input(ctx)
@@ -233,10 +233,13 @@ func Run(ctx context.Context, session Session) Outcome {
 	}
 	if err := events.close(); err != nil {
 		outcome.Errs = append(outcome.Errs, fmt.Errorf("write frontend event log: %w", err))
+		eventsPath = "" // a partial log is not the session's events
 	} else {
 		session.Artifacts.Add(eventsPath)
 	}
-	if result.InputKind == "audio" && !result.StreamStart.IsZero() {
+	// Response is nil when nothing was heard: a text session, or an audio
+	// session the frontend never answered. A partial reply is kept.
+	if result.InputKind == "audio" && !result.StreamStart.IsZero() && len(result.Recording) != 0 {
 		rate := result.OutputSampleRate
 		if rate == 0 {
 			rate = defaultOutputRate
