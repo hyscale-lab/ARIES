@@ -19,7 +19,7 @@ This page summarizes capabilities and limitations. Use the
 | --- | --- | --- |
 | Agent harness | **OpenClaw** — text, realtime, voice-transcribe, and voice-frontend (behind qwen-audio-agent over OpenClaw's ACP bridge, Docker only) modes; web tools and configurable subagent spawning | [Harness configuration](configuration.md), [realtime mode](configuration.md#realtime-openclaw-mode), [voice guide](voice_mode.md) |
 | Agent harness | **Hermes** — text and voice-transcribe modes through its native Gateway, and voice-frontend mode behind qwen-audio-agent's realtime voice frontend over ACP (Docker only); web tools, context compaction, and custom request bodies for compatible backends | [Hermes configuration](configuration.md#hermes-context-window-compaction-and-request-extra-body), [voice-frontend mode](configuration.md#voice-frontend-mode), [voice guide](voice_mode.md) |
-| Agent harness | **Codex** — text only; unmodified CLI `0.157.1` with its native remote executor; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
+| Agent harness | **Codex** — text and voice-frontend (behind qwen-audio-agent through `codex-acp` and `codex app-server`, Docker only) modes; unmodified CLI `0.157.1` with its native remote executor; task MCP servers over streamable HTTP; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
 | Benchmark | **Terminal-Bench 2** — verifier-based terminal tasks | [Quick start](quick-start.md) |
 | Benchmark | **Deep Research Bench** — open-ended research reports with RACE grading and optional FACT citation checking; grading can be disabled | [Benchmark guide](benchmarks/deep-research-bench.md) |
 | Benchmark | **SWE-Atlas QA** — codebase Q&A with host-side rubric grading; grading can be disabled; only the QA track is implemented | [Benchmark guide](benchmarks/swe-atlas-qa.md) |
@@ -67,9 +67,10 @@ guides above.
   `/v1/responses` with tool calls; `/v1/models` discovery does not establish
   that. Chat Completions-only endpoints, including native DeepSeek, cannot serve
   it. Codex accepts `model.context_length`, `model.reasoning_effort`, and
-  `harness.subagents`, but no other generation, voice, web, MCP, or compaction
-  settings.
-- Voice-frontend mode is Hermes and OpenClaw only, Docker-only, and needs a realtime-frontend
+  `harness.subagents`, but no other generation, realtime or voice-transcribe,
+  web, profile MCP, or compaction settings; it takes task MCP servers and the
+  voice-frontend mode.
+- Voice-frontend mode is Hermes, OpenClaw, and Codex only, Docker-only, and needs a realtime-frontend
   credential; with the OpenAI provider it accepts only `gpt-realtime-2.1`. It is
   the only mode that accepts benchmark audio. See [voice modes](voice_mode.md#voice-frontend).
 - Realtime mode is OpenClaw-only and needs a separate TTS credential. See the

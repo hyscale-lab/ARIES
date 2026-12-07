@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/hyscale-lab/aries/pkg/harness"
@@ -398,13 +399,71 @@ func TestPartialStartAndAmbiguousCreateCleanOwnedContainer(t *testing.T) {
 	}
 }
 
-func TestHarnessRejectsTaskMCPServersBeforeSideEffects(t *testing.T) {
+// Task MCP servers become Codex's native url servers, each required so a
+// server that cannot initialize fails the turn instead of hiding its tools.
+func TestTaskMCPServersRenderAsRequiredNativeServers(t *testing.T) {
 	manager, fake, request, _ := testManager(t)
-	request.Connectivity.MCPServers = []core.MCPServerConfig{{Name: "task", Transport: "streamable-http", URL: "http://sandbox:8000/mcp"}}
-	if err := manager.Start(context.Background(), request); err == nil || !strings.Contains(err.Error(), "MCP") {
+	request.Connectivity.MCPServers = []core.MCPServerConfig{{Name: "fdbv3", Transport: "streamable-http", URL: "http://sandbox:8400/mcp", TimeoutSeconds: 60}}
+	if err := manager.Start(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Stop(context.Background())
+	var decoded struct {
+		MCP map[string]struct {
+			URL      string `toml:"url"`
+			Required bool   `toml:"required"`
+			Timeout  int    `toml:"tool_timeout_sec"`
+		} `toml:"mcp_servers"`
+	}
+	config := runtimeArchiveEntries(t, fake.archive)[strings.TrimPrefix(configPath, "/")].content
+	if _, err := toml.Decode(string(config), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if server := decoded.MCP["fdbv3"]; len(decoded.MCP) != 1 || server.URL != "http://sandbox:8400/mcp" || !server.Required || server.Timeout != 60 {
+		t.Fatalf("rendered MCP servers:\n%s", config)
+	}
+}
+
+func TestHarnessRejectsUnsupportedTaskMCPServersBeforeSideEffects(t *testing.T) {
+	for name, server := range map[string]core.MCPServerConfig{
+		"sse":     {Name: "task", Transport: "sse", URL: "http://sandbox:8000/sse"},
+		"command": {Name: "task", Command: "/usr/bin/mcp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, fake, request, _ := testManager(t)
+			request.Connectivity.MCPServers = []core.MCPServerConfig{server}
+			if err := manager.Start(context.Background(), request); err == nil || !strings.Contains(err.Error(), "MCP") {
+				t.Fatalf("Start() = %v", err)
+			}
+			if len(fake.calls) != 0 {
+				t.Fatalf("deployment touched before rejection: %v", fake.calls)
+			}
+		})
+	}
+}
+
+// A task without sandbox tools gets no Codex environment, so Codex offers
+// none of its shell, patch or image tools; the bridge stays unused.
+func TestNoSandboxToolsRendersNoEnvironment(t *testing.T) {
+	manager, fake, request, _ := testManager(t)
+	request.NoSandboxTools = true
+	if err := manager.Start(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Stop(context.Background())
+	environments := runtimeArchiveEntries(t, fake.archive)[strings.TrimPrefix(environmentsPath, "/")].content
+	if string(environments) != "include_local = false\n" {
+		t.Fatalf("environments.toml = %q", environments)
+	}
+}
+
+func TestAgentModeRefusesTaskAudio(t *testing.T) {
+	manager, fake, request, _ := testManager(t)
+	request.Audio = &core.AudioInput{Path: "input.wav"}
+	if err := manager.Start(context.Background(), request); err == nil || !strings.Contains(err.Error(), "does not accept audio") {
 		t.Fatalf("Start() = %v", err)
 	}
 	if len(fake.calls) != 0 {
-		t.Fatalf("deployment touched before rejection: %v", fake.calls)
+		t.Fatalf("a refused request touched the deployment: %v", fake.calls)
 	}
 }

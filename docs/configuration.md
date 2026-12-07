@@ -881,10 +881,13 @@ neither belongs in profile JSON.
 ### Voice-frontend mode
 
 `harness.mode: "voice-frontend"` puts qwen-audio-agent's realtime voice
-frontend in front of Hermes or OpenClaw; see [voice modes](voice_mode.md#voice-frontend)
+frontend in front of Hermes, OpenClaw, or Codex; see [voice modes](voice_mode.md#voice-frontend)
 for what each condition measures. It runs on the Docker backend only, and
-preparation derives a further image from the ARIES Hermes image with the
-`qwen_audio_agent` npm release from the version catalog.
+preparation derives an image for the harness that adds the catalog's
+`qwen_audio_agent` npm release (for Codex also Node and `codex-acp`; see the
+[Codex guide](codex.md#voice-frontend-mode)). Set `model.reasoning_effort`
+explicitly: over ACP, OpenClaw cannot receive a per-request thinking level and
+Codex's adapter sends `medium` when none is set.
 
 ```json
 "harness": {
