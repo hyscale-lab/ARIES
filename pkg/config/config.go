@@ -496,6 +496,22 @@ type VoiceFrontendModelConfig struct {
 	Instructions string `json:"instructions,omitempty"`
 }
 
+// dashscopeFrontendModels are the DashScope realtime models in the pinned
+// qwen-audio-agent catalog (shared/realtime-models/dashscope.mjs); the
+// Gateway's default is qwen-audio-3.1-realtime-plus.
+var dashscopeFrontendModels = map[string]bool{
+	"qwen-audio-3.1-realtime-plus":  true,
+	"qwen-audio-3.1-realtime-flash": true,
+	"qwen-audio-3.0-realtime-plus":  true,
+	"qwen-audio-3.0-realtime-flash": true,
+	"qwen3.8-omni-flash-realtime":   true,
+	"qwen3.5-omni-flash-realtime":   true,
+	"qwen3.5-omni-plus-realtime":    true,
+	dashscopeLiveModel:              true,
+}
+
+const dashscopeLiveModel = "qwen-audio-3.1-live"
+
 func (voice *HarnessVoiceFrontendConfig) validate() error {
 	const name = "harness.voice_frontend"
 	switch voice.Condition {
@@ -522,16 +538,27 @@ func (voice *HarnessVoiceFrontendConfig) validate() error {
 		if frontend.APIKeyEnv == "" {
 			frontend.APIKeyEnv = "DASHSCOPE_API_KEY"
 		}
+		// As for OpenAI, a model outside the pinned catalog gets no audio
+		// input and no function calling. The Live model delegates through
+		// the Gateway's native Client delegation, not frontend function
+		// calls, so it cannot call the task's MCP tools in frontend-direct.
+		if frontend.Model != "" && !dashscopeFrontendModels[frontend.Model] {
+			return fmt.Errorf("%s.frontend.model %q is not in the pinned qwen-audio-agent DashScope catalog, so it cannot hear audio or delegate", name, frontend.Model)
+		}
+		if voice.Condition == VoiceFrontendFrontendDirect && frontend.Model == dashscopeLiveModel {
+			return fmt.Errorf("%s.frontend.model %q cannot call frontend tools, so it cannot run %s", name, frontend.Model, VoiceFrontendFrontendDirect)
+		}
 	default:
 		return fmt.Errorf("%s.frontend.provider must be openai or dashscope", name)
 	}
 	if !validEnvName(frontend.APIKeyEnv) {
 		return fmt.Errorf("%s.frontend.api_key_env must be an environment variable name", name)
 	}
-	// These become single-line environment values in the frontend's config.
+	// These become single-quoted, single-line values in the frontend's
+	// launcher, which rejects the same characters.
 	for _, value := range []string{frontend.Model, frontend.BaseURL, frontend.Voice} {
-		if strings.ContainsAny(value, "\x00\r\n") {
-			return fmt.Errorf("%s.frontend model, base_url and voice must be single-line values", name)
+		if strings.ContainsAny(value, "\x00\r\n'") {
+			return fmt.Errorf("%s.frontend model, base_url and voice must be single-line values without apostrophes", name)
 		}
 	}
 	if strings.ContainsRune(frontend.Instructions, 0) {
