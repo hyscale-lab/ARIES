@@ -1,6 +1,7 @@
 package hermes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -46,8 +47,6 @@ const (
 	hermesDotenvPath     = stateContainerPath + "/.env"
 	hermesDotenvBasePath = stateContainerPath + "/aries.env"
 	setuidgid            = "/command/s6-setuidgid"
-
-	frontendToolTimeoutSeconds = 60
 )
 
 // frontendLaunch renders the Gateway's launch for one request.
@@ -79,7 +78,6 @@ func (manager *Manager) frontendLaunch(request core.HarnessRequest) (*qwenaudio.
 		launch.Backend = "none"
 		launch.Forwards = forwards
 		launch.ForwarderPath, launch.MCPScriptPath, launch.MCPConfigPath = frontendForwarderPath, frontendMCPScriptPath, frontendMCPConfigPath
-		launch.ToolTimeoutSecs = frontendToolTimeoutSeconds
 	}
 	return launch, nil
 }
@@ -117,7 +115,7 @@ func hermesDotenv(environment []string) ([]byte, error) {
 		if !ok || strings.HasPrefix(name, "HERMES_") || strings.HasPrefix(name, "API_SERVER_") {
 			continue
 		}
-		if strings.ContainsAny(value, "'\x00\r\n") {
+		if !dotenvLiteral([]byte(value)) {
 			return nil, fmt.Errorf("Hermes setting %s cannot be written to its .env", name)
 		}
 		out.WriteString(name + "='" + value + "'\n")
@@ -125,9 +123,17 @@ func hermesDotenv(environment []string) ([]byte, error) {
 	return []byte(out.String()), nil
 }
 
+// dotenvLiteral reports whether value survives Hermes's .env unchanged when
+// written in single quotes. The pinned Hermes loads it with python-dotenv
+// 1.2.2, which expands ${NAME} even inside single quotes and has no escape
+// for it, so such a value, like a quote or line break, cannot be carried.
+func dotenvLiteral(value []byte) bool {
+	return !bytes.ContainsAny(value, "'\x00\r\n") && !bytes.Contains(value, []byte("${"))
+}
+
 // dotenvLauncherLines installs Hermes's .env: the rendered settings, then each
-// staged secret (name -> file). Values were checked for quotes and line breaks
-// at Start, so single quotes keep them literal.
+// staged secret (name -> file). Values were checked with dotenvLiteral at
+// Start, so single quotes keep them literal.
 func dotenvLauncherLines(secretVars map[string]string) []byte {
 	script := `umask 077
 cp ` + hermesDotenvBasePath + ` ` + hermesDotenvPath + `

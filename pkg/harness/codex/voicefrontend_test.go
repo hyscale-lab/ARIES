@@ -284,6 +284,9 @@ func TestVoiceFrontendFailsStartWhenTheBackendCannotStart(t *testing.T) {
 func TestVoiceFrontendRefusesModelKeysItsDotenvCannotCarry(t *testing.T) {
 	for name, edit := range map[string]func(*Manager, *core.HarnessRequest){
 		"CODEX_ variable": func(_ *Manager, request *core.HarnessRequest) { request.Model.APIKeyEnv = "CODEX_API_KEY" },
+		// Codex uppercases .env names before dropping CODEX_ ones.
+		"lowercase codex_ variable":  func(_ *Manager, request *core.HarnessRequest) { request.Model.APIKeyEnv = "codex_api_key" },
+		"mixed-case Codex_ variable": func(_ *Manager, request *core.HarnessRequest) { request.Model.APIKeyEnv = "Codex_Key" },
 		"quoted key": func(manager *Manager, _ *core.HarnessRequest) {
 			manager.runtime.Options.APIKeyLookup = func(string) ([]byte, bool) { return []byte("it's"), true }
 		},

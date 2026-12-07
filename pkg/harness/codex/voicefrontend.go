@@ -47,8 +47,6 @@ const (
 	// frontendUID owns the staged runtime; the Gateway, codex-acp and Codex
 	// run as it, never as root.
 	frontendUID = 65532
-
-	frontendToolTimeoutSeconds = 60
 )
 
 // runtimePath is the runtime's PATH; Node is first in voice-frontend mode.
@@ -93,7 +91,6 @@ func (manager *Manager) frontendLaunch(request core.HarnessRequest) (*qwenaudio.
 		launch.Backend = "none"
 		launch.Forwards = forwards
 		launch.ForwarderPath, launch.MCPScriptPath, launch.MCPConfigPath = frontendForwarderPath, frontendMCPScriptPath, frontendMCPConfigPath
-		launch.ToolTimeoutSecs = frontendToolTimeoutSeconds
 	}
 	return launch, nil
 }
@@ -186,9 +183,9 @@ func (manager *Manager) runVoiceFrontend(ctx context.Context, active *harness.Oc
 
 // checkFrontendCredentials refuses credentials the voice-frontend route
 // cannot carry: the model key goes into Codex's .env in single quotes, and
-// Codex ignores CODEX_* names there.
+// Codex ignores names there whose ASCII uppercase starts with CODEX_.
 func checkFrontendCredentials(credentials *harness.Credentials, apiKeyEnv string, rendered ...[]byte) error {
-	if strings.HasPrefix(apiKeyEnv, "CODEX_") {
+	if strings.HasPrefix(strings.ToUpper(apiKeyEnv), "CODEX_") {
 		return errors.New("Codex voice-frontend cannot pass a CODEX_* model key variable through Codex's .env")
 	}
 	if bytes.ContainsAny(credentials.Get("model"), "'\x00\r\n") {
