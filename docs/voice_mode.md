@@ -99,9 +99,9 @@ Main artifacts:
 - `harness/voice-result.json` - STT result, transcript, agent input, and agent
   output.
 
-## Hermes `voice-frontend`
+## `voice-frontend`
 
-Use:
+Hermes and OpenClaw support this mode, paired with their usual bridge. Use:
 
 ```json
 "harness": {
@@ -118,10 +118,11 @@ Use:
 This mode measures a realtime voice frontend that keeps talking to the user and
 delegates work to a backend agent, the design of
 [qwen-audio-agent](https://github.com/QwenAudio/qwen-audio-agent). Its Gateway
-runs in the harness runtime with the pinned release and starts Hermes itself
-over ACP (`hermes acp`), with the configuration ARIES renders, so Hermes's tool
-calls still reach the sandbox through the Hermes bridge. ARIES's simulated user
-connects to the Gateway as a client over its WebSocket protocol.
+runs in the harness runtime with the pinned release and reaches the harness's
+agent as its ACP backend. The agent keeps the configuration ARIES renders for
+the text route, so its tool calls still reach the sandbox through the harness's
+bridge; [per harness](#voice-frontend-per-harness) says how. ARIES's simulated
+user connects to the Gateway as a client over its WebSocket protocol.
 
 The simulated user plays the instruction audio in real time, in 20 ms chunks
 followed by 1.5 s of silence, and does not react to what it hears, like a
@@ -140,7 +141,7 @@ Conditions:
 - `frontend-direct`: no agent runs; the frontend calls the task's MCP tools
   itself, through a loopback relay to the sandbox's servers.
 - `backend-direct`: a control that skips the frontend: the text instruction is
-  submitted to Hermes as a Gateway Task.
+  submitted to the agent as a Gateway Task.
 
 The session ends when the input has been played, nothing is playing, every
 Task is final with its result announced, and the Gateway has been quiet for
@@ -151,19 +152,15 @@ whose result is the error, so read the result text as well as the status.
 
 The frontend can only talk and delegate: the Gateway's web search, URL fetch,
 knowledge, notes, recall, reminders, memory extraction, and computer use are
-off. The Gateway still adds two things the text route lacks: it prefixes the
-delegated text with its own backend profile (about 1.4 KB), and it gives Hermes
-its coordination tools (`session_start`, `session_send`, and others) over MCP.
-Record both as method differences when comparing with text runs. Hermes's own
-tools match the text route: the image patches the pinned ACP adapter to use
-ARIES's `platform_toolsets` and `disabled_toolsets` instead of its fixed
-`hermes-acp` set; see [the implementation](implementation/harnesses.md#hermes-voice-frontend).
+off. The Gateway still prefixes the delegated text with its own backend profile
+(about 1.4 KB); record that, and each harness's differences below, as method
+differences when comparing with text runs.
 
 **Timeout semantics:** one end-to-end session, like OpenClaw `realtime`. The
 realtime provider is contacted as soon as the session opens, even in
 `backend-direct`.
 
-Main artifacts, besides Hermes's own:
+Main artifacts, besides the harness's own:
 
 - `harness/voice-instruction.{txt,wav,wav.meta.json}` - only when the task had
   no recording and the instruction was synthesized.
@@ -175,3 +172,22 @@ Main artifacts, besides Hermes's own:
   start, input end, first frontend audio, first delegation, end reason, user
   and frontend transcripts, tool calls, delegated texts, final Task snapshots,
   declined backend questions, and errors.
+
+### `voice-frontend` per harness
+
+- **Hermes.** The Gateway starts Hermes over ACP (`hermes acp`) with the
+  rendered configuration. The image patches the pinned ACP adapter so ACP
+  sessions use ARIES's `platform_toolsets` and `disabled_toolsets` instead of
+  its fixed `hermes-acp` set, which keeps the tools those of the text route.
+  The Gateway also gives Hermes its coordination tools (`session_start`,
+  `session_send`, and others) over MCP. See
+  [the implementation](implementation/harnesses.md#hermes-voice-frontend).
+- **OpenClaw.** ARIES starts its own OpenClaw Gateway exactly as in text mode:
+  same rendered configuration, sandbox, MCP servers, and `NoSandboxTools`. The
+  qwen-audio Gateway reaches it as an external backend through OpenClaw's ACP
+  bridge (`openclaw acp`), so the agent runs inside ARIES's Gateway and is
+  offered the same tools as the text route. OpenClaw's system prompt for these
+  sessions adds a WebChat conversation-context block and elevated-exec notes
+  (about 1 KB). Set `model.reasoning_effort` explicitly: the text route can send
+  a per-request thinking level, which the ACP route cannot. See
+  [the implementation](implementation/harnesses.md#openclaw-voice-frontend).

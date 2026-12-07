@@ -37,6 +37,32 @@ no client identity or password. OpenClaw emits `StrictHostKeyChecking no`,
 known-hosts file is staged. Model and Gateway credentials retain their separate
 native roles.
 
+### OpenClaw voice-frontend
+
+`harness.mode: "voice-frontend"` runs an image preparation derives from the
+pinned OpenClaw image with the `qwen_audio_agent` release installed globally
+(`aries-local/openclaw-voicefrontend`); the user stays `node`, so nothing runs
+as root. The container environment and `openclaw.json` are the text route's.
+`/run/aries/frontend-launcher` starts `openclaw gateway run` on loopback port
+18790 through the usual launch script, waits for its `/readyz` (the frontend's
+bridge fails at once against a Gateway that is not listening), then exports the
+frontend's settings and runs the qwen-audio Gateway on 3101, so OpenClaw never
+inherits them.
+
+The backend settings point the Gateway at that OpenClaw Gateway as an external
+backend: `OPENCLAW_BASE_URL=http://127.0.0.1:18790`,
+`QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP=external`, `OPENCLAW_ACP_BIN` (a wrapper
+running `node /app/openclaw.mjs ... --no-prefix-cwd` with absolute paths, which
+also drops the bridge's `[Working directory: ...]` line, a meaningless runtime
+path), `OPENCLAW_GATEWAY_TOKEN_FILE` (a 0600 copy of the per-task Gateway token
+in the bridge's own state directory), and a staged workspace. The permission
+mode is `native`, because the Gateway refuses `full` for OpenClaw; sandboxed
+exec needs no approval under ARIES's configuration, and the simulated user
+grants any remaining request for the Task. Readiness checks OpenClaw's
+`/readyz`, then `/api/health` with backend `READY`. ACP sessions are
+`agent:main:acp-bridge:*` in ARIES's Gateway, so session telemetry is collected
+as in text mode. `frontend-direct` starts no OpenClaw Gateway.
+
 ## Hermes
 
 Hermes is the second supported harness. It runs the ARIES Hermes image, built
