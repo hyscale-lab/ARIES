@@ -1100,18 +1100,31 @@ func TestHermesVoiceFrontendConfigValidationAndResolution(t *testing.T) {
 	if cfg, err = Decode(strings.NewReader(dashscope)); err != nil || cfg.Harness.VoiceFrontend.Frontend.APIKeyEnv != "DASHSCOPE_API_KEY" {
 		t.Fatalf("dashscope frontend = %#v, %v", cfg.Harness.VoiceFrontend, err)
 	}
+	// The Live model delegates natively, so it is accepted where the
+	// frontend delegates but not where it must call the task's tools.
+	live := strings.Replace(voice, `"provider":"openai","model":"gpt-realtime-2.1"`, `"provider":"dashscope","model":"qwen-audio-3.1-live"`, 1)
+	if _, err = Decode(strings.NewReader(live)); err != nil {
+		t.Fatalf("delegated live frontend: %v", err)
+	}
+	direct := strings.Replace(dashscope, `"frontend":{`, `"condition":"frontend-direct","frontend":{`, 1)
+	if _, err = Decode(strings.NewReader(direct)); err != nil {
+		t.Fatalf("frontend-direct default dashscope frontend: %v", err)
+	}
 
 	for name, input := range map[string]string{
-		"missing block":      strings.Replace(voice, `,"voice_frontend":{"frontend":{"provider":"openai","model":"gpt-realtime-2.1","instructions":"Use the tools.\nNever ask."},"listen_after":"90s","quiet_duration":"4s"}`, ``, 1),
-		"block in agent":     strings.Replace(voice, `"mode":"voice-frontend"`, `"mode":"agent"`, 1),
-		"uncatalogued model": strings.Replace(voice, `"gpt-realtime-2.1"`, `"gpt-realtime-1.5"`, 1),
-		"unknown provider":   strings.Replace(voice, `"provider":"openai","model"`, `"provider":"minicpm","model"`, 1),
-		"unknown condition":  strings.Replace(voice, `"frontend":{`, `"condition":"both","frontend":{`, 1),
-		"multi-line model":   strings.Replace(voice, `"gpt-realtime-2.1"`, `"gpt\nrealtime"`, 1),
-		"http base url":      strings.Replace(voice, `"model":"gpt-realtime-2.1"`, `"model":"gpt-realtime-2.1","base_url":"https://api.openai.com/v1/realtime"`, 1),
-		"bad listen_after":   strings.Replace(voice, `"listen_after":"90s"`, `"listen_after":"0s"`, 1),
-		"transcribe block":   strings.Replace(voice, `"voice_frontend":`, `"voice_transcribe":{"stt":{"provider":"openai"}},"voice_frontend":`, 1),
-		"invalid key env":    strings.Replace(voice, `"model":"gpt-realtime-2.1"`, `"model":"gpt-realtime-2.1","api_key_env":"NOT-A-NAME"`, 1),
+		"missing block":                strings.Replace(voice, `,"voice_frontend":{"frontend":{"provider":"openai","model":"gpt-realtime-2.1","instructions":"Use the tools.\nNever ask."},"listen_after":"90s","quiet_duration":"4s"}`, ``, 1),
+		"block in agent":               strings.Replace(voice, `"mode":"voice-frontend"`, `"mode":"agent"`, 1),
+		"uncatalogued model":           strings.Replace(voice, `"gpt-realtime-2.1"`, `"gpt-realtime-1.5"`, 1),
+		"unknown provider":             strings.Replace(voice, `"provider":"openai","model"`, `"provider":"minicpm","model"`, 1),
+		"unknown condition":            strings.Replace(voice, `"frontend":{`, `"condition":"both","frontend":{`, 1),
+		"multi-line model":             strings.Replace(voice, `"gpt-realtime-2.1"`, `"gpt\nrealtime"`, 1),
+		"http base url":                strings.Replace(voice, `"model":"gpt-realtime-2.1"`, `"model":"gpt-realtime-2.1","base_url":"https://api.openai.com/v1/realtime"`, 1),
+		"bad listen_after":             strings.Replace(voice, `"listen_after":"90s"`, `"listen_after":"0s"`, 1),
+		"transcribe block":             strings.Replace(voice, `"voice_frontend":`, `"voice_transcribe":{"stt":{"provider":"openai"}},"voice_frontend":`, 1),
+		"invalid key env":              strings.Replace(voice, `"model":"gpt-realtime-2.1"`, `"model":"gpt-realtime-2.1","api_key_env":"NOT-A-NAME"`, 1),
+		"apostrophe in url":            strings.Replace(voice, `"model":"gpt-realtime-2.1"`, `"model":"gpt-realtime-2.1","base_url":"wss://gateway.example/realtime?tag=o'connor"`, 1),
+		"uncatalogued dashscope model": strings.Replace(voice, `"provider":"openai","model":"gpt-realtime-2.1"`, `"provider":"dashscope","model":"qwen-audio-9-realtime"`, 1),
+		"frontend-direct live model":   strings.Replace(live, `"frontend":{`, `"condition":"frontend-direct","frontend":{`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Decode(strings.NewReader(input)); err == nil {
