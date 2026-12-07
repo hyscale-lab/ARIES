@@ -131,8 +131,14 @@ func TestRunStreamsInRealTimeRecordsHeardAudioAndSettlesAfterTheAnnouncement(t *
 		}()
 	}
 	var sunk int
+	delivered := false
 	started := time.Now()
-	result, err := Run(context.Background(), fake, Input{PCM: input, SampleRate: 16000}, fastOptions(), func(gateway.Event) { sunk++ })
+	result, err := Run(context.Background(), fake, Input{PCM: input, SampleRate: 16000}, fastOptions(), func(event gateway.Event) {
+		sunk++
+		if event.Type == "task.notification.delivered" {
+			delivered = true
+		}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +182,7 @@ func TestRunStreamsInRealTimeRecordsHeardAudioAndSettlesAfterTheAnnouncement(t *
 	if result.CompletedTasks() != 1 || result.CompletedText() != "Out for delivery" || sunk == 0 {
 		t.Fatalf("tasks = %#v, events sunk %d", result.Tasks, sunk)
 	}
-	if result.Ended.Sub(result.InputEnd) < 300*time.Millisecond {
+	if !delivered {
 		t.Fatal("the session ended before the result was announced")
 	}
 }
@@ -324,3 +330,192 @@ func TestRunSkipsTaskPushesWithoutASnapshotAndRecordsMalformedOnes(t *testing.T)
 		t.Fatalf("errors = %v, want only the malformed snapshot recorded", result.Errors)
 	}
 }
+
+func audioDelta(id string, samples int) map[string]any {
+	return map[string]any{"responseId": id, "sampleRate": 24000, "audio": base64.StdEncoding.EncodeToString(tone(samples))}
+}
+
+func TestRunKeepsOnlyAudioPlayedBeforeTheSessionEnded(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count == 1 {
+			fake.push(gateway.EventResponseStarted, map[string]any{"responseId": "r1"})
+			fake.push(gateway.EventAudioDelta, audioDelta("r1", 48000)) // two seconds
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	result, err := Run(ctx, fake, Input{PCM: tone(16000), SampleRate: 16000}, fastOptions(), nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err %v", err)
+	}
+	heard := int(result.Ended.Sub(result.StreamStart).Seconds()*24000) * 2
+	if len(result.Recording) == 0 || len(result.Recording) > heard+2 {
+		t.Fatalf("recording %d bytes, but only %d bytes could have played by the end", len(result.Recording), heard)
+	}
+}
+
+func TestRunWaitsForFrontendToolCallsBeforeSettling(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count != 1 {
+			return
+		}
+		go func() {
+			fake.push(gateway.EventToolCall, map[string]any{"callId": "f1", "name": "search_flights", "surface": "frontend", "status": "received"})
+			time.Sleep(400 * time.Millisecond)
+			fake.push(gateway.EventToolCall, map[string]any{"callId": "f1", "name": "search_flights", "surface": "frontend", "status": "completed"})
+		}()
+	}
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, fastOptions(), nil)
+	if err != nil || result.EndReason != EndSettled {
+		t.Fatalf("end %q, err %v", result.EndReason, err)
+	}
+	last := result.ToolCalls[len(result.ToolCalls)-1]
+	if last.Status != "completed" || result.Ended.Before(last.At) {
+		t.Fatalf("settled before the frontend call finished: %#v", result.ToolCalls)
+	}
+}
+
+func TestRunFailsWhenTheVoiceConnectionStaysUnavailable(t *testing.T) {
+	options := fastOptions()
+	options.UnavailableGrace = 150 * time.Millisecond
+
+	blocked := newFake(16000)
+	blocked.onAppend = func(count int) {
+		if count == 1 {
+			blocked.push(gateway.EventVoiceConnection, map[string]any{"state": "unavailable", "provider": "openai", "message": "invalid_api_key"})
+		}
+	}
+	result, err := Run(context.Background(), blocked, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+	if err == nil || !strings.Contains(err.Error(), "unavailable") || result.EndReason != EndSessionError {
+		t.Fatalf("end %q, err %v", result.EndReason, err)
+	}
+
+	recovered := newFake(16000)
+	recovered.onAppend = func(count int) {
+		if count == 1 {
+			recovered.push(gateway.EventVoiceConnection, map[string]any{"state": "unavailable", "provider": "openai"})
+			recovered.push(gateway.EventVoiceConnection, map[string]any{"state": "connected", "provider": "openai"})
+		}
+	}
+	if result, err := Run(context.Background(), recovered, Input{PCM: tone(320), SampleRate: 16000}, options, nil); err != nil || result.EndReason != EndSettled {
+		t.Fatalf("a reconnected frontend failed the session: end %q, err %v", result.EndReason, err)
+	}
+
+	text := newFake(0)
+	go func() {
+		text.push(gateway.EventVoiceConnection, map[string]any{"state": "unavailable", "provider": "openai"})
+		time.Sleep(250 * time.Millisecond)
+		text.push(gateway.EventTaskCompleted, task("task-direct", "completed", "done"))
+	}()
+	if result, err := Run(context.Background(), text, Input{Text: "fix the repo"}, options, nil); err != nil || result.CompletedText() != "done" {
+		t.Fatalf("a text session failed on the unused frontend: %#v, err %v", result, err)
+	}
+}
+
+func TestRunIgnoresAnInterruptionWithoutAResponseButHonoursAClear(t *testing.T) {
+	malformed := newFake(16000)
+	malformed.onAppend = func(count int) {
+		if count == 1 {
+			malformed.push(gateway.EventResponseStarted, map[string]any{"responseId": "r1"})
+			malformed.push(gateway.EventAudioDelta, audioDelta("r1", 2400))
+			malformed.push(gateway.EventResponseInterrupted, map[string]any{})
+			malformed.push(gateway.EventAudioDone, map[string]any{"responseId": "r1"})
+		}
+	}
+	result, err := Run(context.Background(), malformed, Input{PCM: tone(320), SampleRate: 16000}, fastOptions(), nil)
+	if err != nil || len(result.Errors) == 0 {
+		t.Fatalf("err %v, errors %v", err, result.Errors)
+	}
+	if calls := strings.Join(malformed.callList(), ","); strings.Contains(calls, "cancelled") || !strings.Contains(calls, "ended:r1") {
+		t.Fatalf("a malformed interruption cancelled playback: %s", calls)
+	}
+	if !hasSamples(result.Recording, 2400) {
+		t.Fatalf("recording lost audio: %d bytes", len(result.Recording))
+	}
+
+	cleared := newFake(16000)
+	cleared.onAppend = func(count int) {
+		if count == 1 {
+			cleared.push(gateway.EventResponseStarted, map[string]any{"responseId": "r1"})
+			cleared.push(gateway.EventAudioDelta, audioDelta("r1", 24000))
+			cleared.push(gateway.EventPlaybackClear, map[string]any{"reason": "user_interruption"})
+		}
+	}
+	result, err = Run(context.Background(), cleared, Input{PCM: tone(320), SampleRate: 16000}, fastOptions(), nil)
+	if err != nil || hasSamples(result.Recording, 24000) {
+		t.Fatalf("playback.clear kept the queued audio (%d bytes), err %v", len(result.Recording), err)
+	}
+}
+
+func TestRunInterruptingOneResponseKeepsTheOthersAudio(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count == 1 {
+			fake.push(gateway.EventResponseStarted, map[string]any{"responseId": "a"})
+			fake.push(gateway.EventAudioDelta, audioDelta("a", 6000))
+			fake.push(gateway.EventAudioDone, map[string]any{"responseId": "a"})
+			fake.push(gateway.EventResponseStarted, map[string]any{"responseId": "b"})
+			fake.push(gateway.EventAudioDelta, audioDelta("b", 6000))
+			fake.push(gateway.EventAudioDelta, audioDelta("b", 6000))
+			fake.push(gateway.EventResponseInterrupted, map[string]any{"responseId": "b"})
+			fake.push(gateway.EventResponseStarted, map[string]any{"responseId": "c"})
+			fake.push(gateway.EventAudioDelta, audioDelta("c", 2400))
+			fake.push(gateway.EventAudioDone, map[string]any{"responseId": "c"})
+		}
+	}
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, fastOptions(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A plays in full; B is cut; C follows A.
+	if got := countSamples(result.Recording); got != 6000+2400 {
+		t.Fatalf("recording has %d audible samples, want A (6000) and C (2400)", got)
+	}
+	calls := strings.Join(fake.callList(), ",")
+	if !strings.Contains(calls, "ended:a") || !strings.Contains(calls, "cancelled:b:interrupted") || !strings.Contains(calls, "ended:c") {
+		t.Fatalf("receipts = %s", calls)
+	}
+}
+
+func TestRunDrainsQueuedEventsBeforeSettling(t *testing.T) {
+	fake := newFake(16000)
+	u := &user{ctx: context.Background(), session: fake, options: withDefaults(fastOptions()), result: &Result{},
+		tasks: map[string]gateway.TaskSnapshot{}, notifyPending: map[string]bool{}, frontendCalls: map[string]bool{}}
+	u.speaker = speaker{session: u, responses: map[string]*responseState{}}
+	fake.push(gateway.EventTranscriptFinal, map[string]any{"role": "assistant", "content": "late words"})
+	handled, err := u.drain()
+	if err != nil || !handled || len(u.result.AgentTranscripts) != 1 {
+		t.Fatalf("handled %v, err %v, transcripts %#v", handled, err, u.result.AgentTranscripts)
+	}
+	if handled, _ := u.drain(); handled {
+		t.Fatal("an empty queue reported events")
+	}
+}
+
+func TestRunPrefersAQueuedVoiceReadyOverTheFallback(t *testing.T) {
+	for range 20 {
+		fake := newFake(0)
+		fake.push(gateway.EventVoiceReady, map[string]any{"inputSampleRate": 24000})
+		options := fastOptions()
+		options.VoiceReadyWait = time.Nanosecond
+		options.FallbackInputSampleRate = 16000
+		result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+		if err != nil || result.InputSampleRate != 24000 {
+			t.Fatalf("input rate %d, err %v", result.InputSampleRate, err)
+		}
+	}
+}
+
+func countSamples(pcm []byte) int {
+	count := 0
+	for i := 0; i+1 < len(pcm); i += 2 {
+		if pcm[i] != 0 || pcm[i+1] != 0 {
+			count++
+		}
+	}
+	return count
+}
+
+func hasSamples(pcm []byte, samples int) bool { return countSamples(pcm) >= samples }

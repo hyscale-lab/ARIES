@@ -13,6 +13,7 @@ import (
 // pushes all start with "task." and carry a full Task snapshot.
 const (
 	EventVoiceReady          = "voice.ready"
+	EventVoiceConnection     = "voice.connection"
 	EventVoiceState          = "voice.state"
 	EventTurnStarted         = "turn.started"
 	EventResponseStarted     = "response.started"
@@ -88,6 +89,27 @@ func (e Event) VoiceReady() (VoiceReady, error) {
 	}
 	if value.InputSampleRate <= 0 {
 		return VoiceReady{}, errors.New("qwen-audio gateway voice.ready has no input sample rate")
+	}
+	return value, nil
+}
+
+// VoiceConnection is the realtime frontend's connection state: connecting,
+// connected or unavailable. The Gateway reports a provider it has blocked
+// after a fatal error, and one it is about to reconnect, as unavailable.
+type VoiceConnection struct {
+	State    string `json:"state"`
+	Provider string `json:"provider"`
+	Message  string `json:"message"`
+}
+
+// VoiceConnection decodes voice.connection.
+func (e Event) VoiceConnection() (VoiceConnection, error) {
+	var value VoiceConnection
+	if err := e.decodeAs(&value, EventVoiceConnection); err != nil {
+		return VoiceConnection{}, err
+	}
+	if value.State == "" {
+		return VoiceConnection{}, errors.New("qwen-audio gateway voice.connection has no state")
 	}
 	return value, nil
 }
