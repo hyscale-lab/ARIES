@@ -51,8 +51,11 @@ type Occurrence struct {
 	Endpoint          core.ToolEndpoint
 	Model             core.ModelConfig
 	AgentTimeout      time.Duration
-	Credentials       *Credentials
-	Artifacts         *Artifacts
+	// Audio is the request's spoken instruction, set only by a mode that
+	// plays audio. With it, Run may receive an empty text instruction.
+	Audio       *core.AudioInput
+	Credentials *Credentials
+	Artifacts   *Artifacts
 }
 
 // Runtime is the sole common admission and ownership coordinator. The native
@@ -110,6 +113,16 @@ func NewRuntime(label string, options RuntimeOptions) (*Runtime, error) {
 	return &Runtime{Options: options, label: label}, nil
 }
 
+// RejectAudio refuses a request carrying a spoken instruction for a mode that
+// cannot play one, so the run fails as unsupported rather than silently
+// running without the task's input.
+func RejectAudio(label, mode string, request core.HarnessRequest) error {
+	if request.Audio != nil {
+		return fmt.Errorf("%s mode %q does not accept audio task input", label, mode)
+	}
+	return nil
+}
+
 func (r *Runtime) InUse() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -140,7 +153,7 @@ func (r *Runtime) AdmitRun(instruction string) error {
 	if r.admitted {
 		return fmt.Errorf("%s harness accepts exactly one task instruction", r.label)
 	}
-	if strings.TrimSpace(instruction) == "" || strings.ContainsRune(instruction, 0) {
+	if strings.ContainsRune(instruction, 0) || (strings.TrimSpace(instruction) == "" && r.active.Audio == nil) {
 		return fmt.Errorf("%s task instruction is invalid", r.label)
 	}
 	r.admitted = true

@@ -47,7 +47,7 @@ var evaluationArtifactNames = []string{
 // from the same image: reset and check out the base commit, apply the patch,
 // check out the gold verifier files, run the pinned script, and parse its
 // output. The agent sandbox contributes nothing but the patch.
-func (b *Benchmark) Evaluate(ctx context.Context, task core.Task, sandbox runner.Sandbox, sandboxes runner.EvaluationSandboxes) (core.Evaluation, error) {
+func (b *Benchmark) Evaluate(ctx context.Context, task core.Task, sandbox runner.Sandbox, sandboxes runner.EvaluationSandboxes, _ *core.Response) (core.Evaluation, error) {
 	started := time.Now()
 	evaluation := core.Evaluation{Status: core.StatusFailed, VerifierStatus: core.StatusFailed}
 	finish := func(err error) (core.Evaluation, error) {

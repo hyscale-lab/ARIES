@@ -101,6 +101,9 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := harness.ValidateTaskID("Codex", request.TaskID); err != nil {
 		return err
 	}
+	if err := harness.RejectAudio("Codex", "agent", request); err != nil {
+		return err
+	}
 	if request.Timeout < 0 {
 		return errors.New("Codex task timeout must not be negative")
 	}

@@ -56,7 +56,7 @@ type evalResult struct {
 // the agent left behind. The gateway and the loopback forwarder are still
 // running: graders for application-backed tasks query the applications the
 // same way preprocess seeded them.
-func (b *Benchmark) Evaluate(ctx context.Context, task core.Task, sandbox runner.Sandbox, _ runner.EvaluationSandboxes) (core.Evaluation, error) {
+func (b *Benchmark) Evaluate(ctx context.Context, task core.Task, sandbox runner.Sandbox, _ runner.EvaluationSandboxes, _ *core.Response) (core.Evaluation, error) {
 	started := time.Now()
 	evaluation := core.Evaluation{Status: core.StatusFailed, VerifierStatus: core.StatusFailed}
 	// Errors may quote the grader's output, which may quote a credential.

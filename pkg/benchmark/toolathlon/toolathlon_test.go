@@ -567,7 +567,7 @@ func TestPrepareSandboxAndEvaluateRequireLiveSandboxAndLoadedTask(t *testing.T) 
 	if err := benchmark.PrepareSandbox(context.Background(), task, nil); err == nil {
 		t.Fatal("expected PrepareSandbox to require a sandbox")
 	}
-	if _, err := benchmark.Evaluate(context.Background(), task, nil, nil); err == nil {
+	if _, err := benchmark.Evaluate(context.Background(), task, nil, nil, nil); err == nil {
 		t.Fatal("expected Evaluate to require a sandbox")
 	}
 	sandbox := newFlowSandbox(t, "canvas-list-test", true)
@@ -577,7 +577,7 @@ func TestPrepareSandboxAndEvaluateRequireLiveSandboxAndLoadedTask(t *testing.T) 
 	if _, err := benchmark.Tasks(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := benchmark.Evaluate(context.Background(), task, sandbox, nil); err == nil || !strings.Contains(err.Error(), "not prepared") {
+	if _, err := benchmark.Evaluate(context.Background(), task, sandbox, nil, nil); err == nil || !strings.Contains(err.Error(), "not prepared") {
 		t.Fatalf("err = %v", err)
 	}
 }
