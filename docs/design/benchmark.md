@@ -50,10 +50,10 @@ and release any temporary private staging even on failure.
 A benchmark whose input is speech sets `Task.Audio` to a WAV file it owns on
 the Runner host; Runner passes it to the harness in `HarnessRequest.Audio`, and
 the task may leave `Instruction` empty. Only a harness mode that plays audio
-accepts such a request; every other mode refuses it at `Start`, so the task
-fails as unsupported instead of running without its input. Profile validation
-rejects a benchmark whose tasks are spoken paired with such a mode before any
-runtime starts.
+accepts such a request; every other mode refuses it at `Start`, after Runner
+has started the sandbox and bridge, so the task fails as unsupported instead of
+running without its input. A benchmark whose tasks are all spoken should also
+reject such a mode in its profile validation, so that no runtime starts.
 
 When the answer is the agent's speech rather than sandbox state, the harness's
 simulated user records that speech on the instruction audio's timeline and
