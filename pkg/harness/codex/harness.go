@@ -12,10 +12,12 @@ import (
 	"sync"
 	"time"
 
+	audioinput "github.com/hyscale-lab/aries/pkg/audio"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/hyscale-lab/aries/pkg/harness"
 	"github.com/hyscale-lab/aries/pkg/harness/internal/privatefiles"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/hyscale-lab/aries/pkg/runner"
 	"github.com/sirupsen/logrus"
 )
@@ -35,16 +37,24 @@ type Options struct {
 	// HTTP endpoints never read it. An empty path uses fixed Linux system paths.
 	CABundlePath string
 	Subagents    Subagents
+	// Mode is "agent" (the default) or voice-frontend, which requires
+	// Runtime.Image to be the image VoiceFrontendImage names.
+	Mode          string
+	VoiceFrontend qwenaudio.Options
 }
 
 type Manager struct {
 	runtime                     *harness.Runtime
 	codexSource, caBundleSource string
 	subagents                   Subagents
+	mode                        string
+	voice                       qwenaudio.Options
 	newID                       func() (string, error)
+	newSpeech                   audioinput.NewSpeechSynthesizer
 
-	mu     sync.Mutex
-	active *harness.Occurrence
+	mu       sync.Mutex
+	active   *harness.Occurrence
+	frontend frontend
 }
 
 var _ runner.AgentHarness = (*Manager)(nil)
@@ -78,7 +88,26 @@ func New(options Options) (*Manager, error) {
 	if options.Subagents.MaxConcurrent < 0 {
 		return nil, errors.New("Codex sub-agent concurrency must not be negative")
 	}
-	return &Manager{runtime: runtime, codexSource: source, caBundleSource: caBundleSource, subagents: options.Subagents, newID: privatefiles.RandomID}, nil
+	switch options.Mode {
+	case "", "agent":
+		options.Mode = "agent"
+		if options.VoiceFrontend != (qwenaudio.Options{}) {
+			return nil, errors.New("Codex voice-frontend options require voice-frontend mode")
+		}
+	case ModeVoiceFrontend:
+		if err := options.VoiceFrontend.Validate("Codex"); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("Codex mode must be agent or voice-frontend")
+	}
+	return &Manager{
+		runtime: runtime, codexSource: source, caBundleSource: caBundleSource, subagents: options.Subagents,
+		mode: options.Mode, voice: options.VoiceFrontend, newID: privatefiles.RandomID,
+		newSpeech: func(options audioinput.SpeechClientOptions) (audioinput.SpeechSynthesizer, error) {
+			return audioinput.NewSpeechClient(options)
+		},
+	}, nil
 }
 
 // Close releases the deployment transport after lifecycle cleanup.
@@ -101,22 +130,46 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := harness.ValidateTaskID("Codex", request.TaskID); err != nil {
 		return err
 	}
-	if err := harness.RejectAudio("Codex", "agent", request); err != nil {
-		return err
+	voiceFrontend := manager.mode == ModeVoiceFrontend
+	if !voiceFrontend {
+		if err := harness.RejectAudio("Codex", manager.mode, request); err != nil {
+			return err
+		}
 	}
 	if request.Timeout < 0 {
 		return errors.New("Codex task timeout must not be negative")
 	}
-	if len(request.Connectivity.MCPServers) != 0 {
-		return errors.New("Codex does not support task MCP servers")
+	mcpServers, err := harness.MCPServers(request.Connectivity.MCPServers, nil)
+	if err != nil {
+		return fmt.Errorf("Codex %w", err)
+	}
+	mcpConfiguration, err := renderMCPServers(mcpServers)
+	if err != nil {
+		return err
 	}
 	configuration, err := renderConfig(request.Model, manager.subagents)
 	if err != nil {
 		return err
 	}
-	environments, err := renderEnvironments(request.Endpoint)
+	configuration = append(configuration, mcpConfiguration...)
+	environments, err := renderEnvironments(request.Endpoint, request.NoSandboxTools)
 	if err != nil {
 		return err
+	}
+	environment := []string{"HOME=" + codexHome, "CODEX_HOME=" + codexHome, "PATH=" + runtimePath}
+	entrypoint, command, servicePort := runtimeEntrypoint, runtimeCommand, 0
+	var launch *qwenaudio.Launch
+	if voiceFrontend {
+		if launch, err = manager.frontendLaunch(request); err != nil {
+			return err
+		}
+		frontendEnvironment, err := launch.Environment()
+		if err != nil {
+			return fmt.Errorf("Codex voice-frontend: %w", err)
+		}
+		// The launch sets HOME to the Gateway's own directory.
+		environment = append([]string{"CODEX_HOME=" + codexHome, "PATH=" + nodeRoot + "/bin:" + runtimePath}, frontendEnvironment...)
+		command, servicePort = frontendCommand(), qwenaudio.GatewayPort
 	}
 	credentials := harness.NewCredentials("Codex")
 	defer func() {
@@ -126,6 +179,29 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	}()
 	if ok, err := credentials.Load("model", request.Model.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil || !ok {
 		return errors.New("Codex model key is missing, oversized, or contains NUL or line breaks")
+	}
+	if voiceFrontend {
+		if ok, err := credentials.Load("frontend", manager.voice.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
+			return fmt.Errorf("Codex voice-frontend API key: %w", err)
+		} else if !ok {
+			return fmt.Errorf("Codex voice-frontend API-key environment %q is not set", manager.voice.APIKeyEnv)
+		}
+		if manager.voice.NeedsSpeech(request) {
+			if ok, err := credentials.Load("voice", manager.voice.TTS.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
+				return fmt.Errorf("Codex voice-frontend TTS API key: %w", err)
+			} else if !ok {
+				return fmt.Errorf("Codex voice-frontend TTS API-key environment %q is not set", manager.voice.TTS.APIKeyEnv)
+			}
+		}
+		if err := checkFrontendCredentials(credentials, request.Model.APIKeyEnv, configuration, environments, []byte(strings.Join(environment, "\n"))); err != nil {
+			return err
+		}
+		token, err := privatefiles.RandomSecret(32)
+		if err != nil {
+			return fmt.Errorf("generate Codex Gateway credential: %w", err)
+		}
+		credentials.Set("gateway", token)
+		clear(token)
 	}
 	id, err := manager.newID()
 	if err != nil {
@@ -137,9 +213,9 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	}
 	deploymentRequest := deployment.Request{
 		Name: "aries-codex-" + id, Image: manager.runtime.Options.Image,
-		Placement: request.Connectivity.Placement, CPU: request.CPU, MemoryMB: request.MemoryMB,
-		Env:        []string{"HOME=" + codexHome, "CODEX_HOME=" + codexHome, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
-		Entrypoint: append([]string(nil), runtimeEntrypoint...), Args: append([]string(nil), runtimeCommand...),
+		Placement: request.Connectivity.Placement, CPU: request.CPU, MemoryMB: request.MemoryMB, ServicePort: servicePort,
+		Env:        environment,
+		Entrypoint: append([]string(nil), entrypoint...), Args: append([]string(nil), command...),
 		NoNewPrivileges: true,
 		Labels: map[string]string{
 			"aries.managed": "true", "aries.kind": "codex-harness", "aries.component": "harness",
@@ -147,13 +223,16 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		},
 	}
 	key := credentials.Get("model")
-	if bytes.Contains(configuration, key) || bytes.Contains(environments, key) {
+	if bytes.Contains(configuration, key) || bytes.Contains(environments, key) || strings.Contains(strings.Join(environment, "\n"), string(key)) {
 		return errors.New("Codex credential overlaps its rendered configuration")
 	}
 	active := &harness.Occurrence{
 		RunID: request.RunID, TaskID: request.TaskID, AttemptID: id, Name: deploymentRequest.Name, DeploymentRequest: deploymentRequest,
 		ArtifactDir: filepath.Join(manager.runtime.Options.OutputDir, request.TaskID, "harness"), Endpoint: request.Endpoint, Model: request.Model, AgentTimeout: agentTimeout,
 		Credentials: credentials,
+	}
+	if voiceFrontend {
+		active.Audio = request.Audio
 	}
 	active.Artifacts = &harness.Artifacts{Directory: active.ArtifactDir}
 	credentials = nil
@@ -176,7 +255,7 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 			return fail(fmt.Errorf("retain Codex configuration: %w", err))
 		}
 	}
-	archive, err := manager.runtimeArchive(active, configuration, environments)
+	archive, err := manager.runtimeArchive(active, configuration, environments, launch)
 	if err != nil {
 		return fail(err)
 	}
@@ -193,7 +272,25 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if version.ExitCode != 0 || strings.TrimSpace(version.Stdout) != "codex-cli "+supportedVersion {
 		return fail(errors.New("staged Codex does not report the pinned version"))
 	}
+	state := frontend{launch: launch}
+	if voiceFrontend {
+		address, err := manager.runtime.Options.Deployment.Address(ctx, active.ID, qwenaudio.GatewayPort)
+		if err != nil {
+			return fail(fmt.Errorf("resolve Codex voice frontend: %w", err))
+		}
+		readyCtx, readyCancel := context.WithTimeout(ctx, manager.runtime.Options.StartTimeout)
+		state.address = address
+		state.inputRate, err = qwenaudio.WaitReady(readyCtx, "Codex", address, active.Credentials.Get("gateway"), launch.Backend,
+			func(ctx context.Context) (bool, error) {
+				return manager.runtime.Options.Deployment.Running(ctx, active.ID)
+			})
+		readyCancel()
+		if err != nil {
+			return fail(err)
+		}
+	}
 	manager.active = active
+	manager.frontend = state
 	manager.runtime.Ready()
 	manager.runtime.Options.Logger.WithContext(ctx).WithFields(logrus.Fields{"task_id": active.TaskID, "container": active.Name}).Info("Codex harness started")
 	return nil
@@ -211,8 +308,12 @@ func (manager *Manager) Run(ctx context.Context, instruction string) (core.Harne
 		return core.HarnessResult{Status: core.StatusFailed}, err
 	}
 	active := manager.active.Snapshot()
+	state := manager.frontend
 	manager.mu.Unlock()
 	defer active.Credentials.Clear()
+	if manager.mode == ModeVoiceFrontend {
+		return manager.runVoiceFrontend(ctx, active, state, instruction, started)
+	}
 	runCtx, cancel := context.WithTimeout(ctx, active.AgentTimeout)
 	output, runErr := manager.runtime.Options.Deployment.Exec(runCtx, active.ID, core.Command{
 		Path: agentWrapperPath, Args: []string{"exec", "--json", "--skip-git-repo-check", "--ignore-rules", "--color", "never", "--cd", active.Endpoint.Workdir, "--", instruction},
@@ -275,6 +376,7 @@ func (manager *Manager) Stop(ctx context.Context) error {
 	manager.mu.Lock()
 	if active == nil || active.ID == "" {
 		manager.active = nil
+		manager.frontend = frontend{}
 	}
 	manager.runtime.FinishStop(err)
 	manager.mu.Unlock()

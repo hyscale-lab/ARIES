@@ -1,6 +1,8 @@
 # Codex with a Responses API model server
 
-ARIES supports the unmodified Codex CLI `0.157.1` as a text harness paired
+ARIES supports the unmodified Codex CLI `0.157.1` as a text harness, and
+behind a realtime voice frontend in
+[`voice-frontend` mode](voice_mode.md#voice-frontend), paired
 with `codex-ssh`. This version's experimental native remote executor carries
 shell and filesystem tools over SSH into the task container. The harness and
 evaluator therefore operate on the same task files, with the usual harness
@@ -59,8 +61,9 @@ Use `runtime.backend: "openai"` for an external server, or `"sglang"` for
 the existing SGLang runtime path. Both require streaming `/v1/responses` with
 tool calls. Model discovery checks `/v1/models`; it does not test Responses
 compatibility. This integration has no Chat Completions translation and
-rejects the native DeepSeek backend, `max_tokens`, `temperature`, voice, web,
-MCP, and compaction settings. `model.reasoning_effort` is sent unchanged
+rejects the native DeepSeek backend, `max_tokens`, `temperature`, the
+realtime and voice-transcribe modes, web, profile MCP servers, and compaction
+settings. `model.reasoning_effort` is sent unchanged
 (`off` becomes `none`); Codex's own `ultra` and `persistent` selections are
 not accepted.
 
@@ -128,3 +131,25 @@ native contract before changing the pin. See the
 [Codex SSH bridge](implementation/ssh-bridges.md#codex-ssh-bridge) for staging and cleanup, and
 the [official configuration reference](https://developers.openai.com/codex/config-reference/)
 for custom Responses providers.
+
+## Task MCP servers and tasks without sandbox tools
+
+A benchmark's task MCP servers (streamable HTTP URLs in the sandbox) render as
+Codex's native `[mcp_servers.<name>]` entries with `required = true`, so Codex fails the turn
+rather than run without them; SSE and command servers are refused before
+anything starts. A task that withholds sandbox tools gets an
+`environments.toml` with `include_local = false` and no environment, so Codex
+offers none of its shell, patch, or image-view tools.
+
+## Voice-frontend mode
+
+`harness.mode: "voice-frontend"` (Docker only) runs qwen-audio-agent's Gateway
+in the harness runtime. It starts the `codex-acp` adapter, which runs the
+staged pinned CLI as `codex app-server` with ARIES's `CODEX_HOME`, so
+`config.toml`, `environments.toml`, and the `codex-ssh` remote executor apply
+unchanged. `aries setup` builds `aries-local/codex-voicefrontend` from the
+catalog's `codex.node` (with `codex.node_sha256` per architecture),
+`codex.codex_acp`, and `qwen_audio_agent`. In this mode the model key reaches
+Codex through a private `CODEX_HOME/.env`, so `model.api_key_env` must not
+start with `CODEX_` and the key must not contain quotes or line breaks.
+Differences from `codex exec` are listed in [voice modes](voice_mode.md#voice-frontend-per-harness).

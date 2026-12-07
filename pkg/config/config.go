@@ -626,6 +626,19 @@ type Versions struct {
 type CodexVersions struct {
 	Image   string `json:"image"`
 	Version string `json:"version"`
+	// Node, NodeSHA256 and CodexACP pin what the voice-frontend image adds
+	// to Image: Node's official tarball (its SHA-256 by Go architecture)
+	// and the codex-acp adapter release. Only voice-frontend mode needs them.
+	Node       string             `json:"node,omitempty"`
+	NodeSHA256 CodexNodeChecksums `json:"node_sha256,omitempty"`
+	CodexACP   string             `json:"codex_acp,omitempty"`
+}
+
+// CodexNodeChecksums are the SHA-256 digests of Node's official Linux
+// tarballs, by Go architecture.
+type CodexNodeChecksums struct {
+	AMD64 string `json:"amd64,omitempty"`
+	ARM64 string `json:"arm64,omitempty"`
 }
 
 // DSHVersions pins the Node base and matching published harness/provider version.
@@ -1265,8 +1278,8 @@ func (h *HarnessConfig) validate() error {
 	} else if h.Type == "codex" {
 		return errors.New("harness.codex.executable is required for Codex")
 	}
-	if h.Type == "codex" && h.Mode != "agent" {
-		return errors.New("Codex supports only harness.mode agent")
+	if h.Type == "codex" && h.Mode != "agent" && h.Mode != "voice-frontend" {
+		return errors.New("Codex supports only harness.mode agent or voice-frontend")
 	}
 	if err := h.validateHermesBlocks(); err != nil {
 		return err
@@ -1680,6 +1693,16 @@ func (c CodexVersions) validate() error {
 	if !codexVersionPattern.MatchString(c.Version) {
 		return errors.New("codex.version must be a pinned release in X.Y.Z form")
 	}
+	for field, value := range map[string]string{"codex.node": c.Node, "codex.codex_acp": c.CodexACP} {
+		if value != "" && !codexVersionPattern.MatchString(value) {
+			return fmt.Errorf("%s must be a pinned release in X.Y.Z form", field)
+		}
+	}
+	for field, value := range map[string]string{"codex.node_sha256.amd64": c.NodeSHA256.AMD64, "codex.node_sha256.arm64": c.NodeSHA256.ARM64} {
+		if value != "" && !codexSHA256Pattern.MatchString(value) {
+			return fmt.Errorf("%s must be a lowercase hex SHA-256 digest", field)
+		}
+	}
 	return nil
 }
 
@@ -1713,6 +1736,8 @@ func cleanRelativePath(value string) bool {
 	return !filepath.IsAbs(value) && filepath.Clean(value) == value && value != "." && value != ".." &&
 		!strings.HasPrefix(value, "../") && !strings.ContainsFunc(value, unicode.IsControl)
 }
+
+var codexSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func validPluginVersion(version string) bool {
 	parts := strings.Split(version, ".")
