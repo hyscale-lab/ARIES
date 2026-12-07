@@ -145,7 +145,8 @@ Conditions:
   eight MCP servers with at most 64 tools each.
 - `backend-direct`: a control that skips the frontend: the text instruction is
   submitted to the agent as a Gateway Task. Nothing is played or recorded, so
-  the run has no spoken response.
+  the run has no spoken response, and a task that brings a recording is
+  refused.
 
 The session ends when the input has been played, nothing is playing, no
 frontend tool call is running, every Task is final with its result announced,
@@ -174,7 +175,8 @@ Main artifacts, besides the harness's own:
   no recording and the instruction was synthesized.
 - `harness/response.wav` - what the simulated user heard, mono PCM16 at the
   frontend's output rate, starting at the first instruction chunk; absent when
-  the frontend said nothing. An interrupted response loses only its own
+  none of the frontend's audio played. Playback receipts go out as each
+  response becomes audible and finishes, as a loudspeaker client's would. An interrupted response loses only its own
   audio not yet played; later responses move up as a client's playback queue would.
 - `harness/frontend-events.jsonl` - every Gateway event with its receive time;
   audio payloads are replaced by their size.

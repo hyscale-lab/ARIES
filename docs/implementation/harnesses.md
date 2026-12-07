@@ -308,9 +308,12 @@ mode cannot rely on the environment the gateway route uses:
 - Every other non-`HERMES_*` runtime setting is rendered into
   `$HERMES_HOME/aries.env`; the launcher copies it to Hermes's own `.env` and
   appends the staged model, extract, and MCP secrets in single quotes, so
-  secrets never appear in rendered files. Secrets with quotes, line breaks or
-  `${` are refused at `Start`: `python-dotenv` expands `${NAME}` even inside
-  single quotes.
+  secrets never appear in rendered files. Secrets with quotes, line breaks,
+  `${`, a doubled backslash or a trailing backslash are refused at `Start`:
+  inside single quotes `python-dotenv` still expands `${NAME}`, halves `\\`,
+  and lets a final backslash escape the closing quote.
+- The Gateway starts Hermes in the task workdir as the unprivileged runtime
+  user, which cannot traverse `/root`, so a workdir under `/root` is refused.
 - `HERMES_BIN` is absolute, because the Gateway's child PATH lacks
   `/opt/hermes/bin`; `HERMES_WORKSPACE` is the sandbox workdir, which the start
   command creates in the runtime with `mkdir -p` because the Gateway spawns
