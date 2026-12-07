@@ -425,7 +425,18 @@ func prepareHarness(ctx context.Context, cfg config.Config) error {
 // buildHarnessImage prepares derived native runtimes on the selected daemon:
 // Hermes adds hermes-otel; DSH installs its released CLI and matching helpers.
 func buildHarnessImage(ctx context.Context, cfg config.Config) error {
-	if cfg.Harness.Type != "hermes" && cfg.Harness.Type != "dsh" {
+	// Each harness that derives an image prepares it through the same
+	// build-if-missing operation; the others run their pinned image as is.
+	// DSH builds on Docker with its own recipe, below.
+	var prepare func(context.Context, config.Config, func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error) error
+	switch cfg.Harness.Type {
+	case "hermes", "dsh":
+		prepare = harnesswiring.PrepareHermesImage
+	case "openclaw":
+		prepare = harnesswiring.PrepareOpenClawImage
+	case "codex":
+		prepare = harnesswiring.PrepareCodexImage
+	default:
 		return nil
 	}
 	if err := validateDeployment(&cfg); err != nil {
@@ -438,7 +449,7 @@ func buildHarnessImage(ctx context.Context, cfg config.Config) error {
 				return deploymentwiring.BuildDockerImage(ctx, cfg.Harness.Deployment, image, recipe, files, args)
 			})
 		}
-		return harnesswiring.PrepareHermesImage(ctx, cfg, func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error {
+		return prepare(ctx, cfg, func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error {
 			return deploymentwiring.BuildDockerImage(ctx, cfg.Sandbox.Deployment, image, dockerfile, files, buildArgs)
 		})
 	case "kubernetes":
@@ -448,7 +459,7 @@ func buildHarnessImage(ctx context.Context, cfg config.Config) error {
 	case "apptainer":
 		// Apptainer cannot run the Docker build; the derived image is built
 		// elsewhere and mapped to its SIF.
-		return harnesswiring.PrepareHermesImage(ctx, cfg, func(ctx context.Context, image, _ string, _ map[string][]byte, _ map[string]string) error {
+		return prepare(ctx, cfg, func(ctx context.Context, image, _ string, _ map[string][]byte, _ map[string]string) error {
 			return deploymentwiring.PrepareApptainerImage(ctx, cfg.Sandbox.Deployment, image)
 		})
 	default:
