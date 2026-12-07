@@ -466,9 +466,22 @@ func (u *user) handle(event gateway.Event) error {
 }
 
 func (u *user) task(event gateway.Event) error {
+	// Not every task.* push carries a Task snapshot; one that does but does
+	// not decode is recorded and skipped, like any malformed event.
+	var envelope struct {
+		Task json.RawMessage `json:"task"`
+	}
+	if err := json.Unmarshal(event.Raw, &envelope); err != nil {
+		u.result.Errors = append(u.result.Errors, fmt.Sprintf("decode %s: %v", event.Type, err))
+		return nil
+	}
+	if len(envelope.Task) == 0 || string(envelope.Task) == "null" {
+		return nil
+	}
 	taskEvent, err := event.TaskEvent()
-	if err != nil || taskEvent.Task.ID == "" {
-		return nil // not every task.* push carries a snapshot
+	if err != nil {
+		u.result.Errors = append(u.result.Errors, err.Error())
+		return nil
 	}
 	id := taskEvent.Task.ID
 	u.tasks[id] = taskEvent.Task
