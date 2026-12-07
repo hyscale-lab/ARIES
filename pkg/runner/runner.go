@@ -304,7 +304,13 @@ func (r *Runner) runTask(ctx context.Context, task core.Task) (core.TaskResult, 
 	}
 
 	result.Isolation.Status = core.StatusConfirmed
-	taskEvaluation, evaluationErr := r.benchmark.Evaluate(ctx, originalTask, sandbox, evaluation, result.Harness.Response)
+	var taskEvaluation core.Evaluation
+	var evaluationErr error
+	if spoken, ok := r.benchmark.(ResponseEvaluator); ok {
+		taskEvaluation, evaluationErr = spoken.EvaluateResponse(ctx, originalTask, sandbox, evaluation, result.Harness.Response)
+	} else {
+		taskEvaluation, evaluationErr = r.benchmark.Evaluate(ctx, originalTask, sandbox, evaluation)
+	}
 	result.Evaluation = taskEvaluation
 	if evaluationErr == nil {
 		if result.Evaluation.Status == "" {
