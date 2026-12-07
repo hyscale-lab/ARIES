@@ -392,7 +392,17 @@ func apptainerImages(cfg config.Config, images []string) []string {
 // the pinned one: Hermes runs its pinned image plus hermes-otel. It uses the
 // daemon pullImages prepared the base on.
 func buildHarnessImage(ctx context.Context, cfg config.Config) error {
-	if cfg.Harness.Type != "hermes" {
+	// Each harness that derives an image prepares it through the same
+	// build-if-missing operation; the others run their pinned image as is.
+	var prepare func(context.Context, config.Config, func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error) error
+	switch cfg.Harness.Type {
+	case "hermes":
+		prepare = harnesswiring.PrepareHermesImage
+	case "openclaw":
+		prepare = harnesswiring.PrepareOpenClawImage
+	case "codex":
+		prepare = harnesswiring.PrepareCodexImage
+	default:
 		return nil
 	}
 	if err := validateDeployment(&cfg); err != nil {
@@ -400,7 +410,7 @@ func buildHarnessImage(ctx context.Context, cfg config.Config) error {
 	}
 	switch cfg.Sandbox.Deployment.Backend {
 	case "docker":
-		return harnesswiring.PrepareHermesImage(ctx, cfg, func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error {
+		return prepare(ctx, cfg, func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error {
 			return deploymentwiring.BuildDockerImage(ctx, cfg.Sandbox.Deployment, image, dockerfile, files, buildArgs)
 		})
 	case "kubernetes":
@@ -410,7 +420,7 @@ func buildHarnessImage(ctx context.Context, cfg config.Config) error {
 	case "apptainer":
 		// Apptainer cannot run the Docker build; the derived image is built
 		// elsewhere and mapped to its SIF.
-		return harnesswiring.PrepareHermesImage(ctx, cfg, func(ctx context.Context, image, _ string, _ map[string][]byte, _ map[string]string) error {
+		return prepare(ctx, cfg, func(ctx context.Context, image, _ string, _ map[string][]byte, _ map[string]string) error {
 			return deploymentwiring.PrepareApptainerImage(ctx, cfg.Sandbox.Deployment, image)
 		})
 	default:

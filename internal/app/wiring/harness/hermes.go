@@ -10,7 +10,6 @@ import (
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	harnesscommon "github.com/hyscale-lab/aries/pkg/harness"
 	hermesharness "github.com/hyscale-lab/aries/pkg/harness/hermes"
-	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/sirupsen/logrus"
 )
 
@@ -42,7 +41,7 @@ func NewHermes(cfg config.Config, outputRoot string, lookup func(string) ([]byte
 		options.VoiceTranscribe = hermesVoiceOptions(cfg.Harness.VoiceTranscribe)
 	}
 	if cfg.Harness.Mode == hermesharness.ModeVoiceFrontend && cfg.Harness.VoiceFrontend != nil {
-		options.VoiceFrontend = hermesVoiceFrontendOptions(*cfg.Harness.VoiceFrontend)
+		options.VoiceFrontend = voiceFrontendOptions(*cfg.Harness.VoiceFrontend)
 	}
 	manager, err := hermesharness.New(options)
 	if err != nil {
@@ -70,11 +69,11 @@ func PrepareHermesImage(ctx context.Context, cfg config.Config, build func(ctx c
 	if cfg.Harness.Mode != hermesharness.ModeVoiceFrontend {
 		return nil
 	}
-	frontendImage, err := hermesharness.VoiceFrontendImage(image, cfg.Versions.Hermes.QwenAudioAgent)
+	frontendImage, err := hermesharness.VoiceFrontendImage(image, cfg.Versions.QwenAudioAgent)
 	if err != nil {
 		return err
 	}
-	frontendArgs, err := hermesharness.VoiceFrontendBuildArgs(image, cfg.Versions.Hermes.QwenAudioAgent)
+	frontendArgs, err := hermesharness.VoiceFrontendBuildArgs(image, cfg.Versions.QwenAudioAgent)
 	if err != nil {
 		return err
 	}
@@ -87,27 +86,7 @@ func hermesImage(cfg config.Config) (string, error) {
 	if err != nil || cfg.Harness.Mode != hermesharness.ModeVoiceFrontend {
 		return image, err
 	}
-	return hermesharness.VoiceFrontendImage(image, cfg.Versions.Hermes.QwenAudioAgent)
-}
-
-func hermesVoiceFrontendOptions(voice config.HarnessVoiceFrontendConfig) hermesharness.VoiceFrontendOptions {
-	return hermesharness.VoiceFrontendOptions{
-		Condition: voice.Condition,
-		Frontend: qwenaudio.Frontend{
-			Provider: voice.Frontend.Provider, Model: voice.Frontend.Model,
-			URL: voice.Frontend.BaseURL, Voice: voice.Frontend.Voice,
-		},
-		APIKeyEnv:    voice.Frontend.APIKeyEnv,
-		Instructions: voice.Frontend.Instructions,
-		TTS: harnesscommon.TTSOptions{
-			Provider: voice.TTS.Provider, BaseURL: voice.TTS.BaseURL,
-			APIKeyEnv: voice.TTS.APIKeyEnv, Model: voice.TTS.Model,
-			Voice: voice.TTS.Voice, Instructions: voice.TTS.Instructions,
-			Speed: voice.TTS.Speed, Timeout: voice.TTS.Timeout,
-		},
-		ListenAfter:   voice.ListenAfter,
-		QuietDuration: voice.QuietDuration,
-	}
+	return hermesharness.VoiceFrontendImage(image, cfg.Versions.QwenAudioAgent)
 }
 
 func hermesOTelPlugin(cfg config.Config) hermesharness.OTelPlugin {

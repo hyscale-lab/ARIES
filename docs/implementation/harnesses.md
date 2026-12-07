@@ -261,7 +261,7 @@ source file.
 `harness.mode: "voice-frontend"` runs qwen-audio-agent's Gateway instead of
 `hermes gateway` in the harness runtime, from an image preparation derives from
 the ARIES Hermes image (`aries-local/hermes-voicefrontend`). The base already
-ships Node and npm; the recipe installs the `hermes.qwen_audio_agent` release
+ships Node and npm; the recipe installs the `qwen_audio_agent` release
 and applies `acp_seam.py`, which, like `seam.py`, checks every anchor and fails
 the build on a moved pin. The seam makes the pinned ACP adapter advertise HTTP
 and SSE MCP support, which the Gateway requires of a backend, and makes ACP

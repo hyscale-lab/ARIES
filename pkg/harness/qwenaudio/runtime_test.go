@@ -12,8 +12,8 @@ func delegated() Launch {
 	return Launch{
 		Frontend:        Frontend{Provider: "openai", Model: "gpt-realtime-2.1"},
 		Backend:         "hermes",
-		HermesBin:       "/opt/hermes/bin/hermes",
-		Workspace:       "/app",
+		BackendEnv:      []string{"HERMES_BIN=/opt/hermes/bin/hermes", "HERMES_WORKSPACE=/app"},
+		PermissionMode:  "full",
 		DataDir:         "/run/aries/qwaudio",
 		Home:            "/run/aries/frontend",
 		FrontendKeyPath: "/run/aries/hermes/frontend.key",
@@ -48,9 +48,19 @@ func TestEnvironmentLeavesTheFrontendOnlyTalkingAndDelegating(t *testing.T) {
 		t.Fatal("multi-line value accepted")
 	}
 	invalid = delegated()
-	invalid.Backend = "codex"
+	invalid.Backend = "claude"
 	if _, err := invalid.Environment(); err == nil {
 		t.Fatal("unsupported backend accepted")
+	}
+	invalid = delegated()
+	invalid.BackendEnv = []string{"HERMES_WORKSPACE=/a\nb"}
+	if _, err := invalid.Environment(); err == nil {
+		t.Fatal("multi-line backend setting accepted")
+	}
+	invalid = delegated()
+	invalid.PermissionMode = ""
+	if _, err := invalid.Environment(); err == nil {
+		t.Fatal("missing permission mode accepted")
 	}
 }
 
