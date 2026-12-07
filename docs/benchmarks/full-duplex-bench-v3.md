@@ -39,7 +39,7 @@ instructions in the FDB-v3 profiles' `harness.voice_frontend.frontend.instructio
 checked again at task load and evaluation. The data never enters the
 repository. It needs about 1.7 GB free at peak. Setup builds two images: the
 tool server (`aries-fdbv3-tools`) and the evaluator (`aries-fdbv3-eval`: ffmpeg,
-NeMo, and parakeet-tdt-0.6b-v2 at a pinned revision, run offline).
+NeMo, and `parakeet-tdt-0.6b-v2` at a pinned revision, run offline).
 
 `benchmark.tasks` names example folders, such as
 `travel_01_62a885d5b6af18b3d4579e1b`. Each task's recording is its audio input

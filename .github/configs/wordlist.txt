@@ -1,3 +1,4 @@
+acp
 agentharness
 agentic
 allowlist
@@ -27,11 +28,13 @@ cpu
 cpus
 csv
 ctrf
+cuda
 cwd
 deduplicates
 deepseek
 deepseek's
 disambiguates
+disfluencies
 DNS
 docker
 Docker's
@@ -41,7 +44,11 @@ drb
 durations
 edu
 entrypoint
+fdb
+ffmpeg
 filesystem
+frontend
+frontend's
 ghcr
 gib
 gid
@@ -66,8 +73,10 @@ json
 jsonl
 kimi
 kondrashov
+latencies
 lfs
 lifecycle
+livekit
 liveness
 llm
 logrus
@@ -81,6 +90,7 @@ moe
 natively
 NativeServer
 NCSpeech
+nemo
 noncanonical
 nousresearch
 npm
@@ -99,9 +109,11 @@ openrouter
 openssh
 opentelemetry
 orchestrator
+otel
 otlp
 parsers
 PBS
+pcm
 pid
 plaintext
 pre
@@ -134,6 +146,7 @@ runtime
 runtime's
 runtimes
 sandbox
+sandboxed
 sandboxes
 sanitization
 schemas
@@ -149,6 +162,7 @@ stateful
 stderr
 stdin
 stdout
+streamable
 stt
 subagent
 subagents
@@ -193,6 +207,7 @@ verifiers
 vllm
 walltime
 wav
+webchat
 websocket
 workdir
 workdirs
