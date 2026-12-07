@@ -28,6 +28,10 @@ const (
 	DefaultListenAfter     = 120 * time.Second
 	DefaultQuietDuration   = 5 * time.Second
 	DefaultVoiceReadyWait  = 15 * time.Second
+	// DefaultUnavailableGrace is how long the frontend's voice connection may
+	// stay unavailable before an audio session fails. The Gateway also
+	// reports a connection it is about to re-establish as unavailable.
+	DefaultUnavailableGrace = 15 * time.Second
 
 	maxRecordingBytes = audio.MaxPCM16Bytes
 	tickInterval      = 20 * time.Millisecond
@@ -71,6 +75,9 @@ type Options struct {
 	ListenAfter     time.Duration
 	QuietDuration   time.Duration
 	VoiceReadyWait  time.Duration
+	// UnavailableGrace bounds an unavailable voice connection in an audio
+	// session; a text session does not use the frontend and ignores it.
+	UnavailableGrace time.Duration
 	// FallbackInputSampleRate is used when no voice.ready arrives in
 	// VoiceReadyWait, e.g. the Gateway health's realtimeInputSampleRate.
 	FallbackInputSampleRate int
@@ -163,7 +170,18 @@ type speaker struct {
 	playhead  int // samples
 	responses map[string]*responseState
 	order     []string
+	segments  []segment // scheduled audio in play order, for targeted interruptions
 }
+
+// segment is one audio delta as scheduled on the loudspeaker.
+type segment struct {
+	response string
+	arrival  int // sample at which it arrived
+	start    int // sample at which it starts playing
+	pcm      []byte
+}
+
+func (g segment) end() int { return g.start + len(g.pcm)/2 }
 
 type user struct {
 	ctx     context.Context
@@ -175,6 +193,8 @@ type user struct {
 
 	tasks         map[string]gateway.TaskSnapshot
 	notifyPending map[string]bool
+	frontendCalls map[string]bool // frontend tool calls received and not yet finished
+	unavailable   time.Time       // when the voice connection became unavailable; zero when connected
 	lastActivity  time.Time
 	inputDone     bool
 }
@@ -186,13 +206,15 @@ func Run(ctx context.Context, session Session, input Input, options Options, sin
 	options = withDefaults(options)
 	result := &Result{SchemaVersion: 1}
 	u := &user{ctx: ctx, session: session, options: options, sink: sink, result: result,
-		tasks: map[string]gateway.TaskSnapshot{}, notifyPending: map[string]bool{}}
+		tasks: map[string]gateway.TaskSnapshot{}, notifyPending: map[string]bool{}, frontendCalls: map[string]bool{}}
 	u.speaker = speaker{session: u, responses: map[string]*responseState{}}
 	err := u.run(input)
 	result.Ended = options.Now()
 	for _, id := range slices.Sorted(maps.Keys(u.tasks)) {
 		result.Tasks = append(result.Tasks, u.tasks[id])
 	}
+	// Audio scheduled after the session ended was never heard.
+	u.speaker.truncate(result.Ended)
 	result.Recording = u.speaker.recording
 	result.OutputSampleRate = u.speaker.rate
 	if err != nil {
@@ -218,6 +240,9 @@ func withDefaults(options Options) Options {
 	}
 	if options.VoiceReadyWait <= 0 {
 		options.VoiceReadyWait = DefaultVoiceReadyWait
+	}
+	if options.UnavailableGrace <= 0 {
+		options.UnavailableGrace = DefaultUnavailableGrace
 	}
 	if options.Now == nil {
 		options.Now = time.Now
@@ -275,6 +300,22 @@ func (u *user) awaitInputRate() (int, error) {
 			u.result.EndReason = EndCanceled
 			return 0, u.ctx.Err()
 		case <-timer.C:
+			// A voice.ready that arrived as the wait ended still wins.
+			if rate := u.session.InputSampleRate(); rate > 0 {
+				return rate, nil
+			}
+			for len(u.session.Events()) > 0 {
+				event, ok := <-u.session.Events()
+				if !ok {
+					break
+				}
+				if err := u.handle(event); err != nil {
+					return 0, err
+				}
+				if ready, err := event.VoiceReady(); err == nil && ready.InputSampleRate > 0 {
+					return ready.InputSampleRate, nil
+				}
+			}
 			if u.options.FallbackInputSampleRate > 0 {
 				return u.options.FallbackInputSampleRate, nil
 			}
@@ -361,7 +402,22 @@ func (u *user) listen(sent <-chan error) error {
 			if err := u.speaker.finishDue(now); err != nil {
 				return err
 			}
+			if err := u.unavailableTooLong(now); err != nil {
+				u.result.EndReason = EndSessionError
+				if !u.inputDone {
+					u.result.InputEnd = now
+				}
+				return err
+			}
 			if !u.inputDone {
+				continue
+			}
+			// Take in events that are already queued before deciding the
+			// session is over, so none is dropped by the exit.
+			if handled, err := u.drain(); err != nil || handled {
+				if err != nil {
+					return err
+				}
 				continue
 			}
 			if now.Sub(u.result.InputEnd) >= u.options.ListenAfter {
@@ -376,6 +432,34 @@ func (u *user) listen(sent <-chan error) error {
 	}
 }
 
+// drain handles the events already queued, without waiting, and reports
+// whether there were any.
+func (u *user) drain() (bool, error) {
+	handled := false
+	for len(u.session.Events()) > 0 {
+		event, ok := <-u.session.Events()
+		if !ok {
+			break
+		}
+		handled = true
+		if err := u.handle(event); err != nil {
+			return handled, err
+		}
+	}
+	return handled, nil
+}
+
+// unavailableTooLong fails an audio session whose frontend voice connection
+// has stayed unavailable for UnavailableGrace: the Gateway blocks a provider
+// after a fatal error (bad credentials, rejected configuration) without
+// closing the client's socket. A text session does not use the frontend.
+func (u *user) unavailableTooLong(now time.Time) error {
+	if u.result.InputKind != "audio" || u.unavailable.IsZero() || now.Sub(u.unavailable) < u.options.UnavailableGrace {
+		return nil
+	}
+	return fmt.Errorf("frontend voice connection unavailable for %s", now.Sub(u.unavailable).Round(time.Second))
+}
+
 func sessionClosed(session Session) error {
 	if err := session.Err(); err != nil {
 		return fmt.Errorf("frontend session closed: %w", err)
@@ -384,10 +468,14 @@ func sessionClosed(session Session) error {
 }
 
 // settled reports that nothing more is expected: no audio is playing or
-// pending, every Task is final with its result announced, and the session
-// has been quiet for QuietDuration.
+// pending, no frontend tool call is running, the voice connection is up,
+// every Task is final with its result announced, and the session has been
+// quiet for QuietDuration.
 func (u *user) settled(now time.Time) bool {
-	if now.Sub(u.lastActivity) < u.options.QuietDuration || u.speaker.busy(now) {
+	if now.Sub(u.lastActivity) < u.options.QuietDuration || u.speaker.busy(now) || len(u.frontendCalls) != 0 {
+		return false
+	}
+	if u.result.InputKind == "audio" && !u.unavailable.IsZero() {
 		return false
 	}
 	for id, task := range u.tasks {
@@ -425,9 +513,33 @@ func (u *user) handle(event gateway.Event) error {
 		if ref, err := event.Response(); err == nil {
 			u.speaker.response(ref.ResponseID).audioDone = true
 		}
-	case gateway.EventResponseInterrupted, gateway.EventPlaybackClear:
-		ref, _ := event.Response()
+	case gateway.EventPlaybackClear:
+		return u.speaker.interrupt("", at)
+	case gateway.EventResponseInterrupted:
+		// Only a named response is cut off; a malformed push is not a clear.
+		ref, err := event.Response()
+		if err != nil {
+			u.result.Errors = append(u.result.Errors, err.Error())
+			return nil
+		}
 		return u.speaker.interrupt(ref.ResponseID, at)
+	case gateway.EventVoiceConnection:
+		connection, err := event.VoiceConnection()
+		if err != nil {
+			u.result.Errors = append(u.result.Errors, err.Error())
+			return nil
+		}
+		switch connection.State {
+		case "unavailable":
+			if u.unavailable.IsZero() {
+				u.unavailable = at
+				if u.result.InputKind == "audio" {
+					u.result.Errors = append(u.result.Errors, strings.TrimSpace("frontend voice connection unavailable "+connection.Message))
+				}
+			}
+		case "connected":
+			u.unavailable = time.Time{}
+		}
 	case gateway.EventTranscriptFinal:
 		transcript, err := event.Transcript()
 		if err != nil {
@@ -447,6 +559,15 @@ func (u *user) handle(event gateway.Event) error {
 			return nil
 		}
 		u.result.ToolCalls = append(u.result.ToolCalls, TimedToolCall{At: at, Name: call.Name, Surface: call.Surface, Status: call.Status, Arguments: call.Arguments, TaskID: call.TaskID})
+		// A frontend call has no Task; the session waits for its result
+		// (the Gateway reports received, then completed or failed).
+		if call.Surface == "frontend" && call.CallID != "" {
+			if call.Status == "received" {
+				u.frontendCalls[call.CallID] = true
+			} else {
+				delete(u.frontendCalls, call.CallID)
+			}
+		}
 		if objective, ok := call.Delegation(); ok && call.Status == "received" {
 			u.result.Delegations = append(u.result.Delegations, TimedText{At: at, Text: objective})
 			if u.result.FirstDelegation == nil {
@@ -563,9 +684,10 @@ func (s *speaker) play(delta gateway.AudioDelta, at time.Time) error {
 	}
 	copy(s.recording[start*2:], pcm)
 	s.playhead = end
-	state.endAt = u.result.StreamStart.Add(time.Duration(float64(end) / float64(s.rate) * float64(time.Second)))
+	s.segments = append(s.segments, segment{response: delta.ResponseID, arrival: max(arrival, 0), start: start, pcm: pcm})
+	state.endAt = s.at(end)
 	if u.result.FirstOutputAudio == nil {
-		first := u.result.StreamStart.Add(time.Duration(float64(start) / float64(s.rate) * float64(time.Second)))
+		first := s.at(start)
 		u.result.FirstOutputAudio = &first
 	}
 	if !state.started && delta.ResponseID != "" {
@@ -577,18 +699,51 @@ func (s *speaker) play(delta gateway.AudioDelta, at time.Time) error {
 	return nil
 }
 
-// interrupt stops a response the frontend cut off: audio not yet played is
-// removed from the recording, as a client clears its playback queue.
+// at is the time at which sample plays.
+func (s *speaker) at(sample int) time.Time {
+	return s.session.result.StreamStart.Add(time.Duration(float64(sample) / float64(s.rate) * float64(time.Second)))
+}
+
+// sample is the recording position playing at time at.
+func (s *speaker) sample(at time.Time) int {
+	if s.rate <= 0 {
+		return 0
+	}
+	return max(int(at.Sub(s.session.result.StreamStart).Seconds()*float64(s.rate)), 0)
+}
+
+// truncate drops audio that had not played by time at.
+func (s *speaker) truncate(at time.Time) {
+	now := s.sample(at)
+	if now >= s.playhead {
+		return
+	}
+	clear(s.recording[now*2 : s.playhead*2])
+	s.recording = s.recording[:now*2]
+	s.playhead = now
+	kept := s.segments[:0]
+	for _, g := range s.segments {
+		if g.start >= now {
+			continue
+		}
+		if g.end() > now {
+			g.pcm = g.pcm[:(now-g.start)*2]
+		}
+		kept = append(kept, g)
+	}
+	s.segments = kept
+}
+
+// interrupt stops responses the frontend cut off, as a client clears its
+// playback queue. An empty id (playback.clear) drops every response's audio
+// not yet played. A named response loses only its own unplayed audio; other
+// responses' unplayed audio moves up to fill the gap, as it would play.
 func (s *speaker) interrupt(id string, at time.Time) error {
 	u := s.session
-	now := 0
-	if s.rate > 0 {
-		now = max(int(at.Sub(u.result.StreamStart).Seconds()*float64(s.rate)), 0)
-	}
-	if now < s.playhead {
-		clear(s.recording[now*2 : s.playhead*2])
-		s.recording = s.recording[:now*2]
-		s.playhead = now
+	if id == "" {
+		s.truncate(at)
+	} else if now := s.sample(at); now < s.playhead && s.hasUnplayed(id, now) {
+		s.relayout(id, now)
 	}
 	for _, rid := range s.order {
 		state := s.responses[rid]
@@ -603,6 +758,60 @@ func (s *speaker) interrupt(id string, at time.Time) error {
 		}
 	}
 	return nil
+}
+
+func (s *speaker) hasUnplayed(id string, now int) bool {
+	for _, g := range s.segments {
+		if g.response == id && g.end() > now {
+			return true
+		}
+	}
+	return false
+}
+
+// relayout removes response id's audio after sample now and reschedules the
+// other responses' unplayed audio: each starts when it arrived or when the
+// audio before it finishes, whichever is later.
+func (s *speaker) relayout(id string, now int) {
+	var tail []segment
+	kept := s.segments[:0]
+	for _, g := range s.segments {
+		switch {
+		case g.end() <= now:
+			kept = append(kept, g)
+		case g.start < now:
+			// Partly played: the played part stays; the rest follows it.
+			kept = append(kept, segment{response: g.response, arrival: g.arrival, start: g.start, pcm: g.pcm[:(now-g.start)*2]})
+			if g.response != id {
+				tail = append(tail, segment{response: g.response, arrival: now, pcm: g.pcm[(now-g.start)*2:]})
+			}
+		case g.response != id:
+			tail = append(tail, g)
+		}
+	}
+	clear(s.recording[now*2 : s.playhead*2])
+	s.recording = s.recording[:now*2]
+	cursor := now
+	for _, g := range tail {
+		g.start = max(cursor, g.arrival)
+		if need := g.end() * 2; need > len(s.recording) {
+			s.recording = append(s.recording, make([]byte, need-len(s.recording))...)
+		}
+		copy(s.recording[g.start*2:], g.pcm)
+		cursor = g.end()
+		kept = append(kept, g)
+	}
+	s.segments = kept
+	s.playhead = cursor
+	ends := map[string]int{}
+	for _, g := range s.segments {
+		ends[g.response] = max(ends[g.response], g.end())
+	}
+	for rid, end := range ends {
+		if state, ok := s.responses[rid]; ok && rid != id {
+			state.endAt = s.at(end)
+		}
+	}
 }
 
 // finishDue acknowledges responses whose audio has finished playing.
