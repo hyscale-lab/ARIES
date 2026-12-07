@@ -256,6 +256,60 @@ endpoint's `ClientSourceFile`; this path is unchanged. The Hermes harness
 accepts a gRPC endpoint only for user `aries`, with no client command or client
 source file.
 
+### Hermes voice-frontend
+
+`harness.mode: "voice-frontend"` runs qwen-audio-agent's Gateway instead of
+`hermes gateway` in the harness runtime, from an image preparation derives from
+the ARIES Hermes image (`aries-local/hermes-voicefrontend`). The base already
+ships Node and npm; the recipe installs the `hermes.qwen_audio_agent` release
+and applies `acp_seam.py`, which, like `seam.py`, checks every anchor and fails
+the build on a moved pin. The seam makes the pinned ACP adapter advertise HTTP
+and SSE MCP support, which the Gateway requires of a backend, and makes ACP
+sessions resolve `platform_toolsets.api_server` and `agent.disabled_toolsets`
+as the gateway route does, instead of the fixed `hermes-acp` toolset (web,
+browser, memory, delegation). Without it, no-sandbox-tools tasks, disabled
+subagents and disabled web search would not hold under ACP.
+
+The Gateway passes its ACP child only system and `HERMES_*` variables, so the
+mode cannot rely on the environment the gateway route uses:
+
+- The SSH target is also rendered in `config.yaml` (`terminal.ssh_host`,
+  `ssh_port`, `ssh_user`).
+- Every other non-`HERMES_*` runtime setting is rendered into
+  `$HERMES_HOME/aries.env`; the launcher copies it to Hermes's own `.env` and
+  appends the staged model, extract, and MCP secrets in single quotes, so
+  secrets never appear in rendered files. Secrets with quotes or line breaks
+  are refused at `Start`.
+- `HERMES_BIN` is absolute, because the Gateway's child PATH lacks
+  `/opt/hermes/bin`; `HERMES_WORKSPACE` is the sandbox workdir, which the start
+  command creates in the runtime with `mkdir -p` because the Gateway spawns
+  Hermes there. ACP names it as the session cwd, which the SSH terminal maps to
+  the sandbox.
+
+The start command drops to the `hermes` user with `s6-setuidgid` before
+starting Node, so neither the Gateway nor Hermes runs as root. The frontend key
+is staged as a 0600 file and exported only to the Gateway. The Gateway's access
+token is the per-task Gateway credential; it binds `0.0.0.0:3101` (`--lan`) and
+the deployment publishes that port. Readiness waits for `/api/health` and
+requires its `backend.code` to be `READY`, since the Gateway answers ready even
+when Hermes failed to start; `START_FAILED` fails `Start` at once. The
+Gateway's state lives under the staged root (`QWAUDIO_CONFIG_DIR`), never in
+the workdir.
+
+In `frontend-direct`, the backend is `none`. A Node relay forwards a loopback
+port to each task MCP server, because the frontend's MCP client takes plain
+HTTP only on loopback and no SSE, and a discovery script lists each server's
+tools over streamable HTTP and writes the frontend's MCP configuration before
+the Gateway starts.
+
+`Run` drives the session with the simulated user
+(`pkg/harness/qwenaudio/user`) over the Gateway client
+(`pkg/harness/qwenaudio/gateway`), then collects the usual Hermes evidence:
+ACP sessions share `HERMES_HOME/state.db` with gateway sessions, so the session
+export and OTel spans work unchanged. ACP session IDs are chosen by Hermes;
+the Gateway keeps one persistent coordinator session per runtime, which is per
+task in ARIES.
+
 ## Codex
 
 `codex.Manager` uses the shared harness runtime to stage the unmodified static
