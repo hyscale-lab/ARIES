@@ -60,6 +60,106 @@ func ReadWAVFilePCM16Mono(path string) ([]byte, int, error) {
 	return readWAVPCM16Mono(file)
 }
 
+// wavFormatIEEEFloat and wavFormatExtensible are the other format tags
+// ReadWAVFileAsPCM16Mono accepts; an extensible file names its real format in
+// the first two bytes of its subformat GUID.
+const (
+	wavFormatIEEEFloat  = 3
+	wavFormatExtensible = 0xfffe
+)
+
+// ReadWAVFileAsPCM16Mono reads integer PCM (16, 24 or 32 bit) or 32-bit float
+// WAV with any number of channels and returns PCM16 mono at the file's rate,
+// matching ffmpeg's "-ac 1 -acodec pcm_s16le" conversion. Benchmark recordings use these
+// formats; synthesized speech is already PCM16 mono.
+func ReadWAVFileAsPCM16Mono(path string) ([]byte, int, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, MaxWAVBytes+1))
+	if err != nil {
+		return nil, 0, fmt.Errorf("read WAV: %w", err)
+	}
+	if len(content) > MaxWAVBytes {
+		return nil, 0, errors.New("WAV exceeds size bound")
+	}
+	if len(content) < wavHeaderSize || string(content[0:4]) != wavRIFFChunk || string(content[8:12]) != wavWAVEType {
+		return nil, 0, errors.New("WAV must be RIFF/WAVE")
+	}
+	var fmtChunk, data []byte
+	for offset := wavHeaderSize; offset+wavChunkHeaderSize <= len(content); {
+		id, payload, next, err := readWAVChunk(content, offset)
+		if err != nil {
+			return nil, 0, err
+		}
+		switch id {
+		case wavFmtChunk:
+			fmtChunk = payload
+		case wavDataChunk:
+			data = payload
+		}
+		offset = next
+	}
+	if len(fmtChunk) < wavFormatChunkMinSize || data == nil {
+		return nil, 0, errors.New("WAV fmt or data chunk is missing")
+	}
+	format := binary.LittleEndian.Uint16(fmtChunk[0:2])
+	channels := int(binary.LittleEndian.Uint16(fmtChunk[2:4]))
+	rate := int(binary.LittleEndian.Uint32(fmtChunk[4:8]))
+	bits := int(binary.LittleEndian.Uint16(fmtChunk[14:16]))
+	if format == wavFormatExtensible {
+		if len(fmtChunk) < 26 {
+			return nil, 0, errors.New("WAV extensible fmt chunk is too short")
+		}
+		format = binary.LittleEndian.Uint16(fmtChunk[24:26])
+	}
+	if channels < 1 || channels > 32 || rate <= 0 || rate > MaxSampleRate {
+		return nil, 0, errors.New("WAV channel count or sample rate is invalid")
+	}
+	// sample returns one sample at full precision on the PCM16 scale.
+	var sample func([]byte) float64
+	switch {
+	case format == wavPCMFormat && bits == 16:
+		sample = func(b []byte) float64 { return float64(int16(binary.LittleEndian.Uint16(b))) }
+	case format == wavPCMFormat && bits == 24:
+		sample = func(b []byte) float64 {
+			return float64(int32(uint32(b[0])<<8|uint32(b[1])<<16|uint32(b[2])<<24)) / 65536
+		}
+	case format == wavPCMFormat && bits == 32:
+		sample = func(b []byte) float64 { return float64(int32(binary.LittleEndian.Uint32(b))) / 65536 }
+	case format == wavFormatIEEEFloat && bits == 32:
+		sample = func(b []byte) float64 {
+			return float64(math.Float32frombits(binary.LittleEndian.Uint32(b))) * 32768
+		}
+	default:
+		return nil, 0, fmt.Errorf("WAV format %d at %d bits is unsupported", format, bits)
+	}
+	frameBytes := channels * bits / 8
+	frames := len(data) / frameBytes
+	if frames*pcm16BytesPerSample > MaxPCM16Bytes {
+		return nil, 0, errors.New("WAV data exceeds size bound")
+	}
+	out := make([]byte, frames*pcm16BytesPerSample)
+	for frame := range frames {
+		sum := 0.0
+		for channel := range channels {
+			offset := frame*frameBytes + channel*bits/8
+			sum += sample(data[offset : offset+bits/8])
+		}
+		// Like ffmpeg: one channel is truncated to its top 16 bits; mixed
+		// channels are averaged at full precision and rounded to nearest even.
+		value := math.Floor(sum)
+		if channels > 1 {
+			value = math.RoundToEven(sum / float64(channels))
+		}
+		value = max(minPCM16, min(maxPCM16, value))
+		binary.LittleEndian.PutUint16(out[2*frame:], uint16(int16(value)))
+	}
+	return out, rate, nil
+}
+
 // readWAVPCM16Mono reads a RIFF/WAVE stream and returns its raw little-endian
 // PCM16 mono data plus sample rate.
 func readWAVPCM16Mono(reader io.Reader) ([]byte, int, error) {
@@ -293,4 +393,32 @@ func pcm16SampleToULaw(sample int) byte {
 	}
 	mantissa := (sample >> (exponent + 3)) & 0x0f
 	return byte(^(sign | exponent<<4 | mantissa) & 0xff)
+}
+
+// EncodeWAVPCM16Mono wraps little-endian PCM16 mono samples in a RIFF/WAVE
+// container at rate.
+func EncodeWAVPCM16Mono(pcm []byte, rate int) ([]byte, error) {
+	if rate <= 0 || rate > MaxSampleRate {
+		return nil, fmt.Errorf("WAV sample rate %d is out of range", rate)
+	}
+	if len(pcm)%pcm16BytesPerSample != 0 || len(pcm) > MaxPCM16Bytes {
+		return nil, errors.New("WAV PCM16 payload size is invalid")
+	}
+	out := make([]byte, 0, 44+len(pcm))
+	le32 := func(v uint32) { out = append(out, byte(v), byte(v>>8), byte(v>>16), byte(v>>24)) }
+	le16 := func(v uint16) { out = append(out, byte(v), byte(v>>8)) }
+	out = append(out, wavRIFFChunk...)
+	le32(uint32(36 + len(pcm)))
+	out = append(out, wavWAVEType...)
+	out = append(out, wavFmtChunk...)
+	le32(wavFormatChunkMinSize)
+	le16(wavPCMFormat)
+	le16(1)
+	le32(uint32(rate))
+	le32(uint32(rate * pcm16BytesPerSample))
+	le16(pcm16BytesPerSample)
+	le16(16)
+	out = append(out, wavDataChunk...)
+	le32(uint32(len(pcm)))
+	return append(out, pcm...), nil
 }
