@@ -20,7 +20,7 @@ func NewFDBv3(cfg config.Config, outputRoot string, taskIDs, executionIDs []stri
 		TaskIDs:          taskIDs,
 		ExecutionTaskIDs: executionIDs,
 		OutputDir:        outputRoot,
-		Pins:             fdbv3Pins(cfg.Versions.FDBv3),
+		Pins:             FDBv3Pins(cfg.Versions.FDBv3),
 		Judge:            judge,
 		JudgeDisabled:    disabled,
 		APIKeyLookup:     lookup,
@@ -31,7 +31,7 @@ func NewFDBv3(cfg config.Config, outputRoot string, taskIDs, executionIDs []stri
 // and evaluation images through the deployment's build-if-missing operation,
 // after pulling their base image.
 func SetupFDBv3(ctx context.Context, cfg config.Config, pull func(context.Context, []string) error, build func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error) error {
-	pins := fdbv3Pins(cfg.Versions.FDBv3)
+	pins := FDBv3Pins(cfg.Versions.FDBv3)
 	if err := fdbv3.Setup(ctx, cfg.Benchmark.Root, pins); err != nil {
 		return err
 	}
@@ -74,7 +74,8 @@ func fdbv3Judge(cfg config.Config) (core.ModelConfig, bool) {
 	return judge.CoreModel(), false
 }
 
-func fdbv3Pins(pins config.FDBv3Versions) fdbv3.Pins {
+// FDBv3Pins maps the version catalog's fdbv3 entry to the adapter's pins.
+func FDBv3Pins(pins config.FDBv3Versions) fdbv3.Pins {
 	return fdbv3.Pins{
 		CodeURL: pins.CodeURL, CodeRevision: pins.CodeRevision, CodeSHA256: pins.CodeSHA256,
 		DataURL: pins.DataURL, DataSHA256: pins.DataSHA256,
