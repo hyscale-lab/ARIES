@@ -44,11 +44,10 @@ type Launch struct {
 	// AssistantPath, when set, is the persona file replacing the default.
 	AssistantPath string
 	// Forwards relay the task's MCP servers to the frontend (frontend-direct).
-	Forwards        []Forward
-	ForwarderPath   string
-	MCPScriptPath   string
-	MCPConfigPath   string
-	ToolTimeoutSecs int
+	Forwards      []Forward
+	ForwarderPath string
+	MCPScriptPath string
+	MCPConfigPath string
 }
 
 func singleLine(values ...string) bool {
@@ -131,25 +130,46 @@ func (l Launch) Environment() ([]string, error) {
 
 // LauncherTail is the end of the runtime's launch script: it exports the
 // staged secrets, starts the MCP relays and discovery for frontend-direct,
-// then replaces itself with the Gateway.
+// then replaces itself with the Gateway. Every argument is single-quoted, so
+// a route such as /tools(v1)/mcp reaches the scripts unchanged.
 func (l Launch) LauncherTail() ([]byte, error) {
 	if !singleLine(l.FrontendKeyPath, l.AccessTokenPath, l.ForwarderPath, l.MCPScriptPath, l.MCPConfigPath) {
 		return nil, errors.New("qwen-audio launcher paths must be single-line values")
 	}
-	script := `QWEN_AUDIO_REALTIME_API_KEY="$(cat '` + l.FrontendKeyPath + `')"
+	script := `QWEN_AUDIO_REALTIME_API_KEY="$(cat ` + shellQuote(l.FrontendKeyPath) + `)"
 export QWEN_AUDIO_REALTIME_API_KEY
-QWEN_AUDIO_GATEWAY_ACCESS_TOKEN="$(cat '` + l.AccessTokenPath + `')"
+QWEN_AUDIO_GATEWAY_ACCESS_TOKEN="$(cat ` + shellQuote(l.AccessTokenPath) + `)"
 export QWEN_AUDIO_GATEWAY_ACCESS_TOKEN
 `
 	if len(l.Forwards) != 0 {
-		if l.ToolTimeoutSecs <= 0 {
-			return nil, errors.New("qwen-audio tool timeout must be positive")
+		for _, forward := range l.Forwards {
+			if forward.TimeoutMs < minFrontendToolTimeoutMs || forward.TimeoutMs > MaxFrontendToolTimeoutMs {
+				return nil, fmt.Errorf("qwen-audio tool timeout for %s must be %d-%d ms", forward.Name, minFrontendToolTimeoutMs, MaxFrontendToolTimeoutMs)
+			}
+			if strings.ContainsAny(forward.Path, "\x00\r\n\t ") {
+				return nil, fmt.Errorf("qwen-audio MCP route for %s must not contain whitespace", forward.Name)
+			}
 		}
-		script += `node '` + l.ForwarderPath + `' ` + strings.Join(ForwarderArgs(l.Forwards), " ") + ` &
-node '` + l.MCPScriptPath + `' '` + l.MCPConfigPath + `' ` + strconv.Itoa(l.ToolTimeoutSecs*1000) + ` ` + strings.Join(FrontendMCPArgs(l.Forwards), " ") + `
+		script += shellCommand("node", append([]string{l.ForwarderPath}, ForwarderArgs(l.Forwards)...)...) + ` &
+` + shellCommand("node", append([]string{l.MCPScriptPath, l.MCPConfigPath}, FrontendMCPArgs(l.Forwards)...)...) + `
 `
 	}
 	script += `exec qwenaudio gateway --lan
 `
 	return []byte(script), nil
+}
+
+// shellQuote quotes value as one POSIX shell word.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// shellCommand renders name with each argument quoted as one shell word.
+func shellCommand(name string, args ...string) string {
+	quoted := make([]string, 0, len(args)+1)
+	quoted = append(quoted, name)
+	for _, arg := range args {
+		quoted = append(quoted, shellQuote(arg))
+	}
+	return strings.Join(quoted, " ")
 }

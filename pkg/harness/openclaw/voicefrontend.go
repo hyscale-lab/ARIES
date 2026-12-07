@@ -46,8 +46,6 @@ const (
 	// text OpenClaw receives is the frontend's, as on the text route,
 	// without a "[Working directory: ...]" line naming a runtime path.
 	acpBridgePath = frontendRoot + "/openclaw-acp"
-
-	frontendToolTimeoutSeconds = 60
 )
 
 // frontendLaunch renders the Gateway's launch for one request.
@@ -86,7 +84,6 @@ func (manager *Manager) frontendLaunch(request core.HarnessRequest) (*qwenaudio.
 		launch.Backend = "none"
 		launch.Forwards = forwards
 		launch.ForwarderPath, launch.MCPScriptPath, launch.MCPConfigPath = frontendForwarderPath, frontendMCPScriptPath, frontendMCPConfigPath
-		launch.ToolTimeoutSecs = frontendToolTimeoutSeconds
 	}
 	return launch, nil
 }
