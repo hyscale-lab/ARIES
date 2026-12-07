@@ -1,0 +1,148 @@
+package qwenaudio
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// GatewayPort is where the Gateway listens inside the harness runtime.
+const GatewayPort = 3101
+
+// Frontend selects the realtime model behind the Gateway.
+type Frontend struct {
+	Provider string // openai or dashscope
+	Model    string
+	URL      string
+	Voice    string
+}
+
+// Launch is everything the launcher needs besides secrets, which it reads
+// from staged files so they never appear in rendered text.
+type Launch struct {
+	Frontend Frontend
+	// Backend is the ACP backend ("hermes"), or "none" when the frontend
+	// calls the task's tools itself.
+	Backend string
+	// HermesBin and Workspace start the backend in the task's workdir.
+	HermesBin string
+	Workspace string
+	// DataDir is the Gateway's configuration root (QWAUDIO_CONFIG_DIR): its
+	// config, data, state and cache live under it, outside the task workdir.
+	DataDir string
+	// FrontendKeyPath and AccessTokenPath are staged secret files.
+	FrontendKeyPath string
+	AccessTokenPath string
+	// Home is the HOME of the Gateway process, outside the workdir.
+	Home string
+	// AssistantPath, when set, is the persona file replacing the default.
+	AssistantPath string
+	// Forwards relay the task's MCP servers to the frontend (frontend-direct).
+	Forwards        []Forward
+	ForwarderPath   string
+	MCPScriptPath   string
+	MCPConfigPath   string
+	ToolTimeoutSecs int
+}
+
+func singleLine(values ...string) bool {
+	for _, value := range values {
+		if strings.ContainsAny(value, "\x00\r\n'") {
+			return false
+		}
+	}
+	return true
+}
+
+// Environment returns the Gateway's non-secret settings. The frontend may
+// only talk and delegate: web search, knowledge and memory are off so it
+// cannot answer a task without the backend.
+func (l Launch) Environment() ([]string, error) {
+	if l.Frontend.Provider != "openai" && l.Frontend.Provider != "dashscope" {
+		return nil, fmt.Errorf("qwen-audio frontend provider %q is unsupported", l.Frontend.Provider)
+	}
+	if l.Backend != "hermes" && l.Backend != "none" {
+		return nil, fmt.Errorf("qwen-audio backend %q is unsupported", l.Backend)
+	}
+	if !singleLine(l.Frontend.Model, l.Frontend.URL, l.Frontend.Voice, l.HermesBin, l.Workspace, l.DataDir, l.AssistantPath, l.Home) {
+		return nil, errors.New("qwen-audio settings must be single-line values")
+	}
+	if !strings.HasPrefix(l.DataDir, "/") || !strings.HasPrefix(l.Home, "/") {
+		return nil, errors.New("qwen-audio data and home directories must be absolute")
+	}
+	environment := []string{
+		"HOST=0.0.0.0",
+		"PORT=" + strconv.Itoa(GatewayPort),
+		"QWEN_AUDIO_REALTIME_PROVIDER=" + l.Frontend.Provider,
+		"AGENT_PROTOCOL=" + l.Backend,
+		"QWAUDIO_CONFIG_DIR=" + l.DataDir,
+		"HOME=" + l.Home,
+		// Frontend extras that could act or answer without the backend, or
+		// carry state between tasks, are off; each name was checked against
+		// the pinned release.
+		"QWEN_AUDIO_WEB_SEARCH_PROVIDER=none",
+		"QWEN_AUDIO_WEB_TOOLS_ENABLED=false",
+		"QWEN_AUDIO_KNOWLEDGE_TOOL_ENABLED=false",
+		"QWEN_AUDIO_SCHEDULE_TOOL_ENABLED=false",
+		"QWEN_AUDIO_AGENT_REMINDER_SCHEDULER=false",
+		"QWEN_AUDIO_NOTES_TOOL_ENABLED=false",
+		"QWEN_AUDIO_RECALL_TOOL_ENABLED=false",
+		"QWEN_AUDIO_MEMORY_AUTO=off",
+		// Computer use would hand the backend a desktop-control MCP server.
+		"QWEN_AUDIO_AGENT_COMPUTER_USE=false",
+	}
+	if l.Frontend.Model != "" {
+		environment = append(environment, "QWEN_AUDIO_REALTIME_MODEL="+l.Frontend.Model)
+	}
+	if l.Frontend.URL != "" {
+		environment = append(environment, "QWEN_AUDIO_REALTIME_URL="+l.Frontend.URL)
+	}
+	if l.Frontend.Voice != "" {
+		environment = append(environment, "QWEN_AUDIO_REALTIME_VOICE="+l.Frontend.Voice)
+	}
+	if l.AssistantPath != "" {
+		environment = append(environment, "QWEN_AUDIO_AGENT_ASSISTANT_PROFILE_PATH="+l.AssistantPath)
+	}
+	if l.Backend == "hermes" {
+		if l.HermesBin == "" || l.Workspace == "" {
+			return nil, errors.New("qwen-audio Hermes backend needs its binary and workspace")
+		}
+		environment = append(environment,
+			"HERMES_BIN="+l.HermesBin,
+			"HERMES_WORKSPACE="+l.Workspace,
+			// The backend runs unattended in a disposable sandbox; ARIES
+			// already gives Hermes full permissions there.
+			"QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=full",
+		)
+	}
+	if len(l.Forwards) != 0 {
+		environment = append(environment, "QWEN_AUDIO_FRONTEND_MCP_CONFIG="+l.MCPConfigPath)
+	}
+	return environment, nil
+}
+
+// LauncherTail is the end of the runtime's launch script: it exports the
+// staged secrets, starts the MCP relays and discovery for frontend-direct,
+// then replaces itself with the Gateway.
+func (l Launch) LauncherTail() ([]byte, error) {
+	if !singleLine(l.FrontendKeyPath, l.AccessTokenPath, l.ForwarderPath, l.MCPScriptPath, l.MCPConfigPath) {
+		return nil, errors.New("qwen-audio launcher paths must be single-line values")
+	}
+	script := `QWEN_AUDIO_REALTIME_API_KEY="$(cat '` + l.FrontendKeyPath + `')"
+export QWEN_AUDIO_REALTIME_API_KEY
+QWEN_AUDIO_GATEWAY_ACCESS_TOKEN="$(cat '` + l.AccessTokenPath + `')"
+export QWEN_AUDIO_GATEWAY_ACCESS_TOKEN
+`
+	if len(l.Forwards) != 0 {
+		if l.ToolTimeoutSecs <= 0 {
+			return nil, errors.New("qwen-audio tool timeout must be positive")
+		}
+		script += `node '` + l.ForwarderPath + `' ` + strings.Join(ForwarderArgs(l.Forwards), " ") + ` &
+node '` + l.MCPScriptPath + `' '` + l.MCPConfigPath + `' ` + strconv.Itoa(l.ToolTimeoutSecs*1000) + ` ` + strings.Join(FrontendMCPArgs(l.Forwards), " ") + `
+`
+	}
+	script += `exec qwenaudio gateway --lan
+`
+	return []byte(script), nil
+}

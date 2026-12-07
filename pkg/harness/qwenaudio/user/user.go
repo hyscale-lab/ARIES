@@ -1,0 +1,623 @@
+// Package user is the simulated user of a voice-frontend session. It speaks a
+// recording to the frontend in real time, listens to what the frontend says
+// as a loudspeaker would play it, acknowledges playback, declines questions
+// from the backend, and decides when the session is over. It records the
+// agent's speech on the instruction audio's timeline for evaluation.
+//
+// The user does not react to what it hears: it plays its recording through,
+// as a benchmark's pre-recorded user does.
+package user
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hyscale-lab/aries/pkg/audio"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio/gateway"
+)
+
+const (
+	DefaultChunkDuration   = 20 * time.Millisecond
+	DefaultTrailingSilence = 1500 * time.Millisecond
+	DefaultListenAfter     = 120 * time.Second
+	DefaultQuietDuration   = 5 * time.Second
+	DefaultVoiceReadyWait  = 15 * time.Second
+
+	maxRecordingBytes = audio.MaxPCM16Bytes
+	tickInterval      = 20 * time.Millisecond
+)
+
+// End reasons recorded in Result.EndReason.
+const (
+	EndSettled       = "settled"        // input done, nothing playing, every Task settled, then quiet
+	EndListenElapsed = "listen_elapsed" // ListenAfter passed after the input ended
+	EndCanceled      = "canceled"       // the caller's context ended (agent timeout or stop)
+	EndSessionError  = "session_error"  // the Gateway closed or failed
+)
+
+// Session is the part of the Gateway client the user drives.
+type Session interface {
+	Events() <-chan gateway.Event
+	Err() error
+	InputSampleRate() int
+	AppendAudio(context.Context, []byte) error
+	PlaybackStarted(context.Context, string) error
+	PlaybackEnded(context.Context, string) error
+	PlaybackCancelled(context.Context, string, string) error
+	CreateTask(context.Context, string) (gateway.TaskSnapshot, error)
+	GetTask(context.Context, string) (gateway.TaskSnapshot, error)
+	RespondInput(context.Context, string, string, gateway.InputAction, string) (json.RawMessage, error)
+	RespondPermission(context.Context, string, gateway.PermissionDecision) (json.RawMessage, error)
+}
+
+// Input is what the user says: a recording, or text submitted directly to
+// the backend as a Task (the control condition that bypasses the frontend).
+type Input struct {
+	PCM        []byte // PCM16 mono
+	SampleRate int
+	Text       string
+}
+
+// Options bound the session. Zero values take the defaults above.
+type Options struct {
+	ChunkDuration   time.Duration
+	TrailingSilence time.Duration
+	ListenAfter     time.Duration
+	QuietDuration   time.Duration
+	VoiceReadyWait  time.Duration
+	// FallbackInputSampleRate is used when no voice.ready arrives in
+	// VoiceReadyWait, e.g. the Gateway health's realtimeInputSampleRate.
+	FallbackInputSampleRate int
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
+}
+
+// Result is the simulated user's record of the session.
+type Result struct {
+	SchemaVersion    int                    `json:"schema_version"`
+	InputKind        string                 `json:"input_kind"` // audio or text
+	InputSampleRate  int                    `json:"input_sample_rate,omitempty"`
+	InputDurationMS  int64                  `json:"input_duration_ms"`
+	OutputSampleRate int                    `json:"output_sample_rate,omitempty"`
+	StreamStart      time.Time              `json:"stream_start"`
+	InputEnd         time.Time              `json:"input_end"`
+	FirstOutputAudio *time.Time             `json:"first_output_audio,omitempty"`
+	FirstDelegation  *time.Time             `json:"first_delegation,omitempty"`
+	Ended            time.Time              `json:"ended"`
+	EndReason        string                 `json:"end_reason"`
+	UserTranscripts  []TimedText            `json:"user_transcripts,omitempty"`
+	AgentTranscripts []TimedText            `json:"agent_transcripts,omitempty"`
+	ToolCalls        []TimedToolCall        `json:"tool_calls,omitempty"`
+	Delegations      []TimedText            `json:"delegations,omitempty"`
+	Tasks            []gateway.TaskSnapshot `json:"tasks,omitempty"`
+	InputsDeclined   int                    `json:"backend_inputs_declined,omitempty"`
+	Permissions      int                    `json:"permissions_granted,omitempty"`
+	Errors           []string               `json:"errors,omitempty"`
+
+	// Recording is the agent's speech as heard, PCM16 mono at
+	// OutputSampleRate, whose first sample is StreamStart.
+	Recording []byte `json:"-"`
+}
+
+// TimedText is a piece of text and when the user received it.
+type TimedText struct {
+	At         time.Time `json:"at"`
+	Text       string    `json:"text"`
+	ResponseID string    `json:"response_id,omitempty"`
+	TaskID     string    `json:"task_id,omitempty"`
+}
+
+// TimedToolCall is a frontend tool call as the Gateway reported it.
+type TimedToolCall struct {
+	At        time.Time       `json:"at"`
+	Name      string          `json:"name"`
+	Surface   string          `json:"surface,omitempty"`
+	Status    string          `json:"status"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+	TaskID    string          `json:"task_id,omitempty"`
+}
+
+// CompletedText joins the results of the completed Tasks.
+func (r Result) CompletedText() string {
+	var parts []string
+	for _, task := range r.Tasks {
+		if task.WorkState == "completed" && strings.TrimSpace(task.Result) != "" {
+			parts = append(parts, task.Result)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// CompletedTasks counts Tasks that completed.
+func (r Result) CompletedTasks() int {
+	count := 0
+	for _, task := range r.Tasks {
+		if task.WorkState == "completed" {
+			count++
+		}
+	}
+	return count
+}
+
+// EventSink receives every Gateway event as it arrives, for the event log.
+type EventSink func(gateway.Event)
+
+type responseState struct {
+	started   bool // playback.started sent
+	audioDone bool
+	endAt     time.Time // when its last scheduled sample finishes playing
+	cancelled bool
+	ended     bool // playback.ended or .cancelled sent
+}
+
+type speaker struct {
+	session   *user
+	recording []byte
+	rate      int
+	playhead  int // samples
+	responses map[string]*responseState
+	order     []string
+}
+
+type user struct {
+	ctx     context.Context
+	session Session
+	options Options
+	sink    EventSink
+	result  *Result
+	speaker speaker
+
+	tasks         map[string]gateway.TaskSnapshot
+	notifyPending map[string]bool
+	lastActivity  time.Time
+	inputDone     bool
+}
+
+// Run drives one session to its end and returns the record. The error is
+// non-nil when the session could not be driven (send failure, Gateway error,
+// cancellation); the Result is still filled in as far as it got.
+func Run(ctx context.Context, session Session, input Input, options Options, sink EventSink) (Result, error) {
+	options = withDefaults(options)
+	result := &Result{SchemaVersion: 1}
+	u := &user{ctx: ctx, session: session, options: options, sink: sink, result: result,
+		tasks: map[string]gateway.TaskSnapshot{}, notifyPending: map[string]bool{}}
+	u.speaker = speaker{session: u, responses: map[string]*responseState{}}
+	err := u.run(input)
+	result.Ended = options.Now()
+	for _, id := range slices.Sorted(maps.Keys(u.tasks)) {
+		result.Tasks = append(result.Tasks, u.tasks[id])
+	}
+	result.Recording = u.speaker.recording
+	result.OutputSampleRate = u.speaker.rate
+	if err != nil {
+		result.Errors = append(result.Errors, err.Error())
+	}
+	return *result, err
+}
+
+func withDefaults(options Options) Options {
+	if options.ChunkDuration <= 0 {
+		options.ChunkDuration = DefaultChunkDuration
+	}
+	if options.TrailingSilence < 0 {
+		options.TrailingSilence = 0
+	} else if options.TrailingSilence == 0 {
+		options.TrailingSilence = DefaultTrailingSilence
+	}
+	if options.ListenAfter <= 0 {
+		options.ListenAfter = DefaultListenAfter
+	}
+	if options.QuietDuration <= 0 {
+		options.QuietDuration = DefaultQuietDuration
+	}
+	if options.VoiceReadyWait <= 0 {
+		options.VoiceReadyWait = DefaultVoiceReadyWait
+	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	return options
+}
+
+func (u *user) run(input Input) error {
+	sent := make(chan error, 1)
+	switch {
+	case len(input.PCM) != 0:
+		u.result.InputKind = "audio"
+		rate, err := u.awaitInputRate()
+		if err != nil {
+			return err
+		}
+		prepared, err := audio.PrepareAudio(input.PCM, input.SampleRate, "pcm16", rate)
+		if err != nil {
+			return fmt.Errorf("prepare instruction audio: %w", err)
+		}
+		u.result.InputSampleRate = rate
+		u.result.InputDurationMS = int64(len(input.PCM)/2) * 1000 / int64(input.SampleRate)
+		u.result.StreamStart = u.options.Now()
+		u.lastActivity = u.result.StreamStart
+		go func() { sent <- u.stream(prepared.Data, rate) }()
+	case strings.TrimSpace(input.Text) != "":
+		u.result.InputKind = "text"
+		u.result.StreamStart = u.options.Now()
+		u.lastActivity = u.result.StreamStart
+		task, err := u.session.CreateTask(u.ctx, input.Text)
+		if err != nil {
+			u.result.EndReason = EndSessionError
+			u.result.InputEnd = u.options.Now()
+			return fmt.Errorf("submit text Task: %w", err)
+		}
+		u.tasks[task.ID] = task
+		u.result.Delegations = append(u.result.Delegations, TimedText{At: u.options.Now(), Text: input.Text, TaskID: task.ID})
+		sent <- nil
+	default:
+		return errors.New("simulated user has no input")
+	}
+	return u.listen(sent)
+}
+
+// awaitInputRate waits for voice.ready, handling events meanwhile.
+func (u *user) awaitInputRate() (int, error) {
+	if rate := u.session.InputSampleRate(); rate > 0 {
+		return rate, nil
+	}
+	timer := time.NewTimer(u.options.VoiceReadyWait)
+	defer timer.Stop()
+	for {
+		select {
+		case <-u.ctx.Done():
+			u.result.EndReason = EndCanceled
+			return 0, u.ctx.Err()
+		case <-timer.C:
+			if u.options.FallbackInputSampleRate > 0 {
+				return u.options.FallbackInputSampleRate, nil
+			}
+			return 0, errors.New("frontend reported no input sample rate")
+		case event, ok := <-u.session.Events():
+			if !ok {
+				u.result.EndReason = EndSessionError
+				return 0, sessionClosed(u.session)
+			}
+			if err := u.handle(event); err != nil {
+				return 0, err
+			}
+			if ready, err := event.VoiceReady(); err == nil && ready.InputSampleRate > 0 {
+				return ready.InputSampleRate, nil
+			}
+		}
+	}
+}
+
+// stream sends pcm in real time, on an absolute schedule so that send delays
+// do not accumulate, then trailing silence so the frontend's voice activity
+// detection ends the turn.
+func (u *user) stream(pcm []byte, rate int) error {
+	chunkBytes := int(int64(rate)*int64(u.options.ChunkDuration)/int64(time.Second)) * 2
+	if chunkBytes <= 0 {
+		return errors.New("chunk duration is too short for the input sample rate")
+	}
+	silence := make([]byte, int(int64(rate)*int64(u.options.TrailingSilence)/int64(time.Second))*2)
+	payload := append(append([]byte(nil), pcm...), silence...)
+	start := u.result.StreamStart
+	for index, offset := 0, 0; offset < len(payload); index, offset = index+1, offset+chunkBytes {
+		due := start.Add(time.Duration(index) * u.options.ChunkDuration)
+		if wait := due.Sub(u.options.Now()); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-u.ctx.Done():
+				timer.Stop()
+				return u.ctx.Err()
+			case <-timer.C:
+			}
+		}
+		end := min(offset+chunkBytes, len(payload))
+		if err := u.session.AppendAudio(u.ctx, payload[offset:end]); err != nil {
+			return fmt.Errorf("send instruction audio: %w", err)
+		}
+	}
+	return nil
+}
+
+func (u *user) listen(sent <-chan error) error {
+	ticker := time.NewTicker(tickInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-u.ctx.Done():
+			u.result.EndReason = EndCanceled
+			if !u.inputDone {
+				u.result.InputEnd = u.options.Now()
+			}
+			return u.ctx.Err()
+		case err := <-sent:
+			sent = nil
+			if err != nil {
+				u.result.EndReason = EndSessionError
+				u.result.InputEnd = u.options.Now()
+				return err
+			}
+			u.inputDone = true
+			u.result.InputEnd = u.options.Now()
+			u.lastActivity = u.result.InputEnd
+		case event, ok := <-u.session.Events():
+			if !ok {
+				u.result.EndReason = EndSessionError
+				if !u.inputDone {
+					u.result.InputEnd = u.options.Now()
+				}
+				return sessionClosed(u.session)
+			}
+			if err := u.handle(event); err != nil {
+				return err
+			}
+		case <-ticker.C:
+			now := u.options.Now()
+			if err := u.speaker.finishDue(now); err != nil {
+				return err
+			}
+			if !u.inputDone {
+				continue
+			}
+			if now.Sub(u.result.InputEnd) >= u.options.ListenAfter {
+				u.result.EndReason = EndListenElapsed
+				return nil
+			}
+			if u.settled(now) {
+				u.result.EndReason = EndSettled
+				return nil
+			}
+		}
+	}
+}
+
+func sessionClosed(session Session) error {
+	if err := session.Err(); err != nil {
+		return fmt.Errorf("frontend session closed: %w", err)
+	}
+	return errors.New("frontend session closed")
+}
+
+// settled reports that nothing more is expected: no audio is playing or
+// pending, every Task is final with its result announced, and the session
+// has been quiet for QuietDuration.
+func (u *user) settled(now time.Time) bool {
+	if now.Sub(u.lastActivity) < u.options.QuietDuration || u.speaker.busy(now) {
+		return false
+	}
+	for id, task := range u.tasks {
+		if !task.Terminal() || u.notifyPending[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// handle applies one event. A malformed event is recorded and skipped; only a
+// failure that makes the recording unusable ends the session.
+func (u *user) handle(event gateway.Event) error {
+	if u.sink != nil {
+		u.sink(event)
+	}
+	at := event.ReceivedAt
+	if at.IsZero() {
+		at = u.options.Now()
+	}
+	u.lastActivity = at
+	switch event.Type {
+	case gateway.EventAudioDelta:
+		delta, err := event.AudioDelta()
+		if err != nil {
+			u.result.Errors = append(u.result.Errors, err.Error())
+			return nil
+		}
+		return u.speaker.play(delta, at)
+	case gateway.EventResponseStarted:
+		if ref, err := event.Response(); err == nil {
+			u.speaker.response(ref.ResponseID)
+		}
+	case gateway.EventAudioDone:
+		if ref, err := event.Response(); err == nil {
+			u.speaker.response(ref.ResponseID).audioDone = true
+		}
+	case gateway.EventResponseInterrupted, gateway.EventPlaybackClear:
+		ref, _ := event.Response()
+		return u.speaker.interrupt(ref.ResponseID, at)
+	case gateway.EventTranscriptFinal:
+		transcript, err := event.Transcript()
+		if err != nil {
+			u.result.Errors = append(u.result.Errors, err.Error())
+			return nil
+		}
+		entry := TimedText{At: at, Text: transcript.Content, ResponseID: transcript.ResponseID}
+		if transcript.Role == "user" {
+			u.result.UserTranscripts = append(u.result.UserTranscripts, entry)
+		} else {
+			u.result.AgentTranscripts = append(u.result.AgentTranscripts, entry)
+		}
+	case gateway.EventToolCall:
+		call, err := event.ToolCall()
+		if err != nil {
+			u.result.Errors = append(u.result.Errors, err.Error())
+			return nil
+		}
+		u.result.ToolCalls = append(u.result.ToolCalls, TimedToolCall{At: at, Name: call.Name, Surface: call.Surface, Status: call.Status, Arguments: call.Arguments, TaskID: call.TaskID})
+		if objective, ok := call.Delegation(); ok && call.Status == "received" {
+			u.result.Delegations = append(u.result.Delegations, TimedText{At: at, Text: objective})
+			if u.result.FirstDelegation == nil {
+				first := at
+				u.result.FirstDelegation = &first
+			}
+		}
+	case gateway.EventError:
+		if protocolErr, err := event.ProtocolError(); err == nil && protocolErr != nil {
+			u.result.Errors = append(u.result.Errors, protocolErr.Error())
+		}
+	}
+	if strings.HasPrefix(event.Type, "task.") {
+		return u.task(event)
+	}
+	return nil
+}
+
+func (u *user) task(event gateway.Event) error {
+	taskEvent, err := event.TaskEvent()
+	if err != nil || taskEvent.Task.ID == "" {
+		return nil // not every task.* push carries a snapshot
+	}
+	id := taskEvent.Task.ID
+	u.tasks[id] = taskEvent.Task
+	switch event.Type {
+	case "task.notification.pending":
+		u.notifyPending[id] = true
+	case "task.notification.delivered":
+		delete(u.notifyPending, id)
+	case gateway.EventTaskInputRequest:
+		request := taskEvent.Input
+		if request == nil {
+			request = taskEvent.Task.InputRequest
+		}
+		if request != nil && request.ID != "" {
+			if _, err := u.session.RespondInput(u.ctx, id, request.ID, gateway.InputDecline, ""); err != nil {
+				u.result.Errors = append(u.result.Errors, "decline backend input: "+err.Error())
+			} else {
+				u.result.InputsDeclined++
+			}
+		}
+	case gateway.EventTaskPermissionRequest:
+		permission := taskEvent.Permission
+		if permission == nil {
+			permission = taskEvent.Task.Authorization
+		}
+		if permission != nil && permission.ID != "" {
+			// The backend already runs with full permissions in its sandbox;
+			// a remaining request is granted for this Task only.
+			if _, err := u.session.RespondPermission(u.ctx, permission.ID, gateway.PermissionTask); err != nil {
+				u.result.Errors = append(u.result.Errors, "grant backend permission: "+err.Error())
+			} else {
+				u.result.Permissions++
+			}
+		}
+	}
+	return nil
+}
+
+func (s *speaker) response(id string) *responseState {
+	state, ok := s.responses[id]
+	if !ok {
+		state = &responseState{}
+		s.responses[id] = state
+		s.order = append(s.order, id)
+	}
+	return state
+}
+
+// play schedules delta on the loudspeaker: it starts when it arrives or when
+// earlier audio finishes, whichever is later, and plays in real time.
+func (s *speaker) play(delta gateway.AudioDelta, at time.Time) error {
+	u := s.session
+	state := s.response(delta.ResponseID)
+	if state.cancelled || len(delta.PCM) == 0 {
+		return nil
+	}
+	if s.rate == 0 {
+		s.rate = delta.SampleRate
+		if s.rate <= 0 {
+			return errors.New("frontend audio has no sample rate")
+		}
+	}
+	pcm := delta.PCM
+	if delta.SampleRate != s.rate {
+		prepared, err := audio.PrepareAudio(pcm, delta.SampleRate, "pcm16", s.rate)
+		if err != nil {
+			return fmt.Errorf("resample frontend audio: %w", err)
+		}
+		pcm = prepared.Data
+	}
+	arrival := int(at.Sub(u.result.StreamStart).Seconds() * float64(s.rate))
+	start := max(s.playhead, arrival, 0)
+	end := start + len(pcm)/2
+	if end*2 > maxRecordingBytes {
+		return errors.New("frontend audio exceeds the recording limit")
+	}
+	if need := end * 2; need > len(s.recording) {
+		s.recording = append(s.recording, make([]byte, need-len(s.recording))...)
+	}
+	copy(s.recording[start*2:], pcm)
+	s.playhead = end
+	state.endAt = u.result.StreamStart.Add(time.Duration(float64(end) / float64(s.rate) * float64(time.Second)))
+	if u.result.FirstOutputAudio == nil {
+		first := u.result.StreamStart.Add(time.Duration(float64(start) / float64(s.rate) * float64(time.Second)))
+		u.result.FirstOutputAudio = &first
+	}
+	if !state.started && delta.ResponseID != "" {
+		state.started = true
+		if err := u.session.PlaybackStarted(u.ctx, delta.ResponseID); err != nil {
+			u.result.Errors = append(u.result.Errors, "playback.started: "+err.Error())
+		}
+	}
+	return nil
+}
+
+// interrupt stops a response the frontend cut off: audio not yet played is
+// removed from the recording, as a client clears its playback queue.
+func (s *speaker) interrupt(id string, at time.Time) error {
+	u := s.session
+	now := 0
+	if s.rate > 0 {
+		now = max(int(at.Sub(u.result.StreamStart).Seconds()*float64(s.rate)), 0)
+	}
+	if now < s.playhead {
+		clear(s.recording[now*2 : s.playhead*2])
+		s.recording = s.recording[:now*2]
+		s.playhead = now
+	}
+	for _, rid := range s.order {
+		state := s.responses[rid]
+		if (id != "" && rid != id) || state.ended {
+			continue
+		}
+		state.cancelled, state.ended = true, true
+		if state.started && rid != "" {
+			if err := u.session.PlaybackCancelled(u.ctx, rid, "interrupted"); err != nil {
+				u.result.Errors = append(u.result.Errors, "playback.cancelled: "+err.Error())
+			}
+		}
+	}
+	return nil
+}
+
+// finishDue acknowledges responses whose audio has finished playing.
+func (s *speaker) finishDue(now time.Time) error {
+	u := s.session
+	for _, id := range s.order {
+		state := s.responses[id]
+		if state.ended || !state.audioDone || !state.started || now.Before(state.endAt) {
+			continue
+		}
+		state.ended = true
+		if err := u.session.PlaybackEnded(u.ctx, id); err != nil {
+			u.result.Errors = append(u.result.Errors, "playback.ended: "+err.Error())
+		}
+	}
+	return nil
+}
+
+// busy reports a response still generating, or played audio not yet
+// acknowledged as ended.
+func (s *speaker) busy(now time.Time) bool {
+	for _, state := range s.responses {
+		if state.cancelled || state.ended {
+			continue
+		}
+		if !state.audioDone || state.started {
+			return true
+		}
+	}
+	return false
+}
