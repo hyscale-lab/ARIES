@@ -473,8 +473,9 @@ func TestRunInterruptingOneResponseKeepsTheOthersAudio(t *testing.T) {
 	if got := countSamples(result.Recording); got != 6000+2400 {
 		t.Fatalf("recording has %d audible samples, want A (6000) and C (2400)", got)
 	}
+	// B never became audible, so it gets no receipts at all.
 	calls := strings.Join(fake.callList(), ",")
-	if !strings.Contains(calls, "ended:a") || !strings.Contains(calls, "cancelled:b:interrupted") || !strings.Contains(calls, "ended:c") {
+	if !strings.Contains(calls, "ended:a") || strings.Contains(calls, ":b") || !strings.Contains(calls, "started:c") || !strings.Contains(calls, "ended:c") {
 		t.Fatalf("receipts = %s", calls)
 	}
 }
@@ -519,3 +520,66 @@ func countSamples(pcm []byte) int {
 }
 
 func hasSamples(pcm []byte, samples int) bool { return countSamples(pcm) >= samples }
+
+func TestRunSendsTheStartReceiptWhenQueuedAudioBecomesAudible(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count == 1 {
+			fake.push(gateway.EventResponseStarted, map[string]any{"responseId": "a"})
+			fake.push(gateway.EventAudioDelta, audioDelta("a", 4800)) // 200 ms
+			fake.push(gateway.EventAudioDone, map[string]any{"responseId": "a"})
+			fake.push(gateway.EventResponseStarted, map[string]any{"responseId": "b"})
+			fake.push(gateway.EventAudioDelta, audioDelta("b", 2400))
+			fake.push(gateway.EventAudioDone, map[string]any{"responseId": "b"})
+		}
+	}
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, fastOptions(), nil)
+	if err != nil || result.HeardSamples != 4800+2400 {
+		t.Fatalf("heard %d samples, err %v", result.HeardSamples, err)
+	}
+	calls := fake.callList()
+	position := map[string]int{}
+	for i, call := range calls {
+		position[call] = i
+	}
+	if _, ok := position["started:b"]; !ok || position["started:b"] < position["ended:a"] {
+		t.Fatalf("B's start receipt went out before A finished playing: %v", calls)
+	}
+}
+
+func TestRunStopsTheSenderBeforeReturning(t *testing.T) {
+	lost := newFake(16000)
+	lost.err = errors.New("closed 4003")
+	lost.onAppend = func(count int) {
+		if count == 1 {
+			close(lost.events)
+		}
+	}
+	if _, err := Run(context.Background(), lost, Input{PCM: tone(16000), SampleRate: 16000}, fastOptions(), nil); err == nil {
+		t.Fatal("a lost session ended without an error")
+	}
+	lost.mu.Lock()
+	sent := len(lost.appended)
+	lost.mu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	lost.mu.Lock()
+	defer lost.mu.Unlock()
+	if len(lost.appended) != sent {
+		t.Fatalf("the sender kept streaming after Run returned: %d chunks, then %d", sent, len(lost.appended))
+	}
+}
+
+func TestRunHearsNothingWhenAudioIsClearedBeforeItPlays(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count == 4 {
+			fake.push(gateway.EventResponseStarted, map[string]any{"responseId": "r1"})
+			fake.push(gateway.EventAudioDelta, audioDelta("r1", 24000))
+			fake.push(gateway.EventPlaybackClear, map[string]any{})
+		}
+	}
+	result, err := Run(context.Background(), fake, Input{PCM: tone(1600), SampleRate: 16000}, fastOptions(), nil)
+	if err != nil || result.HeardSamples > 240 {
+		t.Fatalf("heard %d samples of a response cleared on arrival, err %v", result.HeardSamples, err)
+	}
+}
