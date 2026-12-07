@@ -2,10 +2,12 @@ package hermes
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -124,4 +126,68 @@ func imageHash(args map[string]string, dockerfile string, files map[string][]byt
 		field(string(files[name]))
 	}
 	return hex.EncodeToString(sum.Sum(nil))
+}
+
+const voiceFrontendImageRepo = "aries-local/hermes-voicefrontend"
+
+//go:embed acp_seam.py
+var acpSeamScript []byte
+
+// VoiceFrontendDockerfile derives the voice-frontend image from the ARIES
+// Hermes image. The base already ships Node and npm (Node 26 satisfies
+// qwen-audio-agent's engines), so the image adds the pinned Gateway release
+// and applies the ACP seam that aligns `hermes acp` with the gateway route.
+const VoiceFrontendDockerfile = `ARG BASE
+FROM ${BASE}
+ARG QWEN_AUDIO_AGENT
+USER root
+RUN npm install -g --no-fund --no-audit "qwen-audio-agent@$QWEN_AUDIO_AGENT" \
+    && qwenaudio --version
+COPY acp_seam.py /tmp/aries-acp-seam.py
+RUN /opt/hermes/.venv/bin/python /tmp/aries-acp-seam.py /opt/hermes && rm /tmp/aries-acp-seam.py
+`
+
+// VoiceFrontendContext returns the build context VoiceFrontendDockerfile copies.
+func VoiceFrontendContext() map[string][]byte {
+	return map[string][]byte{"acp_seam.py": acpSeamScript}
+}
+
+// VoiceFrontendBuildArgs fills VoiceFrontendDockerfile's arguments.
+func VoiceFrontendBuildArgs(hermesImage, qwenAudioAgent string) (map[string]string, error) {
+	if !npmVersion.MatchString(qwenAudioAgent) {
+		return nil, errors.New("voice-frontend mode requires a pinned hermes.qwen_audio_agent release in the version catalog")
+	}
+	return map[string]string{"BASE": hermesImage, "QWEN_AUDIO_AGENT": qwenAudioAgent}, nil
+}
+
+var npmVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// VoiceFrontendImage is the tag of the voice-frontend image derived from
+// hermesImage, the ARIES Hermes image LocalImage names.
+func VoiceFrontendImage(hermesImage, qwenAudioAgent string) (string, error) {
+	args, err := VoiceFrontendBuildArgs(hermesImage, qwenAudioAgent)
+	if err != nil {
+		return "", err
+	}
+	named, err := reference.ParseNormalizedNamed(hermesImage)
+	if err != nil {
+		return "", fmt.Errorf("voice-frontend base image: %w", err)
+	}
+	tagged, ok := named.(reference.Tagged)
+	if !ok {
+		return "", errors.New("voice-frontend base image must include an explicit tag")
+	}
+	sum := sha256.New()
+	for _, value := range []string{args["BASE"], args["QWEN_AUDIO_AGENT"], VoiceFrontendDockerfile, string(acpSeamScript)} {
+		fmt.Fprintf(sum, "%d\n%s\n", len(value), value)
+	}
+	tag := "qaa" + qwenAudioAgent + "-" + hex.EncodeToString(sum.Sum(nil))[:12] + "-" + tagged.Tag()
+	if len(tag) > 128 {
+		tag = tag[:128]
+	}
+	image := voiceFrontendImageRepo + ":" + tag
+	if err := containerimage.ValidatePinnedTagOnly(image); err != nil {
+		return "", fmt.Errorf("derived voice-frontend image: %w", err)
+	}
+	return image, nil
 }

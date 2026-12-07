@@ -10,6 +10,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	harnesscommon "github.com/hyscale-lab/aries/pkg/harness"
 	hermesharness "github.com/hyscale-lab/aries/pkg/harness/hermes"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/sirupsen/logrus"
 )
 
@@ -18,7 +19,7 @@ func NewHermes(cfg config.Config, outputRoot string, lookup func(string) ([]byte
 	if err := ValidateMCPServers(cfg.Harness); err != nil {
 		return app.HarnessInstance{}, errors.Join(err, transport.Close())
 	}
-	image, err := hermesharness.LocalImage(cfg.Versions.Hermes.Image, hermesOTelPlugin(cfg), cfg.Versions.Hermes.GRPCIO)
+	image, err := hermesImage(cfg)
 	if err != nil {
 		return app.HarnessInstance{}, errors.Join(err, transport.Close())
 	}
@@ -44,6 +45,9 @@ func NewHermes(cfg config.Config, outputRoot string, lookup func(string) ([]byte
 	if cfg.Harness.Mode == hermesharness.ModeVoiceTranscribe {
 		options.VoiceTranscribe = hermesVoiceOptions(cfg.Harness.VoiceTranscribe)
 	}
+	if cfg.Harness.Mode == hermesharness.ModeVoiceFrontend && cfg.Harness.VoiceFrontend != nil {
+		options.VoiceFrontend = hermesVoiceFrontendOptions(*cfg.Harness.VoiceFrontend)
+	}
 	manager, err := hermesharness.New(options)
 	if err != nil {
 		return app.HarnessInstance{}, errors.Join(fmt.Errorf("construct Hermes harness: %w", err), transport.Close())
@@ -52,7 +56,8 @@ func NewHermes(cfg config.Config, outputRoot string, lookup func(string) ([]byte
 }
 
 // PrepareHermesImage builds the image Hermes runs, the ARIES Hermes image,
-// through the deployment's build-if-missing operation.
+// through the deployment's build-if-missing operation. Voice-frontend mode
+// then derives its image, which adds the qwen-audio Gateway, from it.
 func PrepareHermesImage(ctx context.Context, cfg config.Config, build func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error) error {
 	plugin := hermesOTelPlugin(cfg)
 	image, err := hermesharness.LocalImage(cfg.Versions.Hermes.Image, plugin, cfg.Versions.Hermes.GRPCIO)
@@ -63,7 +68,50 @@ func PrepareHermesImage(ctx context.Context, cfg config.Config, build func(ctx c
 	if err != nil {
 		return err
 	}
-	return build(ctx, image, hermesharness.ImageDockerfile, hermesharness.ImageContext(), args)
+	if err := build(ctx, image, hermesharness.ImageDockerfile, hermesharness.ImageContext(), args); err != nil {
+		return err
+	}
+	if cfg.Harness.Mode != hermesharness.ModeVoiceFrontend {
+		return nil
+	}
+	frontendImage, err := hermesharness.VoiceFrontendImage(image, cfg.Versions.Hermes.QwenAudioAgent)
+	if err != nil {
+		return err
+	}
+	frontendArgs, err := hermesharness.VoiceFrontendBuildArgs(image, cfg.Versions.Hermes.QwenAudioAgent)
+	if err != nil {
+		return err
+	}
+	return build(ctx, frontendImage, hermesharness.VoiceFrontendDockerfile, hermesharness.VoiceFrontendContext(), frontendArgs)
+}
+
+// hermesImage is the image the configured mode runs.
+func hermesImage(cfg config.Config) (string, error) {
+	image, err := hermesharness.LocalImage(cfg.Versions.Hermes.Image, hermesOTelPlugin(cfg), cfg.Versions.Hermes.GRPCIO)
+	if err != nil || cfg.Harness.Mode != hermesharness.ModeVoiceFrontend {
+		return image, err
+	}
+	return hermesharness.VoiceFrontendImage(image, cfg.Versions.Hermes.QwenAudioAgent)
+}
+
+func hermesVoiceFrontendOptions(voice config.HarnessVoiceFrontendConfig) hermesharness.VoiceFrontendOptions {
+	return hermesharness.VoiceFrontendOptions{
+		Condition: voice.Condition,
+		Frontend: qwenaudio.Frontend{
+			Provider: voice.Frontend.Provider, Model: voice.Frontend.Model,
+			URL: voice.Frontend.BaseURL, Voice: voice.Frontend.Voice,
+		},
+		APIKeyEnv:    voice.Frontend.APIKeyEnv,
+		Instructions: voice.Frontend.Instructions,
+		TTS: harnesscommon.TTSOptions{
+			Provider: voice.TTS.Provider, BaseURL: voice.TTS.BaseURL,
+			APIKeyEnv: voice.TTS.APIKeyEnv, Model: voice.TTS.Model,
+			Voice: voice.TTS.Voice, Instructions: voice.TTS.Instructions,
+			Speed: voice.TTS.Speed, Timeout: voice.TTS.Timeout,
+		},
+		ListenAfter:   voice.ListenAfter,
+		QuietDuration: voice.QuietDuration,
+	}
 }
 
 func hermesOTelPlugin(cfg config.Config) hermesharness.OTelPlugin {
