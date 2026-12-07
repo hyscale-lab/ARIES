@@ -753,6 +753,15 @@ func (c *Client) read() {
 				c.mu.Unlock()
 			}
 		}
+		if head.Type == EventVoiceConnection {
+			// A rebuilt realtime session reports its rate in a new voice.ready.
+			var connection VoiceConnection
+			if json.Unmarshal(data, &connection) == nil && connection.State == "unavailable" {
+				c.mu.Lock()
+				c.inputRate = 0
+				c.mu.Unlock()
+			}
+		}
 		event := Event{
 			Type:           head.Type,
 			EventID:        head.EventID,
