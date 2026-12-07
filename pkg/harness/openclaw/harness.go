@@ -21,6 +21,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/harness/internal/privatefiles"
 	gatewayclient "github.com/hyscale-lab/aries/pkg/harness/openclaw/gateway"
 	realtimeclient "github.com/hyscale-lab/aries/pkg/harness/openclaw/realtime"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/hyscale-lab/aries/pkg/runner"
 	"github.com/sirupsen/logrus"
 )
@@ -48,6 +49,8 @@ type Options struct {
 	Runtime  harness.RuntimeOptions
 	Common   harness.Options
 	Realtime RealtimeOptions
+	// VoiceFrontend configures voice-frontend mode.
+	VoiceFrontend qwenaudio.Options
 }
 
 type RealtimeOptions struct {
@@ -106,6 +109,11 @@ type session struct {
 	safeTaskID       string
 	gatewayURL       string
 	agentIdempotency string
+	// frontend is set in voice-frontend mode, where the runtime serves
+	// qwen-audio-agent's Gateway at frontendAddress in front of OpenClaw's.
+	frontend          *qwenaudio.Launch
+	frontendAddress   string
+	frontendInputRate int
 }
 
 var _ runner.AgentHarness = (*Manager)(nil)
@@ -119,10 +127,20 @@ func New(options Options) (*Manager, error) {
 	if options.Common.Mode == "" {
 		options.Common.Mode = ModeAgent
 	}
+	if options.Common.Mode != ModeVoiceFrontend && options.VoiceFrontend != (qwenaudio.Options{}) {
+		return nil, errors.New("OpenClaw voice-frontend options require voice-frontend mode")
+	}
 	switch options.Common.Mode {
 	case ModeAgent:
 		if options.Realtime != (RealtimeOptions{}) {
 			return nil, errors.New("OpenClaw realtime options require realtime mode")
+		}
+	case ModeVoiceFrontend:
+		if options.Realtime != (RealtimeOptions{}) {
+			return nil, errors.New("OpenClaw realtime options require realtime mode")
+		}
+		if err := options.VoiceFrontend.Validate("OpenClaw"); err != nil {
+			return nil, err
 		}
 	case ModeRealtime, ModeVoiceTranscribe:
 		if options.Realtime.TrailingSilenceMillis < 0 {
@@ -138,7 +156,7 @@ func New(options Options) (*Manager, error) {
 			options.Realtime.TTS.APIKeyEnv = "OPENAI_API_KEY"
 		}
 	default:
-		return nil, errors.New("OpenClaw mode must be agent, realtime, or voice-transcribe")
+		return nil, errors.New("OpenClaw mode must be agent, realtime, voice-transcribe, or voice-frontend")
 	}
 	for _, server := range options.Common.MCPServers {
 		if err := core.ValidateMCPServer(server); err != nil {
@@ -169,8 +187,11 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := harness.ValidateTaskID("OpenClaw", request.TaskID); err != nil {
 		return err
 	}
-	if err := harness.RejectAudio("OpenClaw", manager.options.Common.Mode, request); err != nil {
-		return err
+	voiceFrontend := manager.options.Common.Mode == ModeVoiceFrontend
+	if !voiceFrontend {
+		if err := harness.RejectAudio("OpenClaw", manager.options.Common.Mode, request); err != nil {
+			return err
+		}
 	}
 	if err := harness.ValidateSearch(request.Connectivity.SearchURL, manager.options.Common.WebSearchEnabled); err != nil {
 		return err
@@ -226,6 +247,27 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 			return fmt.Errorf("OpenClaw realtime API-key environment %q is not set", manager.options.Realtime.TTS.APIKeyEnv)
 		}
 	}
+	var frontend *qwenaudio.Launch
+	if voiceFrontend {
+		if frontend, err = manager.frontendLaunch(request); err != nil {
+			return err
+		}
+		if ok, err := credentials.Load("frontend", manager.options.VoiceFrontend.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
+			return fmt.Errorf("OpenClaw voice-frontend API key: %w", err)
+		} else if !ok {
+			return fmt.Errorf("OpenClaw voice-frontend API-key environment %q is not set", manager.options.VoiceFrontend.APIKeyEnv)
+		}
+		if bytes.Contains(configuration, credentials.Get("frontend")) {
+			return errors.New("rendered OpenClaw config contains the voice-frontend API-key value")
+		}
+		if manager.options.VoiceFrontend.NeedsSpeech(request) {
+			if ok, err := credentials.Load("voice", manager.options.VoiceFrontend.TTS.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
+				return fmt.Errorf("OpenClaw voice-frontend TTS API key: %w", err)
+			} else if !ok {
+				return fmt.Errorf("OpenClaw voice-frontend TTS API-key environment %q is not set", manager.options.VoiceFrontend.TTS.APIKeyEnv)
+			}
+		}
+	}
 	if value := credentials.Get("model"); len(value) != 0 && bytes.Contains(configuration, value) {
 		return errors.New("rendered OpenClaw config contains the API-key value")
 	}
@@ -257,6 +299,10 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		safeTaskID: safeTaskID(request.TaskID),
 
 		agentIdempotency: agentIdempotency,
+		frontend:         frontend,
+	}
+	if voiceFrontend {
+		active.Audio = request.Audio
 	}
 	active.Credentials = credentials
 	active.Artifacts = &harness.Artifacts{Directory: active.ArtifactDir}
@@ -266,11 +312,15 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		active.Credentials.Clear()
 		return err
 	}
+	args, servicePort := []string{launcherPath, gatewayLauncherPath}, 18789
+	if voiceFrontend {
+		args, servicePort = []string{frontendLauncherPath}, qwenaudio.GatewayPort
+	}
 	active.DeploymentRequest = deployment.Request{
 		Name: active.Name, Image: manager.runtime.Options.Image,
-		Env: []string{"OPENCLAW_CONFIG_PATH=" + configContainerPath}, Args: []string{launcherPath, gatewayLauncherPath},
+		Env: []string{"OPENCLAW_CONFIG_PATH=" + configContainerPath}, Args: args,
 		Labels:    map[string]string{"aries.managed": "true", "aries.kind": "openclaw-harness", "aries.component": "harness", "aries.run": request.RunID, "aries.task": request.TaskID, "aries.attempt": active.AttemptID},
-		Placement: request.Connectivity.Placement, CPU: request.CPU, MemoryMB: request.MemoryMB, ServicePort: 18789,
+		Placement: request.Connectivity.Placement, CPU: request.CPU, MemoryMB: request.MemoryMB, ServicePort: servicePort,
 	}
 	fail := func(primary error) error {
 		err := manager.runtime.Rollback(ctx, active.Occurrence, primary)
@@ -295,16 +345,22 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		return fail(err)
 	}
 	readyCtx, cancel := context.WithTimeout(ctx, manager.runtime.Options.StartTimeout)
-	err = manager.waitReady(readyCtx, active)
+	if voiceFrontend {
+		err = manager.waitFrontendReady(readyCtx, active)
+	} else {
+		err = manager.waitReady(readyCtx, active)
+	}
 	cancel()
 	if err != nil {
 		return fail(err)
 	}
-	gatewayURL, err := manager.gatewayURL(ctx, active)
-	if err != nil {
-		return fail(err)
+	if !voiceFrontend {
+		gatewayURL, err := manager.gatewayURL(ctx, active)
+		if err != nil {
+			return fail(err)
+		}
+		active.gatewayURL = gatewayURL
 	}
-	active.gatewayURL = gatewayURL
 	manager.active = active
 	manager.runtime.Ready()
 	manager.runtime.Options.Logger.WithContext(ctx).WithFields(logrus.Fields{"task_id": active.TaskID, "container": active.Name}).Info("OpenClaw harness started")
@@ -325,6 +381,9 @@ func (manager *Manager) Run(ctx context.Context, instruction string) (core.Harne
 
 	if isRealtimeMode(manager.options.Common.Mode) {
 		return manager.runRealtime(ctx, active, instruction, started)
+	}
+	if manager.options.Common.Mode == ModeVoiceFrontend {
+		return manager.runVoiceFrontend(ctx, active, instruction, started)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, active.AgentTimeout)
 	client, err := manager.newGateway(active.gatewayURL, active.Credentials.Get("gateway"))
@@ -699,8 +758,33 @@ func (manager *Manager) Stop(ctx context.Context) error {
 	return err
 }
 
+// gatewayReadyProbe exits 0 once the Gateway on the port it is given answers
+// ready and the probe runs as the image's unprivileged node user. It has no
+// single quotes, so a shell script can quote it.
+const gatewayReadyProbe = `const http=require("http");const port=Number(process.argv[1]);const r=http.get({host:"127.0.0.1",port,path:"/readyz",timeout:1000},s=>{let b="";s.on("data",c=>b+=c);s.on("end",()=>{try{const j=JSON.parse(b);process.exit(s.statusCode===200&&j.ready===true&&process.getuid()===1000?0:1)}catch{process.exit(1)}})});r.on("timeout",()=>r.destroy());r.on("error",()=>process.exit(1));`
+
+// waitFrontendReady waits for OpenClaw's Gateway (when the frontend has a
+// backend), then for the frontend and its backend.
+func (manager *Manager) waitFrontendReady(ctx context.Context, active *session) error {
+	if active.frontend.Backend != "none" {
+		if err := manager.waitReady(ctx, active); err != nil {
+			return err
+		}
+	}
+	address, err := manager.runtime.Options.Deployment.Address(ctx, active.ID, qwenaudio.GatewayPort)
+	if err != nil {
+		return fmt.Errorf("resolve OpenClaw voice frontend: %w", err)
+	}
+	active.frontendAddress = address
+	active.frontendInputRate, err = qwenaudio.WaitReady(ctx, "OpenClaw", address, active.Credentials.Get("gateway"), active.frontend.Backend,
+		func(ctx context.Context) (bool, error) {
+			return manager.runtime.Options.Deployment.Running(ctx, active.ID)
+		})
+	return err
+}
+
 func (manager *Manager) waitReady(ctx context.Context, active *session) error {
-	probe := `const http=require("http");const port=Number(process.argv[1]);const r=http.get({host:"127.0.0.1",port,path:"/readyz",timeout:1000},s=>{let b="";s.on("data",c=>b+=c);s.on("end",()=>{try{const j=JSON.parse(b);process.exit(s.statusCode===200&&j.ready===true&&process.getuid()===1000?0:1)}catch{process.exit(1)}})});r.on("timeout",()=>r.destroy());r.on("error",()=>process.exit(1));`
+	probe := gatewayReadyProbe
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -745,7 +829,9 @@ func (manager *Manager) runtimeArchive(active *session, configuration []byte) ([
 		"run/aries/gateway-launcher":     {Content: gatewayLauncherScript(), Mode: 0o555},
 		"opt/aries/bin/aries-ssh-client": {Content: clientBytes, Mode: 0o555},
 	}
-	if len(active.Credentials.Get("voice")) != 0 {
+	// The voice-frontend TTS key synthesizes on the host; only realtime
+	// modes hand theirs to OpenClaw.
+	if isRealtimeMode(manager.options.Common.Mode) && len(active.Credentials.Get("voice")) != 0 {
 		files["run/aries/realtime.key"] = harness.ArchiveFile{Content: active.Credentials.Get("voice"), Mode: 0o600}
 	}
 	if len(active.Credentials.Get("extract")) != 0 {
@@ -754,10 +840,6 @@ func (manager *Manager) runtimeArchive(active *session, configuration []byte) ([
 	for _, hostVar := range mcpHostVars {
 		files["run/aries/mcp_"+hostVar+".key"] = harness.ArchiveFile{Content: active.Credentials.MCPFiles()[hostVar], Mode: 0o600}
 	}
-	for name, file := range files {
-		file.UID, file.GID = 1000, 1000
-		files[name] = file
-	}
 	directories := []harness.ArchiveDirectory{
 		{Name: "run/aries", Mode: 0o700, UID: 1000, GID: 1000},
 		{Name: "run/aries/ssh", Mode: 0o700, UID: 1000, GID: 1000},
@@ -765,6 +847,17 @@ func (manager *Manager) runtimeArchive(active *session, configuration []byte) ([
 		{Name: "opt/aries/bin", Mode: 0o755, UID: 1000, GID: 1000},
 		{Name: "home/node/.openclaw", Mode: 0o700, UID: 1000, GID: 1000},
 		{Name: "home/node/.openclaw/.aries", Mode: 0o700, UID: 1000, GID: 1000},
+	}
+	if active.frontend != nil {
+		frontendDirectories, err := manager.frontendArchive(active, files)
+		if err != nil {
+			return nil, err
+		}
+		directories = append(directories, frontendDirectories...)
+	}
+	for name, file := range files {
+		file.UID, file.GID = 1000, 1000
+		files[name] = file
 	}
 	return harness.StageArchive(directories, files)
 }
