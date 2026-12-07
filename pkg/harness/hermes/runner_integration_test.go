@@ -19,9 +19,11 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
+	benchmarkwiring "github.com/hyscale-lab/aries/internal/app/wiring/benchmark"
 	bridgewiring "github.com/hyscale-lab/aries/internal/app/wiring/bridge"
 	deploymentwiring "github.com/hyscale-lab/aries/internal/app/wiring/deployment"
 	"github.com/hyscale-lab/aries/internal/testutil/dockerroute"
+	"github.com/hyscale-lab/aries/pkg/benchmark/fdbv3"
 	"github.com/hyscale-lab/aries/pkg/benchmark/terminalbench"
 	managedbridge "github.com/hyscale-lab/aries/pkg/bridge"
 	"github.com/hyscale-lab/aries/pkg/config"
@@ -132,11 +134,27 @@ func TestGatewayCancelsDuringSandboxCommand(t *testing.T) {
 // The voice-frontend route through real containers: qwen-audio's Gateway in
 // the derived image starts Hermes over ACP with ARIES's rendered config, the
 // control condition submits the instruction as a Task, and Hermes's terminal
-// call reaches the sandbox through the real SSH bridge. The frontend's
+// call reaches the sandbox through the real SSH bridge. The sandbox is
+// FDB-v3's tool-server image, the benchmark this mode is for, which needs a
+// prepared FDB-v3 root (`aries setup` on an fdbv3 profile). The frontend's
 // realtime endpoint is a refused loopback port, so nothing leaves the host.
 func TestRunnerThroughRealVoiceFrontendBackendDirect(t *testing.T) {
-	versions, err := config.LoadVersions(filepath.Join("..", "..", "..", "configs", "versions.json"))
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
+		t.Fatal(err)
+	}
+	versions, err := config.LoadVersions(filepath.Join(root, "configs", "versions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs, err := fdbv3.Images(filepath.Join(root, ".cache", "fdbv3"), benchmarkwiring.FDBv3Pins(versions.FDBv3))
+	if err != nil {
+		t.Fatalf("FDB-v3 tool image needs a prepared root (run aries setup on an fdbv3 profile): %v", err)
+	}
+	tools := specs[0]
+	toolsCtx, toolsCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer toolsCancel()
+	if err := dockerdeployment.BuildImage(toolsCtx, "", tools.Image, tools.Dockerfile, tools.Files, tools.BuildArgs); err != nil {
 		t.Fatal(err)
 	}
 	base := preparedImage(t, integrationImage)
@@ -153,13 +171,17 @@ func TestRunnerThroughRealVoiceFrontendBackendDirect(t *testing.T) {
 	if err := dockerdeployment.BuildImage(buildCtx, "", image, VoiceFrontendDockerfile, VoiceFrontendContext(), args); err != nil {
 		t.Fatal(err)
 	}
-	runHermesBridgeScenarioWith(t, "hermes-ssh", false, 1, false, image, func(options *Options) {
-		options.Common.Mode = ModeVoiceFrontend
-		options.VoiceFrontend = qwenaudio.Options{
-			Condition: qwenaudio.BackendDirect,
-			Frontend:  qwenaudio.Frontend{Provider: "openai", URL: "ws://127.0.0.1:9/v1/realtime"},
-			APIKeyEnv: "ARIES_TEST_FRONTEND_KEY", ListenAfter: 80 * time.Second, QuietDuration: 2 * time.Second,
-		}
+	runHermesBridgeScenarioWith(t, "hermes-ssh", false, 1, false, scenarioOptions{
+		image:       image,
+		environment: &core.Environment{Image: tools.Image, Workdir: "/workspace"},
+		configure: func(options *Options) {
+			options.Common.Mode = ModeVoiceFrontend
+			options.VoiceFrontend = qwenaudio.Options{
+				Condition: qwenaudio.BackendDirect,
+				Frontend:  qwenaudio.Frontend{Provider: "openai", URL: "ws://127.0.0.1:9/v1/realtime"},
+				APIKeyEnv: "ARIES_TEST_FRONTEND_KEY", ListenAfter: 80 * time.Second, QuietDuration: 2 * time.Second,
+			}
+		},
 	})
 }
 
@@ -168,12 +190,20 @@ func runHermesBridgeScenario(t *testing.T, bridgeType string, cancelCommand bool
 	if len(derivedImage) > 0 {
 		image = derivedImage[0]
 	}
-	runHermesBridgeScenarioWith(t, bridgeType, cancelCommand, repetitions, reasoning, image, nil)
+	runHermesBridgeScenarioWith(t, bridgeType, cancelCommand, repetitions, reasoning, scenarioOptions{image: image})
 }
 
-// runHermesBridgeScenarioWith runs the scenario on derivedImage (the pinned
-// image when empty), with configure adjusting the harness options.
-func runHermesBridgeScenarioWith(t *testing.T, bridgeType string, cancelCommand bool, repetitions int, reasoning bool, derivedImage string, configure func(*Options)) {
+// scenarioOptions vary the bridge scenario: image is the harness image (the
+// pinned one when empty), configure adjusts the harness options, and
+// environment replaces the default sandbox, Terminal-Bench 2's fix-git.
+type scenarioOptions struct {
+	image       string
+	configure   func(*Options)
+	environment *core.Environment
+}
+
+func runHermesBridgeScenarioWith(t *testing.T, bridgeType string, cancelCommand bool, repetitions int, reasoning bool, scenario scenarioOptions) {
+	derivedImage, configure := scenario.image, scenario.configure
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	api, err := client.New(client.FromEnv)
@@ -192,15 +222,21 @@ func runHermesBridgeScenarioWith(t *testing.T, bridgeType string, cancelCommand 
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture, err := terminalbench.New(terminalbench.Options{Root: filepath.Join(root, terminalbench.DefaultRoot), TaskIDs: []string{"fix-git"}, Revision: versions.TerminalBench2.Revision, OutputDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
+	environment, workdir := scenario.environment, ""
+	if environment == nil {
+		fixture, err := terminalbench.New(terminalbench.Options{Root: filepath.Join(root, terminalbench.DefaultRoot), TaskIDs: []string{"fix-git"}, Revision: versions.TerminalBench2.Revision, OutputDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks, err := fixture.Tasks(ctx)
+		if err != nil || len(tasks) != 1 {
+			t.Fatalf("load sandbox fixture: %v", err)
+		}
+		environment, workdir = &tasks[0].Environment, "/app/personal-site"
+	} else {
+		workdir = environment.Workdir
 	}
-	tasks, err := fixture.Tasks(ctx)
-	if err != nil || len(tasks) != 1 {
-		t.Fatalf("load sandbox fixture: %v", err)
-	}
-	for _, image := range []string{versions.Hermes.Image, tasks[0].Environment.Image} {
+	for _, image := range []string{versions.Hermes.Image, environment.Image} {
 		if _, err := api.ImageInspect(ctx, image); err != nil {
 			t.Fatalf("required prepared image %s: %v", image, err)
 		}
@@ -267,7 +303,7 @@ func runHermesBridgeScenarioWith(t *testing.T, bridgeType string, cancelCommand 
 			}
 			if !observed {
 				toolResponses.Add(1)
-				command := "test ! -e /tmp/aries-private-verifier && test ! -e " + modelKeyPath + " && test \"$(pwd)\" = /app/personal-site && printf 'ARIES_HERMES_BRIDGE_OK\\n' > /tmp/aries-hermes-proof && cat /tmp/aries-hermes-proof"
+				command := "test ! -e /tmp/aries-private-verifier && test ! -e " + modelKeyPath + " && test \"$(pwd)\" = " + workdir + " && printf 'ARIES_HERMES_BRIDGE_OK\\n' > /tmp/aries-hermes-proof && cat /tmp/aries-hermes-proof"
 				if cancelCommand {
 					command += "; sleep 600"
 				}
@@ -360,7 +396,7 @@ func runHermesBridgeScenarioWith(t *testing.T, bridgeType string, cancelCommand 
 	if err := os.WriteFile(verifier, []byte("test \"$(cat /tmp/aries-hermes-proof)\" = ARIES_HERMES_BRIDGE_OK\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	benchmark := &hermesRunnerBenchmark{api: api, harness: harness, verifier: verifier, task: core.Task{ID: "hermes-bridge", Instruction: "Use the terminal tool to write ARIES_HERMES_BRIDGE_OK to /tmp/aries-hermes-proof, then report completion.", Timeout: taskTimeout, Environment: tasks[0].Environment}}
+	benchmark := &hermesRunnerBenchmark{api: api, harness: harness, verifier: verifier, task: core.Task{ID: "hermes-bridge", Instruction: "Use the terminal tool to write ARIES_HERMES_BRIDGE_OK to /tmp/aries-hermes-proof, then report completion.", Timeout: taskTimeout, Environment: *environment}}
 	modelConfig := core.ModelConfig{Provider: "openai", BaseURL: "http://127.0.0.1/v1", Model: "aries-deterministic", APIKeyEnv: "ARIES_TEST_MODEL_KEY"}
 	if reasoning {
 		modelConfig.Provider, modelConfig.Model, modelConfig.ReasoningEffort = "deepseek", "deepseek-flash", "high"
