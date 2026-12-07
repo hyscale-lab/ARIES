@@ -26,6 +26,23 @@
     "repository_url": "https://github.com/hkust-nlp/Toolathlon.git",
     "revision": "9be8d8fe07a497b18ee61e3f2ae694e9797f39eb"
   },
+  "fdbv3": {
+    "code_url": "https://github.com/DanielLin94144/Full-Duplex-Bench/archive/35c6a95dfb0070341b148498d590b589e0f0ce55.tar.gz",
+    "code_revision": "35c6a95dfb0070341b148498d590b589e0f0ce55",
+    "code_sha256": "d63ea66e001280314b0c8160d6f0e22b4902be647f19b3726078860ac10b4a22",
+    "data_url": "https://drive.usercontent.google.com/download?id=1SO_4MTazWQ_jvCx0dtmpQ-t40bdd07yz&export=download&confirm=t",
+    "data_sha256": "37545bd896f81718136598cf5be25d42ea9aa22efcd91f58370938d05d7d672f",
+    "base_image": "docker.io/library/python:3.10.20-slim-bookworm",
+    "mcp": "1.30.0",
+    "torch": "2.11.0",
+    "nemo_toolkit": "2.7.3",
+    "openai": "2.31.0",
+    "pydub": "0.25.1",
+    "python_dotenv": "1.2.2",
+    "asr_model": "nvidia/parakeet-tdt-0.6b-v2",
+    "asr_model_revision": "1b149a3589351c96ddb101709fe7dd9c7069572f",
+    "asr_model_sha256": "d99e39955c9d3d0350d8fb7c75e40c64a2b2eaeb003883d7c941fd2e8747b28c"
+  },
   "openclaw": {
     "image": "ghcr.io/openclaw/openclaw:2026.7.1"
   },

@@ -616,7 +616,8 @@ func TestCheckedInProfilesLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(path, "realtime") {
+			// A voice-frontend profile names its realtime frontend model.
+			if strings.Contains(path, "realtime") && cfg.Harness.Mode != "voice-frontend" {
 				if cfg.Harness.Mode != "realtime" || cfg.Harness.Realtime.TTS.APIKeyEnv != "OPENAI_API_KEY" || cfg.Harness.Realtime.ChunkDuration != 50*time.Millisecond {
 					t.Fatalf("%s realtime harness: %#v", path, cfg.Harness)
 				}
