@@ -1084,3 +1084,40 @@ func TestJudgeSharedModelSettings(t *testing.T) {
 		t.Fatal("accepted explicit reasoning for unsupported provider")
 	}
 }
+
+func TestHermesVoiceFrontendConfigValidationAndResolution(t *testing.T) {
+	voice := strings.Replace(validConfig, `"harness":{"type":"openclaw"}`, `"harness":{"type":"hermes","mode":"voice-frontend","voice_frontend":{"frontend":{"provider":"openai","model":"gpt-realtime-2.1","instructions":"Use the tools.\nNever ask."},"listen_after":"90s","quiet_duration":"4s"}}`, 1)
+	voice = strings.Replace(voice, `"bridge":{"type":"openclaw-ssh"}`, `"bridge":{"type":"hermes-ssh"}`, 1)
+	cfg, err := Decode(strings.NewReader(voice))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Harness.VoiceFrontend
+	if got == nil || got.Condition != VoiceFrontendDelegated || got.Frontend.APIKeyEnv != "OPENAI_API_KEY" || got.TTS.APIKeyEnv != "OPENAI_API_KEY" || got.ListenAfter != 90*time.Second || got.QuietDuration != 4*time.Second {
+		t.Fatalf("harness voice_frontend = %#v", got)
+	}
+	dashscope := strings.Replace(voice, `"provider":"openai","model":"gpt-realtime-2.1"`, `"provider":"dashscope"`, 1)
+	if cfg, err = Decode(strings.NewReader(dashscope)); err != nil || cfg.Harness.VoiceFrontend.Frontend.APIKeyEnv != "DASHSCOPE_API_KEY" {
+		t.Fatalf("dashscope frontend = %#v, %v", cfg.Harness.VoiceFrontend, err)
+	}
+
+	for name, input := range map[string]string{
+		"openclaw":           strings.Replace(strings.Replace(voice, `"type":"hermes"`, `"type":"openclaw"`, 1), `"type":"hermes-ssh"`, `"type":"openclaw-ssh"`, 1),
+		"missing block":      strings.Replace(voice, `,"voice_frontend":{"frontend":{"provider":"openai","model":"gpt-realtime-2.1","instructions":"Use the tools.\nNever ask."},"listen_after":"90s","quiet_duration":"4s"}`, ``, 1),
+		"block in agent":     strings.Replace(voice, `"mode":"voice-frontend"`, `"mode":"agent"`, 1),
+		"uncatalogued model": strings.Replace(voice, `"gpt-realtime-2.1"`, `"gpt-realtime-1.5"`, 1),
+		"unknown provider":   strings.Replace(voice, `"provider":"openai","model"`, `"provider":"minicpm","model"`, 1),
+		"unknown condition":  strings.Replace(voice, `"frontend":{`, `"condition":"both","frontend":{`, 1),
+		"multi-line model":   strings.Replace(voice, `"gpt-realtime-2.1"`, `"gpt\nrealtime"`, 1),
+		"http base url":      strings.Replace(voice, `"model":"gpt-realtime-2.1"`, `"model":"gpt-realtime-2.1","base_url":"https://api.openai.com/v1/realtime"`, 1),
+		"bad listen_after":   strings.Replace(voice, `"listen_after":"90s"`, `"listen_after":"0s"`, 1),
+		"transcribe block":   strings.Replace(voice, `"voice_frontend":`, `"voice_transcribe":{"stt":{"provider":"openai"}},"voice_frontend":`, 1),
+		"invalid key env":    strings.Replace(voice, `"model":"gpt-realtime-2.1"`, `"model":"gpt-realtime-2.1","api_key_env":"NOT-A-NAME"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Decode(strings.NewReader(input)); err == nil {
+				t.Fatal("expected rejection")
+			}
+		})
+	}
+}

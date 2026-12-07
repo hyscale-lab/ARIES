@@ -1,6 +1,6 @@
 # Voice Modes
 
-Three voice-oriented harness modes are currently supported. In each voice mode, the task prompt is synthesized into `voice-instruction.wav` at the start of the task run.
+Four voice-oriented harness modes are currently supported. In each voice mode, the task prompt is synthesized into `voice-instruction.wav` at the start of the task run, unless the benchmark supplies a recording (`Task.Audio`), which only `voice-frontend` accepts.
 
 ## OpenClaw `realtime`
 
@@ -98,3 +98,80 @@ Main artifacts:
 - `harness/voice-transcript.txt` - final transcript passed to the agent.
 - `harness/voice-result.json` - STT result, transcript, agent input, and agent
   output.
+
+## Hermes `voice-frontend`
+
+Use:
+
+```json
+"harness": {
+  "type": "hermes",
+  "mode": "voice-frontend",
+  "voice_frontend": {
+    "condition": "delegated",
+    "frontend": { "provider": "openai", "model": "gpt-realtime-2.1" },
+    "tts": { "provider": "openai" }
+  }
+}
+```
+
+This mode measures a realtime voice frontend that keeps talking to the user and
+delegates work to a backend agent, the design of
+[qwen-audio-agent](https://github.com/QwenAudio/qwen-audio-agent). Its Gateway
+runs in the harness runtime with the pinned release and starts Hermes itself
+over ACP (`hermes acp`), with the configuration ARIES renders, so Hermes's tool
+calls still reach the sandbox through the Hermes bridge. ARIES's simulated user
+connects to the Gateway as a client over its WebSocket protocol.
+
+The simulated user plays the instruction audio in real time, in 20 ms chunks
+followed by 1.5 s of silence, and does not react to what it hears, like a
+benchmark's pre-recorded user. It plays the frontend's audio as a loudspeaker
+would, acknowledging playback so that the Gateway announces Task results;
+declines questions from the backend; and records what it heard on the
+instruction audio's timeline. That recording is the run's
+[spoken response](design/benchmark.md#spoken-tasks-and-responses), passed to the
+benchmark for evaluation even when the run fails.
+
+Conditions:
+
+- `delegated` (default): the frontend hears the task and decides whether and
+  how to delegate it with its `spawn_thinking` tool. The delegated text is the
+  frontend's rewording, recorded in `frontend-result.json`.
+- `frontend-direct`: no agent runs; the frontend calls the task's MCP tools
+  itself, through a loopback relay to the sandbox's servers.
+- `backend-direct`: a control that skips the frontend: the text instruction is
+  submitted to Hermes as a Gateway Task.
+
+The session ends when the input has been played, nothing is playing, every
+Task is final with its result announced, and the Gateway has been quiet for
+`quiet_duration`; or when `listen_after` has passed since the input ended; or at
+the agent timeout. With a backend, the harness outcome is a success only if a
+Task completed. The Gateway reports a backend model failure as a completed Task
+whose result is the error, so read the result text as well as the status.
+
+The frontend can only talk and delegate: the Gateway's web search, URL fetch,
+knowledge, notes, recall, reminders, memory extraction, and computer use are
+off. The Gateway still adds two things the text route lacks: it prefixes the
+delegated text with its own backend profile (about 1.4 KB), and it gives Hermes
+its coordination tools (`session_start`, `session_send`, and others) over MCP.
+Record both as method differences when comparing with text runs. Hermes's own
+tools match the text route: the image patches the pinned ACP adapter to use
+ARIES's `platform_toolsets` and `disabled_toolsets` instead of its fixed
+`hermes-acp` set; see [the implementation](implementation/harnesses.md#hermes-voice-frontend).
+
+**Timeout semantics:** one end-to-end session, like OpenClaw `realtime`. The
+realtime provider is contacted as soon as the session opens, even in
+`backend-direct`.
+
+Main artifacts, besides Hermes's own:
+
+- `harness/voice-instruction.{txt,wav,wav.meta.json}` - only when the task had
+  no recording and the instruction was synthesized.
+- `harness/response.wav` - what the simulated user heard, mono PCM16 at the
+  frontend's output rate, starting at the first instruction chunk.
+- `harness/frontend-events.jsonl` - every Gateway event with its receive time;
+  audio payloads are replaced by their size.
+- `harness/frontend-result.json` - the condition, input and output rates, stream
+  start, input end, first frontend audio, first delegation, end reason, user
+  and frontend transcripts, tool calls, delegated texts, final Task snapshots,
+  declined backend questions, and errors.

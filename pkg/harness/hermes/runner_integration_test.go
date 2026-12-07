@@ -27,6 +27,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/config"
 	"github.com/hyscale-lab/aries/pkg/core"
 	dockerdeployment "github.com/hyscale-lab/aries/pkg/deployment/docker"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/hyscale-lab/aries/pkg/runner"
 	tasksandbox "github.com/hyscale-lab/aries/pkg/sandbox"
 	"github.com/moby/moby/client"
@@ -128,7 +129,51 @@ func TestGatewayCancelsDuringSandboxCommand(t *testing.T) {
 	runHermesBridgeScenario(t, "hermes-ssh", true, 1, false)
 }
 
+// The voice-frontend route through real containers: qwen-audio's Gateway in
+// the derived image starts Hermes over ACP with ARIES's rendered config, the
+// control condition submits the instruction as a Task, and Hermes's terminal
+// call reaches the sandbox through the real SSH bridge. The frontend's
+// realtime endpoint is a refused loopback port, so nothing leaves the host.
+func TestRunnerThroughRealVoiceFrontendBackendDirect(t *testing.T) {
+	versions, err := config.LoadVersions(filepath.Join("..", "..", "..", "configs", "versions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := preparedImage(t, integrationImage)
+	image, err := VoiceFrontendImage(base, versions.Hermes.QwenAudioAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := VoiceFrontendBuildArgs(base, versions.Hermes.QwenAudioAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	if err := dockerdeployment.BuildImage(buildCtx, "", image, VoiceFrontendDockerfile, VoiceFrontendContext(), args); err != nil {
+		t.Fatal(err)
+	}
+	runHermesBridgeScenarioWith(t, "hermes-ssh", false, 1, false, image, func(options *Options) {
+		options.Common.Mode = ModeVoiceFrontend
+		options.VoiceFrontend = VoiceFrontendOptions{
+			Condition: FrontendBackendDirect,
+			Frontend:  qwenaudio.Frontend{Provider: "openai", URL: "ws://127.0.0.1:9/v1/realtime"},
+			APIKeyEnv: "ARIES_TEST_FRONTEND_KEY", ListenAfter: 80 * time.Second, QuietDuration: 2 * time.Second,
+		}
+	})
+}
+
 func runHermesBridgeScenario(t *testing.T, bridgeType string, cancelCommand bool, repetitions int, reasoning bool, derivedImage ...string) {
+	image := ""
+	if len(derivedImage) > 0 {
+		image = derivedImage[0]
+	}
+	runHermesBridgeScenarioWith(t, bridgeType, cancelCommand, repetitions, reasoning, image, nil)
+}
+
+// runHermesBridgeScenarioWith runs the scenario on derivedImage (the pinned
+// image when empty), with configure adjusting the harness options.
+func runHermesBridgeScenarioWith(t *testing.T, bridgeType string, cancelCommand bool, repetitions int, reasoning bool, derivedImage string, configure func(*Options)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	api, err := client.New(client.FromEnv)
@@ -277,11 +322,10 @@ func runHermesBridgeScenario(t *testing.T, bridgeType string, cancelCommand bool
 		}
 	})
 	image := versions.Hermes.Image
-	if len(derivedImage) > 0 {
-		image = derivedImage[0]
+	if derivedImage != "" {
+		image = derivedImage
 	}
-	manager, err := New(Options{Runtime: harnesscommon.RuntimeOptions{
-
+	options := Options{Runtime: harnesscommon.RuntimeOptions{
 		Deployment:     integrationDeployment(t),
 		Image:          image,
 		OutputDir:      output,
@@ -289,7 +333,11 @@ func runHermesBridgeScenario(t *testing.T, bridgeType string, cancelCommand bool
 		AgentTimeout:   90 * time.Second,
 		CleanupTimeout: 45 * time.Second,
 		APIKeyLookup:   func(string) ([]byte, bool) { return []byte(key), true },
-	}})
+	}}
+	if configure != nil {
+		configure(&options)
+	}
+	manager, err := New(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +406,7 @@ func runHermesBridgeScenario(t *testing.T, bridgeType string, cancelCommand bool
 			t.Errorf("shared run network disappeared between tasks: %v", err)
 		}
 		if !cancelCommand {
-			if len(derivedImage) > 0 {
+			if derivedImage != "" {
 				assertToolSpan(t, filepath.Join(output, benchmark.task.ID, "harness", "telemetry", "otel-spans.jsonl"), "tool.terminal", "aries-terminal")
 			}
 			trajectory, err := os.ReadFile(filepath.Join(output, benchmark.task.ID, "harness", "telemetry", "sessions.jsonl"))
