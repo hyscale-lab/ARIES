@@ -221,7 +221,7 @@ func TestPinnedDockerGoldAndEmptyPatch(t *testing.T) {
 				t.Fatalf("start background agent process: result=%#v error=%v", background, backgroundErr)
 			}
 			fresh := &managerEvaluationSandboxes{manager: manager, runID: "swebenchpro-e2e", taskID: tasks[0].ID}
-			evaluation, evalErr := benchmark.Evaluate(ctx, tasks[0], live, fresh)
+			evaluation, evalErr := benchmark.Evaluate(ctx, tasks[0], live, fresh, nil)
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			stopErr := fresh.stop(cleanupCtx)
 			if err := manager.Stop(cleanupCtx, live); err != nil {

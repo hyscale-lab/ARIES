@@ -514,7 +514,7 @@ func TestEvaluateRestoresTheGraderAndScoresTheResult(t *testing.T) {
 			sandbox.files[trajectoryPath] = true
 			sandbox.events = nil
 
-			evaluation, err := benchmark.Evaluate(context.Background(), task, sandbox, nil)
+			evaluation, err := benchmark.Evaluate(context.Background(), task, sandbox, nil, nil)
 			if testCase.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), testCase.wantErr) {
 					t.Fatalf("err = %v", err)
@@ -566,7 +566,7 @@ func TestEvaluateReinstallsTheEvaluatorCodeBeforeGrading(t *testing.T) {
 	sandbox.files[evalResultPath] = true // the rewrite's own {"pass": true}
 	sandbox.events = nil
 
-	evaluation, err := benchmark.Evaluate(context.Background(), task, sandbox, nil)
+	evaluation, err := benchmark.Evaluate(context.Background(), task, sandbox, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestEvaluateRefusesAnAlteredRuntime(t *testing.T) {
 			sandbox.runtimeManifest = testCase.manifest
 			sandbox.events = nil
 
-			evaluation, err := benchmark.Evaluate(context.Background(), task, sandbox, nil)
+			evaluation, err := benchmark.Evaluate(context.Background(), task, sandbox, nil, nil)
 			if err == nil || !strings.Contains(err.Error(), "evaluator runtime changed while the agent ran") {
 				t.Fatalf("err = %v", err)
 			}
@@ -740,7 +740,7 @@ func TestPrepareAndEvaluateOverlayTheCredentials(t *testing.T) {
 	sandbox.files[evalResultPath] = true
 	sandbox.files[trajectoryPath] = true
 	sandbox.events = nil
-	evaluation, err := benchmark.Evaluate(context.Background(), task, sandbox, nil)
+	evaluation, err := benchmark.Evaluate(context.Background(), task, sandbox, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -794,7 +794,7 @@ func TestPrepareAndEvaluateOverlayTheCredentials(t *testing.T) {
 	sandbox.evalResult = `{"pass": null, "details": "token ghp_example123 was refused"}`
 	sandbox.files[evalResultPath] = true
 	sandbox.files[trajectoryPath] = true
-	evaluation, err = benchmark.Evaluate(context.Background(), task, sandbox, nil)
+	evaluation, err = benchmark.Evaluate(context.Background(), task, sandbox, nil, nil)
 	if (err != nil && strings.Contains(err.Error(), "ghp_example123")) || !strings.Contains(evaluation.Error, "token "+redactedValue+" was refused") {
 		t.Fatalf("evaluation error = %q, err = %v", evaluation.Error, err)
 	}

@@ -5,7 +5,7 @@ and [lifecycle](architecture.md#task-lifecycle).
 
 | Role | Required boundary |
 | --- | --- |
-| Benchmark | Own tasks, sanitization, private verifiers, and independent upstream evaluation. |
+| Benchmark | Own tasks (text or spoken audio), sanitization, private verifiers, and independent upstream evaluation, including of a recorded spoken response. |
 | AgentHarness | Own the agent runtime, model interaction, and private evidence; retain distinct telemetry entries. |
 | ToolSandbox | Keep the task environment live through evaluation; create fresh Runner-owned evaluation sandboxes from it on request. |
 | ToolBridge | Grant temporary access to one exact sandbox; confirm revocation. |
@@ -39,6 +39,9 @@ and [lifecycle](architecture.md#task-lifecycle).
   for completed calls; leave sandbox processes intact for evaluation. DSH teardown
   must retain process/output ownership until handoff succeeds and preserve explicit
   job cancellation. Apply the [cancellation/cleanup distinction](design.md).
+- Only a mode that plays audio accepts `Task.Audio`; other modes refuse it at
+  `Start`. `HarnessResult.Response` is recorded outside agent reach, reaches
+  `Evaluate` only after both isolation gates, and is untrusted candidate output.
 - Preserve benchmark pins, candidate sanitization, verifier privacy, required checks,
   and score meaning. Follow upstream evaluation, including fresh-sandbox methods
   where required; see [benchmark contracts](../docs/design/benchmark.md).

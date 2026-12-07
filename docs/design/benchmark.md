@@ -11,9 +11,9 @@ The [interface](../../pkg/runner/interfaces.go) has three operations:
 
 | Operation | Meaning |
 | --- | --- |
-| `Tasks(context.Context) ([]core.Task, error)` | Load task instructions, environment requirements, and timeouts. Keep verifier inputs out of returned agent-visible data. |
+| `Tasks(context.Context) ([]core.Task, error)` | Load task instructions, environment requirements, and timeouts. Keep verifier inputs out of returned agent-visible data. A task may carry a benchmark-owned spoken instruction in `Audio` instead of, or besides, text. |
 | `PrepareSandbox(context.Context, core.Task, Sandbox) error` | Prepare and sanitize the started sandbox before bridge access. Confirm private or stale output paths are absent; fail closed if preparation cannot establish its conditions. |
-| `Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes) (core.Evaluation, error)` | Evaluate after confirmed harness termination and bridge revocation, in the live task sandbox or in fresh sandboxes started through `EvaluationSandboxes` when the original evaluator uses a clean environment. Preserve benchmark scoring semantics and return infrastructure errors separately from ordinary failed outcomes. |
+| `Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes, *core.Response) (core.Evaluation, error)` | Evaluate after confirmed harness termination and bridge revocation, in the live task sandbox or in fresh sandboxes started through `EvaluationSandboxes` when the original evaluator uses a clean environment. The `Response` argument is the agent's recorded speech, or nil; benchmarks that grade sandbox state ignore it. Preserve benchmark scoring semantics and return infrastructure errors separately from ordinary failed outcomes. |
 
 Concrete implementations own their loaded task metadata, pinned input validation,
 private verifier files, judge credentials, and evaluation artifacts. Runner owns
@@ -44,6 +44,28 @@ prevent grading; confirmed isolation is necessary but does not promise evaluatio
 completion. Isolation and cleanup use bounded contexts independent of run
 cancellation. Implementations must honor the contexts supplied to external work
 and release any temporary private staging even on failure.
+
+## Spoken tasks and responses
+
+A benchmark whose input is speech sets `Task.Audio` to a WAV file it owns on
+the Runner host; Runner passes it to the harness in `HarnessRequest.Audio`, and
+the task may leave `Instruction` empty. Only a harness mode that plays audio
+accepts such a request; every other mode refuses it at `Start`, so the task
+fails as unsupported instead of running without its input. Profile validation
+rejects a benchmark whose tasks are spoken paired with such a mode before any
+runtime starts.
+
+When the answer is the agent's speech rather than sandbox state, the harness's
+simulated user records that speech on the instruction audio's timeline and
+returns it as `HarnessResult.Response`: a mono WAV whose first sample coincides
+with `StreamStart`, plus an optional event log. The recorder is ARIES code
+outside the agent's reach. Runner passes the response to `Evaluate` only after
+both isolation gates, exactly as it exposes the sandbox. The benchmark treats
+it as untrusted candidate output: it bounds and copies the files, never executes
+them, and applies its own methodology, such as a fixed response window. Because
+evaluation is independent of harness success, the response may be partial or
+nil after a failed run; the benchmark scores what was recorded, as its original
+method treats silence.
 
 Verifier tests and solutions remain private until both isolation gates succeed.
 Host-side judges retain reference reports and rubrics on the host throughout;
