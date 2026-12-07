@@ -18,7 +18,7 @@ This page summarizes capabilities and limitations. Use the
 | Category | Supported implementation | Guide |
 | --- | --- | --- |
 | Agent harness | **OpenClaw** — text, realtime, and voice-transcribe modes; web tools and configurable subagent spawning | [Harness configuration](configuration.md), [realtime mode](configuration.md#realtime-openclaw-mode), [voice guide](voice_mode.md) |
-| Agent harness | **Hermes** — text and voice-transcribe modes through its native Gateway; web tools, context compaction, and custom request bodies for compatible backends | [Hermes configuration](configuration.md#hermes-context-window-compaction-and-request-extra-body), [voice guide](voice_mode.md) |
+| Agent harness | **Hermes** — text and voice-transcribe modes through its native Gateway, and voice-frontend mode behind qwen-audio-agent's realtime voice frontend over ACP (Docker only); web tools, context compaction, and custom request bodies for compatible backends | [Hermes configuration](configuration.md#hermes-context-window-compaction-and-request-extra-body), [voice-frontend mode](configuration.md#voice-frontend-hermes-mode), [voice guide](voice_mode.md) |
 | Agent harness | **Codex** — text only; unmodified CLI `0.157.1` with its native remote executor; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
 | Benchmark | **Terminal-Bench 2** — verifier-based terminal tasks | [Quick start](quick-start.md) |
 | Benchmark | **Deep Research Bench** — open-ended research reports with RACE grading and optional FACT citation checking; grading can be disabled | [Benchmark guide](benchmarks/deep-research-bench.md) |
@@ -69,6 +69,10 @@ guides above.
   it. Codex accepts `model.context_length`, `model.reasoning_effort`, and
   `harness.subagents`, but no other generation, voice, web, MCP, or compaction
   settings.
+- Voice-frontend mode is Hermes-only, Docker-only, and needs a realtime-frontend
+  credential; with the OpenAI provider it accepts only `gpt-realtime-2.1`. It is
+  the only mode that accepts benchmark audio, which Full-Duplex-Bench v3
+  requires. See [voice modes](voice_mode.md#hermes-voice-frontend).
 - Realtime mode is OpenClaw-only and needs a separate TTS credential. See the
   [realtime setup](configuration.md#realtime-openclaw-mode).
 - External model servers are operated separately from ARIES. ARIES does not

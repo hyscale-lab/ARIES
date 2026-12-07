@@ -488,6 +488,18 @@ func containerEnvironment(endpoint core.ToolEndpoint, workdir string, terminalTi
 // container config. extractEnabled additionally exports the Tavily key
 // staged at extractKeyPath, under Hermes's fixed tavilyAPIKeyEnv name.
 func gatewayLauncherScript(apiKeyEnv string, extractEnabled bool, mcpHostVars ...string) []byte {
+	script := string(launcherExports(apiKeyEnv, extractEnabled, mcpHostVars...))
+	script += `API_SERVER_KEY="$(cat ` + gatewayKeyPath + `)"
+export API_SERVER_KEY
+exec hermes gateway run --no-supervise --external-supervisor
+`
+	return []byte(script)
+}
+
+// launcherExports is the start of every Hermes runtime launcher: it exports
+// the staged model, extract and MCP secrets so Hermes, however it is
+// started, inherits them without their values appearing in rendered files.
+func launcherExports(apiKeyEnv string, extractEnabled bool, mcpHostVars ...string) []byte {
 	script := `#!/bin/sh
 set -eu
 `
@@ -517,10 +529,6 @@ fi
 export ` + hostVar + `
 `
 	}
-	script += `API_SERVER_KEY="$(cat ` + gatewayKeyPath + `)"
-export API_SERVER_KEY
-exec hermes gateway run --no-supervise --external-supervisor
-`
 	return []byte(script)
 }
 

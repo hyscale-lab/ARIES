@@ -12,7 +12,9 @@ and [lifecycle](architecture.md#task-lifecycle).
 
 - Keep implementations independent; a paired bridge may consume a narrow sandbox
   capability. Pair OpenClaw with `openclaw-ssh`, Codex with `codex-ssh`, and
-  Hermes with `hermes-ssh` or `hermes-grpc`; one transport serves a run.
+  Hermes with `hermes-ssh` or `hermes-grpc`; one transport serves a run. When
+  voice-frontend starts Hermes over ACP, keep its tools and bridge routing equal
+  to the gateway route.
   Configure harness-generated per-user state (such as default `HOME`) outside
   the task workdir; preserve explicit native per-call overrides.
 - Preserve shell bodies and native protocol semantics; adapt provider-owned path

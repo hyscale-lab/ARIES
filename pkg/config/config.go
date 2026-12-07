@@ -268,8 +268,12 @@ type HarnessConfig struct {
 	Mode            string                       `json:"mode,omitempty"`
 	Realtime        HarnessRealtimeConfig        `json:"realtime,omitempty"`
 	VoiceTranscribe HarnessVoiceTranscribeConfig `json:"voice_transcribe,omitempty"`
-	WebSearch       HarnessWebSearchConfig       `json:"web_search,omitempty"`
-	Subagents       HarnessSubagentsConfig       `json:"subagents,omitempty"`
+	// VoiceFrontend configures harness.mode "voice-frontend": a realtime voice
+	// frontend (qwen-audio-agent) in front of the agent, which it reaches over
+	// ACP. Valid only in that mode, which requires Hermes.
+	VoiceFrontend *HarnessVoiceFrontendConfig `json:"voice_frontend,omitempty"`
+	WebSearch     HarnessWebSearchConfig      `json:"web_search,omitempty"`
+	Subagents     HarnessSubagentsConfig      `json:"subagents,omitempty"`
 	// MCPServers configures external or in-harness Model Context Protocol (MCP) servers
 	// for Hermes and OpenClaw harnesses.
 	MCPServers []core.MCPServerConfig `json:"mcp_servers,omitempty"`
@@ -437,6 +441,106 @@ type HarnessVoiceTranscribeConfig struct {
 	STT VoiceSTTConfig `json:"stt,omitempty"`
 }
 
+// Voice-frontend conditions: where the task's tools are called.
+const (
+	// VoiceFrontendDelegated: the frontend delegates to the agent, which calls the tools.
+	VoiceFrontendDelegated = "delegated"
+	// VoiceFrontendFrontendDirect: the frontend calls the task's MCP tools itself; no agent runs.
+	VoiceFrontendFrontendDirect = "frontend-direct"
+	// VoiceFrontendBackendDirect: the text instruction goes straight to the agent
+	// through the Gateway, bypassing the frontend; a control condition.
+	VoiceFrontendBackendDirect = "backend-direct"
+)
+
+// HarnessVoiceFrontendConfig is the harness.voice_frontend block.
+type HarnessVoiceFrontendConfig struct {
+	Condition string                   `json:"condition,omitempty"`
+	Frontend  VoiceFrontendModelConfig `json:"frontend"`
+	// TTS synthesizes the text instruction of a task that has no audio.
+	TTS RealtimeTTSConfig `json:"tts,omitempty"`
+	// ListenAfter bounds how long the session continues after the
+	// instruction audio ends; the agent timeout bounds the whole session.
+	ListenAfterText string        `json:"listen_after,omitempty"`
+	ListenAfter     time.Duration `json:"-"`
+	// QuietDuration is the silence that ends the session once no delegated
+	// work remains.
+	QuietDurationText string        `json:"quiet_duration,omitempty"`
+	QuietDuration     time.Duration `json:"-"`
+}
+
+// VoiceFrontendModelConfig selects the realtime model behind the frontend.
+type VoiceFrontendModelConfig struct {
+	// Provider is a qwen-audio-agent realtime provider: openai or dashscope.
+	Provider  string `json:"provider"`
+	Model     string `json:"model,omitempty"`
+	BaseURL   string `json:"base_url,omitempty"`
+	APIKeyEnv string `json:"api_key_env,omitempty"`
+	Voice     string `json:"voice,omitempty"`
+	// Instructions replaces the frontend persona's instructions, for a
+	// benchmark whose method prescribes a system prompt.
+	Instructions string `json:"instructions,omitempty"`
+}
+
+func (voice *HarnessVoiceFrontendConfig) validate() error {
+	const name = "harness.voice_frontend"
+	switch voice.Condition {
+	case "":
+		voice.Condition = VoiceFrontendDelegated
+	case VoiceFrontendDelegated, VoiceFrontendFrontendDirect, VoiceFrontendBackendDirect:
+	default:
+		return fmt.Errorf("%s.condition must be %s, %s, or %s", name, VoiceFrontendDelegated, VoiceFrontendFrontendDirect, VoiceFrontendBackendDirect)
+	}
+	frontend := &voice.Frontend
+	switch frontend.Provider {
+	case "openai":
+		if frontend.APIKeyEnv == "" {
+			frontend.APIKeyEnv = "OPENAI_API_KEY"
+		}
+		// The pinned qwen-audio-agent release gives any model outside its
+		// catalog no audio input and no function calling, so the frontend
+		// would neither hear the task nor delegate it; gpt-live-1 is in the
+		// catalog but cannot call functions. Its only usable OpenAI model:
+		if frontend.Model != "" && frontend.Model != "gpt-realtime-2.1" {
+			return fmt.Errorf("%s.frontend.model %q cannot hear audio and delegate in the pinned qwen-audio-agent; use gpt-realtime-2.1", name, frontend.Model)
+		}
+	case "dashscope":
+		if frontend.APIKeyEnv == "" {
+			frontend.APIKeyEnv = "DASHSCOPE_API_KEY"
+		}
+	default:
+		return fmt.Errorf("%s.frontend.provider must be openai or dashscope", name)
+	}
+	if !validEnvName(frontend.APIKeyEnv) {
+		return fmt.Errorf("%s.frontend.api_key_env must be an environment variable name", name)
+	}
+	// These become single-line environment values in the frontend's config.
+	for _, value := range []string{frontend.Model, frontend.BaseURL, frontend.Voice} {
+		if strings.ContainsAny(value, "\x00\r\n") {
+			return fmt.Errorf("%s.frontend model, base_url and voice must be single-line values", name)
+		}
+	}
+	if strings.ContainsRune(frontend.Instructions, 0) {
+		return fmt.Errorf("%s.frontend.instructions contains an invalid NUL byte", name)
+	}
+	if frontend.BaseURL != "" {
+		parsed, err := url.Parse(frontend.BaseURL)
+		if err != nil || (parsed.Scheme != "wss" && parsed.Scheme != "ws") || parsed.Host == "" {
+			return fmt.Errorf("%s.frontend.base_url must be a ws or wss URL", name)
+		}
+	}
+	if err := voice.TTS.validateNamed(name + ".tts"); err != nil {
+		return err
+	}
+	var err error
+	if voice.ListenAfter, err = parseOptionalPositiveDuration(name+".listen_after", voice.ListenAfterText); err != nil {
+		return err
+	}
+	if voice.QuietDuration, err = parseOptionalPositiveDuration(name+".quiet_duration", voice.QuietDurationText); err != nil {
+		return err
+	}
+	return nil
+}
+
 type VoiceSTTConfig struct {
 	Provider    string        `json:"provider,omitempty"`
 	Model       string        `json:"model,omitempty"`
@@ -552,6 +656,9 @@ type HermesVersions struct {
 	// GRPCIO is the grpcio release the ARIES Hermes image installs for the
 	// ARIES Hermes plugin.
 	GRPCIO string `json:"grpcio"`
+	// QwenAudioAgent is the qwen-audio-agent npm release the voice-frontend
+	// image adds on top of the ARIES Hermes image.
+	QwenAudioAgent string `json:"qwen_audio_agent,omitempty"`
 }
 
 type HermesOTelPluginVersions struct {
@@ -1146,7 +1253,24 @@ func (h *HarnessConfig) validate() error {
 			}
 		}
 	}
+	if h.Mode != "voice-frontend" && h.VoiceFrontend != nil {
+		return errors.New("harness.voice_frontend must be empty unless harness.mode is voice-frontend")
+	}
 	switch h.Mode {
+	case "voice-frontend":
+		if h.Type != "hermes" {
+			return errors.New("harness.mode voice-frontend requires Hermes")
+		}
+		if h.Realtime != (HarnessRealtimeConfig{}) || h.VoiceTranscribe != (HarnessVoiceTranscribeConfig{}) {
+			return errors.New("harness.realtime and harness.voice_transcribe must be empty in voice-frontend mode")
+		}
+		if h.VoiceFrontend == nil {
+			return errors.New("harness.mode voice-frontend requires harness.voice_frontend")
+		}
+		if h.Deployment.Backend != "" && h.Deployment.Backend != "docker" {
+			return errors.New("harness.mode voice-frontend runs only on the Docker deployment backend")
+		}
+		return h.VoiceFrontend.validate()
 	case "agent":
 		if h.Realtime != (HarnessRealtimeConfig{}) {
 			return errors.New("harness.realtime must be empty unless harness.mode is realtime")
@@ -1185,7 +1309,7 @@ func (h *HarnessConfig) validate() error {
 			return errors.New("harness.mode voice-transcribe requires OpenClaw or Hermes")
 		}
 	default:
-		return errors.New("harness.mode must be agent, realtime, or voice-transcribe")
+		return errors.New("harness.mode must be agent, realtime, voice-transcribe, or voice-frontend")
 	}
 }
 
