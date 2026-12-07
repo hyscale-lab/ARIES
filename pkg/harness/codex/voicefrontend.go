@@ -152,12 +152,13 @@ func (manager *Manager) runVoiceFrontend(ctx context.Context, active *harness.Oc
 	cancel()
 	errs := outcome.Errs
 	// Codex's App Server writes the same native rollouts as `codex exec`
-	// under CODEX_HOME; they are the backend's evidence. Without a backend
-	// (frontend-direct) Codex never runs.
+	// under CODEX_HOME; they are the backend's evidence. Codex runs only for
+	// a Task: never in frontend-direct, and not when the frontend answered
+	// without delegating.
 	copyCtx, cancelCopy := context.WithTimeout(context.WithoutCancel(ctx), manager.runtime.Options.CleanupTimeout)
 	rollouts, rolloutErr := manager.copyRollouts(copyCtx, active.ID)
 	cancelCopy()
-	if rolloutErr == nil && len(rollouts) == 0 && len(errs) == 0 && state.launch.Backend != "none" {
+	if rolloutErr == nil && len(rollouts) == 0 && len(errs) == 0 && state.launch.Backend != "none" && outcome.Result.CompletedTasks() > 0 {
 		rolloutErr = errors.New("Codex wrote no rollout")
 	}
 	if rolloutErr != nil {

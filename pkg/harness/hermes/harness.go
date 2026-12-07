@@ -216,6 +216,8 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		if err := harness.RejectAudio("Hermes", manager.options.Common.Mode, request); err != nil {
 			return err
 		}
+	} else if err := manager.options.VoiceFrontend.RejectAudio("Hermes", request); err != nil {
+		return err
 	}
 	if request.Timeout < 0 {
 		return errors.New("Hermes task timeout must not be negative")
@@ -279,6 +281,11 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		}
 		if frontendDotenv, err = hermesDotenv(environment); err != nil {
 			return err
+		}
+		// The Gateway starts Hermes in the workdir as the unprivileged runtime
+		// user, which cannot traverse /root.
+		if !frontendWorkdirReachable(manager.options.KeepRoot, request.Endpoint.Workdir) {
+			return fmt.Errorf("Hermes voice-frontend cannot use workdir %q: the runtime user cannot reach /root", request.Endpoint.Workdir)
 		}
 		command = frontendCommand(manager.options.KeepRoot, request.Endpoint.Workdir)
 		frontendEnvironment, err := frontend.Environment()

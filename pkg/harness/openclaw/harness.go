@@ -192,6 +192,8 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		if err := harness.RejectAudio("OpenClaw", manager.options.Common.Mode, request); err != nil {
 			return err
 		}
+	} else if err := manager.options.VoiceFrontend.RejectAudio("OpenClaw", request); err != nil {
+		return err
 	}
 	if err := harness.ValidateSearch(request.Connectivity.SearchURL, manager.options.Common.WebSearchEnabled); err != nil {
 		return err
