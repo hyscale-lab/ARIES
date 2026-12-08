@@ -184,6 +184,14 @@ Main artifacts, besides the harness's own:
   start, input end, first frontend audio, first delegation, end reason, user
   and frontend transcripts, tool calls, delegated texts, final Task snapshots,
   declined backend questions, and errors.
+- The Gateway's own log, with its timed Task, realtime-response and tool-call
+  events: `harness/container.log` for Hermes, `harness/gateway.log` for
+  OpenClaw (shared with OpenClaw's Gateway) and Codex.
+- `harness/frontend-tasks.json` (Hermes) - each Gateway Task with the ACP
+  requests that served it, their windows, Hermes session ID and OTel trace and
+  span IDs. The pinned Gateway passes no Task ID to its backend, so requests
+  are matched to Tasks by time; the Gateway runs one prompt at a time in its
+  coordinator session, so the match is unambiguous.
 
 ### `voice-frontend` per harness
 
