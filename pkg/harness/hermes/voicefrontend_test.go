@@ -244,6 +244,9 @@ func TestVoiceFrontendPlaysTaskAudioAndReturnsTheRecordedResponse(t *testing.T) 
 	if err != nil || !strings.Contains(string(content), `"track order CAT"`) || !strings.Contains(string(content), `"condition": "delegated"`) {
 		t.Fatalf("frontend result: %s, %v", content, err)
 	}
+	if tasks, err := os.ReadFile(filepath.Join(filepath.Dir(result.Response.AudioPath), qwenaudio.TaskCorrelationFile)); err != nil || !strings.Contains(string(tasks), `"task_id"`) {
+		t.Fatalf("Task correlation: %s, %v", tasks, err)
+	}
 	if err := manager.Stop(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -341,5 +344,25 @@ func TestFrontendWorkdirReachableRefusesRootForTheRuntimeUser(t *testing.T) {
 		if !frontendWorkdirReachable(false, workdir) {
 			t.Errorf("workdir %s refused", workdir)
 		}
+	}
+}
+
+func TestACPTurnsReadsRequestSpansWithTheirSession(t *testing.T) {
+	spans := []byte(`{"name":"MCP send initialize","trace_id":"t0","span_id":"s0","start_time_unix_nano":1000000000,"end_time_unix_nano":1100000000,"attributes":{}}
+{"name":"acp.request","trace_id":"t1","span_id":"s1","start_time_unix_nano":2000000000,"end_time_unix_nano":7000000000,"attributes":{"method":"session/new"}}
+{"name":"acp.request","trace_id":"t2","span_id":"s2","start_time_unix_nano":8000000000,"end_time_unix_nano":9000000000,"attributes":{"method":"session/prompt"}}
+{"name":"agent","trace_id":"t2","span_id":"s3","start_time_unix_nano":8100000000,"end_time_unix_nano":8900000000,"attributes":{"session.id":"hermes-session"}}
+not json
+`)
+	turns := acpTurns(spans)
+	if len(turns) != 2 || turns[0].Method != "session/new" || turns[1].Method != "session/prompt" {
+		t.Fatalf("turns = %#v", turns)
+	}
+	prompt := turns[1]
+	if prompt.SessionID != "hermes-session" || prompt.TraceID != "t2" || prompt.SpanID != "s2" || !prompt.Start.Equal(time.Unix(8, 0)) || !prompt.End.Equal(time.Unix(9, 0)) {
+		t.Fatalf("prompt turn = %#v", prompt)
+	}
+	if turns[0].SessionID != "" {
+		t.Fatalf("session/new took a session from another trace: %#v", turns[0])
 	}
 }
