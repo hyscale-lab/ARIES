@@ -39,6 +39,10 @@ The limits below describe current behavior, not the
 
 ## Harbor conversion limits
 
+This section defines current converter admission. See the
+[Harbor replay design](design/replayer.md#94-harbor-conversion-and-replay)
+for lifecycle, timing, and cleanup.
+
 - The Python converter supports `terminal-bench/terminal-bench-2-1`. Each
   trial needs `config.json`, `result.json`, and ATIF v1.7 at `agent/trajectory.json`.
   The metadata must agree on identity and supply the agent phase end.
@@ -64,25 +68,29 @@ The limits below describe current behavior, not the
   skip them or convert them to foreground calls. If any trial contains an
   unsupported launch, full-job conversion fails and publishes no partial
   output. The converter still omits verified pre-dispatch refusals.
-- Unchecked `Read` needs an absolute `file_path`. Replay uses `ReadFile`
-  with no byte or line limit for a path-only request. It uses `ReadLines`
-  without a line-byte limit for a request with a positive integer `limit`.
+- For every supported Claude `Read`, use `--drop-response-check` for
+  conversion and `replay.response_check: false` for replay. The request
+  needs an absolute `file_path`. A path-only request uses `ReadFile` with
+  `max_bytes=0`. A positive integer `limit` selects `ReadLines`, which
+  preserves the requested offset and limit without a line-byte limit.
   An absent `offset` defaults to 1. An explicit `offset` must be a positive
   one-based integer, not `null`. A request with an offset but no limit
   needs linked text evidence that confirms the start and end of the file.
-  Replay reads from that offset to the live end of the file.
+  Replay starts at the recorded offset and uses the largest positive line
+  limit to read to the live end of the file, not to the historical line count.
 - A path-only or bounded `Read` can lack an observation. A partial result
-  or an unchanged-file notice need not prove completion. Path-only reads
-  also accept matching image and PDF receipts without decoding the payload.
+  or an unchanged-file notice need not prove completion. Only path-only
+  reads accept matching image and PDF receipts. The converter does not decode them.
   Linked Read errors remain unsupported. The converter does not retain
   historical Read content.
 - A text receipt with `truncatedByTokenCap: true` is supported only for an
   unchecked path-only `Read`. The linked notice, numbered text, rendered
   metadata, and structured result must agree on an incomplete range from
-  line 1. The receipt does not prove EOF or impose a limit on the live read.
-- Other requests need an observation with the same call ID in the same step.
-  All observations must link to their request. Repeated request or result
-  evidence must agree. The converter accepts
+  line 1. It yields a request-only `ReadFile` without a historical outcome
+  or a live read limit. The receipt does not prove EOF.
+- Other requests need an observation. Each observation must match its call
+  ID in the same step. Duplicate IDs, orphan observations, and conflicting
+  request or result evidence fail conversion. The converter accepts
   linked Bash results that establish uninterrupted completion or an explicit
   nonzero exit. It does not infer exit zero from a tool success flag or
   treat tool diagnostics as captured process output. If both streams contain
@@ -101,11 +109,13 @@ The limits below describe current behavior, not the
   targets. The sandbox needs Bash, GNU `dd` with `oflag=nofollow` and
   `conv=nocreat,notrunc` and `status=none`, GNU `stat -c`, `rm`, and GNU `mv`
   with `--no-copy -fT`.
-  The command and its descendants must leave the stage and publication path
-  unchanged. Replay stops on an unconfirmed prepare or publication. Sandbox
-  teardown handles the remaining stage. Both conversion and replay must be
-  unchecked.
-- The supported Bash and Read results lack required comparison fields.
+  Both conversion and replay must be unchecked. See the
+  [spill publication and cleanup contract](design/replayer.md#foreground-bash-stdout-spill).
+- Checked Bash conversion needs both a numeric exit code and captured process
+  output. A linked `Exit code N` result can prove a nonzero exit without
+  supplying output. Missing output is not empty output. Supported Bash
+  receipts lack one of these fields. Read line text and rendered display
+  do not supply a byte-exact response fingerprint.
   `--drop-response-check` permits unchecked export. The replay profile needs
   `replay.response_check: false`. The flag does not waive conflicting
   evidence or unsupported operations.
@@ -133,9 +143,9 @@ The limits below describe current behavior, not the
 - With `replace_all: true`, replay replaces all non-overlapping matches.
   With `replace_all: false`, an ambiguous match needs a complete ordered
   patch that proves one placement, even if individual hunk contexts repeat.
-  A line number alone is not enough. Checked replay needs
-  a patch. A compact patch or multiple hunks can prove one literal
-  replacement. Omitted lines between hunks must come from the literal
+  A line number alone is not enough. Checked replay needs a patch, not
+  rendered success text. A compact patch or multiple hunks can prove one
+  literal replacement. Omitted lines between hunks must come from the literal
   request and must not change. In both modes, any supplied patch must agree
   with the live change before replay writes the file. A second placement
   that fits the complete patch prevents publication. Recorded line numbers
@@ -225,7 +235,7 @@ The limits below describe current behavior, not the
   preserves the path as recorded. Relative paths, environment selectors,
   and extra operations are unsupported.
   Use `--drop-response-check` and `replay.response_check: false`. Replay
-  [reads the whole live file](design/replayer.md#94-harbor-conversion-and-replay)
+  [reads the whole live file](design/replayer.md#harbor-file-operations)
   without reproducing the image presentation. This read does not use the
   JavaScript runner.
 - A Codex `Add File` import needs one literal patch with a single Add in
@@ -293,6 +303,9 @@ The limits below describe current behavior, not the
   A missing trace is not.
   The converter does not publish partial output or skip a bad trial.
 - Harbor v1 sources are invalid. Reconvert them from the original ATIF.
+
+### Codex shell wrappers
+
 - An unchecked Codex text-output wrapper admits one awaited literal
   `exec_command` followed only by `text(r.output)`. It must be the only
   request in its agent step. The converter checks step metadata, the repeated
@@ -325,8 +338,9 @@ The limits below describe current behavior, not the
   existing bounds. Old schema-2 `wrapper` rows retain their yield behavior,
   including the supported conditional empty wait. Native rows do not gain
   this marker.
-- The [terminal JSON form](../scripts/harbor-js-runner/README.md#terminal-json-form)
-  allows one literal `exec_command` followed by `text(JSON.stringify(r));`.
+- The terminal JSON import uses the
+  [terminal JSON runner layout](../scripts/harbor-js-runner/README.md#terminal-json-form)
+  for one literal `exec_command` followed by `text(JSON.stringify(r));`.
   Only the specified standalone terminal layout accepts a trailing `"tty":false`.
   `tty: true` and `tty` in text-output wrappers remain unsupported.
   For four exact `tty:true` source layouts, a linked, typed live result reports
@@ -350,8 +364,8 @@ The limits below describe current behavior, not the
   checks the whole source and matching repeated evidence.
   This must be the last tool request before omissions, not the last step.
   Later non-operational steps remain subject to normal phase checks.
-  The converter projects one terminal JSON wrapper with unchanged shell
-  arguments. It omits the plan and combined display.
+  The converter copies the shell statement byte for byte into one terminal
+  JSON wrapper and omits the plan and combined display.
   A separate completed final form displays only shell output and the
   empty plan result. The converter rejects that layout. Shell output does
   not prove shell exit.
@@ -364,10 +378,9 @@ The limits below describe current behavior, not the
   `completed` status in its agent step. The linked `Script completed`
   receipt must match the exact display form, including direct terminal
   displays where supported. Typed live or mismatched results are unsupported.
-  Replay keeps the exact shell statement and requires a fresh native
-  exit. It omits the plan and its display, not sandbox effects. Unproved
-  hooks, live control or overlap dependencies, and other mixed forms
-  remain unsupported.
+  Replay keeps the exact shell statement and omits the plan and its
+  display, not sandbox effects. Unproved hooks, live control or overlap
+  dependencies, and other mixed forms remain unsupported.
 - The unchecked local observer projection accepts one exact Codex `0.144.1`
   layout. It starts one literal shell and displays its output. The only
   remaining statement conditionally observes that same local session with
@@ -375,11 +388,9 @@ The limits below describe current behavior, not the
   and Harbor result `agent_info.version` must both be `0.144.1`. The converter
   checks the standalone agent step and the repeated original input and status.
   The linked `Script completed` receipt must contain exactly one text output
-  item, which can be empty. It proves neither historical exit nor observer
-  execution. Replay omits the local observer and its display. It runs the
-  exact shell statement once to a fresh native exit under the existing owner.
-  The call ID, target, next operation target, and phase end stay unchanged.
-  No new ID is added. Unproved control or overlap blocks publication.
+  item, which can be empty. See the
+  [local observer contract](design/replayer.md#codex-foreground-replay-contract)
+  for the replay projection. Unproved control or overlap blocks publication.
   Two-item receipts and other local observer layouts remain unsupported.
   This form does not establish trial or job eligibility.
 - For Codex shell-output and local observer forms, an exact linked
@@ -416,15 +427,18 @@ The limits below describe current behavior, not the
   omitted calls. The converter checks this evidence in source order.
   Conversion and preflight reject a later retained target before the
   last covered observer target. An untimed row does not clear this bound.
-  The source and staged plan bind the original poll ID and target as
+  The converter emits one `foreground_wrapper` row for the pair.
+  The row requires `covered_observer`.
+  The source and staged plan bind the original poll ID and target in
   `covered_observer`. Only the poll establishes historical exit. The poll
   is evidence, not a separate call or timing anchor. This rule does not
   establish trial or job eligibility.
 - For all wrapper forms, use `--drop-response-check` and
   `replay.response_check: false`. Standalone wrapper and pair producer
   scripts stay unchanged. The encoded wrapper client request is limited to 1 MiB.
-  [Wrapper replay](design/replayer.md#94-harbor-conversion-and-replay)
+  [Wrapper replay](design/replayer.md#codex-wrapper-lifecycle)
   requires Docker with the pinned executables and scripts in the task image.
+  Admitting one wrapper does not establish saved-job eligibility.
 - The [Codex foreground replay contract](design/replayer.md#codex-foreground-replay-contract)
   describes the approved design. It does not expand current converter support.
 

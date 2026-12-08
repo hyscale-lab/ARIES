@@ -345,41 +345,28 @@ The first version [reuses available source grades](#8-reused-evaluation-in-the-f
 
 ### 9.4 Harbor conversion and replay
 
-**Convert before replay.** The standalone Python converter reads one Harbor
-trial (`--harbor-trial`) or all trials in one complete Harbor job (`--harbor-run`).
-Exactly one input flag and an explicit, new `--output-dir` are required. The
-converter publishes a complete source or fails without publishing a partial job.
-ARIES does not read the original Harbor artifacts at replay time. The
-[operator steps](../quick-start.md#replay-a-harbor-atif-recording) cover both modes.
+**Convert before replay.** Follow the
+[operator steps](../quick-start.md#replay-a-harbor-atif-recording) for one trial
+or one complete job. The [conversion limits](../replay-limitations.md#harbor-conversion-limits)
+define admitted evidence and operations. Job publication is all or nothing.
+ARIES does not read the original Harbor artifacts at replay time.
 
-**Bind evidence to the occurrence.** The converter checks the recording agent
-name for trial identity, not to select an artifact format. It reads tool calls
-and observations only from ATIF at `agent/trajectory.json`. It joins each
-observation to its call by ID in the same step. Duplicate IDs, orphan
-observations, and conflicting evidence fail conversion. Only eligible
-unchecked `Read` and final `Bash` requests can lack an observation.
-The converter determines the final request before it omits any calls.
-The converter omits only confirmed pre-dispatch refusals.
-An occurrence can have no retained calls.
-The supported benchmark source is Terminal-Bench 2.1. Each trial ID remains a
-separate source occurrence, even for repeated logical task IDs. The converted parent index and each
-occurrence's binding use the [ordinary replay layout](#92-source-occurrence-and-recorded-artifacts).
-The package digest, when present, is not a benchmark revision or image.
-Use the target catalog for sandbox preparation and the
-[starting-state checks](#93-starting-state-checks-and-application-flow).
+**Bind evidence to the occurrence.** Each trial ID remains a separate source
+occurrence, even for repeated logical task IDs. The converted parent index and
+each occurrence's binding use the [ordinary replay layout](#92-source-occurrence-and-recorded-artifacts).
+The package digest is not a benchmark revision or image. Use the target catalog
+for sandbox preparation and the [starting-state checks](#93-starting-state-checks-and-application-flow).
 
-**Replay direct Bash.** One ordinary Bash request becomes one `Exec` with
-the recorded script and workdir. When a linked result exists, it must prove
-a dispatched outcome or qualify as a confirmed pre-dispatch refusal.
-Without a linked result, only an eligible unchecked final request becomes
-an `Exec`. The converter validates and omits historical timeout and sandbox
-options. ARIES uses its own deadlines and isolation rules.
-See the [conversion limits](../replay-limitations.md#harbor-conversion-limits).
+**Replay direct Bash.** One admitted ordinary Bash request becomes one `Exec`
+with the recorded script and workdir. See the
+[Bash limits](../replay-limitations.md#harbor-conversion-limits), including the
+restriction on confirmed background launches.
 
-**Recreate a foreground Bash stdout spill.** A verified receipt supplies
-the destination and recorded size. The export `response_check` and profile
-`replay.response_check` must both be `false`. The row does not carry the
-historical preview or infer an exit code.
+#### Foreground Bash stdout spill
+
+The row keeps the destination and recorded size, not the historical preview
+or an inferred exit code. See the
+[spill requirements](../replay-limitations.md#harbor-conversion-limits).
 The caller uses existing `Exec` requests to reserve a private file beside
 the destination, capture complete fresh stdout, and publish by atomic
 rename. The recorded script is one unchanged Bash argument. Stderr stays
@@ -403,55 +390,30 @@ timing checks their identity, order, and completeness. A valid audit
 still reports that ATIF has no recorded per-call start times. Missing or
 invalid phases can instead report an evidence gap.
 
-**Replay a Codex wrapper.** An unchecked Harbor v2 wrapper has a supported
-literal command with an explicit `workdir` and a linked completion. The
-converter stores a standalone script without running it. The row stores the explicit
-boolean `login`, or `false` when the script omits `login`. This follows the
-ARIES non-login default and does not establish the historical shell setting.
-Go checks the request fields and encoded size. The pinned sandbox runner
-checks the JavaScript and its agreement with the resolved settings before
-execution. The caller sends one fixed `Exec` per wrapper. The JavaScript
-goes in stdin.
+#### Codex wrapper lifecycle
 
-The terminal JSON form uses the same wrapper row and requires the
-[unchecked import evidence](../replay-limitations.md#harbor-conversion-limits).
-The explicit `"tty":false` form keeps the original script bytes. It uses
-the same launch without a PTY or input as the form without `tty`.
-Historical result fields are not replay arguments, response evidence, or
-session handles. The runner returns fresh fields only after it observes
-native exit, including a nonzero exit. A live inner result fails and uses
-the existing termination path. Fresh output and elapsed time do not
-establish historical equality. The text-output and same-wrapper wait
-paths on existing `wrapper` rows do not change.
+The converter stores the admitted script without running it. Go checks
+the request fields and encoded size. The caller sends one fixed `Exec` per
+wrapper with the JavaScript in stdin. The runner validates the source
+against the resolved settings. See the
+[import forms](../replay-limitations.md#codex-shell-wrappers) and the
+[runner contract](../../scripts/harbor-js-runner/README.md#wrapper-client)
+for invocation and native replies.
 
-A proved Codex plain display uses `foreground_wrapper` without a
-`covered_observer`. A verified adjacent terminal pair uses the same class
-with a required `covered_observer`. Go binds the class to the staged plan
-independently of the observer. Both forms send one foreground request.
-The runner validates the source form, starts one shell, and waits for a
-fresh exit. The plain reply has one output string and the fresh exit
-status, including nonzero status. Its source receipt supplies no historical
-exit. The plain form has one source ID and one audit row. It does not
-dispatch a second call to obtain status. A following operation keeps its
-mapped target and waits for the predecessor to complete. The agent phase
-end remains the final hold.
+Go binds `foreground_wrapper` to the staged plan independently of
+`covered_observer`. A plain display has one source ID and one audit row,
+without a second request for exit status. See the
+[foreground replay contract](#codex-foreground-replay-contract) for covered
+observers and timing dependencies.
 
-The final shell-before-plan form produces one unchecked wrapper, not two
-replay calls. The converter copies the shell statement byte for byte and
-adds the standard terminal JSON display. It omits the independent trailing
-plan and the original combined display. Shell arguments, source call ID,
-step target, prior call order, and phase end stay unchanged. Replay still
-requires a fresh native exit. A live yield or launch failure is not a
-completed shell result. A fresh nonzero exit remains a shell outcome.
-Replay does not reproduce a plan failure or infer that no unrecorded hook ran.
+Standalone terminal JSON uses a `wrapper` row. It requires a fresh native
+exit. A live inner result fails and uses the runner's termination path.
 
 Only a trial with wrapper calls starts a supervisor. The Docker task image
 must supply the verified Node `v24.22.3` and Codex `0.157.1` executables,
 `runner.cjs`, and `supervisor.cjs` under `/opt/aries/codex-replay`. ARIES
-does not install them. The supervisor runs as the sandbox command user and
-uses an owner-only local socket. A legacy text-output wrapper can return
-before its shell exits.
-ARIES does not add a wait or send input to that shell.
+does not install them. See [trial ownership](../../scripts/harbor-js-runner/README.md#trial-ownership)
+for the sandbox user, private socket, and shutdown protocol.
 
 After caller stop and bridge release, the session closes the supervisor
 owner stream and checks for a clean join. A lost attachment does not confirm
@@ -459,73 +421,33 @@ exit. A failed join still permits audit collection after confirmed release;
 it remains a cleanup failure. Replay must confirm sandbox removal in all
 cases. A clean join does not prove absence of all descendants before removal.
 
-**Replay file reads.** An eligible unchecked path-only `Read` becomes one
-`ReadFile` with `max_bytes=0`. A bounded request becomes one `ReadLines`
-with the requested offset and limit. These forms can lack a historical
-result. A partial result or an unchanged-file notice need not prove historical
-completion. Only path-only requests accept matching image and PDF receipts.
-The converter does not decode historical media or retain historical output.
-It rejects linked errors and contradictions.
+#### Harbor file operations
 
-For an unchecked path-only `Read` with a token-cap receipt, the converter
-checks the linked display against the structured text and incomplete extent.
-It exports a request-only `ReadFile`. The receipt does not prove EOF.
-The export contains no historical content, limit, or outcome.
+See the [file operation limits](../replay-limitations.md#harbor-conversion-limits)
+for eligible receipts, path rules, live file requirements, and size bounds.
+A verified Codex image read assumes equivalent initial benchmark filesystems,
+not file identity. It requires a complete live whole-file `ReadFile` at the
+recorded path inside the sandbox, not on the host.
 
-A request with an offset but no limit needs linked text evidence that
-confirms the requested start and the end of the file. Replay uses the
-largest positive line limit of `ReadLines` to read to the live end of
-the file. It does not use the historical line count as the limit.
-The caller validates the live stream and RPC status. Bridge audit
-finalization still applies.
+**Nonempty-old Edit.** The converter and preflight each check that one
+literal replacement explains the complete ordered patch in single replacement
+mode. The caller uses one fixed Bash `Exec`. It sends the path, strings, and
+patch data through stdin, not as shell syntax. The script checks the patch
+against the live replacement bytes before staging.
 
-**Replay a verified Codex image read.** This mapping assumes equivalent
-initial benchmark task filesystems. Replay uses the recorded absolute
-path inside the selected task sandbox, not on the host. It requires a
-successful live whole-file `ReadFile` with `max_bytes=0`. A missing or
-unreadable file, or an incomplete read, fails replay.
+**Empty-old Edit.** Preflight checks the exported hunk again and maps the Edit
+to ordinary `WriteFile`. The write does not require an empty live target.
+It keeps the normal target checks and atomic publication.
 
-Unchecked replay omits only the image presentation. The converter checks
-the linked receipt but does not decode or export historical media. Replay
-does not compare the live response with the historical result. The
-filesystem assumption does not establish file identity.
+**Codex Add File.** The converter reads the literal as data. Each added line
+contributes its exact bytes and one line feed. Preflight checks the path and byte
+count. The caller sends the path and bytes through stdin in one fixed `Exec`.
 
-**Replay edits with a nonempty old string.** The converter checks the linked
-success and repeated request fields. It checks any original file snapshot
-against the literal change and patch.
-It exports the request and hunks, not the snapshot. The converter and
-preflight each check that one literal replacement explains the complete
-ordered patch in single replacement mode. Compact hunks can omit unchanged
-lines within the request. The caller uses one `Exec` to run fixed
-Bash. It sends the path, strings, and any patch data through stdin, not as
-shell syntax. Before staging, the script checks that the patch and literal
-replacement give the same live bytes. An ambiguous placement fails, even if
-one candidate agrees with the recorded line numbers.
-It keeps the mode and publishes by atomic rename. The target and its path
-must not change concurrently. See the
-[file limits](../replay-limitations.md#harbor-conversion-limits).
-
-**Replay a verified empty-old Edit.** The converter requires an empty
-original snapshot and one addition-only hunk from line 1. The hunk must
-match the nonempty replacement byte for byte, including its final LF.
-Preflight checks the exported hunk again and maps the Edit to `WriteFile`.
-The ordinary write can create or overwrite a file. It does not require an
-empty live target. It keeps the normal target checks and atomic publication.
-
-**Replay literal single-add patches.** The converter reads the literal as data.
-It checks the repeated input, completion status, and linked success receipt.
-Each added line contributes its exact bytes and one line feed. Preflight
-checks the path and byte count. The caller sends the path and bytes through
-stdin in one fixed `Exec`. The script checks the live path and creates missing
-parents. It overwrites the target in place, so hard links retain the same inode
-and see the new bytes. It does not use the atomic `Edit` or `WriteFile` path.
-
-**Replay one literal Codex Update.** The converter exports one typed
+**Codex Update File.** The converter exports one typed
 `update` row with the path and exact LF-terminated `before` and `after`
 text for each chunk. The single-chunk representation stays unchanged.
-Only a single chunk can have empty `after` text. Replay does not
-need a prior Add, a historical file snapshot, or recorded line numbers.
-A separately recorded Add remains a separate operation.
+Replay does not need a prior Add, a historical file snapshot, or recorded line
+numbers. A separately recorded Add remains a separate operation.
 
 Preflight shares path and text checks with Claude Edit. The caller uses
 one bounded foreground `Exec` and retains source identifiers and order.
@@ -533,28 +455,22 @@ The script requires one exact whole-line match per chunk on the same
 live preimage. It checks chunks in order, starting each search after the
 previous match. It never searches the inserted bytes. Replay preserves
 the gaps and rejects missing, ambiguous, reversed, or overlapping
-placements before writing. It rechecks live identity and bytes and
-requires native LF reconstruction to give the same full result.
+placements before writing. It rechecks live identity and bytes.
 
-Unlike Claude Edit, replay writes in place once, so live hard links see
-the update. The pinned Codex `0.144.1` direct backend also writes in place.
-The receipt does not establish historical backend or hard-link state.
-An I/O failure can leave partial contents. See the
-[Update limits](../replay-limitations.md#harbor-conversion-limits).
+Replay writes in place once, as does the pinned Codex `0.144.1` direct
+backend. The receipt does not establish historical backend or hard-link state.
 
-**Use the ATIF step schedule.** The converter uses each trial's first
-dispatched step timestamp as its clock anchor. If that step is untimed, it
-uses the agent phase start when available. It sorts trials by anchor, then
-trial ID. Trials without an anchor, including zero-call trials, come last.
+#### ATIF step schedule
+
+The converter uses each trial's first dispatched step timestamp as its
+clock anchor. If that step is untimed, it uses the agent phase start when
+available. It sorts trials by anchor, then trial ID. Trials without an
+anchor, including zero-call trials, come last.
 Replay maps that schedule to the earliest selected anchor when one exists.
 Concurrency and readiness can delay admission without resetting that clock.
 
-For Codex trials, the converter omits the initial system and user
-message-only prefix. It emits no records or schedule entries for those
-steps. Their timestamps do not set the clock anchor or need to be inside
-the agent phase. The converter still checks timestamp syntax and leaves
-the source ATIF unchanged. It checks phase membership for all other steps,
-including those with calls or observations.
+The [Codex message prelude](#codex-foreground-replay-contract) contributes
+no timing anchor.
 
 Each trial follows step order and then the recorded call list within each
 step. Each call finishes before the next starts. A timed step uses its
@@ -569,41 +485,12 @@ drift against those offsets.
 
 #### Harbor response comparison
 
-Checked conversion needs both the numeric exit code and captured process
-output for each dispatched Bash call. A tool success flag is not exit zero.
-A linked `Exit code N` result can establish a nonzero exit without supplying
-captured output. Missing output is not an empty string. The currently supported
-Bash observations lack one of these comparison fields. The Read observations
-lack a byte-exact response fingerprint. Their line text and rendered display
-do not prove the native response bytes.
-
-Checked `Edit` with a nonempty old string requires a recorded patch, not
-the rendered success text. For these edits, both modes require a matching
-structured result. In either mode, the converter can recover an exact
-single hunk from the supported [indentation rendering](../replay-limitations.md#harbor-conversion-limits).
-It uses the bounded snapshot and the unique literal replacement result.
-It verifies both displayed sides at one placement before checking its
-coordinates. The exact recovered hunk must pass the existing validators.
-The converter does not export the snapshot. Preflight and live replay
-use exact bytes, not normalized whitespace. Replay must complete and
-publish the replacement.
-
-The verified empty-old Edit requires unchecked replay. Its patch proves the
-body, not a historical `WriteFile` reply. The caller still checks the live
-RPC status and the number of bytes the bridge accepted.
-
-The Add File receipt proves only reported patch success. It does not supply
-write response bytes for comparison. Add File requires the converter opt-out
-and an unchecked profile. Replay still requires a completed `Exec` with exit
-zero.
-
-The `--drop-response-check` flag allows missing comparison fields. Eligible
-`Read` requests can also lack historical completion evidence. An otherwise
-valid final `Bash` request can lack a linked result. Linked Bash results
-still require dispatch evidence or a verified refusal.
-The flag marks the source as unchecked. Preflight requires the [replay profile](../configuration.md#sandbox-call-replay)
-to set `replay.response_check: false` for that source. It still rejects an
-export that claims to be checked but lacks required evidence.
+The [conversion limits](../replay-limitations.md#harbor-conversion-limits)
+specify comparison evidence and forms that require unchecked replay.
+`--drop-response-check` marks the source as unchecked. Preflight requires
+`replay.response_check: false` in the [profile](../configuration.md#sandbox-call-replay)
+for that source. It rejects an export that claims to be checked but lacks
+required evidence.
 
 **Request-only Harbor evidence.** The loader accepts `status: "request_only"`
 in a finalized Harbor v2 call log only when `bridge/runtime.json` has
@@ -611,9 +498,9 @@ in a finalized Harbor v2 call log only when `bridge/runtime.json` has
 It accepts supported `ReadFile` and `ReadLines` requests. The converter emits
 these rows for supported reads without completion evidence. The loader also
 accepts a Bash request without outcome fields as the last row of that
-occurrence's finalized call log. The converter emits this row only when
-the final ATIF request is an otherwise valid Bash request with no linked
-result. It does not require a reported timeout.
+occurrence's finalized call log. The
+[conversion limits](../replay-limitations.md#harbor-conversion-limits)
+define which final ATIF request can produce this row.
 Request-only rows prove neither historical dispatch nor completion.
 The loader keeps the normal source integrity, request, and timing checks.
 It stages ordinary replay calls without historical outcomes. It does not copy
@@ -646,14 +533,16 @@ admit new wrapper, wait, receipt, or patch forms by itself.
   effect. In an approved mixed wrapper, preserve shell arguments, sandbox
   order, and shell failure behavior. Preserve any hook that ATIF establishes
   as a sandbox operation. Do not omit the entire mixed wrapper.
-  The unchecked plan-before-shell projection omits only the verified
-  successful plan and display. The shell runs once and must reach a fresh
-  native exit. The output-only form uses the bounded foreground executor.
-  The typed form uses the existing terminal executor. Both retain the
-  source call ID, outer step target, next operation target, and phase end.
+  Both supported plan projections keep the source call ID, outer step target,
+  next operation target, and phase end. The shell runs once and must reach
+  a fresh native exit. A live yield or launch failure is not a completed
+  shell result. A fresh nonzero exit remains a shell outcome. The output-only
+  plan-before-shell form uses the bounded foreground executor. The typed forms
+  use the existing terminal executor.
   Replay does not infer an inner start time, add a plan delay, or simulate
-  a hypothetical plan failure. Do not remove real overlap or control
-  dependencies. This projection does not establish full-job eligibility.
+  a hypothetical plan failure. It does not infer that no unrecorded hook ran.
+  Do not remove real overlap or control dependencies. These projections do not
+  establish full-job eligibility.
 - **Foreground waits.** Keep the ATIF request ID, outer cell ID, and inner
   shell session ID distinct. Omit an empty poll only if prior evidence
   proves it has no effect or operational consumer. A terminal result
@@ -678,10 +567,11 @@ admit new wrapper, wait, receipt, or patch forms by itself.
   both the shell and its conditional empty observer. Only the observer's
   display may follow it. The receipt proves neither historical exit nor
   observer execution. Replay omits the observer and its display. It keeps
-  the original call, schedule, and owner, and runs only the shell to a
-  fresh exit under the existing foreground bounds. An unresolved earlier
-  live owner still blocks projection. A control proved to belong to a
-  different owner does not itself block it. Hook checks do not change.
+  the original call ID, targets, phase end, and owner. It adds no ID and
+  runs only the unchanged shell to a fresh exit under the existing foreground
+  bounds. An unresolved earlier live owner still blocks projection. A control
+  proved to belong to a different owner does not itself block it. Hook checks
+  do not change.
 - **Patches.** Resolve a relative path only against evidence of the patch
   tool's working directory. Do not use a shell workdir as a substitute.
   Before admitting Update, Delete, or a batch, prove the exact effects,

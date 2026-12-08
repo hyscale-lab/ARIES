@@ -125,7 +125,6 @@ ADD_INPUT_SUFFIX = ";\ntext(await tools.apply_patch(patch));"
 ADD_HEADER = "*** Add File: "
 DELETE_HEADER = "*** Delete File: "
 UPDATE_HEADER = "*** Update File: "
-UPDATE_AGENT_VERSION = "0.144.1"
 BOUND_PATCH_PREFIX = "const p = "
 UPDATE_ONLY_WRAPPERS = {
     BOUND_PATCH_PREFIX: ";\ntext(await tools.apply_patch(p));\n",
@@ -147,11 +146,7 @@ COMPLETION_RESULT = re.compile(
 MAX_WRAPPER_REQUEST_BYTES = 1 << 20
 WRAPPER_NODE_VERSION = "v24.22.3"
 FOREGROUND_PAIR_AGENT_VERSION = "0.144.1"
-TYPED_LIVE_PTY_AGENT_VERSION = "0.144.1"
-PLAN_BEFORE_SHELL_AGENT_VERSION = "0.144.1"
-LOCAL_OBSERVER_AGENT_VERSION = "0.144.1"
-PARALLEL_SHELL_AGENT_VERSION = "0.144.1"
-RUNNING_COMPOUND_AGENT_VERSION = "0.144.1"
+CODEX_SOURCE_AGENT_VERSION = "0.144.1"
 MAX_WRAPPER_TIMEOUT_MS = (1 << 31) - 1
 MAX_JS_SAFE_INTEGER = (1 << 53) - 1
 JS_SPACE = r"[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
@@ -434,7 +429,6 @@ FIXED_MAP_FORMS = tuple((re.compile(prefix if receipt == "running" else re.escap
     (RUNNING_FIXED_MAP_PREFIX, rf"\[{FIXED_MAP_STRING},{FIXED_MAP_COMMAND}\]",
      FIXED_MAP_QUAD, RUNNING_FIXED_MAP_TAIL, "running", False),
 ))
-STANDALONE_DIAGNOSTIC_AGENT_VERSION = "0.144.1"
 STANDALONE_CAPTURE = re.compile(
     r"const r = await tools\.(web__run|update_plan|apply_patch)\(([\s\S]*)\);([ \n])text\(r\);(\n?)"
 )
@@ -915,26 +909,9 @@ def atif_calls(path, started, completed, response_check, agent_info):
     atif_agent_matches = atif_agent is None or isinstance(atif_agent, dict) and atif_agent.get("name") == agent_name
     harbor_version = agent_info.get("version")
     image_version_matches = atif_version == IMAGE_AGENT_VERSION == harbor_version
-    standalone_source_matches = (
-        agent_name == "codex" and atif_version == STANDALONE_DIAGNOSTIC_AGENT_VERSION == harbor_version
-        and atif_agent.get("name") == agent_name)
-    update_source_matches = (agent_name == "codex" and atif_version == UPDATE_AGENT_VERSION == harbor_version
-                             and atif_agent.get("name") == "codex")
-    plan_before_shell_source_matches = (
-        agent_name == "codex" and atif_version == PLAN_BEFORE_SHELL_AGENT_VERSION == harbor_version
-        and atif_agent.get("name") == agent_name)
-    local_observer_source_matches = (
-        agent_name == "codex" and atif_version == LOCAL_OBSERVER_AGENT_VERSION == harbor_version
-        and atif_agent.get("name") == agent_name)
-    parallel_shell_source_matches = (
-        agent_name == "codex" and atif_version == PARALLEL_SHELL_AGENT_VERSION == harbor_version
-        and atif_agent_matches)
-    typed_live_pty_source_matches = (
-        agent_name == "codex" and atif_version == TYPED_LIVE_PTY_AGENT_VERSION == harbor_version
-        and atif_agent.get("name") == agent_name)
-    running_compound_source_matches = (
-        agent_name == "codex" and atif_version == RUNNING_COMPOUND_AGENT_VERSION == harbor_version
-        and atif_agent_matches)
+    # A matching version requires an ATIF agent object.
+    codex_source_matches = (agent_name == "codex" and atif_version == CODEX_SOURCE_AGENT_VERSION == harbor_version
+                            and atif_agent_matches)
     prelude = agent_name == "codex"
     for index, step in enumerate(steps):
         require(isinstance(step, dict), "trajectory.json: invalid step")
@@ -979,8 +956,7 @@ def atif_calls(path, started, completed, response_check, agent_info):
         operation_free_step(step) for step in steps[requests[final_request] + 1:]
     ) else None
     live, producers, polls, plain_requests, mixed_requests, local_requests = (
-        codex_shell_refs(groups, results, local_observer_source_matches, plan_before_shell_source_matches,
-                         response_check)
+        codex_shell_refs(groups, results, codex_source_matches, response_check)
         if agent_name == "codex" else ({}, {}, {}, set(), set(), {}))
     covered = None
     observer_at = None
@@ -1045,10 +1021,8 @@ def atif_calls(path, started, completed, response_check, agent_info):
                         raise Unsupported(record)
                 else:
                     record = atif_record(call, result, step, response_check, agent_name, image_version_matches,
-                                         call_id == final_shell_request, update_source_matches, checked_step,
-                                         plan_before_shell_source_matches, atif_agent_matches,
-                                         parallel_shell_source_matches, standalone_source_matches,
-                                         typed_live_pty_source_matches, running_compound_source_matches)
+                                         call_id == final_shell_request, checked_step,
+                                         atif_agent_matches, codex_source_matches)
             except Unsupported as error:
                 raise Unsupported(f"call {call_id}: {error}") from None
             if record is not None:
@@ -1133,9 +1107,7 @@ def verified_bash_refusal(arguments, content):
 
 
 def atif_record(call, result, step, response_check, agent_name, image_version_matches,
-                final_shell_request, update_source_matches, after_foreground, plan_before_shell_source_matches,
-                atif_agent_matches, parallel_shell_source_matches, standalone_source_matches,
-                typed_live_pty_source_matches, running_compound_source_matches):
+                final_shell_request, after_foreground, atif_agent_matches, codex_source_matches):
     name, arguments = call.get("function_name"), call.get("arguments")
     context = step.get("extra", {})
     require(isinstance(arguments, dict), "invalid tool arguments")
@@ -1186,16 +1158,16 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
             return None
         prefix = ADD_INPUT_PREFIX if script.startswith(ADD_INPUT_PREFIX) else next(
             (p for p in UPDATE_ONLY_WRAPPERS if script.startswith(p + '"')), None)
-        if (prefix == ADD_INPUT_PREFIX and running_compound_source_matches
+        if (prefix == ADD_INPUT_PREFIX and codex_source_matches
                 and proved_running_patch_shell(call, script, result, step)):
             raise Unsupported(RUNNING_COMPOUND_REASON)
-        if (running_compound_source_matches and script.startswith("const ")
+        if (codex_source_matches and script.startswith("const ")
                 and proved_completed_patch_shell(call, script, result, step)):
             raise Unsupported("patch_effect_and_partial_failure_unproved: "
                               "The linked receipt does not establish file effects or what changes could remain "
                               "after failure.")
         if prefix:
-            return literal_patch_record(call, script, prefix, result, step, response_check, update_source_matches)
+            return literal_patch_record(call, script, prefix, result, step, response_check, codex_source_matches)
         start = WRAPPER_START.match(script)
         if start and agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (
                 mixed := FINAL_SHELL_PLAN_INPUT.fullmatch(script)):
@@ -1207,7 +1179,7 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                 if start:
                     return wrapper_record(call, script, start.end(), result, step, response_check,
                                           agent_name == "codex", atif_agent_matches)
-                require(plan_before_shell_source_matches, "unsupported plan before shell agent version")
+                require(codex_source_matches, "unsupported plan before shell agent version")
                 return plan_before_shell_record(call, script, source, result, step, response_check)
             except Unsupported as error:
                 reason = str(error)
@@ -1217,7 +1189,7 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                             and proved_shell_image(call, script, start.end(), result, step)):
                         raise Unsupported("unsupported wrapper containing a shell and an image read") from None
                     raise
-                if plan_before_shell_source_matches:
+                if codex_source_matches:
                     if (isinstance(error, UnknownWrapperOption) or reason in {
                         INVALID_WRAPPER_RECEIPT,
                         "unsupported wrapper options", "unsupported wrapper",
@@ -1238,12 +1210,12 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
                     if (start and reason == "unsupported wrapper"
                             and (diagnostic := compound_plan_diagnostic(call, script, result, step, final_shell_request))):
                         raise Unsupported(diagnostic) from None
-                if (reason == "unsupported wrapper option: tty" and typed_live_pty_source_matches
+                if (reason == "unsupported wrapper option: tty" and codex_source_matches
                         and proved_typed_live_pty(call, script, result, step)):
                     raise Unsupported("typed_live_shell_requires_foreground_chain_proof: "
                                       "The outer wrapper completed, but the inner shell result reports a live session. "
                                       "The foreground chain is unproved.") from None
-                if (start and reason == "unsupported wrapper" and standalone_source_matches
+                if (start and reason == "unsupported wrapper" and codex_source_matches
                         and proved_guarded_patch(call, script, result, step)):
                     raise Unsupported("patch_effect_not_statically_bounded: "
                                       "The linked display does not establish patch contents or file effects.") from None
@@ -1251,16 +1223,16 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
         if agent_name == "codex" and len(script) <= MAX_WRAPPER_REQUEST_BYTES and (image := IMAGE_INPUT.fullmatch(script)):
             require(image_version_matches, "unsupported image read agent version")
             return image_record(call, script, image, result, step, response_check)
-        if (running_compound_source_matches and running_wrapper_receipt(result, RUNNING_PARALLEL_RECEIPT)
+        if (codex_source_matches and running_wrapper_receipt(result, RUNNING_PARALLEL_RECEIPT)
                 and (reason := proved_parallel_shell(call, script, result, step, running=True))):
             raise Unsupported(reason)
-        if parallel_shell_source_matches and (reason := proved_parallel_shell(call, script, result, step)):
+        if codex_source_matches and (reason := proved_parallel_shell(call, script, result, step)):
             raise Unsupported(reason)
-        if plan_before_shell_source_matches and (
+        if codex_source_matches and (
                 completed_mixed_plan_patch(call, script, result, step)
                 or completed_mixed_shell_patch(call, script, result, step)):
             raise Unsupported(MIXED_PATCH_REJECTION)
-        if standalone_source_matches and bounded_mixed_source(script) and (source := STANDALONE_CAPTURE.fullmatch(script)):
+        if codex_source_matches and bounded_mixed_source(script) and (source := STANDALONE_CAPTURE.fullmatch(script)):
             if reason := standalone_diagnostic(call, script, source, result, step):
                 raise Unsupported(reason)
         elif image_version_matches and atif_agent_matches and agent_name == "codex" and proved_mapped_image(
@@ -1268,15 +1240,15 @@ def atif_record(call, result, step, response_check, agent_name, image_version_ma
             raise Unsupported("image_literal_wrapper_unproved: "
                               "The source describes a mapped image wrapper, not one direct literal read. "
                               "The receipt confirms the display layout only.")
-        elif parallel_shell_source_matches and (reason := fixed_map_diagnostic(call, script, result, step)):
+        elif codex_source_matches and (reason := fixed_map_diagnostic(call, script, result, step)):
             raise Unsupported(reason)
-        elif plan_before_shell_source_matches and failed_wrapper_receipt(
+        elif codex_source_matches and failed_wrapper_receipt(
                 call, script, None, result, step, unresolved=True):
             raise Unsupported(FAILED_WRAPPER_REJECTION)
-        if plan_before_shell_source_matches and (
+        if codex_source_matches and (
                 reason := compound_plan_diagnostic(call, script, result, step, final_shell_request)):
             raise Unsupported(reason)
-        if standalone_source_matches and proved_state_filter(call, script, result, step):
+        if codex_source_matches and proved_state_filter(call, script, result, step):
             raise Unsupported("effect_or_omission_unproved: Receiver provenance, effects, and safe omission are unproved.")
     if name == "Bash":
         return bash_record(call, result, extra, metadata, context, response_check)
@@ -2388,7 +2360,7 @@ def running_plan_receipt(source, result):
     return False
 
 
-def codex_shell_refs(groups, results, local_observer_source_matches, plan_before_shell_source_matches, response_check):
+def codex_shell_refs(groups, results, codex_source_matches, response_check):
     # A number in shell text or a cell ID is not a native shell reference.
     live, producers, polls = {}, {}, {}
     plain, mixed = set(), set()
@@ -2412,7 +2384,7 @@ def codex_shell_refs(groups, results, local_observer_source_matches, plan_before
                 # Only a proved projection activates the guards. Report rejection in request order.
                 try:
                     require(call_id in results, "missing observation")
-                    require(local_observer_source_matches, "unsupported local observer agent version")
+                    require(codex_source_matches, "unsupported local observer agent version")
                     local[call_id] = local_observer_record(call, source, results[call_id][1], step, response_check)
                 except Unsupported as error:
                     local[call_id] = str(error)
@@ -2424,7 +2396,7 @@ def codex_shell_refs(groups, results, local_observer_source_matches, plan_before
                 with suppress(Unsupported):
                     if source["before"] and not source["explanation"] and source["end"] == "":
                         # Verify the EOF projection here but report rejection in request order.
-                        if not plan_before_shell_source_matches or call_id not in results:
+                        if not codex_source_matches or call_id not in results:
                             continue
                         plan_before_shell_record(call, script, source, results[call_id][1], step, response_check)
                     else:

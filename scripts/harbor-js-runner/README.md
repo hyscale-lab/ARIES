@@ -58,8 +58,9 @@ JSON object on stdin and close stdin. Submit one wrapper at a time.
 - `script`: The unchanged JavaScript source.
 - `node_version`: The exact Node.js version of both processes, including `v`.
 - `login`: The required resolved shell login setting. If the wrapper has
-  `login`, it must agree. The Harbor converter supplies `false` when the
-  wrapper omits `login`. The client does not apply this default.
+  `login`, it must agree. See the
+  [converter default](../../docs/replay-limitations.md#codex-shell-wrappers).
+  The client does not apply it.
 - `workdir`: The resolved absolute command directory. It must agree with
   the literal wrapper `workdir`.
 - `timeout_ms`: A positive wrapper deadline in milliseconds. It does not
@@ -135,9 +136,9 @@ more spaces or tabs. One final LF is optional. Use a matching normalized
 absolute workdir without a trailing slash and resolved `login: false`.
 No wait, second operation, or other option is allowed.
 
-The runner uses the existing launcher, deadline, and post-exit drain.
-It preserves the command bytes. Without `foreground`, the terminal JSON
-form fails if the yield ends before native exit.
+The runner preserves the command bytes. Both layouts launch without a PTY
+or writable stdin and use the same deadline and post-exit drain. Without
+`foreground`, the terminal JSON form fails if the yield ends before native exit.
 
 On success, `output` contains one JSON string with fresh fields:
 
@@ -152,12 +153,10 @@ On success, `output` contains one JSON string with fresh fields:
 The object has no `session_id`. The outer `exit_code` repeats the observed
 native status. A nonzero shell status is not a wrapper failure.
 
-The [Harbor converter](../../docs/replay-limitations.md#harbor-conversion-limits)
-admits this form only with a verified terminal receipt in the same call or
-in the covered observer, and with `--drop-response-check`.
-Replay also requires `replay.response_check: false`.
-The receipt fields are not passed to the runner. Import of this form does
-not establish saved-job eligibility or historical output equality.
+For Harbor admission, see the
+[wrapper import limits](../../docs/replay-limitations.md#codex-shell-wrappers).
+Historical receipt fields are not runner arguments, comparison evidence,
+or session handles. Fresh output and elapsed time do not prove equality.
 
 Run `node --test scripts/harbor-js-runner/*.test.cjs` to test with a
 mock of the [pinned protocol]. These tests do not verify native pipe

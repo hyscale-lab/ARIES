@@ -467,6 +467,24 @@ func validHarborReadLinesWindow(call replay.Call, summary *sandboxv1.ReadLinesSu
 		(minOutside != 0 || size == summary.Size) && endsWithLF != tailInWindow
 }
 
+func appendNULFields(input []byte, fields ...string) []byte {
+	for _, field := range fields {
+		input = append(append(input, field...), '\x00')
+	}
+	return input
+}
+
+func execHarborFixedScript(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call, script string, input []byte, exitError string) error {
+	response, err := client.Exec(ctx, &sandboxv1.ExecRequest{Script: script, Stdin: input})
+	if err := checkHarborExec(call, response, err, true); err != nil {
+		return err
+	}
+	if response.GetExitCode() != 0 {
+		return fmt.Errorf("replay call %d %s", call.Sequence, exitError)
+	}
+	return nil
+}
+
 func checkHarborExec(call replay.Call, response *sandboxv1.ExecResponse, err error, skipResponseCheck bool) error {
 	if err != nil {
 		if skipResponseCheck {

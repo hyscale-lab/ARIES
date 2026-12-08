@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -1607,6 +1608,16 @@ func TestHarborUpdatePreflight(t *testing.T) {
 	}
 }
 
+func harborReplayBashResponse(output []byte, err error) (*sandboxv1.ExecResponse, error) {
+	response := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output}
+	if exit, ok := err.(*exec.ExitError); ok {
+		response.ExitCode = int32(exit.ExitCode())
+	} else if err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 func TestHarborUpdateReplay(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Harbor Update File uses Linux file utilities")
@@ -1725,14 +1736,7 @@ func TestHarborUpdateReplay(t *testing.T) {
 				}
 				command := exec.CommandContext(ctx, bridgekit.RemoteShellPath, "-c", request.GetScript())
 				command.Stdin = bytes.NewReader(request.GetStdin())
-				output, err := command.CombinedOutput()
-				response := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output}
-				if exit, ok := err.(*exec.ExitError); ok {
-					response.ExitCode = int32(exit.ExitCode())
-				} else if err != nil {
-					return nil, err
-				}
-				return response, nil
+				return harborReplayBashResponse(command.CombinedOutput())
 			}}
 			origin := replay.OriginHarbor
 			if tc.name == "native" {
@@ -1881,14 +1885,7 @@ func TestHarborAddReplay(t *testing.T) {
 					command.Env = append(os.Environ(), "PATH="+dir)
 				}
 				command.Stdin = bytes.NewReader(input)
-				output, err := command.CombinedOutput()
-				response := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output}
-				if exit, ok := err.(*exec.ExitError); ok {
-					response.ExitCode = int32(exit.ExitCode())
-				} else if err != nil {
-					return nil, err
-				}
-				return response, nil
+				return harborReplayBashResponse(command.CombinedOutput())
 			}}
 			plan := replay.Plan{
 				OriginType: replay.OriginHarbor, SkipResponseCheck: scenario != "checked",
@@ -2189,13 +2186,7 @@ func TestHarborEditReplay(t *testing.T) {
 				if tc.diagnostic != "" && !strings.Contains(string(output), tc.diagnostic) {
 					t.Errorf("Edit diagnostic = %q, want %q", output, tc.diagnostic)
 				}
-				response := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: output}
-				if exit, ok := err.(*exec.ExitError); ok {
-					response.ExitCode = int32(exit.ExitCode())
-				} else if err != nil {
-					return nil, err
-				}
-				return response, nil
+				return harborReplayBashResponse(output, err)
 			}}
 			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
 			defer cancel()
@@ -2350,12 +2341,10 @@ elif sys.argv[2] == "add":
     trial = write_atif_trial(job, [atif_add_step("add", patch)])
 elif sys.argv[2] == "update":
     patch = "*** Begin Patch\n*** Update File: /app/update.txt\n@@\n café  \n-old\n+new\n*** End Patch"
-    steps = [atif_update_step("update", patch)]
-    for name, wrapper in UPDATE_WRAPPERS.items():
-        step = atif_alternate_update_step(name, wrapper.format(json.dumps(patch)))
-        step.update(timestamp=LATER, step_id=len(steps) + FIRST_STEP_ID)
-        steps.append(step)
-    trial = write_atif_trial(job, steps, agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
+    later = atif_alternate_update_step("bound", UPDATE_WRAPPERS["bound"].format(json.dumps(patch)))
+    later.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
+    trial = write_atif_trial(job, [atif_update_step("update", patch), later], agent_name=CODEX_AGENT,
+                             agent_version=UPDATE_AGENT_VERSION)
 elif sys.argv[2] == "two-chunk-update":
     patch = ("*** Begin Patch\n*** Update File: /app/update.txt\n@@\n-old\n+new\n+more\n"
              "@@\n-tail\n+end\n*** End Patch")
@@ -2433,6 +2422,9 @@ write_atif_run_result(job, trial)
 	const occurrence = "task__example"
 	const phaseEnd = "2026-11-05T12:00:04Z"
 	const stepTarget = "2026-11-05T12:00:01.123456789Z"
+	const laterTarget = "2026-11-05T12:00:03Z"
+	const shellTarget = "2026-11-05T12:00:02.234567891Z"
+	const observerTarget = "2026-11-05T12:00:02Z"
 	const script = "  printf '%s\\n' 'héllo' \n"
 	const captured = "  héllo\r\n\n"
 	const reportedExit = 7
@@ -2451,13 +2443,115 @@ text(JSON.stringify(r));
 	const projectedTerminal = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n",workdir:"/app",yield_time_ms:1000,max_output_tokens:200});
 text(JSON.stringify(r));
 `
-	wantIDs := []string{"first", "second"}
+	const projected = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n","workdir":"/app","yield_time_ms":1000,"max_output_tokens":200});
+text(r.output);
+`
+	const projectedPlain = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n",workdir:"/app",yield_time_ms:1000,max_output_tokens:200});
+text(r.output);
+`
+	parseTarget := func(text string) *time.Time {
+		t.Helper()
+		at, err := time.Parse(time.RFC3339Nano, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &at
+	}
+	start, later := parseTarget(stepTarget), parseTarget(laterTarget)
+	shellAt, observerAt := parseTarget(shellTarget), parseTarget(observerTarget)
+	const hunkLine = 3 // The hunk follows the header and the menu row.
+	const requestPrefix = "\tmenu:\n"
+	indentHunk := replay.EditHunk{OldStart: hunkLine, NewStart: hunkLine,
+		Before: "\t\told café\tlabel  \n\tkeep\n", After: "\t\tnew café\tlabel  \n\n\tmore\n\tkeep\n"}
+	indentEdit := replay.Call{Operation: "Edit", ToolCallID: "indent-edit", Path: readPath, StepTargetAt: start,
+		Edit: &replay.TextEdit{OldString: requestPrefix + indentHunk.Before, NewString: requestPrefix + indentHunk.After,
+			Hunks: []replay.EditHunk{indentHunk}}}
+	update := &replay.UpdateChunk{Before: "café  \nold\n", After: "café  \nnew\n"}
+	wrapper := func(id, script string, at *time.Time, foreground bool) replay.Call {
+		return replay.Call{Operation: replay.WrapperOperation, ToolCallID: id, StepTargetAt: at,
+			Wrapper: &replay.Wrapper{Script: script, Workdir: "/app"}, Foreground: foreground}
+	}
+	producer := wrapper("pair-producer", terminal, start, true)
+	producer.CoveredObserver = &replay.CoveredObserver{ToolCallID: "pair-observer", StepTargetAt: *observerAt}
+	const firstLine, firstSequence = 1, 1
+	cases := []struct {
+		name    string
+		checked bool
+		calls   []replay.Call
+	}{
+		{name: "checked", checked: true},
+		{name: "edit", checked: true, calls: []replay.Call{
+			{Operation: "Edit", ToolCallID: "edit", Path: "/app/edit.txt", StepTargetAt: start,
+				Edit: &replay.TextEdit{OldString: "before", NewString: "after", Hunks: []replay.EditHunk{
+					{OldStart: firstLine, NewStart: firstLine, Before: "before", After: "after"},
+				}}},
+		}},
+		{name: "indent-edit", checked: true, calls: []replay.Call{indentEdit}},
+		{name: "indent-edit-unchecked", calls: []replay.Call{indentEdit}},
+		{name: "empty-old", calls: []replay.Call{
+			{Operation: "WriteFile", ToolCallID: "edit", Path: "/app/edit.txt", StepTargetAt: start, Body: []byte("first  \n\ncafé\n")},
+		}},
+		{name: "add", calls: []replay.Call{
+			{Operation: "AddFile", ToolCallID: "add", Path: "/app/add.txt", StepTargetAt: start, Body: []byte("café\n\n")},
+		}},
+		{name: "update", calls: []replay.Call{
+			{Operation: "UpdateFile", ToolCallID: "update", Path: "/app/update.txt", StepTargetAt: start, Update: update},
+			{Operation: "UpdateFile", ToolCallID: "bound", Path: "/app/update.txt", StepTargetAt: later, Update: update},
+		}},
+		{name: "two-chunk-update", calls: []replay.Call{
+			{Operation: "UpdateFile", ToolCallID: "two-chunks", Path: "/app/update.txt", StepTargetAt: start,
+				Update: &replay.UpdateChunk{Before: "old\n", After: "new\nmore\n",
+					Second: &replay.UpdateChunk{Before: "tail\n", After: "end\n"}}},
+		}},
+		{name: "wrapper", calls: []replay.Call{
+			wrapper("no-wait", noWait, start, false),
+			{Operation: replay.WrapperOperation, ToolCallID: "wait", StepTargetAt: later,
+				Wrapper: &replay.Wrapper{Script: wait, Login: true, Workdir: "/app/"}},
+		}},
+		{name: "terminal-wrapper", calls: []replay.Call{wrapper("terminal", terminal, start, false)}},
+		{name: "terminal-wrapper-tty-false", calls: []replay.Call{wrapper("terminal", terminalTTYFalse, start, false)}},
+		{name: "final-shell-plan", calls: []replay.Call{
+			{Operation: "Exec", ToolCallID: "prior", Script: script, Workdir: "/app", StepTargetAt: start, Body: []byte(""),
+				HarborOutput: new(captured), HarborToolError: new(false)},
+			wrapper("final-shell", projectedTerminal, shellAt, false),
+		}},
+		{name: "plan-before-shell", calls: []replay.Call{
+			wrapper("plain", projectedPlain, start, true), wrapper("eof", projected, later, true),
+			wrapper("terminal", projectedTerminal, later, false), wrapper("direct", projectedTerminal, later, false),
+		}},
+		{name: "foreground-plain", calls: []replay.Call{
+			wrapper("plain", noWait, start, true), wrapper("next", noWait, later, true),
+		}},
+		{name: "foreground-pair", calls: []replay.Call{producer, wrapper("next", terminal, later, false)}},
+		{name: "local-observer", calls: []replay.Call{
+			wrapper("local", projected, start, true), wrapper("next", terminal, later, false),
+		}},
+		{name: "unchecked", calls: []replay.Call{
+			{Operation: "Exec", ToolCallID: "first", Script: script, Workdir: "/app", StepTargetAt: start, Body: []byte(""),
+				HarborOutput: new(captured), HarborToolError: new(false)},
+			{Operation: "Exec", ToolCallID: "second", Script: script, Workdir: "/app", Body: []byte(""),
+				ExitCode: new(int32(reportedExit)), HarborToolError: new(true)},
+			{Operation: "ReadLines", ToolCallID: "read", Path: readPath, FirstLine: readFirst, MaxLines: readLimit},
+		}},
+		{name: "reads", calls: []replay.Call{
+			{Operation: "ReadFile", ToolCallID: "whole", Path: readPath, StepTargetAt: start},
+			{Operation: "ReadFile", ToolCallID: "image", Path: readPath},
+			{Operation: "ReadFile", ToolCallID: "pdf", Path: readPath},
+			{Operation: "ReadFile", ToolCallID: "file_unchanged", Path: readPath},
+			{Operation: "ReadFile", ToolCallID: "partial", Path: readPath},
+			{Operation: "ReadLines", ToolCallID: "bounded", Path: readPath, FirstLine: readFirst, MaxLines: readLimit},
+			{Operation: "ReadLines", ToolCallID: "eof", Path: readPath, FirstLine: readFirst, MaxLines: math.MaxInt64},
+		}},
+		{name: "final-bash", calls: []replay.Call{
+			{Operation: "Exec", ToolCallID: "final", Script: script, Workdir: "/app", StepTargetAt: start, Body: []byte("")},
+		}},
+	}
 	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, scenario := range []string{"checked", "edit", "indent-edit", "indent-edit-unchecked", "empty-old", "add", "update", "two-chunk-update", "wrapper", "terminal-wrapper", "terminal-wrapper-tty-false", "final-shell-plan", "plan-before-shell", "foreground-plain", "foreground-pair", "local-observer", "unchecked", "reads", "final-bash"} {
+		for _, tc := range cases {
+			scenario, check := tc.name, tc.checked
 			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
 				dir := t.TempDir()
 				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
-				check := scenario == "checked" || scenario == "edit" || scenario == "indent-edit"
 				run := func(args ...string) {
 					t.Helper()
 					command := exec.CommandContext(t.Context(), python, args...)
@@ -2506,288 +2600,40 @@ text(JSON.stringify(r));
 						plan.SkipResponseCheck == check || plan.Evaluation.Status != wantEvaluation {
 						t.Fatalf("wrong source binding, phase end, policy, or grade: %+v", plan)
 					}
-					if scenario == "final-bash" {
-						const onlyCall = 1
-						if len(plan.Calls) != onlyCall {
-							t.Fatalf("converted Bash count = %d, want %d", len(plan.Calls), onlyCall)
-						}
-						call := plan.Calls[0]
-						if call.Sequence != onlyCall || call.ToolCallID != "final" || call.Operation != "Exec" ||
-							call.Script != script || call.Workdir != "/app" || call.Login || len(call.Body) != 0 ||
-							call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
-							call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil ||
-							call.ResponseSHA256 != "" {
-							t.Fatalf("converted final Bash changed: %+v", call)
-						}
-						continue
+					if len(plan.Calls) != len(tc.calls) {
+						t.Fatalf("converted call count = %d, want %d", len(plan.Calls), len(tc.calls))
 					}
-					if scenario == "reads" {
-						want := []replay.Call{
-							{ToolCallID: "whole", Operation: "ReadFile"},
-							{ToolCallID: "image", Operation: "ReadFile"},
-							{ToolCallID: "pdf", Operation: "ReadFile"},
-							{ToolCallID: "file_unchanged", Operation: "ReadFile"},
-							{ToolCallID: "partial", Operation: "ReadFile"},
-							{ToolCallID: "bounded", Operation: "ReadLines", FirstLine: readFirst, MaxLines: readLimit},
-							{ToolCallID: "eof", Operation: "ReadLines", FirstLine: readFirst, MaxLines: math.MaxInt64},
-						}
-						if len(plan.Calls) != len(want) {
-							t.Fatalf("converted Reads = %d, want %d", len(plan.Calls), len(want))
-						}
-						for i, call := range plan.Calls {
-							if call.ToolCallID != want[i].ToolCallID || call.Operation != want[i].Operation ||
-								call.Path != readPath || call.MaxBytes != 0 || call.FirstLine != want[i].FirstLine ||
-								call.MaxLines != want[i].MaxLines || call.MaxLineBytes != 0 ||
-								call.HarborOutput != nil || call.ResponseSHA256 != "" || call.ExitCode != nil {
-								t.Fatalf("converted Read %d changed: %+v", i, call)
-							}
-						}
-						if path == source {
-							plan.Calls = plan.Calls[len(plan.Calls)-1:]
-							checkLiveReadEOF(t, plan)
-						}
-						continue
+					if scenario == "checked" && (!plan.StartedAt.IsZero() || plan.ATIF.SourceAt != nil) {
+						t.Fatalf("checked refusal-only source has a clock: %+v", plan)
 					}
-					if scenario == "edit" {
-						const onlyCall = 1
-						if len(plan.Calls) != onlyCall {
-							t.Fatalf("converted Edit count = %d, want %d", len(plan.Calls), onlyCall)
-						}
-						call := plan.Calls[0]
-						if call.Operation != "Edit" || call.Path != "/app/edit.txt" || call.Edit == nil ||
-							call.Edit.OldString != "before" || call.Edit.NewString != "after" || call.Edit.ReplaceAll ||
-							len(call.Edit.Hunks) != onlyCall || call.Edit.Hunks[0].Before != "before" || call.Edit.Hunks[0].After != "after" {
-							t.Fatalf("converted Edit changed: %+v", call)
-						}
-						continue
+					if (scenario == "wrapper" || scenario == "final-shell-plan") &&
+						(plan.ATIF.SourceAt == nil || plan.ATIF.SourceAt.Format(time.RFC3339Nano) != stepTarget) {
+						t.Fatalf("wrong wrapper source time: %+v", plan.ATIF)
 					}
-					if scenario == "indent-edit" || scenario == "indent-edit-unchecked" {
-						const onlyCall = 1
-						const hunkLine = 3 // The hunk follows the header and the menu row.
-						const requestPrefix = "\tmenu:\n"
-						want := replay.EditHunk{OldStart: hunkLine, NewStart: hunkLine,
-							Before: "\t\told café\tlabel  \n\tkeep\n", After: "\t\tnew café\tlabel  \n\n\tmore\n\tkeep\n"}
-						if len(plan.Calls) != onlyCall {
-							t.Fatalf("converted Edit count = %d, want %d", len(plan.Calls), onlyCall)
+					wantWrapper := false
+					for i, call := range plan.Calls {
+						want := tc.calls[i]
+						want.Sequence = uint64(i) + firstSequence
+						if !reflect.DeepEqual(call, want) {
+							gotJSON, _ := json.Marshal(call)
+							wantJSON, _ := json.Marshal(want)
+							t.Fatalf("converted call %d:\n got %s\nwant %s", want.Sequence, gotJSON, wantJSON)
 						}
-						call := plan.Calls[0]
-						if call.Operation != "Edit" || call.Path != readPath || call.ToolCallID != "indent-edit" ||
-							call.Edit == nil || call.Edit.OldString != requestPrefix+want.Before ||
-							call.Edit.NewString != requestPrefix+want.After || call.Edit.ReplaceAll ||
-							len(call.Edit.Hunks) != onlyCall || call.Edit.Hunks[0] != want {
-							t.Fatalf("converted indentation Edit changed: %+v", call)
-						}
-						continue
-					}
-					if scenario == "add" {
-						const onlyCall = 1
-						if len(plan.Calls) != onlyCall {
-							t.Fatalf("converted Add File count = %d, want %d", len(plan.Calls), onlyCall)
-						}
-						call := plan.Calls[0]
-						if call.Operation != "AddFile" || call.Path != "/app/add.txt" || string(call.Body) != "café\n\n" ||
-							call.ExitCode != nil || call.HarborOutput != nil {
-							t.Fatalf("converted Add File changed: %+v", call)
-						}
-						continue
-					}
-					if scenario == "two-chunk-update" {
-						const onlyCall = 1
-						if len(plan.Calls) != onlyCall {
-							t.Fatalf("converted two-chunk Update File count = %d, want %d", len(plan.Calls), onlyCall)
-						}
-						call := plan.Calls[0]
-						wantSecond := replay.UpdateChunk{Before: "tail\n", After: "end\n"}
-						if call.Operation != "UpdateFile" || call.Path != "/app/update.txt" ||
-							call.ToolCallID != "two-chunks" || call.Sequence != onlyCall || call.Script != "" ||
-							call.Update == nil || call.Update.Before != "old\n" || call.Update.After != "new\nmore\n" ||
-							call.Update.Second == nil || *call.Update.Second != wantSecond {
-							t.Fatalf("converted two-chunk Update File changed: %+v", call)
-						}
-						continue
-					}
-					if scenario == "update" {
-						wantIDs := []string{"update", "bound", "same-line", "next-line", "no-final-lf", "inline"}
-						if len(plan.Calls) != len(wantIDs) {
-							t.Fatalf("converted Update File count = %d, want %d", len(plan.Calls), len(wantIDs))
-						}
-						const firstSequence = 1
-						const laterTarget = "2026-11-05T12:00:03Z"
-						want := replay.UpdateChunk{Before: "café  \nold\n", After: "café  \nnew\n"}
-						for i, call := range plan.Calls {
-							target := laterTarget
-							if call.ToolCallID == "update" {
-								target = stepTarget
-							}
-							if call.Operation != "UpdateFile" || call.Path != "/app/update.txt" ||
-								call.ToolCallID != wantIDs[i] || call.Sequence != uint64(i)+firstSequence ||
-								call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != target ||
-								call.Update == nil || *call.Update != want || call.ExitCode != nil || call.HarborOutput != nil {
-								t.Fatalf("converted Update File changed: %+v", call)
-							}
-						}
-						continue
-					}
-					if scenario == "empty-old" {
-						const onlyCall = 1
-						if len(plan.Calls) != onlyCall {
-							t.Fatalf("converted WriteFile count = %d, want %d", len(plan.Calls), onlyCall)
-						}
-						call := plan.Calls[0]
-						if call.Operation != "WriteFile" || call.Path != "/app/edit.txt" || string(call.Body) != "first  \n\ncafé\n" ||
-							call.Edit != nil || call.ResponseSHA256 != "" || call.ResponseBytes != 0 || call.ResponseCode != "" {
-							t.Fatalf("converted WriteFile changed: %+v", call)
-						}
-						continue
-					}
-					if scenario == "final-shell-plan" {
-						const priorSequence, shellSequence = 1, 2
-						const shellTarget = "2026-11-05T12:00:02.234567891Z"
-						if !plan.HasWrapper() || len(plan.Calls) != shellSequence || plan.ATIF.SourceAt == nil ||
-							plan.ATIF.SourceAt.Format(time.RFC3339Nano) != stepTarget {
-							t.Fatalf("wrong final shell plan: %+v", plan)
-						}
-						prior, shell := plan.Calls[0], plan.Calls[1]
-						if prior.Sequence != priorSequence || prior.ToolCallID != "prior" || prior.Operation != "Exec" ||
-							prior.Script != script || prior.StepTargetAt == nil || prior.StepTargetAt.Format(time.RFC3339Nano) != stepTarget {
-							t.Fatalf("preceding call changed: %+v", prior)
-						}
-						want := replay.Wrapper{Script: projectedTerminal, Workdir: "/app"}
-						if shell.Sequence != shellSequence || shell.ToolCallID != "final-shell" ||
-							shell.Operation != replay.WrapperOperation || shell.Wrapper == nil || *shell.Wrapper != want ||
-							shell.StepTargetAt == nil || shell.StepTargetAt.Format(time.RFC3339Nano) != shellTarget ||
-							shell.ExitCode != nil || shell.HarborOutput != nil || shell.HarborToolError != nil || shell.ResponseSHA256 != "" {
-							t.Fatalf("projected shell changed: %+v", shell)
-						}
-						if _, err := codexreplay.Input(shell.Wrapper, codexreplay.MaxTimeoutMS, false); err != nil {
-							t.Fatal(err)
-						}
-						continue
-					}
-					if scenario == "foreground-plain" {
-						const laterTarget = "2026-11-05T12:00:03Z"
-						wantTargets := []string{stepTarget, laterTarget}
-						wantIDs := []string{"plain", "next"}
-						if !plan.HasWrapper() || len(plan.Calls) != len(wantIDs) {
-							t.Fatalf("wrong plain foreground plan: %+v", plan)
-						}
-						for index, call := range plan.Calls {
-							if !call.Foreground || call.CoveredObserver != nil || call.ExitCode != nil || call.HarborOutput != nil ||
-								call.ToolCallID != wantIDs[index] || call.Wrapper == nil || call.Wrapper.Script != noWait ||
-								call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != wantTargets[index] {
-								t.Fatalf("wrong plain foreground call: %+v", call)
-							}
-						}
-					}
-					if scenario == "foreground-pair" {
-						const producerSequence, nextSequence = 1, 2
-						const observerTarget, nextTarget = "2026-11-05T12:00:02Z", "2026-11-05T12:00:03Z"
-						if !plan.HasWrapper() || len(plan.Calls) != nextSequence {
-							t.Fatalf("wrong foreground wrapper plan: %+v", plan)
-						}
-						pair, next := plan.Calls[0], plan.Calls[1]
-						observer := pair.CoveredObserver
-						if pair.Operation != replay.WrapperOperation || pair.Wrapper == nil || pair.Wrapper.Script != terminal ||
-							pair.Sequence != producerSequence || pair.ToolCallID != "pair-producer" ||
-							pair.StepTargetAt == nil || pair.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
-							pair.ExitCode != nil || !pair.Foreground || observer == nil || observer.ToolCallID != "pair-observer" ||
-							observer.StepTargetAt.Format(time.RFC3339Nano) != observerTarget ||
-							next.Sequence != nextSequence || next.ToolCallID != "next" || next.CoveredObserver != nil ||
-							next.StepTargetAt == nil || next.StepTargetAt.Format(time.RFC3339Nano) != nextTarget {
-							t.Fatalf("converted foreground wrapper or following target changed: %+v", plan.Calls)
-						}
-						continue
-					}
-					const projected = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n","workdir":"/app","yield_time_ms":1000,"max_output_tokens":200});
-text(r.output);
-`
-					if scenario == "local-observer" {
-						const localIndex, nextIndex = 0, 1
-						const nextTarget = "2026-11-05T12:00:03Z"
-						if len(plan.Calls) != nextIndex+1 {
-							t.Fatalf("wrong local observer replay plan: %+v", plan)
-						}
-						local, next := plan.Calls[localIndex], plan.Calls[nextIndex]
-						if local.Operation != replay.WrapperOperation || !local.Foreground ||
-							local.Wrapper == nil || local.Wrapper.Script != projected || local.ToolCallID != "local" ||
-							local.CoveredObserver != nil || local.ExitCode != nil || local.HarborOutput != nil ||
-							local.StepTargetAt == nil || local.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
-							next.ToolCallID != "next" || next.StepTargetAt == nil ||
-							next.StepTargetAt.Format(time.RFC3339Nano) != nextTarget {
-							t.Fatalf("converted local shell or next target changed: %+v", plan.Calls)
-						}
-						if _, err := codexreplay.Input(local.Wrapper, codexreplay.MaxTimeoutMS, local.Foreground); err != nil {
-							t.Fatal(err)
-						}
-						continue
-					}
-					if scenario == "plan-before-shell" {
-						const laterTarget = "2026-11-05T12:00:03Z"
-						const projectedPlain = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n",workdir:"/app",yield_time_ms:1000,max_output_tokens:200});
-text(r.output);
-`
-						wantIDs := []string{"plain", "eof", "terminal", "direct"}
-						wantTargets := []string{stepTarget, laterTarget, laterTarget, laterTarget}
-						wantScripts := []string{projectedPlain, projected, projectedTerminal, projectedTerminal}
-						if !plan.HasWrapper() || len(plan.Calls) != len(wantIDs) {
-							t.Fatalf("wrong plan before shell replay plan: %+v", plan)
-						}
-						for index, call := range plan.Calls {
-							foreground := wantIDs[index] == "plain" || wantIDs[index] == "eof"
-							if call.Foreground != foreground || call.CoveredObserver != nil ||
-								call.ExitCode != nil || call.HarborOutput != nil ||
-								call.Operation != replay.WrapperOperation || call.ToolCallID != wantIDs[index] ||
-								call.Wrapper == nil || call.Wrapper.Script != wantScripts[index] ||
-								call.StepTargetAt == nil || call.StepTargetAt.Format(time.RFC3339Nano) != wantTargets[index] {
-								t.Fatalf("wrong projected shell call: %+v", call)
-							}
+						if want.Wrapper != nil {
+							wantWrapper = true
 							if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, call.Foreground); err != nil {
 								t.Fatal(err)
 							}
 						}
-						continue
 					}
-					if scenario == "terminal-wrapper" || scenario == "terminal-wrapper-tty-false" {
-						const onlyCall = 1
-						if !plan.HasWrapper() || len(plan.Calls) != onlyCall {
-							t.Fatalf("wrong terminal wrapper plan: %+v", plan)
-						}
-						call := plan.Calls[0]
-						want := replay.Wrapper{Script: terminalSource, Workdir: "/app"}
-						if call.Operation != replay.WrapperOperation || call.Wrapper == nil || *call.Wrapper != want ||
-							call.Sequence != onlyCall || call.ToolCallID != "terminal" || call.StepTargetAt == nil ||
-							call.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
-							call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil || call.ResponseSHA256 != "" {
-							t.Fatalf("converted terminal wrapper changed: %+v", call)
-						}
-						if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, false); err != nil {
-							t.Fatal(err)
-						}
-						continue
+					if plan.HasWrapper() != wantWrapper {
+						t.Fatalf("HasWrapper = %t, want %t", plan.HasWrapper(), wantWrapper)
 					}
-					if scenario == "wrapper" {
-						const laterTarget = "2026-11-05T12:00:03Z"
-						wantIDs := []string{"no-wait", "wait"}
-						wantTargets := []string{stepTarget, laterTarget}
-						want := []replay.Wrapper{
-							{Script: noWait, Workdir: "/app"},
-							{Script: wait, Login: true, Workdir: "/app/"},
-						}
-						if !plan.HasWrapper() || len(plan.Calls) != len(want) ||
-							plan.ATIF.SourceAt == nil || plan.ATIF.SourceAt.Format(time.RFC3339Nano) != stepTarget {
-							t.Fatalf("wrong wrapper plan: %+v", plan)
-						}
-						for i, call := range plan.Calls {
-							if call.Operation != replay.WrapperOperation || call.Wrapper == nil || *call.Wrapper != want[i] ||
-								call.ToolCallID != wantIDs[i] || call.StepTargetAt == nil ||
-								call.StepTargetAt.Format(time.RFC3339Nano) != wantTargets[i] ||
-								call.Foreground || call.ExitCode != nil || call.HarborOutput != nil || call.HarborToolError != nil {
-								t.Fatalf("converted wrapper %d changed: %+v", i, call)
-							}
-							if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, false); err != nil {
-								t.Fatal(err)
-							}
-						}
+					if scenario == "reads" && path == source {
+						t.Run("live EOF", func(t *testing.T) {
+							plan.Calls = plan.Calls[len(plan.Calls)-1:]
+							checkLiveReadEOF(t, plan)
+						})
 					}
 					if scenario == "wrapper" || scenario == "foreground-plain" {
 						if path == source {
@@ -2836,35 +2682,6 @@ text(r.output);
 								}
 							}
 						}
-						continue
-					}
-					if scenario == "checked" {
-						if len(plan.Calls) != 0 || !plan.StartedAt.IsZero() || plan.ATIF.SourceAt != nil {
-							t.Fatalf("checked refusal-only source has a call or a clock: %+v", plan)
-						}
-						continue
-					}
-					if len(plan.Calls) != len(wantIDs)+1 {
-						t.Fatalf("call count = %d, want %d", len(plan.Calls), len(wantIDs)+1)
-					}
-					for index, call := range plan.Calls[:len(wantIDs)] {
-						if call.ToolCallID != wantIDs[index] || call.Operation != "Exec" || call.Script != script ||
-							call.Login || call.Workdir != "/app" || len(call.Body) != 0 {
-							t.Fatalf("request %d changed: %+v", index, call)
-						}
-					}
-					read := plan.Calls[len(wantIDs)]
-					if read.ToolCallID != "read" || read.Operation != "ReadLines" || read.Path != readPath ||
-						read.FirstLine != readFirst || read.MaxLines != readLimit || read.MaxLineBytes != 0 ||
-						read.StepTargetAt != nil || read.HarborOutput != nil || read.ResponseSHA256 != "" {
-						t.Fatalf("converted read window changed: %+v", read)
-					}
-					first, second := plan.Calls[0], plan.Calls[1]
-					if first.StepTargetAt == nil || first.StepTargetAt.Format(time.RFC3339Nano) != stepTarget ||
-						second.StepTargetAt != nil || first.ExitCode != nil || first.HarborOutput == nil ||
-						*first.HarborOutput != captured || second.ExitCode == nil || *second.ExitCode != reportedExit ||
-						second.HarborOutput != nil {
-						t.Fatal("step timing or observed response fields changed")
 					}
 				}
 			})
@@ -3354,6 +3171,29 @@ func TestPreflightHarborRequestOnly(t *testing.T) {
 	}
 }
 
+func harborReadSource(t *testing.T, path string, checked bool, limits map[string]any, field string, value any) string {
+	t.Helper()
+	source := harborExecSource(t)
+	updateReplayMetadata(t, source, "response_check", checked)
+	rewriteReplayRecord(t, source, func(fields map[string]any) {
+		for key := range fields {
+			switch key {
+			case "sequence", "status", "stdin_encoding", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at":
+			default:
+				delete(fields, key)
+			}
+		}
+		fields["operation_class"], fields["path"] = kindFileRead, path
+		maps.Copy(fields, limits)
+		if value == nil {
+			delete(fields, field)
+		} else {
+			fields[field] = value
+		}
+	})
+	return source
+}
+
 func TestPreflightHarborReadWindow(t *testing.T) {
 	const first, limit = 75, 25
 	const readPath = "/app/<read>.txt"
@@ -3375,26 +3215,7 @@ func TestPreflightHarborReadWindow(t *testing.T) {
 		{name: "display output", field: "harbor_output", value: "rendered", want: "unsupported fields"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := harborExecSource(t)
-			updateReplayMetadata(t, source, "response_check", tc.checkedExport)
-			rewriteReplayRecord(t, source, func(fields map[string]any) {
-				for key := range fields {
-					switch key {
-					case "sequence", "status", "stdin_encoding", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at":
-					default:
-						delete(fields, key)
-					}
-				}
-				fields["operation_class"], fields["path"] = kindFileRead, readPath
-				fields["first_line"], fields["max_lines"] = first, limit
-				if tc.field != "" {
-					if tc.value == nil {
-						delete(fields, tc.field)
-					} else {
-						fields[tc.field] = tc.value
-					}
-				}
-			})
+			source := harborReadSource(t, readPath, tc.checkedExport, map[string]any{"first_line": first, "max_lines": limit}, tc.field, tc.value)
 			tasks := []core.Task{replayTask}
 			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil, false)
 			if tc.want != "" {
@@ -3443,23 +3264,7 @@ func TestPreflightHarborReadWholeFile(t *testing.T) {
 		{name: "explicit zero offset", field: "first_line", value: unlimited, want: "unsupported fields"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := harborExecSource(t)
-			updateReplayMetadata(t, source, "response_check", tc.checked)
-			rewriteReplayRecord(t, source, func(fields map[string]any) {
-				for key := range fields {
-					switch key {
-					case "sequence", "status", "stdin_encoding", "run_id", "task_id", "sandbox_id", "tool_call_id", "step_target_at":
-					default:
-						delete(fields, key)
-					}
-				}
-				fields["operation_class"], fields["path"], fields["max_bytes"] = kindFileRead, path, unlimited
-				if tc.value != nil {
-					fields[tc.field] = tc.value
-				} else {
-					delete(fields, tc.field)
-				}
-			})
+			source := harborReadSource(t, path, tc.checked, map[string]any{"max_bytes": unlimited}, tc.field, tc.value)
 			tasks := []core.Task{replayTask}
 			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, tasks, replayBenchmark, replayRevisions, nil, false)
 			if tc.want != "" {

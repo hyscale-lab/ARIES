@@ -303,27 +303,10 @@ func replayHarborEdit(ctx context.Context, client sandboxv1.SandboxClient, call 
 		return fmt.Errorf("replay call %d: %w", call.Sequence, err)
 	}
 	edit := call.Edit
-	var input []byte
-	add := func(fields ...string) {
-		for _, field := range fields {
-			input = append(input, field...)
-			input = append(input, 0)
-		}
-	}
-	add(call.Path, edit.OldString, edit.NewString, strconv.FormatBool(edit.ReplaceAll),
+	input := appendNULFields(nil, call.Path, edit.OldString, edit.NewString, strconv.FormatBool(edit.ReplaceAll),
 		strconv.Itoa(bridgekit.MaxRecordedInputBytes), strconv.Itoa(len(edit.Hunks)), strconv.Itoa(offset))
 	for _, hunk := range edit.Hunks {
-		add(strconv.Itoa(hunk.OldStart), hunk.Before, hunk.After)
+		input = appendNULFields(input, strconv.Itoa(hunk.OldStart), hunk.Before, hunk.After)
 	}
-	response, err := client.Exec(ctx, &sandboxv1.ExecRequest{Script: harborEditScript, Stdin: input})
-	if err != nil {
-		return replayRPCError(call, err)
-	}
-	if err := checkHarborExec(call, response, nil, true); err != nil {
-		return err
-	}
-	if response.GetExitCode() != 0 {
-		return fmt.Errorf("replay call %d Edit did not publish the replacement", call.Sequence)
-	}
-	return nil
+	return execHarborFixedScript(ctx, client, call, harborEditScript, input, "Edit did not publish the replacement")
 }

@@ -171,8 +171,8 @@ replay executes their recorded commands in fresh task sandboxes.
 Set `HARBOR_RUN` to a complete Harbor job for Terminal-Bench 2.1 with
 supported evidence. Set `TRIAL_ID` to one of its trial directory names.
 For the example profile below, use a job for the `fix-git` logical task.
-Each trial needs the original ATIF at `agent/trajectory.json`.
-Reconvert Harbor v1 sources from the original ATIF; ARIES no longer loads v1.
+Check the [Harbor conversion limits](replay-limitations.md#harbor-conversion-limits)
+for the required ATIF evidence, supported operations, and v1 source migration.
 
 ```sh
 HARBOR_RUN=/path/to/harbor/job
@@ -188,42 +188,14 @@ python3 scripts/convert_harbor.py --harbor-trial "$HARBOR_RUN/$TRIAL_ID" \
   --drop-response-check --output-dir runs/harbor-import/trial
 ```
 
-Each destination must be new and its parent must exist. The converter rejects
-unsupported or incomplete evidence without publishing a partial source.
-The supported Bash results lack an exit code or captured process output.
-The final ATIF request can be Bash with no linked result. It needs the
-comparison opt-out but does not need a reported timeout.
-Verified foreground Bash spills also need the comparison opt-out. Replay
-publishes fresh stdout at the recorded sandbox path. See the
-[destination and utility requirements](replay-limitations.md#harbor-conversion-limits).
-Supported `Read` requests need the comparison opt-out. A path-only `Read`
-reads the entire live file, even when the historical result is absent or
-partial. An explicit `limit` keeps the requested line window. An offset
-without a limit needs linked evidence that the historical read reached
-the end of the file. Replay then reads to the live end of the file.
-The supported Codex `view_image` form also needs the opt-out. Replay reads
-the whole live file but does not display or compare the image.
-An empty-old `Edit` needs the opt-out even with a valid patch. The patch
-proves the write body, not a comparable write response.
-Other Edit results without a comparison patch, supported Codex `Add File`
-and `Update File` results, and supported Codex shell wrappers also need
-the opt-out. A shell wrapper needs an absolute `workdir`.
-If it omits `login`, replay uses ARIES's
-non-login default. An explicit boolean `login` takes precedence. The
-default does not establish the historical shell setting. For wrapper replay,
-use Docker task images with the
-[pinned wrapper runtime](design/replayer.md#94-harbor-conversion-and-replay).
-ARIES does not install it.
-For these results, use `--drop-response-check` and set
-`"response_check": false` in the replay profile, as shown below.
-For a complete zero-call source or a source with only checked Edit calls,
-omit the flag and the profile field to keep checks enabled. Edit needs a stable
-target and path during each operation. It publishes the replacement atomically.
-Add File and Update File also need stable paths. They write in place and
-preserve hard links. Update File requires an existing regular file.
-Neither mode accepts a missing trace or an unsupported operation.
-See the [Harbor conversion limits](replay-limitations.md#harbor-conversion-limits)
-and [profile options](configuration.md#sandbox-call-replay).
+Pass exactly one input flag and an explicit `--output-dir`.
+Each destination must be new and its parent must exist.
+For supported forms without comparison evidence, use `--drop-response-check`
+and set `replay.response_check` to `false`, as shown here. For a complete
+zero-call source or a source with only checked Edit calls, omit both settings
+to keep checks enabled. See [profile options](configuration.md#sandbox-call-replay).
+For shell wrappers, provision the
+[pinned wrapper runtime](design/replayer.md#codex-wrapper-lifecycle).
 Build the bridge image from the same ARIES version as the CLI before replay.
 
 Save this complete Docker profile as `runs/harbor-import/whole.json`.

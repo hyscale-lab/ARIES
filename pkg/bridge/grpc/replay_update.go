@@ -49,7 +49,8 @@ func parseHarborUpdate(fields map[string]json.RawMessage, name string, skipRespo
 	} else if len(chunk) != chunkFields {
 		return nil, errors.New("Harbor Update File chunk is incomplete")
 	}
-	return update, validateHarborUpdate(name, update)
+	_, err = validateHarborUpdate(name, update)
+	return update, err
 }
 
 func validUpdateChunk(chunk *replay.UpdateChunk) bool {
@@ -59,47 +60,39 @@ func validUpdateChunk(chunk *replay.UpdateChunk) bool {
 		!strings.ContainsRune(chunk.Before, '\r') && !strings.ContainsRune(chunk.After, '\r')
 }
 
-func validateHarborUpdate(name string, update *replay.UpdateChunk) error {
+func validateHarborUpdate(name string, update *replay.UpdateChunk) (int, error) {
 	if !validHarborEditPath(name) || len(name) >= linuxPathMax ||
 		name != strings.TrimSpace(name) || strings.ContainsAny(name, "\r\n") {
-		return errors.New("Harbor Update File path is invalid")
+		return 0, errors.New("Harbor Update File path is invalid")
 	}
 	if !validUpdateChunk(update) {
-		return errors.New("Harbor Update File chunk is not LF text")
+		return 0, errors.New("Harbor Update File chunk is not LF text")
 	}
 	size := len(name) + len("\x00") + len(update.Before) + len(update.After) + updateChunkOverhead
 	if second := update.Second; second != nil {
 		if second.Second != nil || !validUpdateChunk(second) || second.Before == update.Before ||
 			second.After == "" || update.After == "" || second.Before == second.After || update.Before == update.After {
-			return errors.New("Harbor Update File requires two distinct, nonempty changed chunks")
+			return 0, errors.New("Harbor Update File requires two distinct, nonempty changed chunks")
 		}
 		size += len(second.Before) + len(second.After) + updateChunkOverhead
 	}
 	if size > bridgekit.MaxRecordedInputBytes {
-		return errors.New("Harbor Update File input exceeds the bound")
+		return 0, errors.New("Harbor Update File input exceeds the bound")
 	}
-	return nil
+	return size, nil
 }
 
 func replayHarborUpdate(ctx context.Context, client sandboxv1.SandboxClient, call replay.Call) error {
-	if err := validateHarborUpdate(call.Path, call.Update); err != nil {
+	update := call.Update
+	size, err := validateHarborUpdate(call.Path, update)
+	if err != nil {
 		return fmt.Errorf("replay call %d: %w", call.Sequence, err)
 	}
-	input := []byte(call.Path + "\x00" + call.Update.Before + "\x00" + call.Update.After + "\x00")
-	second := call.Update.Second
+	input := appendNULFields(make([]byte, 0, size), call.Path, update.Before, update.After)
+	second := update.Second
 	if second != nil {
-		input = append(input, second.Before...)
-		input = append(input, 0)
-		input = append(input, second.After...)
-		input = append(input, 0)
+		input = appendNULFields(input, second.Before, second.After)
 	}
 	script := fmt.Sprintf("limit=%d\nhas_second=%t\n", bridgekit.MaxRecordedInputBytes, second != nil) + harborUpdateScript
-	response, err := client.Exec(ctx, &sandboxv1.ExecRequest{Script: script, Stdin: input})
-	if err := checkHarborExec(call, response, err, true); err != nil {
-		return err
-	}
-	if response.GetExitCode() != 0 {
-		return fmt.Errorf("replay call %d Update File failed", call.Sequence)
-	}
-	return nil
+	return execHarborFixedScript(ctx, client, call, script, input, "Update File failed")
 }

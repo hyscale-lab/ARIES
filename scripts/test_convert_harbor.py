@@ -723,11 +723,22 @@ class ConvertATIFTest(unittest.TestCase):
         self.parent = Path(directory.name)
         self.output = self.parent / "source"
 
-    def invoke(self, mode, source, *options):
+    def invoke(self, mode, source, *options, limit=None):
+        argv = [str(CONVERTER)]
+        cwd = None
+        if limit is not None:
+            field, value = limit
+            cli = f"import sys, convert_harbor as c; c.{field} = int(sys.argv.pop(1)); sys.exit(c.main())"
+            argv = ["-B", "-c", cli, str(value)]
+            cwd = CONVERTER.parent
         return subprocess.run(
-            [sys.executable, str(CONVERTER), mode, str(source), "--output-dir", str(self.output), *options],
-            capture_output=True, text=True, check=False,
+            [sys.executable, *argv, mode, str(source), "--output-dir", str(self.output), *options],
+            cwd=cwd, capture_output=True, text=True, check=False,
         )
+
+    def read_tool_calls(self, trial_name):
+        log = self.output / trial_name / "bridge" / "tool-calls.jsonl"
+        return [json.loads(line) for line in log.read_bytes().splitlines()]
 
     def assert_no_publication(self, converted, *reasons):
         self.assertNotEqual(converted.returncode, 0)
@@ -742,6 +753,12 @@ class ConvertATIFTest(unittest.TestCase):
             with self.subTest(name=name, options=options):
                 self.output = self.parent / f"source-{name}{'-unchecked' if options else ''}"
                 self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), *reasons)
+
+    def assert_blocked_run(self, valid, trial, *reasons):
+        write_atif_run_result(trial.parent, valid, trial)
+        converted = self.invoke("--harbor-run", trial.parent, "--drop-response-check")
+        shutil.rmtree(trial)
+        self.assert_no_publication(converted, trial.name, *reasons)
 
     def test_codex_shell_image_diagnoses_only_proved_rejections(self):
         call_id = "shell-image"
@@ -1363,10 +1380,7 @@ class ConvertATIFTest(unittest.TestCase):
         ):
             with self.subTest(label=label):
                 trial = write_atif_trial(root, steps, name=f"z-{label}", agent_name=agent_name)
-                write_atif_run_result(root, valid, trial)
-                converted = self.invoke("--harbor-run", root, "--drop-response-check")
-                shutil.rmtree(trial)
-                self.assert_no_publication(converted, trial.name, "step timestamp is outside agent phase")
+                self.assert_blocked_run(valid, trial, "step timestamp is outside agent phase")
 
     def test_codex_prelude_with_invalid_step_id_does_not_publish(self):
         system, user, _ = codex_prelude()
@@ -1949,12 +1963,9 @@ class ConvertATIFTest(unittest.TestCase):
                           newLines=sum(row.startswith("+") for row in lines))
                      for line, lines in ((first_line, rows), (next_line, later))]
             call, result = atif_edit_success(call_id, arguments, hunks)
-            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{side}")
-            for mode, options in (("checked", ()), ("unchecked", ("--drop-response-check",))):
-                with self.subTest(side=side, mode=mode):
-                    self.output = self.parent / f"source-{side}-{mode}"
-                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options),
-                                               trial.name, call_id, "Edit patch continues after EOF")
+            trial_name = f"{TRIAL}-{side}"
+            self.assert_rejects_standalone_step(
+                atif_step([call], [result]), trial_name, trial_name, call_id, "Edit patch continues after EOF")
 
     def test_edit_recovers_exact_indentation_hunk(self):
         call_id = "indent-edit"
@@ -2048,12 +2059,8 @@ class ConvertATIFTest(unittest.TestCase):
                             lines=["   item", "+  item"])
                 call, result = atif_edit_success(call_id, arguments, [hunk])
                 result["extra"]["tool_result_metadata"]["tool_use_result"]["originalFile"] = before + EDIT_INDENT_TAIL
-            trial = write_atif_trial(self.parent, [atif_step([call], [result])], name=f"{TRIAL}-{name}")
-            for mode, options in (("checked", ()), ("unchecked", ("--drop-response-check",))):
-                with self.subTest(name=name, mode=mode):
-                    self.output = self.parent / f"source-{name}-{mode}"
-                    self.assert_no_publication(self.invoke("--harbor-trial", trial, *options), trial.name, call_id,
-                                               reason)
+            trial_name = f"{TRIAL}-{name}"
+            self.assert_rejects_standalone_step(atif_step([call], [result]), trial_name, trial_name, call_id, reason)
 
     def test_edit_indentation_recovery_bounds_both_snapshots(self):
         call_id = "indent-bound"
@@ -2063,7 +2070,6 @@ class ConvertATIFTest(unittest.TestCase):
         delta = len(outcome["newString"].encode()) - len(outcome["oldString"].encode())
         bound = 1 << 12
         beyond_bound = bound + 1
-        cli = "import sys, convert_harbor as c; c.MAX_EDIT_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())"
         for name, size, reason in (
             ("preimage", beyond_bound, "Edit snapshot exceeds the bound"),
             ("postimage", beyond_bound - delta, "Edit snapshot replacement exceeds the bound"),
@@ -2073,11 +2079,7 @@ class ConvertATIFTest(unittest.TestCase):
             for mode, options in (("checked", ()), ("unchecked", ("--drop-response-check",))):
                 with self.subTest(name=name, mode=mode):
                     self.output = self.parent / f"source-{name}-{mode}"
-                    converted = subprocess.run(
-                        [sys.executable, "-B", "-c", cli, str(bound), "--harbor-trial", str(trial),
-                         "--output-dir", str(self.output), *options],
-                        cwd=CONVERTER.parent, capture_output=True, text=True, check=False,
-                    )
+                    converted = self.invoke("--harbor-trial", trial, *options, limit=("MAX_EDIT_BYTES", bound))
                     self.assert_no_publication(converted, trial.name, call_id, reason)
 
     def test_read_without_observation_keeps_only_unchecked_request(self):
@@ -3014,8 +3016,7 @@ class ConvertATIFTest(unittest.TestCase):
                                                "missing Update File response comparison evidence")
                 converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
                 self.assertEqual(converted.returncode, 0, converted.stderr)
-                log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
-                records = [json.loads(line) for line in log.read_bytes().splitlines()]
+                records = self.read_tool_calls(trial.name)
                 self.assertEqual([row["operation_class"] for row in records],
                                  ["add", "update"] if adjacent_add else ["update"])
                 self.assertEqual(records[-1], {
@@ -3041,8 +3042,7 @@ class ConvertATIFTest(unittest.TestCase):
                                            "missing Update File response comparison evidence")
                 converted = self.invoke(mode, source, "--drop-response-check")
                 self.assertEqual(converted.returncode, 0, converted.stderr)
-                log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
-                self.assertEqual([json.loads(line) for line in log.read_bytes().splitlines()], [{
+                self.assertEqual(self.read_tool_calls(trial.name), [{
                     "operation_class": "update", "status": "completed", "path": path,
                     "update": {"before": "old café\n", "after": "new label\nmore\n",
                                "second": {"before": "keep  \nold tail\n", "after": "keep  \nnew tail\n"}},
@@ -3098,8 +3098,7 @@ class ConvertATIFTest(unittest.TestCase):
         trial = write_atif_trial(self.parent, steps, agent_name=CODEX_AGENT, agent_version=UPDATE_AGENT_VERSION)
         converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
         self.assertEqual(converted.returncode, 0, converted.stderr)
-        log = self.output / trial.name / "bridge" / "tool-calls.jsonl"
-        rows = [json.loads(line) for line in log.read_bytes().splitlines()]
+        rows = self.read_tool_calls(trial.name)
         self.assertEqual(rows, [
             {
                 "operation_class": "update", "status": "completed", "path": path,
@@ -6674,10 +6673,7 @@ class ConvertATIFTest(unittest.TestCase):
                 mutate(step, step["tool_calls"][0], step["extra"]["tool_call_details"][call_id],
                        step["observation"]["results"][0])
                 trial = write_atif_trial(root, [step], name=f"z-{name}", agent_name=CODEX_AGENT)
-                write_atif_run_result(root, valid, trial)
-                converted = self.invoke("--harbor-run", root, "--drop-response-check")
-                shutil.rmtree(trial)
-                self.assert_no_publication(converted, trial.name, reason)
+                self.assert_blocked_run(valid, trial, reason)
 
     def test_shell_wrappers_reject_unsupported_literals(self):
         cases = (
@@ -6731,10 +6727,7 @@ class ConvertATIFTest(unittest.TestCase):
                 step = atif_wrapper_step(call_id, WRAPPER_NO_WAIT_DEFAULT, "")
                 change(step, step["extra"]["tool_call_details"][call_id], step["observation"]["results"][0])
                 trial = write_atif_trial(root, [step], name="z-" + label)
-                write_atif_run_result(root, valid, trial)
-                converted = self.invoke("--harbor-run", root, "--drop-response-check")
-                shutil.rmtree(trial)
-                self.assert_no_publication(converted, trial.name, reason)
+                self.assert_blocked_run(valid, trial, reason)
 
     def test_shell_wrapper_bounds_source_and_encoded_input(self):
         request_limit = 1 << 20
@@ -6810,8 +6803,7 @@ class ConvertATIFTest(unittest.TestCase):
                                    hook_id, "missing exit_code comparison evidence")
         converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
         self.assertEqual(converted.returncode, 0, converted.stderr)
-        path = self.output / trial.name / "bridge" / "tool-calls.jsonl"
-        records = [json.loads(line) for line in path.read_bytes().splitlines()]
+        records = self.read_tool_calls(trial.name)
         self.assertEqual([record["tool_call_id"] for record in records], [hook_id, read_id])
         self.assertEqual([record["sequence"] for record in records], list(range(1, len(calls))))
         self.assertEqual([record.get("step_target_at") for record in records], [START, None])
@@ -6827,8 +6819,7 @@ class ConvertATIFTest(unittest.TestCase):
                                    hook_id, "missing exit_code comparison evidence")
         converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
         self.assertEqual(converted.returncode, 0, converted.stderr)
-        path = self.output / trial.name / "bridge" / "tool-calls.jsonl"
-        records = [json.loads(line) for line in path.read_bytes().splitlines()]
+        records = self.read_tool_calls(trial.name)
         self.assertEqual([record["tool_call_id"] for record in records], [hook_id, read_id])
         self.assertEqual([record["sequence"] for record in records], list(range(1, len(step["tool_calls"]) + 1)))
         self.assertEqual([record.get("step_target_at") for record in records], [LATER, None])
@@ -7044,20 +7035,14 @@ class ConvertATIFTest(unittest.TestCase):
         for limit in (go_plan_bytes - 1, go_plan_bytes):
             with self.subTest(limit=limit):
                 self.output = self.parent / f"source-{limit}"
-                converted = subprocess.run(
-                    [sys.executable, "-B", "-c",
-                     "import sys, convert_harbor as c; c.MAX_PLAN_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())",
-                     str(limit), "--harbor-run", str(root), "--output-dir", str(self.output),
-                     "--drop-response-check"],
-                    cwd=CONVERTER.parent, capture_output=True, text=True, check=False,
-                )
+                converted = self.invoke("--harbor-run", root, "--drop-response-check", limit=("MAX_PLAN_BYTES", limit))
                 if limit < go_plan_bytes:
                     self.assert_no_publication(converted, "global plan exceeds ARIES size limit")
                     continue
                 self.assertEqual(converted.returncode, 0, converted.stderr)
                 bridge = self.output / "b" / "bridge"
                 runtime = json.loads((bridge / "runtime.json").read_bytes())
-                bash, read = map(json.loads, (bridge / "tool-calls.jsonl").read_bytes().splitlines())
+                bash, read = self.read_tool_calls("b")
                 self.assertNotIn("agent_started_at", runtime)
                 self.assertEqual(runtime["harness_completed_at"], padded_end)
                 self.assertEqual(bash["step_target_at"], padded_target)

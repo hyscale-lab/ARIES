@@ -63,16 +63,7 @@ func replayHarborAdd(ctx context.Context, client sandboxv1.SandboxClient, call r
 		return fmt.Errorf("replay call %d: %w", call.Sequence, err)
 	}
 	input := make([]byte, 0, len(call.Path)+len(call.Body)+addFieldOverhead)
-	input = append(input, call.Path...)
-	input = append(input, 0)
-	input = append(input, call.Body...)
-	input = append(input, 0)
-	response, err := client.Exec(ctx, &sandboxv1.ExecRequest{Script: harborAddScript, Stdin: input})
-	if err := checkHarborExec(call, response, err, true); err != nil {
-		return err
-	}
-	if response.GetExitCode() != 0 {
-		return fmt.Errorf("replay call %d Add File write failed", call.Sequence)
-	}
-	return nil
+	input = appendNULFields(input, call.Path)
+	input = append(append(input, call.Body...), '\x00')
+	return execHarborFixedScript(ctx, client, call, harborAddScript, input, "Add File write failed")
 }
