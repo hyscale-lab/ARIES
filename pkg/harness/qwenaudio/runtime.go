@@ -50,9 +50,11 @@ type Launch struct {
 	MCPConfigPath string
 }
 
+// singleLine reports that each value has no NUL or line break. Values may
+// hold quotes: every shell rendering goes through ShellQuote.
 func singleLine(values ...string) bool {
 	for _, value := range values {
-		if strings.ContainsAny(value, "\x00\r\n'") {
+		if strings.ContainsAny(value, "\x00\r\n") {
 			return false
 		}
 	}
@@ -136,9 +138,9 @@ func (l Launch) LauncherTail() ([]byte, error) {
 	if !singleLine(l.FrontendKeyPath, l.AccessTokenPath, l.ForwarderPath, l.MCPScriptPath, l.MCPConfigPath) {
 		return nil, errors.New("qwen-audio launcher paths must be single-line values")
 	}
-	script := `QWEN_AUDIO_REALTIME_API_KEY="$(cat ` + shellQuote(l.FrontendKeyPath) + `)"
+	script := `QWEN_AUDIO_REALTIME_API_KEY="$(cat ` + ShellQuote(l.FrontendKeyPath) + `)"
 export QWEN_AUDIO_REALTIME_API_KEY
-QWEN_AUDIO_GATEWAY_ACCESS_TOKEN="$(cat ` + shellQuote(l.AccessTokenPath) + `)"
+QWEN_AUDIO_GATEWAY_ACCESS_TOKEN="$(cat ` + ShellQuote(l.AccessTokenPath) + `)"
 export QWEN_AUDIO_GATEWAY_ACCESS_TOKEN
 `
 	if len(l.Forwards) != 0 {
@@ -159,8 +161,8 @@ export QWEN_AUDIO_GATEWAY_ACCESS_TOKEN
 	return []byte(script), nil
 }
 
-// shellQuote quotes value as one POSIX shell word.
-func shellQuote(value string) string {
+// ShellQuote quotes value as one POSIX shell word.
+func ShellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
@@ -169,7 +171,7 @@ func shellCommand(name string, args ...string) string {
 	quoted := make([]string, 0, len(args)+1)
 	quoted = append(quoted, name)
 	for _, arg := range args {
-		quoted = append(quoted, shellQuote(arg))
+		quoted = append(quoted, ShellQuote(arg))
 	}
 	return strings.Join(quoted, " ")
 }

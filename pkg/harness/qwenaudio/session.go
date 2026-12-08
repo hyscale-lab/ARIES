@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -427,9 +428,29 @@ func redactJSON(document []byte, redact func([]byte) []byte, indent bool) ([]byt
 			}
 			return typed
 		case map[string]any:
+			// Keys that need no redaction keep their names; a redacted key
+			// that would collide takes a numbered name, in key order, so no
+			// value is lost.
 			out := make(map[string]any, len(typed))
+			var redacted []string
 			for key, item := range typed {
-				out[string(redact([]byte(key)))] = walk(item)
+				if name := string(redact([]byte(key))); name != key {
+					redacted = append(redacted, key)
+				} else {
+					out[key] = walk(item)
+				}
+			}
+			slices.Sort(redacted)
+			for _, key := range redacted {
+				base := string(redact([]byte(key)))
+				name := base
+				for n := 2; ; n++ {
+					if _, taken := out[name]; !taken {
+						break
+					}
+					name = fmt.Sprintf("%s#%d", base, n)
+				}
+				out[name] = walk(typed[key])
 			}
 			return out
 		}

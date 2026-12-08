@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -364,5 +365,19 @@ not json
 	}
 	if turns[0].SessionID != "" {
 		t.Fatalf("session/new took a session from another trace: %#v", turns[0])
+	}
+}
+
+func TestFrontendCommandQuotesTheWorkdir(t *testing.T) {
+	workdir := filepath.Join(t.TempDir(), "o'neil $(touch pwned)")
+	command := frontendCommand(true, workdir)
+	cmd := exec.Command("/bin/sh", command...)
+	cmd.Dir = t.TempDir()
+	_ = cmd.Run() // the launcher itself is absent here
+	if info, err := os.Stat(workdir); err != nil || !info.IsDir() {
+		t.Fatalf("workdir %q was not created: %v", workdir, err)
+	}
+	if _, err := os.Stat(filepath.Join(cmd.Dir, "pwned")); err == nil {
+		t.Fatal("the workdir was run as shell code")
 	}
 }

@@ -61,6 +61,11 @@ func TestEnvironmentLeavesTheFrontendOnlyTalkingAndDelegating(t *testing.T) {
 	if _, err := invalid.Environment(); err == nil {
 		t.Fatal("multi-line backend setting accepted")
 	}
+	quoted := delegated()
+	quoted.BackendEnv = []string{"HERMES_WORKSPACE=/tmp/o'neil"}
+	if environment, err := quoted.Environment(); err != nil || !slices.Contains(environment, "HERMES_WORKSPACE=/tmp/o'neil") {
+		t.Fatalf("a workdir with an apostrophe was refused: %v", err)
+	}
 	invalid = delegated()
 	invalid.PermissionMode = ""
 	if _, err := invalid.Environment(); err == nil {
@@ -105,7 +110,7 @@ func TestLauncherTailPassesEachArgumentAsOneShellWord(t *testing.T) {
 	record := filepath.Join(dir, "calls")
 	// One printf per call, so the background relay and discovery stubs
 	// append whole records.
-	stub := "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" -- >> " + shellQuote(record) + "\n"
+	stub := "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" -- >> " + ShellQuote(record) + "\n"
 	for _, name := range []string{"node", "qwenaudio"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o700); err != nil {
 			t.Fatal(err)
@@ -162,7 +167,7 @@ func TestLauncherTailRefusesATimeoutTheGatewayRejects(t *testing.T) {
 }
 
 func TestShellQuoteKeepsQuotes(t *testing.T) {
-	out, err := exec.Command("/bin/sh", "-c", "printf %s "+shellQuote(`it's $(x) "y"`)).Output()
+	out, err := exec.Command("/bin/sh", "-c", "printf %s "+ShellQuote(`it's $(x) "y"`)).Output()
 	if err != nil || string(out) != `it's $(x) "y"` {
 		t.Fatalf("quoted value = %q, %v", out, err)
 	}

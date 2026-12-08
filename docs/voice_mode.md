@@ -190,8 +190,10 @@ Main artifacts, besides the harness's own:
 - `harness/frontend-tasks.json` (Hermes) - each Gateway Task with the ACP
   requests that served it, their windows, Hermes session ID and OTel trace and
   span IDs. The pinned Gateway passes no Task ID to its backend, so requests
-  are matched to Tasks by time; the Gateway runs one prompt at a time in its
-  coordinator session, so the match is unambiguous.
+  are matched to Tasks by time: a request joins the Task whose run window
+  contains its start, the latest-started one when windows overlap, and
+  otherwise the nearest window within one second of clock skew. When Task
+  windows overlap, the match is a best guess, not a record.
 
 ### `voice-frontend` per harness
 

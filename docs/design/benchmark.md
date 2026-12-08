@@ -65,7 +65,10 @@ reject such a mode in its profile validation, so that no runtime starts.
 When the answer is the agent's speech rather than sandbox state, the harness's
 simulated user records that speech on the instruction audio's timeline and
 returns it as `HarnessResult.Response`: a mono WAV whose first sample coincides
-with `StreamStart`, plus an optional event log. The recorder is ARIES code
+with `StreamStart`, plus an optional event log. `StreamStart` is the scheduled
+start of the instruction audio, taken just before the first chunk is sent; each
+later chunk is due at its offset from it, so a latency measured from
+`StreamStart` includes any delay in sending the first chunk. The recorder is ARIES code
 outside the agent's reach. Runner passes the response to `EvaluateResponse`
 only after both isolation gates, exactly as it exposes the sandbox; a benchmark
 without that method never receives it. The benchmark treats

@@ -938,22 +938,32 @@ func TestRunnerIsolationFailureNeverEvaluatesEvenAfterCleanupRetry(t *testing.T)
 		{"harness", func(r *rig) { r.harness.stopErrors = []error{errInjected, nil} }},
 		{"bridge", func(r *rig) { r.bridge.stopErrors = []error{errInjected, nil} }},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			rig := newRig(t, 1)
-			test.configure(rig)
-			result, err := rig.runner.Run(context.Background())
-			if !errors.Is(err, errInjected) {
-				t.Fatalf("Run() error = %v", err)
-			}
-			if result.Tasks[0].Evaluation.Status != core.StatusBlockedIsolation {
-				t.Fatalf("evaluation = %#v", result.Tasks[0].Evaluation)
-			}
-			for _, call := range rig.log.snapshot() {
-				if call == "benchmark.evaluate" {
-					t.Fatal("Evaluate called after failed isolation gate")
+		for _, spoken := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/response=%t", test.name, spoken), func(t *testing.T) {
+				rig := newRig(t, 1)
+				test.configure(rig)
+				run := rig.runner
+				if spoken {
+					rig.harness.response = &core.Response{AudioPath: "/runs/task/harness/response.wav", StreamStart: time.Unix(1, 0)}
+					run = newSpokenRunner(t, rig)
 				}
-			}
-		})
+				result, err := run.Run(context.Background())
+				if !errors.Is(err, errInjected) {
+					t.Fatalf("Run() error = %v", err)
+				}
+				if result.Tasks[0].Evaluation.Status != core.StatusBlockedIsolation {
+					t.Fatalf("evaluation = %#v", result.Tasks[0].Evaluation)
+				}
+				for _, call := range rig.log.snapshot() {
+					if call == "benchmark.evaluate" {
+						t.Fatal("Evaluate called after failed isolation gate")
+					}
+				}
+				if len(rig.benchmark.responses) != 0 {
+					t.Fatal("EvaluateResponse called after failed isolation gate")
+				}
+			})
+		}
 	}
 }
 

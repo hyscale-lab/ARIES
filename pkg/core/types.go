@@ -237,7 +237,9 @@ type Response struct {
 	// AudioPath is a mono PCM16 WAV on the Runner host whose first sample
 	// coincides with StreamStart.
 	AudioPath string `json:"audio_path"`
-	// StreamStart is when the first instruction audio chunk was sent.
+	// StreamStart is the scheduled start of the instruction audio: the
+	// simulated user takes it just before sending the first chunk, and every
+	// later chunk is due at its offset from it.
 	StreamStart time.Time `json:"stream_start"`
 	// EventsPath optionally names a JSON Lines file of the session's events
 	// with their receive times.

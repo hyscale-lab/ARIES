@@ -166,9 +166,9 @@ func frontendWorkdirReachable(keepRoot bool, workdir string) bool {
 // touching a directory the image already has.
 func frontendCommand(keepRoot bool, workdir string) []string {
 	if keepRoot {
-		return []string{"-c", fmt.Sprintf("mkdir -p %s && exec %s", workdir, gatewayLauncherPath)}
+		return []string{"-c", fmt.Sprintf("mkdir -p -- %s && exec %s", qwenaudio.ShellQuote(workdir), gatewayLauncherPath)}
 	}
-	return []string{"-c", fmt.Sprintf("chown -R %d:%d %s && mkdir -p %s && exec %s hermes %s", runtimeUID, runtimeGID, stagedRoot, workdir, setuidgid, gatewayLauncherPath)}
+	return []string{"-c", fmt.Sprintf("chown -R %d:%d %s && mkdir -p -- %s && exec %s hermes %s", runtimeUID, runtimeGID, stagedRoot, qwenaudio.ShellQuote(workdir), setuidgid, gatewayLauncherPath)}
 }
 
 // renderACPTerminal is renderTerminal plus the SSH target, which the ACP
@@ -216,9 +216,15 @@ func (manager *Manager) runVoiceFrontend(ctx context.Context, active *session, i
 		FallbackInputRate: active.frontendInputRate, CleanupTimeout: manager.runtime.Options.CleanupTimeout,
 	})
 	result := outcome.Result
+	// A session that failed before input began has no stream start; the
+	// attempt's start bounds it instead.
+	sessionStart := result.StreamStart
+	if sessionStart.IsZero() {
+		sessionStart = started
+	}
 	runOutcome := runOutcome{Status: outcome.Status(), EndReason: result.EndReason,
-		StartedAt: result.StreamStart.UTC().Format(time.RFC3339Nano), EndedAt: result.Ended.UTC().Format(time.RFC3339Nano),
-		DurationMS: result.Ended.Sub(result.StreamStart).Milliseconds()}
+		StartedAt: sessionStart.UTC().Format(time.RFC3339Nano), EndedAt: result.Ended.UTC().Format(time.RFC3339Nano),
+		DurationMS: result.Ended.Sub(sessionStart).Milliseconds()}
 	errs := outcome.Errs
 	artifactCtx, artifactCancel := context.WithTimeout(context.WithoutCancel(ctx), manager.runtime.Options.CleanupTimeout)
 	if err := manager.collectArtifacts(artifactCtx, active, outcome.FinalText, runOutcome); err != nil {

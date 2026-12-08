@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -331,5 +332,28 @@ func TestOtherOpenClawModesRefuseTaskAudioAndVoiceFrontendOptions(t *testing.T) 
 	})
 	if err == nil || !strings.Contains(err.Error(), "require voice-frontend mode") {
 		t.Fatalf("New error = %v", err)
+	}
+}
+
+func TestFrontendLauncherKeepsQuotedValuesLiteral(t *testing.T) {
+	launch := &qwenaudio.Launch{
+		Frontend: qwenaudio.Frontend{Provider: "openai", Model: "gpt-realtime-2.1"}, Backend: "openclaw",
+		BackendEnv: []string{"OPENCLAW_WORKSPACE=/tmp/o'neil $(id)"}, PermissionMode: "full",
+		DataDir: "/run/aries/qwaudio", Home: "/run/aries/frontend",
+		FrontendKeyPath: "/run/aries/frontend.key", AccessTokenPath: "/run/aries/gateway.key",
+	}
+	script, err := frontendLauncherScript(launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exports []string
+	for _, line := range strings.Split(string(script), "\n") {
+		if strings.HasPrefix(line, "export ") {
+			exports = append(exports, line)
+		}
+	}
+	out, err := exec.Command("/bin/sh", "-c", strings.Join(exports, "\n")+"\nprintf %s \"$OPENCLAW_WORKSPACE\"").Output()
+	if err != nil || string(out) != "/tmp/o'neil $(id)" {
+		t.Fatalf("workspace = %q, %v", out, err)
 	}
 }

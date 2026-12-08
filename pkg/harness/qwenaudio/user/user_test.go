@@ -30,9 +30,13 @@ func newFake(rate int) *fakeSession {
 }
 
 func (f *fakeSession) push(typ string, payload map[string]any) {
+	f.pushAt(typ, payload, time.Now())
+}
+
+func (f *fakeSession) pushAt(typ string, payload map[string]any, at time.Time) {
 	payload["type"] = typ
 	raw, _ := json.Marshal(payload)
-	f.events <- gateway.Event{Type: typ, Raw: raw, ReceivedAt: time.Now()}
+	f.events <- gateway.Event{Type: typ, Raw: raw, ReceivedAt: at}
 }
 
 func (f *fakeSession) record(call string) {
@@ -507,36 +511,49 @@ func (c *injectingClock) arm(now time.Time) {
 }
 
 func TestRunRecordsAnEventQueuedWhileSettlingIsDecided(t *testing.T) {
-	fake := newFake(16000)
-	start := time.Now()
-	clock := &injectingClock{now: start, inject: func() {
-		fake.push(gateway.EventTranscriptFinal, map[string]any{"role": "assistant", "content": "late words"})
-	}}
-	options := fastOptions()
-	options.Now = clock.Now
-	options.ListenAfter = 2 * time.Hour
-	go func() {
-		// After the input has been sent and its result taken, jump past the
-		// quiet period with the transcript arriving at the decision.
-		for {
-			fake.mu.Lock()
-			sent := len(fake.appended)
-			fake.mu.Unlock()
-			if sent >= 2 {
-				break
+	// The clock jumps past the quiet period and queues a transcript at the
+	// next reading. Only a run whose listener had already recorded the end of
+	// input (InputEnd still at the start) reached the settle decision with it;
+	// a run that armed earlier is retried rather than passing on the
+	// ordinary event path.
+	for attempt := 0; attempt < 5; attempt++ {
+		fake := newFake(16000)
+		start := time.Now()
+		clock := &injectingClock{now: start, inject: func() {
+			fake.push(gateway.EventTranscriptFinal, map[string]any{"role": "assistant", "content": "late words"})
+		}}
+		options := fastOptions()
+		options.Now = clock.Now
+		options.ListenAfter = 2 * time.Hour
+		go func() {
+			for {
+				fake.mu.Lock()
+				sent := len(fake.appended)
+				fake.mu.Unlock()
+				if sent >= 2 {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
+			clock.arm(start.Add(time.Hour))
+		}()
+		// A frozen clock never settles a run that armed too early.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		result, err := Run(ctx, fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+		cancel()
+		if !result.InputEnd.Equal(start) {
+			continue
 		}
-		time.Sleep(100 * time.Millisecond)
-		clock.arm(start.Add(time.Hour))
-	}()
-	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
-	if err != nil || result.EndReason != EndSettled {
-		t.Fatalf("end %q, err %v", result.EndReason, err)
+		if err != nil || result.EndReason != EndSettled {
+			t.Fatalf("end %q, err %v", result.EndReason, err)
+		}
+		if len(result.AgentTranscripts) != 1 || result.AgentTranscripts[0].Text != "late words" {
+			t.Fatalf("the transcript queued at the settle decision was dropped: %#v", result.AgentTranscripts)
+		}
+		return
 	}
-	if len(result.AgentTranscripts) != 1 || result.AgentTranscripts[0].Text != "late words" {
-		t.Fatalf("the transcript queued at the settle decision was dropped: %#v", result.AgentTranscripts)
-	}
+	t.Fatal("the clock never armed after the input ended")
 }
 
 func TestRunPrefersAQueuedVoiceReadyOverTheFallback(t *testing.T) {
@@ -617,13 +634,91 @@ func TestRunHearsNothingWhenAudioIsClearedBeforeItPlays(t *testing.T) {
 	fake := newFake(16000)
 	fake.onAppend = func(count int) {
 		if count == 4 {
-			fake.push(gateway.EventResponseStarted, map[string]any{"responseId": "r1"})
-			fake.push(gateway.EventAudioDelta, audioDelta("r1", 24000))
-			fake.push(gateway.EventPlaybackClear, map[string]any{})
+			// The audio and its clear arrive together: none of it plays.
+			at := time.Now()
+			fake.pushAt(gateway.EventResponseStarted, map[string]any{"responseId": "r1"}, at)
+			fake.pushAt(gateway.EventAudioDelta, audioDelta("r1", 24000), at)
+			fake.pushAt(gateway.EventPlaybackClear, map[string]any{}, at)
 		}
 	}
 	result, err := Run(context.Background(), fake, Input{PCM: tone(1600), SampleRate: 16000}, fastOptions(), nil)
-	if err != nil || result.HeardSamples > 240 {
-		t.Fatalf("heard %d samples of a response cleared on arrival, err %v", result.HeardSamples, err)
+	if err != nil || result.HeardSamples != 0 || result.FirstOutputAudio != nil {
+		t.Fatalf("heard %d samples (first at %v) of a response cleared on arrival, err %v", result.HeardSamples, result.FirstOutputAudio, err)
+	}
+}
+
+func TestRunEndsAtListenAfterWhileTheFrontendKeepsSending(t *testing.T) {
+	fake := newFake(16000)
+	stop := make(chan struct{})
+	defer close(stop)
+	fake.onAppend = func(count int) {
+		if count != 1 {
+			return
+		}
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(5 * time.Millisecond):
+					fake.push(gateway.EventTranscriptDelta, map[string]any{"role": "assistant", "delta": "and"})
+				}
+			}
+		}()
+	}
+	options := fastOptions()
+	options.ListenAfter = 200 * time.Millisecond
+	began := time.Now()
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+	if err != nil || result.EndReason != EndListenElapsed {
+		t.Fatalf("end %q, err %v", result.EndReason, err)
+	}
+	if elapsed := time.Since(began); elapsed > 2*time.Second {
+		t.Fatalf("a busy frontend held the session open for %s", elapsed)
+	}
+}
+
+func TestRunReportsTheFirstAudioThatPlayed(t *testing.T) {
+	fake := newFake(16000)
+	var second time.Time
+	fake.onAppend = func(count int) {
+		switch count {
+		case 1:
+			at := time.Now()
+			fake.pushAt(gateway.EventResponseStarted, map[string]any{"responseId": "r1"}, at)
+			fake.pushAt(gateway.EventAudioDelta, audioDelta("r1", 2400), at)
+			fake.pushAt(gateway.EventPlaybackClear, map[string]any{}, at)
+		case 3:
+			second = time.Now()
+			fake.pushAt(gateway.EventResponseStarted, map[string]any{"responseId": "r2"}, second)
+			fake.pushAt(gateway.EventAudioDelta, audioDelta("r2", 2400), second)
+			fake.pushAt(gateway.EventAudioDone, map[string]any{"responseId": "r2"}, second)
+		}
+	}
+	result, err := Run(context.Background(), fake, Input{PCM: tone(1600), SampleRate: 16000}, fastOptions(), nil)
+	if err != nil || result.HeardSamples != 2400 {
+		t.Fatalf("heard %d samples, err %v", result.HeardSamples, err)
+	}
+	if result.FirstOutputAudio == nil || result.FirstOutputAudio.Before(second.Add(-time.Millisecond)) {
+		t.Fatalf("first output audio %v, want the second response at %v", result.FirstOutputAudio, second)
+	}
+}
+
+func TestRunRecordsTheEndWhenFrontendAudioIsUnusable(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count == 1 {
+			fake.push(gateway.EventAudioDelta, audioDelta("r1", 240))
+			bad := audioDelta("r1", 240)
+			bad["sampleRate"] = 100_000_000
+			fake.push(gateway.EventAudioDelta, bad)
+		}
+	}
+	result, err := Run(context.Background(), fake, Input{PCM: tone(16000), SampleRate: 16000}, fastOptions(), nil)
+	if err == nil {
+		t.Fatal("unusable frontend audio was accepted")
+	}
+	if result.EndReason != EndSessionError || result.InputEnd.IsZero() || result.InputEnd.Before(result.StreamStart) {
+		t.Fatalf("end %q, input end %v, stream start %v", result.EndReason, result.InputEnd, result.StreamStart)
 	}
 }
