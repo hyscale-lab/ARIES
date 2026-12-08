@@ -422,17 +422,9 @@ Checked Harbor replay, for example a complete zero-call source:
 }
 ```
 
-Unchecked Harbor replay of a source made with `--drop-response-check`:
-
-```json
-{
-  "replay": {
-    "source": "job",
-    "deployment": { "backend": "docker" },
-    "response_check": false
-  }
-}
-```
+For an unchecked Docker replay, use the same fragment. Set `source` to the
+path to an export made with `--drop-response-check`, such as `job`. Set
+`response_check` to `false`.
 
 `replay.deployment` places a separate caller runtime in the pinned bridge
 image. For Docker, the caller, bridge, and sandbox must use the same local
