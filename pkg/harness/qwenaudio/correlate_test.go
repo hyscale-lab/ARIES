@@ -51,6 +51,24 @@ func TestCorrelateTasksAssignsEachTurnToTheTaskRunningWhenItStarted(t *testing.T
 	}
 }
 
+func TestCorrelateTasksPrefersTheWindowAroundATurnOverClockSlack(t *testing.T) {
+	tasks := []frontendgateway.TaskSnapshot{
+		{ID: "task_a", WorkState: "completed", StartedAt: millis(0), CompletedAt: millis(0.3)},
+		{ID: "task_b", WorkState: "completed", StartedAt: millis(0.5), CompletedAt: millis(1)},
+	}
+	turns := []BackendTurn{
+		{Method: "session/prompt", Start: at(0.01), End: at(0.29), SpanID: "a"},
+		{Method: "session/prompt", Start: at(0.4), End: at(0.9), SpanID: "b"}, // nearer task_b's start than task_a's end
+	}
+	got := CorrelateTasks(tasks, turns)
+	if len(got.Tasks[0].Turns) != 1 || got.Tasks[0].Turns[0].SpanID != "a" {
+		t.Fatalf("task_a turns = %#v, want [a]", got.Tasks[0].Turns)
+	}
+	if len(got.Tasks[1].Turns) != 1 || got.Tasks[1].Turns[0].SpanID != "b" {
+		t.Fatalf("task_b turns = %#v, want [b]", got.Tasks[1].Turns)
+	}
+}
+
 func TestCorrelateTasksKeepsARunningTaskOpen(t *testing.T) {
 	got := CorrelateTasks([]frontendgateway.TaskSnapshot{{ID: "task_1", WorkState: "working", StartedAt: millis(10)}},
 		[]BackendTurn{{Method: "session/prompt", Start: at(500), SpanID: "p"}})
