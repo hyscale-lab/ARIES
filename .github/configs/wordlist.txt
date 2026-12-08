@@ -149,6 +149,7 @@ searxng
 sg
 sglang
 sglang's
+SoCC
 ssh
 SSH's
 stateful

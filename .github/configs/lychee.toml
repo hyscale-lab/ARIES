@@ -7,4 +7,6 @@ exclude = [
     '^http://vllm\.local(:[0-9]+)?(/|$)',
     '^https://api\.deepseek\.com/?$',
     'https://github.com/orgs/hyscale-lab/projects/7',
+    # ACM's bot check returns 403; publication metadata verified through Crossref.
+    '^https://doi\.org/10\.1145/3828161\.3857887$',
 ]
