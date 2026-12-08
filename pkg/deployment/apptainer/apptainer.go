@@ -749,22 +749,38 @@ type instanceInfo struct {
 
 // instance reads one instance, reporting absence without an error.
 func (manager *Manager) instance(ctx context.Context, name string) (instanceInfo, bool, error) {
-	raw, err := manager.run(ctx, nil, "instance", "list", "--json", name)
+	listed, err := manager.listInstances(ctx, name)
 	if err != nil {
-		return instanceInfo{}, false, fmt.Errorf("list Apptainer instances: %w", err)
+		return instanceInfo{}, false, err
 	}
-	var listing struct {
-		Instances []instanceInfo `json:"instances"`
-	}
-	if err := json.Unmarshal(raw, &listing); err != nil {
-		return instanceInfo{}, false, fmt.Errorf("decode Apptainer instance list: %w", err)
-	}
-	for _, instance := range listing.Instances {
+	for _, instance := range listed {
 		if instance.Name == name {
 			return instance, true, nil
 		}
 	}
 	return instanceInfo{}, false, nil
+}
+
+// listInstances reads the instances Apptainer reports for this user: those
+// named name, or every one of them when name is empty. The listing is
+// Apptainer's own, so it holds an instance whose ARIES record was never
+// written or has been removed, which no record can name.
+func (manager *Manager) listInstances(ctx context.Context, name string) ([]instanceInfo, error) {
+	args := []string{"instance", "list", "--json"}
+	if name != "" {
+		args = append(args, name)
+	}
+	raw, err := manager.run(ctx, nil, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list Apptainer instances: %w", err)
+	}
+	var listing struct {
+		Instances []instanceInfo `json:"instances"`
+	}
+	if err := json.Unmarshal(raw, &listing); err != nil {
+		return nil, fmt.Errorf("decode Apptainer instance list: %w", err)
+	}
+	return listing.Instances, nil
 }
 
 // imagePath resolves a reference to its unpacked image.
@@ -916,6 +932,25 @@ func (l execLauncher) Launch(args []string, stdout, stderr *os.File) (int, error
 	return command.Process.Pid, nil
 }
 
+// procStatFields returns the fields of a /proc stat line after the command
+// name, so fields[0] is the state (field 3) and fields[19] the start time
+// (field 22). A zombie, which has exited, is reported as not alive.
+func procStatFields(raw []byte) ([]string, bool, error) {
+	// The command name may contain spaces and parentheses; fields follow the last ')'.
+	end := bytes.LastIndexByte(raw, ')')
+	if end < 0 {
+		return nil, false, errors.New("unexpected /proc stat format")
+	}
+	fields := strings.Fields(string(raw[end+1:]))
+	if len(fields) < 20 {
+		return nil, false, errors.New("unexpected /proc stat format")
+	}
+	if fields[0] == "Z" || fields[0] == "X" {
+		return nil, false, nil
+	}
+	return fields, true, nil
+}
+
 // procStart reads a process's start time from /proc. A zombie has exited.
 func procStart(pid int) (uint64, bool, error) {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
@@ -929,19 +964,11 @@ func procStart(pid int) (uint64, bool, error) {
 }
 
 func parseProcStat(raw []byte) (uint64, bool, error) {
-	// The command name may contain spaces and parentheses; fields follow the last ')'.
-	end := bytes.LastIndexByte(raw, ')')
-	if end < 0 {
-		return 0, false, errors.New("unexpected /proc stat format")
+	fields, alive, err := procStatFields(raw)
+	if err != nil || !alive {
+		return 0, false, err
 	}
-	fields := strings.Fields(string(raw[end+1:]))
 	// fields[0] is the state (field 3); the start time is field 22.
-	if len(fields) < 20 {
-		return 0, false, errors.New("unexpected /proc stat format")
-	}
-	if fields[0] == "Z" || fields[0] == "X" {
-		return 0, false, nil
-	}
 	started, err := strconv.ParseUint(fields[19], 10, 64)
 	if err != nil {
 		return 0, false, fmt.Errorf("parse process start time: %w", err)
