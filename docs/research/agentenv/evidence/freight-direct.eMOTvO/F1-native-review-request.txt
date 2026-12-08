@@ -1,0 +1,44 @@
+Disposition: LOCAL KIT FROZEN; NATIVE HOLD. F1 has not passed. I2 stays on hold.
+
+Kit: /tmp/opencode/freight-direct.eMOTvO/F1-native-3d9e3cbc-v1
+SHA256SUMS SHA-256: 8a9c84859900e782dc4863d1e3f8dcaba411f225763b12f1ccefaf00172a045c
+Runbook: F1-native-3d9e3cbc-v1/RUNBOOK.md
+F1A HEAD: 3d9e3cbc02aadbb2ffc85a58daf4e47389ce592a
+
+The kit contains exact static amd64 tracer and fixture copies, the unchanged
+verifier, the original fixture shell body, and the frozen runbook. It does not
+contain a new probe, service driver, replay runner, or executor change.
+All F1A manifest entries matched. Both guest ELF files are x86-64 static.
+No amd64 artifact was executed in this session.
+
+Local aarch64 control, with identical original argv and cwd: exact 4-byte
+stdout, 20-byte stderr, and normal exit 23 in both arms. Stock reply preceded
+the marker; wrapped reply followed it. Both produced the same one-byte marker.
+The verified capture tied the first exec and root terminal to their records.
+The captured direct child wrote after the root terminal and exited 7.
+Mock watchdog controls preserved exact reply pipes and classified separate
+900/960-second-equivalent inner/outer cuts as refusal. The tests used scaled
+local deadlines, not native timing. The local test directories were removed.
+
+Independent tester and reviewer: check the listed bytes and normal fixture
+contract. The local denial control returned 1, with empty reply streams,
+no tool marker, no successful exec, and a drain flag. The bounded diagnostic
+file was nonempty, but its F1A receipt counted zero diagnostic bytes. Do not
+accept this receipt. Review whether an independently observed and refused
+denial is sufficient. If not, require a new F1A pin before any native attempt.
+
+Lead: supply or approve the exact installed provider/CLI, VM image and
+platform, kernel/VMM, and original OCI policy manifest. The candidate CLI is
+/local/zb-study3-stock/cli-bundle/aenv. Confirm its non-PTY, stdin=false,
+raw Process/Start path and normal terminal status semantics. Prior text
+smokes do not prove this. The runbook does not claim a provider-side deadline
+from the 900 s host CLI envelope or 960 s outer watchdog. If a read-only
+adapter or direct endpoint client is needed, authorize F1B (Native fixture
+receipt adapter) with isolated write/test scope before code.
+
+On any later native cancellation or timeout, notify the lead immediately with
+the arm, call or stage, and the known outcome. Notify before cleanup or another
+action; the lead notifies the user. Abort the arm. An expired watchdog does
+not prove guest termination or authorize checkpoint. Delete only after
+positive launch-ID and held-lifetime ownership checks. Never infer ownership
+from a template. No worker access, staging, native launch or source edit occurred.

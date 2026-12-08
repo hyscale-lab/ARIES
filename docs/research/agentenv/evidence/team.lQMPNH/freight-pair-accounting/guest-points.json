@@ -1,0 +1,3779 @@
+[
+  {
+    "step": 0,
+    "phase": "post-artifact-oracle",
+    "call_id": null,
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 0,
+      "phase": "post-artifact-oracle",
+      "generation": 14,
+      "join": "bb627b48ddf1e7acd8c52b26e7d5690bed39c0b2f7e774716f3ee9bd1b2ddacd",
+      "mem_total": 4130639872,
+      "mem_available": 3891060736,
+      "guest_estimate": 239579136,
+      "workload": 28663808,
+      "feed": 15433728,
+      "cli": [
+        86151569133393,
+        86151637321339
+      ],
+      "callback": [
+        86151499447895,
+        86151664298039
+      ],
+      "provider": [
+        86151664969961,
+        86151666474252
+      ],
+      "guest": [
+        202019059340,
+        202019919251
+      ],
+      "bytes": 4356
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 0,
+      "phase": "post-artifact-oracle",
+      "generation": 13,
+      "join": "791192ce21e40c02da2eb47fccb79482afe7f887a98867bbde391d43198cfda1",
+      "mem_total": 4130639872,
+      "mem_available": 3849711616,
+      "guest_estimate": 280928256,
+      "workload": 20058112,
+      "feed": 15237120,
+      "cli": [
+        87348290742501,
+        87348363946350
+      ],
+      "callback": [
+        87348219602391,
+        87348384587129
+      ],
+      "provider": [
+        87348385302236,
+        87348386668325
+      ],
+      "guest": [
+        246119764790,
+        246120438795
+      ],
+      "bytes": 4355
+    }
+  },
+  {
+    "step": 0,
+    "phase": "restore-ready",
+    "call_id": null,
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 0,
+      "phase": "restore-ready",
+      "generation": 14,
+      "join": "b6253992903df9f64fa468ef7ed085ba1160d2036a1c5d146cc7759746613aae",
+      "mem_total": 4130639872,
+      "mem_available": 3874873344,
+      "guest_estimate": 255766528,
+      "workload": 35422208,
+      "feed": 15433728,
+      "cli": [
+        86149549558200,
+        86149637518139
+      ],
+      "callback": [
+        86149486864834,
+        86149651261591
+      ],
+      "provider": [
+        86149652184141,
+        86149653573770
+      ],
+      "guest": [
+        200014170327,
+        200016999606
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 0,
+      "phase": "restore-ready",
+      "generation": 13,
+      "join": "0e3bdba0405131000dfa255b7b5cadbdff8674b275b0145ac3b6ab8e89a13dc5",
+      "mem_total": 4130639872,
+      "mem_available": 3834261504,
+      "guest_estimate": 296378368,
+      "workload": 28160000,
+      "feed": 15237120,
+      "cli": [
+        87346207585844,
+        87346306516375
+      ],
+      "callback": [
+        87346136546552,
+        87346351660322
+      ],
+      "provider": [
+        87346352637234,
+        87346354209176
+      ],
+      "guest": [
+        244051322072,
+        244056222057
+      ],
+      "bytes": 4357
+    }
+  },
+  {
+    "step": 0,
+    "phase": "staged-ready",
+    "call_id": null,
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 0,
+      "phase": "staged-ready",
+      "generation": 1,
+      "join": "15643b43dba9ee8dbcee8fc3345cfd1fe8b67e478634b10b27cbcd2df79af598",
+      "mem_total": 4130639872,
+      "mem_available": 3878264832,
+      "guest_estimate": 252375040,
+      "workload": 1159168,
+      "feed": 18251776,
+      "cli": [
+        85388950490585,
+        85389038806814
+      ],
+      "callback": [
+        85388886948835,
+        85389051743289
+      ],
+      "provider": [
+        85389053249317,
+        85389055150598
+      ],
+      "guest": [
+        72003122264,
+        72011291662
+      ],
+      "bytes": 4331
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 0,
+      "phase": "staged-ready",
+      "generation": 1,
+      "join": "9cd40a9cf660f88bf5a4f4d7d64ccfc6ba88e24bd5bcbd51ab25b71fbcee01d9",
+      "mem_total": 4130639872,
+      "mem_available": 3883155456,
+      "guest_estimate": 247484416,
+      "workload": 13463552,
+      "feed": 20365312,
+      "cli": [
+        86556403722156,
+        86556473701143
+      ],
+      "callback": [
+        86556341279156,
+        86556505764756
+      ],
+      "provider": [
+        86556506654227,
+        86556507928384
+      ],
+      "guest": [
+        72695988600,
+        72705867569
+      ],
+      "bytes": 4349
+    }
+  },
+  {
+    "step": 4,
+    "phase": "first-reply",
+    "call_id": "call_ch4GnsBDz852M2vQY4XpgihB",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 4,
+      "phase": "first-reply",
+      "generation": 1,
+      "join": "9af9e5f3fb9b4523cc1ca411eca802efbf48b819764c260013cc3d4651353aa5",
+      "mem_total": 4130639872,
+      "mem_available": 3872198656,
+      "guest_estimate": 258441216,
+      "workload": 7675904,
+      "feed": 17825792,
+      "cli": [
+        85393466371793,
+        85393539846669
+      ],
+      "callback": [
+        85393403994553,
+        85393568585243
+      ],
+      "provider": [
+        85393569506874,
+        85393570738398
+      ],
+      "guest": [
+        76513541305,
+        76514990367
+      ],
+      "bytes": 4341
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 4,
+      "phase": "first-reply",
+      "generation": 1,
+      "join": "1b1ce823b7ee4382228d60a418933a417e96cdeaf245256945b2d8a29c7030d5",
+      "mem_total": 4130639872,
+      "mem_available": 3859128320,
+      "guest_estimate": 271511552,
+      "workload": 18014208,
+      "feed": 18362368,
+      "cli": [
+        86561736545482,
+        86561797956987
+      ],
+      "callback": [
+        86561674201171,
+        86561838737023
+      ],
+      "provider": [
+        86561839648345,
+        86561840959905
+      ],
+      "guest": [
+        78029330566,
+        78030236799
+      ],
+      "bytes": 4353
+    }
+  },
+  {
+    "step": 4,
+    "phase": "pre-publish",
+    "call_id": "call_ch4GnsBDz852M2vQY4XpgihB",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 4,
+      "phase": "pre-publish",
+      "generation": 1,
+      "join": "05242718d00492b79a26829b51f02c2c46ef59e4e20bd34b68a5cf1d687670e6",
+      "mem_total": 4130639872,
+      "mem_available": 3889385472,
+      "guest_estimate": 241254400,
+      "workload": 7598080,
+      "feed": 15962112,
+      "cli": [
+        85394183839290,
+        85394245291912
+      ],
+      "callback": [
+        85394112411899,
+        85394277614626
+      ],
+      "provider": [
+        85394278314114,
+        85394279635022
+      ],
+      "guest": [
+        77220891971,
+        77221445063
+      ],
+      "bytes": 4339
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 4,
+      "phase": "pre-publish",
+      "generation": 1,
+      "join": "50566dfb352f622db9a1a0ef85e0466a780b40823fb10c472a907d266f889ca7",
+      "mem_total": 4130639872,
+      "mem_available": 3858345984,
+      "guest_estimate": 272293888,
+      "workload": 18014208,
+      "feed": 18362368,
+      "cli": [
+        86562924986498,
+        86563000660137
+      ],
+      "callback": [
+        86562859832047,
+        86563024544730
+      ],
+      "provider": [
+        86563025743714,
+        86563028223090
+      ],
+      "guest": [
+        79231180831,
+        79232201965
+      ],
+      "bytes": 4353
+    }
+  },
+  {
+    "step": 4,
+    "phase": "pre-tool",
+    "call_id": "call_ch4GnsBDz852M2vQY4XpgihB",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 4,
+      "phase": "pre-tool",
+      "generation": 1,
+      "join": "6a6d622d053d54130a32563ae14cb00bf86600b6e967f4edc93c068f111acbdb",
+      "mem_total": 4130639872,
+      "mem_available": 3877457920,
+      "guest_estimate": 253181952,
+      "workload": 1159168,
+      "feed": 18243584,
+      "cli": [
+        85392560549530,
+        85392624355810
+      ],
+      "callback": [
+        85392489895917,
+        85392654626476
+      ],
+      "provider": [
+        85392655489357,
+        85392656714771
+      ],
+      "guest": [
+        75599991460,
+        75600731630
+      ],
+      "bytes": 4331
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 4,
+      "phase": "pre-tool",
+      "generation": 1,
+      "join": "a2c7a7efb2ce98798b8dda3888fe0756f67ed8b02512c1e68f6ca10bdb9febbd",
+      "mem_total": 4130639872,
+      "mem_available": 3883155456,
+      "guest_estimate": 247484416,
+      "workload": 13463552,
+      "feed": 20365312,
+      "cli": [
+        86559975301793,
+        86560051802796
+      ],
+      "callback": [
+        86559904366342,
+        86560069354453
+      ],
+      "provider": [
+        86560070814305,
+        86560072827195
+      ],
+      "guest": [
+        76282250740,
+        76283240401
+      ],
+      "bytes": 4349
+    }
+  },
+  {
+    "step": 5,
+    "phase": "first-reply",
+    "call_id": "call_JZ621O0um7WSuHPWsKsCTr0t",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 5,
+      "phase": "first-reply",
+      "generation": 2,
+      "join": "10b88dae9b86b266526f39eea06b7a02590da90f05ad87f55f351543de646b72",
+      "mem_total": 4130639872,
+      "mem_available": 3888324608,
+      "guest_estimate": 242315264,
+      "workload": 7426048,
+      "feed": 15962112,
+      "cli": [
+        85405125085411,
+        85405193717599
+      ],
+      "callback": [
+        85405054118882,
+        85405219021847
+      ],
+      "provider": [
+        85405219917305,
+        85405221361136
+      ],
+      "guest": [
+        80386562549,
+        80387122971
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 5,
+      "phase": "first-reply",
+      "generation": 2,
+      "join": "827a966fb692a114bff20d917377b18c84756ac6aa2a46ad29950958174954e1",
+      "mem_total": 4130639872,
+      "mem_available": 3865210880,
+      "guest_estimate": 265428992,
+      "workload": 18092032,
+      "feed": 18362368,
+      "cli": [
+        86575492941653,
+        86575554302246
+      ],
+      "callback": [
+        86575430436511,
+        86575595089838
+      ],
+      "provider": [
+        86575596424157,
+        86575598876756
+      ],
+      "guest": [
+        83274330221,
+        83275067435
+      ],
+      "bytes": 4353
+    }
+  },
+  {
+    "step": 5,
+    "phase": "pre-publish",
+    "call_id": "call_JZ621O0um7WSuHPWsKsCTr0t",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 5,
+      "phase": "pre-publish",
+      "generation": 2,
+      "join": "2c53b7e44dffcc11955f064d70a569ec783e77407aaf49daeb625a98cdd65775",
+      "mem_total": 4130639872,
+      "mem_available": 3889156096,
+      "guest_estimate": 241483776,
+      "workload": 7426048,
+      "feed": 15962112,
+      "cli": [
+        85405812750882,
+        85405879796667
+      ],
+      "callback": [
+        85405750552943,
+        85405915129222
+      ],
+      "provider": [
+        85405916359997,
+        85405918696610
+      ],
+      "guest": [
+        81071273587,
+        81072443875
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 5,
+      "phase": "pre-publish",
+      "generation": 2,
+      "join": "1e20329ca7a72f62f09694df9afe250dcd1e3c94d258aa10dfbdb1e8818d3109",
+      "mem_total": 4130639872,
+      "mem_available": 3866546176,
+      "guest_estimate": 264093696,
+      "workload": 18022400,
+      "feed": 18362368,
+      "cli": [
+        86576772745189,
+        86576833151974
+      ],
+      "callback": [
+        86576710395133,
+        86576874830011
+      ],
+      "provider": [
+        86576875542009,
+        86576876930856
+      ],
+      "guest": [
+        84553536257,
+        84554128236
+      ],
+      "bytes": 4353
+    }
+  },
+  {
+    "step": 5,
+    "phase": "pre-tool",
+    "call_id": "call_JZ621O0um7WSuHPWsKsCTr0t",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 5,
+      "phase": "pre-tool",
+      "generation": 2,
+      "join": "06b4f2cae0f9c854d089537a55688fc9d28450d1de04a6a7f081cea405f26610",
+      "mem_total": 4130639872,
+      "mem_available": 3891265536,
+      "guest_estimate": 239374336,
+      "workload": 7467008,
+      "feed": 15962112,
+      "cli": [
+        85404491535254,
+        85404559907529
+      ],
+      "callback": [
+        85404428700194,
+        85404593357225
+      ],
+      "provider": [
+        85404594276525,
+        85404595794979
+      ],
+      "guest": [
+        79751066145,
+        79752072586
+      ],
+      "bytes": 4339
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 5,
+      "phase": "pre-tool",
+      "generation": 2,
+      "join": "8888eec38d686e5d893d38121768c95fc66f723df4aaf99ae7f8de477c4f7d88",
+      "mem_total": 4130639872,
+      "mem_available": 3864227840,
+      "guest_estimate": 266412032,
+      "workload": 18014208,
+      "feed": 18362368,
+      "cli": [
+        86573909524592,
+        86573984062765
+      ],
+      "callback": [
+        86573846530797,
+        86574011204382
+      ],
+      "provider": [
+        86574012572133,
+        86574014841615
+      ],
+      "guest": [
+        81701558579,
+        81702849127
+      ],
+      "bytes": 4353
+    }
+  },
+  {
+    "step": 5,
+    "phase": "restore-ready",
+    "call_id": "call_JZ621O0um7WSuHPWsKsCTr0t",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 5,
+      "phase": "restore-ready",
+      "generation": 2,
+      "join": "d3fd680a16e6f116f92e072fb67109960f923205c8718869fdec24545b5e5167",
+      "mem_total": 4130639872,
+      "mem_available": 3892080640,
+      "guest_estimate": 238559232,
+      "workload": 7467008,
+      "feed": 15962112,
+      "cli": [
+        85403975137086,
+        85404119812649
+      ],
+      "callback": [
+        85403905152325,
+        85404170443801
+      ],
+      "provider": [
+        85404171347872,
+        85404172823389
+      ],
+      "guest": [
+        79303481446,
+        79309050011
+      ],
+      "bytes": 4339
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 5,
+      "phase": "restore-ready",
+      "generation": 2,
+      "join": "edbfd77dd2704cf85efc0b85fae2f45287a335a77ad76eb3a6f3f9eb6a35e3aa",
+      "mem_total": 4130639872,
+      "mem_available": 3862777856,
+      "guest_estimate": 267862016,
+      "workload": 18014208,
+      "feed": 18362368,
+      "cli": [
+        86573436935022,
+        86573527649587
+      ],
+      "callback": [
+        86573369838517,
+        86573584415999
+      ],
+      "provider": [
+        86573585404819,
+        86573586999883
+      ],
+      "guest": [
+        81241035212,
+        81243924098
+      ],
+      "bytes": 4353
+    }
+  },
+  {
+    "step": 6,
+    "phase": "first-reply",
+    "call_id": "call_08wd4aQuHeQjk5DruVDoUNeC",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 6,
+      "phase": "first-reply",
+      "generation": 2,
+      "join": "4777a6224db5e06d436be48e8dbe0f32e2f976aac31922b02a3e0154131d6491",
+      "mem_total": 4130639872,
+      "mem_available": 3898081280,
+      "guest_estimate": 232558592,
+      "workload": 6901760,
+      "feed": 15962112,
+      "cli": [
+        85406943570848,
+        85407025052721
+      ],
+      "callback": [
+        85406872330534,
+        85407037312889
+      ],
+      "provider": [
+        85407038663727,
+        85407040661792
+      ],
+      "guest": [
+        82214986981,
+        82217027743
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 6,
+      "phase": "first-reply",
+      "generation": 2,
+      "join": "2be747946c58890a4916e49282b3e6e4c9585ecc0e9af297f89fc481ebeebf80",
+      "mem_total": 4130639872,
+      "mem_available": 3886030848,
+      "guest_estimate": 244609024,
+      "workload": 10350592,
+      "feed": 18132992,
+      "cli": [
+        86578668996164,
+        86578734266238
+      ],
+      "callback": [
+        86578606065196,
+        86578770654674
+      ],
+      "provider": [
+        86578771568675,
+        86578773011295
+      ],
+      "guest": [
+        86453118297,
+        86454486139
+      ],
+      "bytes": 4352
+    }
+  },
+  {
+    "step": 6,
+    "phase": "pre-publish",
+    "call_id": "call_08wd4aQuHeQjk5DruVDoUNeC",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 6,
+      "phase": "pre-publish",
+      "generation": 2,
+      "join": "5a841c3e6947b150d666e624d6607bcec0a7e7bb6d91581dffdf9b8977cab280",
+      "mem_total": 4130639872,
+      "mem_available": 3898105856,
+      "guest_estimate": 232534016,
+      "workload": 6901760,
+      "feed": 15962112,
+      "cli": [
+        85407552554368,
+        85407612947623
+      ],
+      "callback": [
+        85407487126407,
+        85407651499102
+      ],
+      "provider": [
+        85407652228169,
+        85407653628017
+      ],
+      "guest": [
+        82806411703,
+        82806968325
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 6,
+      "phase": "pre-publish",
+      "generation": 2,
+      "join": "9d917511374eb5c3db2785e803a69a2cf50e7c6ba9a8cb91c6f04e1e0600272e",
+      "mem_total": 4130639872,
+      "mem_available": 3864772608,
+      "guest_estimate": 265867264,
+      "workload": 10317824,
+      "feed": 18132992,
+      "cli": [
+        86579854696641,
+        86579914963289
+      ],
+      "callback": [
+        86579792531436,
+        86579957051698
+      ],
+      "provider": [
+        86579958221211,
+        86579960686711
+      ],
+      "guest": [
+        87635373182,
+        87635983373
+      ],
+      "bytes": 4351
+    }
+  },
+  {
+    "step": 6,
+    "phase": "pre-tool",
+    "call_id": "call_08wd4aQuHeQjk5DruVDoUNeC",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 6,
+      "phase": "pre-tool",
+      "generation": 2,
+      "join": "90cd8ea08485bee2574d92618980a8d6e6bf7c12c93a6f09f706a1c354c2bc9f",
+      "mem_total": 4130639872,
+      "mem_available": 3900387328,
+      "guest_estimate": 230252544,
+      "workload": 5582848,
+      "feed": 15962112,
+      "cli": [
+        85406455777711,
+        85406522943256
+      ],
+      "callback": [
+        85406392461168,
+        85406557097319
+      ],
+      "provider": [
+        85406557993468,
+        85406559444958
+      ],
+      "guest": [
+        81714878174,
+        81715861826
+      ],
+      "bytes": 4339
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 6,
+      "phase": "pre-tool",
+      "generation": 2,
+      "join": "3e490205e843d66b77974f9b2e4a01f03202032bc5d88df5dff76b3311088ef4",
+      "mem_total": 4130639872,
+      "mem_available": 3866759168,
+      "guest_estimate": 263880704,
+      "workload": 18022400,
+      "feed": 18362368,
+      "cli": [
+        86577368707223,
+        86577429185666
+      ],
+      "callback": [
+        86577300081913,
+        86577464805156
+      ],
+      "provider": [
+        86577465704196,
+        86577467172907
+      ],
+      "guest": [
+        85149299272,
+        85149881265
+      ],
+      "bytes": 4353
+    }
+  },
+  {
+    "step": 7,
+    "phase": "first-reply",
+    "call_id": "call_ltC2CvsllYGCoshHIqIIFkLd",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 7,
+      "phase": "first-reply",
+      "generation": 3,
+      "join": "357538cd9385bc346b634b313d2acebcc552fe18700c3b078c190cd57baa98aa",
+      "mem_total": 4130639872,
+      "mem_available": 3898978304,
+      "guest_estimate": 231661568,
+      "workload": 6930432,
+      "feed": 15962112,
+      "cli": [
+        85414585557762,
+        85414646080669
+      ],
+      "callback": [
+        85414518377152,
+        85414683149766
+      ],
+      "provider": [
+        85414684066600,
+        85414685376210
+      ],
+      "guest": [
+        85694539130,
+        85695251424
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 7,
+      "phase": "first-reply",
+      "generation": 3,
+      "join": "6fa717d7ea76ca01bf28c001a2d6e7513a21b8684b58062e7ab04f5e23cd7606",
+      "mem_total": 4130639872,
+      "mem_available": 3876061184,
+      "guest_estimate": 254578688,
+      "workload": 10547200,
+      "feed": 18132992,
+      "cli": [
+        86588171549356,
+        86588243385170
+      ],
+      "callback": [
+        86588102377377,
+        86588267309994
+      ],
+      "provider": [
+        86588268235485,
+        86588269645645
+      ],
+      "guest": [
+        91542196551,
+        91542821352
+      ],
+      "bytes": 4352
+    }
+  },
+  {
+    "step": 7,
+    "phase": "pre-publish",
+    "call_id": "call_ltC2CvsllYGCoshHIqIIFkLd",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 7,
+      "phase": "pre-publish",
+      "generation": 3,
+      "join": "a710629224d5206985b2db2fac387b0636f0c184923d10f789c72f3c01ccb643",
+      "mem_total": 4130639872,
+      "mem_available": 3900207104,
+      "guest_estimate": 230432768,
+      "workload": 6930432,
+      "feed": 15962112,
+      "cli": [
+        85415246588244,
+        85415307369325
+      ],
+      "callback": [
+        85415184115514,
+        85415348436301
+      ],
+      "provider": [
+        85415349196374,
+        85415350701804
+      ],
+      "guest": [
+        86355831953,
+        86356512051
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 7,
+      "phase": "pre-publish",
+      "generation": 3,
+      "join": "9050ad924ebe458d94dfb2dfa22cea25f9da8df448b254432fe1161baa34d4b6",
+      "mem_total": 4130639872,
+      "mem_available": 3852169216,
+      "guest_estimate": 278470656,
+      "workload": 10522624,
+      "feed": 18132992,
+      "cli": [
+        86589438467509,
+        86589498099189
+      ],
+      "callback": [
+        86589376210009,
+        86589540417831
+      ],
+      "provider": [
+        86589541128027,
+        86589542476123
+      ],
+      "guest": [
+        92797596416,
+        92798132321
+      ],
+      "bytes": 4352
+    }
+  },
+  {
+    "step": 7,
+    "phase": "pre-tool",
+    "call_id": "call_ltC2CvsllYGCoshHIqIIFkLd",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 7,
+      "phase": "pre-tool",
+      "generation": 3,
+      "join": "64ebb6395f9bbf831487cd51dd7c32a88ba799ebb682795062d3b588254ad32e",
+      "mem_total": 4130639872,
+      "mem_available": 3900907520,
+      "guest_estimate": 229732352,
+      "workload": 6901760,
+      "feed": 15962112,
+      "cli": [
+        85414033621935,
+        85414115462780
+      ],
+      "callback": [
+        85413963096511,
+        85414127980635
+      ],
+      "provider": [
+        85414129335916,
+        85414131253741
+      ],
+      "guest": [
+        85162047924,
+        85163171185
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 7,
+      "phase": "pre-tool",
+      "generation": 3,
+      "join": "bc568d59d8b1e04d0367977ce3f7a556e5af9cc28089a7686920c100d1506ef9",
+      "mem_total": 4130639872,
+      "mem_available": 3866312704,
+      "guest_estimate": 264327168,
+      "workload": 10317824,
+      "feed": 18132992,
+      "cli": [
+        86586567694630,
+        86586630685458
+      ],
+      "callback": [
+        86586505057616,
+        86586669643763
+      ],
+      "provider": [
+        86586670560248,
+        86586671959794
+      ],
+      "guest": [
+        89929649348,
+        89930251120
+      ],
+      "bytes": 4351
+    }
+  },
+  {
+    "step": 7,
+    "phase": "restore-ready",
+    "call_id": "call_ltC2CvsllYGCoshHIqIIFkLd",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 7,
+      "phase": "restore-ready",
+      "generation": 3,
+      "join": "964a8acfb67e17d478dd9596e7abc4d0390884f6011a522ec19cbff4bea0ef45",
+      "mem_total": 4130639872,
+      "mem_available": 3900903424,
+      "guest_estimate": 229736448,
+      "workload": 6901760,
+      "feed": 15962112,
+      "cli": [
+        85413603896411,
+        85413678931750
+      ],
+      "callback": [
+        85413540194744,
+        85413704734790
+      ],
+      "provider": [
+        85413705638892,
+        85413706995554
+      ],
+      "guest": [
+        84724610481,
+        84726233105
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 7,
+      "phase": "restore-ready",
+      "generation": 3,
+      "join": "d95ef7eabb658a56b9ac525f6598c867c79bfcde73f8960d610667cff4aefeeb",
+      "mem_total": 4130639872,
+      "mem_available": 3865391104,
+      "guest_estimate": 265248768,
+      "workload": 10317824,
+      "feed": 18132992,
+      "cli": [
+        86586095414148,
+        86586211019460
+      ],
+      "callback": [
+        86586025533600,
+        86586240575537
+      ],
+      "provider": [
+        86586241453461,
+        86586242802653
+      ],
+      "guest": [
+        89500763132,
+        89505203085
+      ],
+      "bytes": 4351
+    }
+  },
+  {
+    "step": 8,
+    "phase": "first-reply",
+    "call_id": "call_VlV5bGhDQBAMcNwhglCfMXye",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 8,
+      "phase": "first-reply",
+      "generation": 4,
+      "join": "042fc7572987268726ebcddff53696763ee875a989b8e603f6a9f2aec978a98a",
+      "mem_total": 4130639872,
+      "mem_available": 3905318912,
+      "guest_estimate": 225320960,
+      "workload": 6664192,
+      "feed": 15962112,
+      "cli": [
+        85422113564789,
+        85422187287011
+      ],
+      "callback": [
+        85422042889200,
+        85422207742730
+      ],
+      "provider": [
+        85422208667205,
+        85422210225071
+      ],
+      "guest": [
+        89265346445,
+        89267169104
+      ],
+      "bytes": 4341
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 8,
+      "phase": "first-reply",
+      "generation": 4,
+      "join": "7cb4b7d2a2df9988d7e24df8dd145c46e84ecef2d7b7b5da9ddd85bd773fb77a",
+      "mem_total": 4130639872,
+      "mem_available": 3858690048,
+      "guest_estimate": 271949824,
+      "workload": 10477568,
+      "feed": 18132992,
+      "cli": [
+        86597587693265,
+        86597649233007
+      ],
+      "callback": [
+        86597525049428,
+        86597689625221
+      ],
+      "provider": [
+        86597690534120,
+        86597691860501
+      ],
+      "guest": [
+        96585658320,
+        96586235618
+      ],
+      "bytes": 4352
+    }
+  },
+  {
+    "step": 8,
+    "phase": "pre-publish",
+    "call_id": "call_VlV5bGhDQBAMcNwhglCfMXye",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 8,
+      "phase": "pre-publish",
+      "generation": 4,
+      "join": "e37e48fede42e81954e5b4867a9cc4a2e62bb0252355dcfb824fb48de6b3edcd",
+      "mem_total": 4130639872,
+      "mem_available": 3905056768,
+      "guest_estimate": 225583104,
+      "workload": 6656000,
+      "feed": 15962112,
+      "cli": [
+        85422756643261,
+        85422818298685
+      ],
+      "callback": [
+        85422694283113,
+        85422858761239
+      ],
+      "provider": [
+        85422859933471,
+        85422862109480
+      ],
+      "guest": [
+        89898229511,
+        89898878831
+      ],
+      "bytes": 4341
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 8,
+      "phase": "pre-publish",
+      "generation": 4,
+      "join": "801c0a7d170b7f5f84af94b22f55172a73faff0e6713701c0e3ecabc538496fc",
+      "mem_total": 4130639872,
+      "mem_available": 3862962176,
+      "guest_estimate": 267677696,
+      "workload": 10432512,
+      "feed": 18132992,
+      "cli": [
+        86598808884556,
+        86598872539833
+      ],
+      "callback": [
+        86598746222321,
+        86598910645839
+      ],
+      "provider": [
+        86598911380080,
+        86598912835038
+      ],
+      "guest": [
+        97808714478,
+        97809601253
+      ],
+      "bytes": 4351
+    }
+  },
+  {
+    "step": 8,
+    "phase": "pre-tool",
+    "call_id": "call_VlV5bGhDQBAMcNwhglCfMXye",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 8,
+      "phase": "pre-tool",
+      "generation": 4,
+      "join": "a4f6c051f56e7f2a7e456e4eb7d10e72ffc6f1b2669019e3e19b85db8c2221b8",
+      "mem_total": 4130639872,
+      "mem_available": 3912503296,
+      "guest_estimate": 218136576,
+      "workload": 6627328,
+      "feed": 15962112,
+      "cli": [
+        85421524678101,
+        85421596436048
+      ],
+      "callback": [
+        85421459354492,
+        85421623981951
+      ],
+      "provider": [
+        85421624893245,
+        85421626267702
+      ],
+      "guest": [
+        88676257198,
+        88676844985
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 8,
+      "phase": "pre-tool",
+      "generation": 4,
+      "join": "070bfd84bc6fd8a80a37e6c679caaf49017715cea031a8a43a9c7cf956ce4eac",
+      "mem_total": 4130639872,
+      "mem_available": 3854721024,
+      "guest_estimate": 275918848,
+      "workload": 10522624,
+      "feed": 18132992,
+      "cli": [
+        86595989584393,
+        86596085441771
+      ],
+      "callback": [
+        86595924678597,
+        86596139533538
+      ],
+      "provider": [
+        86596141080328,
+        86596143456595
+      ],
+      "guest": [
+        95015968392,
+        95018262250
+      ],
+      "bytes": 4351
+    }
+  },
+  {
+    "step": 8,
+    "phase": "restore-ready",
+    "call_id": "call_VlV5bGhDQBAMcNwhglCfMXye",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 8,
+      "phase": "restore-ready",
+      "generation": 4,
+      "join": "3c6db42763b3e8de10a780215f05592d9884a6c4d4b27883f3d9c80fa72fdfb3",
+      "mem_total": 4130639872,
+      "mem_available": 3899953152,
+      "guest_estimate": 230686720,
+      "workload": 6930432,
+      "feed": 15962112,
+      "cli": [
+        85421050301475,
+        85421159638345
+      ],
+      "callback": [
+        85420984549910,
+        85421199741282
+      ],
+      "provider": [
+        85421200681459,
+        85421202112133
+      ],
+      "guest": [
+        88231789601,
+        88236419349
+      ],
+      "bytes": 4340
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 8,
+      "phase": "restore-ready",
+      "generation": 4,
+      "join": "060ede8755adb08f809e3b32e835c8b87e3f50cbe8859b453e65ebdaad5c4dda",
+      "mem_total": 4130639872,
+      "mem_available": 3853684736,
+      "guest_estimate": 276955136,
+      "workload": 10522624,
+      "feed": 18132992,
+      "cli": [
+        86595564231206,
+        86595651652998
+      ],
+      "callback": [
+        86595501652489,
+        86595666113669
+      ],
+      "provider": [
+        86595666958507,
+        86595668249959
+      ],
+      "guest": [
+        94571597007,
+        94574236756
+      ],
+      "bytes": 4351
+    }
+  },
+  {
+    "step": 9,
+    "phase": "first-reply",
+    "call_id": "call_WAgavpozkis0uJ3DCbZ4MEcp",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 9,
+      "phase": "first-reply",
+      "generation": 5,
+      "join": "40b9ec1c4973ed55ffb5f1911d3d523ed543c302d2ae6253c7de35473728997b",
+      "mem_total": 4130639872,
+      "mem_available": 3898511360,
+      "guest_estimate": 232128512,
+      "workload": 14123008,
+      "feed": 15962112,
+      "cli": [
+        85430101141700,
+        85430172671283
+      ],
+      "callback": [
+        85430035237556,
+        85430199872542
+      ],
+      "provider": [
+        85430200891503,
+        85430202256920
+      ],
+      "guest": [
+        92978556692,
+        92979623230
+      ],
+      "bytes": 4348
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 9,
+      "phase": "first-reply",
+      "generation": 5,
+      "join": "e7403fdc56fc006ef9bffeac152864e02027adf2a0da52befbb332cdcf6628f5",
+      "mem_total": 4130639872,
+      "mem_available": 3851886592,
+      "guest_estimate": 278753280,
+      "workload": 16674816,
+      "feed": 18079744,
+      "cli": [
+        86607274490584,
+        86607349696488
+      ],
+      "callback": [
+        86607210227541,
+        86607374846502
+      ],
+      "provider": [
+        86607375760145,
+        86607377081345
+      ],
+      "guest": [
+        101877951518,
+        101879123311
+      ],
+      "bytes": 4353
+    }
+  },
+  {
+    "step": 9,
+    "phase": "pre-publish",
+    "call_id": "call_WAgavpozkis0uJ3DCbZ4MEcp",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 9,
+      "phase": "pre-publish",
+      "generation": 5,
+      "join": "c717f989000dd449c898532c9eac4c5fa1eb816c0a574d3a3c3ae013464bf729",
+      "mem_total": 4130639872,
+      "mem_available": 3898363904,
+      "guest_estimate": 232275968,
+      "workload": 14123008,
+      "feed": 15962112,
+      "cli": [
+        85430742369768,
+        85430810775569
+      ],
+      "callback": [
+        85430679846016,
+        85430844144585
+      ],
+      "provider": [
+        85430845368293,
+        85430847694463
+      ],
+      "guest": [
+        93612897030,
+        93614116437
+      ],
+      "bytes": 4348
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 9,
+      "phase": "pre-publish",
+      "generation": 5,
+      "join": "ce109a0a61a5238d747687eacbdec283793b5c5b92040f86bb372b5e27b9ecf9",
+      "mem_total": 4130639872,
+      "mem_available": 3872751616,
+      "guest_estimate": 257888256,
+      "workload": 15843328,
+      "feed": 18079744,
+      "cli": [
+        86608561052873,
+        86608627505821
+      ],
+      "callback": [
+        86608498735927,
+        86608663366637
+      ],
+      "provider": [
+        86608664087346,
+        86608665410163
+      ],
+      "guest": [
+        103157530665,
+        103158119041
+      ],
+      "bytes": 4352
+    }
+  },
+  {
+    "step": 9,
+    "phase": "pre-tool",
+    "call_id": "call_WAgavpozkis0uJ3DCbZ4MEcp",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 9,
+      "phase": "pre-tool",
+      "generation": 5,
+      "join": "473afb88e460e1accd54a34fd32c30ff8a0c09008b94333d8da906faa517d894",
+      "mem_total": 4130639872,
+      "mem_available": 3902533632,
+      "guest_estimate": 228106240,
+      "workload": 6344704,
+      "feed": 15962112,
+      "cli": [
+        85429375650340,
+        85429438824962
+      ],
+      "callback": [
+        85429312897329,
+        85429477476223
+      ],
+      "provider": [
+        85429478403389,
+        85429480152574
+      ],
+      "guest": [
+        92246387587,
+        92247249934
+      ],
+      "bytes": 4341
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 9,
+      "phase": "pre-tool",
+      "generation": 5,
+      "join": "ceaa8c8a20ec5d88ab737a1ec37d09eb51fe3fc01650ac11df374030e25d739b",
+      "mem_total": 4130639872,
+      "mem_available": 3868622848,
+      "guest_estimate": 262017024,
+      "workload": 9818112,
+      "feed": 18096128,
+      "cli": [
+        86605474942362,
+        86605539508108
+      ],
+      "callback": [
+        86605412500883,
+        86605577089958
+      ],
+      "provider": [
+        86605578041748,
+        86605579320636
+      ],
+      "guest": [
+        100068216630,
+        100069420627
+      ],
+      "bytes": 4352
+    }
+  },
+  {
+    "step": 9,
+    "phase": "restore-ready",
+    "call_id": "call_WAgavpozkis0uJ3DCbZ4MEcp",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 9,
+      "phase": "restore-ready",
+      "generation": 5,
+      "join": "311e022028352f2087ae20259ca51136953e5e35c351a712b8dc7eb8572db4c1",
+      "mem_total": 4130639872,
+      "mem_available": 3902599168,
+      "guest_estimate": 228040704,
+      "workload": 6656000,
+      "feed": 15962112,
+      "cli": [
+        85428874675299,
+        85428979126563
+      ],
+      "callback": [
+        85428812336378,
+        85429026915538
+      ],
+      "provider": [
+        85429028570032,
+        85429031066487
+      ],
+      "guest": [
+        91774701226,
+        91778975903
+      ],
+      "bytes": 4341
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 9,
+      "phase": "restore-ready",
+      "generation": 5,
+      "join": "1a35c878aaf168d393e9333276c69c1c84bd0f5f0d709f9dea43782c8e93f435",
+      "mem_total": 4130639872,
+      "mem_available": 3867860992,
+      "guest_estimate": 262778880,
+      "workload": 10092544,
+      "feed": 18096128,
+      "cli": [
+        86604973603763,
+        86605071859992
+      ],
+      "callback": [
+        86604910802355,
+        86605125609645
+      ],
+      "provider": [
+        86605127091538,
+        86605129472802
+      ],
+      "guest": [
+        99594132798,
+        99597122775
+      ],
+      "bytes": 4351
+    }
+  },
+  {
+    "step": 11,
+    "phase": "first-reply",
+    "call_id": "call_vL9rsWqzKuLpSkV9Rs53Y5F6",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 11,
+      "phase": "first-reply",
+      "generation": 6,
+      "join": "f221ff7e4cd21209c71de8b28c417334132e65d95420d8827c1ea0d679775467",
+      "mem_total": 4130639872,
+      "mem_available": 3897032704,
+      "guest_estimate": 233607168,
+      "workload": 11780096,
+      "feed": 15962112,
+      "cli": [
+        85504675382040,
+        85504736508459
+      ],
+      "callback": [
+        85504612687331,
+        85504777162747
+      ],
+      "provider": [
+        85504778057443,
+        85504779445277
+      ],
+      "guest": [
+        96470265281,
+        96470818750
+      ],
+      "bytes": 4348
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 11,
+      "phase": "first-reply",
+      "generation": 6,
+      "join": "7b6843c7c23577149399cbf4bdfe5a697faee1b3f2a1b5c135194e3f6b4d29b7",
+      "mem_total": 4130639872,
+      "mem_available": 3889655808,
+      "guest_estimate": 240984064,
+      "workload": 14327808,
+      "feed": 15704064,
+      "cli": [
+        86682849080763,
+        86682910704035
+      ],
+      "callback": [
+        86682786962078,
+        86682951582794
+      ],
+      "provider": [
+        86682952499516,
+        86682954395776
+      ],
+      "guest": [
+        106912549179,
+        106913267382
+      ],
+      "bytes": 4350
+    }
+  },
+  {
+    "step": 11,
+    "phase": "pre-publish",
+    "call_id": "call_vL9rsWqzKuLpSkV9Rs53Y5F6",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 11,
+      "phase": "pre-publish",
+      "generation": 6,
+      "join": "06909b7dc4f3118846a2dea1c795cbe65d42ca1ae77795e13bb9b8afd8f14dcc",
+      "mem_total": 4130639872,
+      "mem_available": 3897044992,
+      "guest_estimate": 233594880,
+      "workload": 11714560,
+      "feed": 15962112,
+      "cli": [
+        85505325089378,
+        85505393169891
+      ],
+      "callback": [
+        85505262694566,
+        85505427091786
+      ],
+      "provider": [
+        85505427803659,
+        85505429279352
+      ],
+      "guest": [
+        97121283801,
+        97122230036
+      ],
+      "bytes": 4348
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 11,
+      "phase": "pre-publish",
+      "generation": 6,
+      "join": "92e9e8612ff74453ea9b004b6038d2417587efd0e153deb5bb18c41abefbaeb4",
+      "mem_total": 4130639872,
+      "mem_available": 3883364352,
+      "guest_estimate": 247275520,
+      "workload": 14319616,
+      "feed": 15704064,
+      "cli": [
+        86684141176352,
+        86684213072917
+      ],
+      "callback": [
+        86684070848011,
+        86684236119909
+      ],
+      "provider": [
+        86684236860905,
+        86684238367014
+      ],
+      "guest": [
+        108215088816,
+        108215724184
+      ],
+      "bytes": 4349
+    }
+  },
+  {
+    "step": 11,
+    "phase": "pre-tool",
+    "call_id": "call_vL9rsWqzKuLpSkV9Rs53Y5F6",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 11,
+      "phase": "pre-tool",
+      "generation": 6,
+      "join": "06c88b616572f10d5727cc205cb61932709dc170689cfceab2961497e3e9c5d9",
+      "mem_total": 4130639872,
+      "mem_available": 3899047936,
+      "guest_estimate": 231591936,
+      "workload": 11948032,
+      "feed": 15962112,
+      "cli": [
+        85504153138943,
+        85504232285891
+      ],
+      "callback": [
+        85504082118077,
+        85504246965323
+      ],
+      "provider": [
+        85504248238414,
+        85504249652777
+      ],
+      "guest": [
+        95963474112,
+        95965070634
+      ],
+      "bytes": 4348
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 11,
+      "phase": "pre-tool",
+      "generation": 6,
+      "join": "f2f36fc547d1149932f50a53ff467e5631af04192c9fa5a10916c4260a358ebf",
+      "mem_total": 4130639872,
+      "mem_available": 3868377088,
+      "guest_estimate": 262262784,
+      "workload": 15843328,
+      "feed": 18079744,
+      "cli": [
+        86681359702145,
+        86681421580838
+      ],
+      "callback": [
+        86681296968375,
+        86681461495485
+      ],
+      "provider": [
+        86681462427067,
+        86681463835834
+      ],
+      "guest": [
+        105422628382,
+        105423555844
+      ],
+      "bytes": 4352
+    }
+  },
+  {
+    "step": 11,
+    "phase": "restore-ready",
+    "call_id": "call_vL9rsWqzKuLpSkV9Rs53Y5F6",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 11,
+      "phase": "restore-ready",
+      "generation": 6,
+      "join": "77253d3ace5c0314b16cc1d8a81cedf3ee3d045defcd35c7ccb7a0bbd44b45a3",
+      "mem_total": 4130639872,
+      "mem_available": 3899043840,
+      "guest_estimate": 231596032,
+      "workload": 11948032,
+      "feed": 15962112,
+      "cli": [
+        85503716437919,
+        85503793566090
+      ],
+      "callback": [
+        85503653873092,
+        85503818066826
+      ],
+      "provider": [
+        85503818901423,
+        85503820279017
+      ],
+      "guest": [
+        95524729738,
+        95526123044
+      ],
+      "bytes": 4348
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 11,
+      "phase": "restore-ready",
+      "generation": 6,
+      "join": "07270423bd35a3940d496c28af23cb11852835ddf3364af0b798a6e72b0ec126",
+      "mem_total": 4130639872,
+      "mem_available": 3868377088,
+      "guest_estimate": 262262784,
+      "workload": 15843328,
+      "feed": 18079744,
+      "cli": [
+        86680910543101,
+        86680985790354
+      ],
+      "callback": [
+        86680847127349,
+        86681011571000
+      ],
+      "provider": [
+        86681013069679,
+        86681015396034
+      ],
+      "guest": [
+        104983302738,
+        104985192044
+      ],
+      "bytes": 4352
+    }
+  },
+  {
+    "step": 12,
+    "phase": "first-reply",
+    "call_id": "call_HIW0doQPwPRbFzqncviqPzXQ",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 12,
+      "phase": "first-reply",
+      "generation": 7,
+      "join": "76c092232f6d0c7c32f246d47fe11003808147d514a5db29538716564745b0cf",
+      "mem_total": 4130639872,
+      "mem_available": 3896004608,
+      "guest_estimate": 234635264,
+      "workload": 39956480,
+      "feed": 15884288,
+      "cli": [
+        85520410911398,
+        85520483085780
+      ],
+      "callback": [
+        85520348704000,
+        85520513339825
+      ],
+      "provider": [
+        85520514357164,
+        85520516314071
+      ],
+      "guest": [
+        108205124409,
+        108205705672
+      ],
+      "bytes": 4359
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 12,
+      "phase": "first-reply",
+      "generation": 7,
+      "join": "e2701b248a0833a7b5d14d0a7ef5bb61a9f8a5891d7645ef2e3644699627dabc",
+      "mem_total": 4130639872,
+      "mem_available": 3859775488,
+      "guest_estimate": 270864384,
+      "workload": 36536320,
+      "feed": 15618048,
+      "cli": [
+        86702190323413,
+        86702305868523
+      ],
+      "callback": [
+        86702119802587,
+        86702334750913
+      ],
+      "provider": [
+        86702336067144,
+        86702337844284
+      ],
+      "guest": [
+        121897572825,
+        121898654855
+      ],
+      "bytes": 4366
+    }
+  },
+  {
+    "step": 12,
+    "phase": "pre-publish",
+    "call_id": "call_HIW0doQPwPRbFzqncviqPzXQ",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 12,
+      "phase": "pre-publish",
+      "generation": 7,
+      "join": "3d0a1c87324445b3b96538e1c8a27f72c9594b77ba553a0f0ea7a5aada6fa240",
+      "mem_total": 4130639872,
+      "mem_available": 3889557504,
+      "guest_estimate": 241082368,
+      "workload": 37568512,
+      "feed": 15884288,
+      "cli": [
+        85521164372238,
+        85521227052537
+      ],
+      "callback": [
+        85521093113549,
+        85521258061703
+      ],
+      "provider": [
+        85521258776671,
+        85521260089783
+      ],
+      "guest": [
+        108948340430,
+        108949511930
+      ],
+      "bytes": 4358
+    },
+    "on": null
+  },
+  {
+    "step": 12,
+    "phase": "pre-tool",
+    "call_id": "call_HIW0doQPwPRbFzqncviqPzXQ",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 12,
+      "phase": "pre-tool",
+      "generation": 7,
+      "join": "1d144e742ee37b2a8dd81e0a4c135032de4c86ed516fd10738b2f5894a1a4f1d",
+      "mem_total": 4130639872,
+      "mem_available": 3899244544,
+      "guest_estimate": 231395328,
+      "workload": 10829824,
+      "feed": 15958016,
+      "cli": [
+        85511573777706,
+        85511635056616
+      ],
+      "callback": [
+        85511503188194,
+        85511667964653
+      ],
+      "provider": [
+        85511669229905,
+        85511670642156
+      ],
+      "guest": [
+        99357072990,
+        99357721916
+      ],
+      "bytes": 4347
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 12,
+      "phase": "pre-tool",
+      "generation": 7,
+      "join": "17510314013abcce3d98e5c09f6776090ac32611f3069be9143ba698c2607157",
+      "mem_total": 4130639872,
+      "mem_available": 3889696768,
+      "guest_estimate": 240943104,
+      "workload": 14192640,
+      "feed": 15704064,
+      "cli": [
+        86690893552269,
+        86690960956838
+      ],
+      "callback": [
+        86690830776813,
+        86690995624428
+      ],
+      "provider": [
+        86690996929091,
+        86690999347406
+      ],
+      "guest": [
+        110568652831,
+        110569894906
+      ],
+      "bytes": 4349
+    }
+  },
+  {
+    "step": 12,
+    "phase": "restore-ready",
+    "call_id": "call_HIW0doQPwPRbFzqncviqPzXQ",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 12,
+      "phase": "restore-ready",
+      "generation": 7,
+      "join": "07bf4a8880ce17d9d01c4cf4bfbd29b1e49e8f1d89681fe18783dc37c3338914",
+      "mem_total": 4130639872,
+      "mem_available": 3899252736,
+      "guest_estimate": 231387136,
+      "workload": 10829824,
+      "feed": 15958016,
+      "cli": [
+        85511146533759,
+        85511223490599
+      ],
+      "callback": [
+        85511075908034,
+        85511240892455
+      ],
+      "provider": [
+        85511241761641,
+        85511243096101
+      ],
+      "guest": [
+        98942935624,
+        98944172722
+      ],
+      "bytes": 4347
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 12,
+      "phase": "restore-ready",
+      "generation": 7,
+      "join": "fccf26c00ea5e1ca047d2e164b11b101dfa6a66fa37d447a0771a04e66d1f9df",
+      "mem_total": 4130639872,
+      "mem_available": 3890012160,
+      "guest_estimate": 240627712,
+      "workload": 14209024,
+      "feed": 15704064,
+      "cli": [
+        86690467016406,
+        86690544430400
+      ],
+      "callback": [
+        86690404582349,
+        86690569176293
+      ],
+      "provider": [
+        86690570040642,
+        86690571301124
+      ],
+      "guest": [
+        110149418447,
+        110151900333
+      ],
+      "bytes": 4349
+    }
+  },
+  {
+    "step": 13,
+    "phase": "first-reply",
+    "call_id": "call_EVw28ZbpuL2VPY0ZCw895oZw",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 13,
+      "phase": "first-reply",
+      "generation": 8,
+      "join": "d48035f43e8c66bd523f699d7c12dc8c183b880ca47e9ce75cde6b2cb48c64b3",
+      "mem_total": 4130639872,
+      "mem_available": 3884748800,
+      "guest_estimate": 245891072,
+      "workload": 34500608,
+      "feed": 15884288,
+      "cli": [
+        85534084174083,
+        85534162028865
+      ],
+      "callback": [
+        85534015268734,
+        85534180221554
+      ],
+      "provider": [
+        85534181172820,
+        85534182647509
+      ],
+      "guest": [
+        111739592557,
+        111740621604
+      ],
+      "bytes": 4358
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 13,
+      "phase": "first-reply",
+      "generation": 7,
+      "join": "66ad4b072456a4f45bc8b0a1b5314d3c51ac2d71700303b35d92de438f4843d1",
+      "mem_total": 4130639872,
+      "mem_available": 3842760704,
+      "guest_estimate": 287879168,
+      "workload": 31801344,
+      "feed": 20324352,
+      "cli": [
+        86714538382782,
+        86714598695971
+      ],
+      "callback": [
+        86714475775678,
+        86714640391796
+      ],
+      "provider": [
+        86714641342767,
+        86714642724318
+      ],
+      "guest": [
+        134208881814,
+        134209495559
+      ],
+      "bytes": 4359
+    }
+  },
+  {
+    "step": 13,
+    "phase": "pre-publish",
+    "call_id": "call_EVw28ZbpuL2VPY0ZCw895oZw",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 13,
+      "phase": "pre-publish",
+      "generation": 8,
+      "join": "2e17f81e9fa47ee15cb22c022780652c13613fce70ec129891beebba449b2680",
+      "mem_total": 4130639872,
+      "mem_available": 3883094016,
+      "guest_estimate": 247545856,
+      "workload": 34476032,
+      "feed": 15884288,
+      "cli": [
+        85534739093106,
+        85534802236102
+      ],
+      "callback": [
+        85534676185985,
+        85534840853903
+      ],
+      "provider": [
+        85534841591454,
+        85534843107095
+      ],
+      "guest": [
+        112380245145,
+        112381254222
+      ],
+      "bytes": 4358
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 13,
+      "phase": "pre-publish",
+      "generation": 7,
+      "join": "799acfa8051e22833a1b7b8de6230114f85f0a46fd2742d09b23bd6f103877ef",
+      "mem_total": 4130639872,
+      "mem_available": 3856814080,
+      "guest_estimate": 273825792,
+      "workload": 31633408,
+      "feed": 20324352,
+      "cli": [
+        86715854808804,
+        86715915277043
+      ],
+      "callback": [
+        86715792231135,
+        86715956665622
+      ],
+      "provider": [
+        86715957388251,
+        86715958693191
+      ],
+      "guest": [
+        135525590437,
+        135526137971
+      ],
+      "bytes": 4359
+    }
+  },
+  {
+    "step": 13,
+    "phase": "pre-tool",
+    "call_id": "call_EVw28ZbpuL2VPY0ZCw895oZw",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 13,
+      "phase": "pre-tool",
+      "generation": 8,
+      "join": "3752324374d08ff7f2627c34d4bfac0fbbdbd85e2bb52411140ddd169ce39520",
+      "mem_total": 4130639872,
+      "mem_available": 3886534656,
+      "guest_estimate": 244105216,
+      "workload": 33132544,
+      "feed": 15884288,
+      "cli": [
+        85533544557208,
+        85533616819576
+      ],
+      "callback": [
+        85533480164322,
+        85533644815773
+      ],
+      "provider": [
+        85533645726309,
+        85533647237596
+      ],
+      "guest": [
+        111193162910,
+        111194420297
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 13,
+      "phase": "pre-tool",
+      "generation": 7,
+      "join": "7ea1aabd27fefe600579da2d2d2d8f002fdeb018347c40db2b554d1573a83e94",
+      "mem_total": 4130639872,
+      "mem_available": 3878395904,
+      "guest_estimate": 252243968,
+      "workload": 30932992,
+      "feed": 16662528,
+      "cli": [
+        86713209119070,
+        86713283888186
+      ],
+      "callback": [
+        86713137780894,
+        86713302660604
+      ],
+      "provider": [
+        86713303536420,
+        86713305294043
+      ],
+      "guest": [
+        132893986761,
+        132894519790
+      ],
+      "bytes": 4358
+    }
+  },
+  {
+    "step": 13,
+    "phase": "restore-ready",
+    "call_id": "call_EVw28ZbpuL2VPY0ZCw895oZw",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 13,
+      "phase": "restore-ready",
+      "generation": 8,
+      "join": "370ca0a0ecb3d98054a9970a8d93284ad97e82fba99ac8319d08b12a98003462",
+      "mem_total": 4130639872,
+      "mem_available": 3886125056,
+      "guest_estimate": 244514816,
+      "workload": 34066432,
+      "feed": 15884288,
+      "cli": [
+        85533072018026,
+        85533175794597
+      ],
+      "callback": [
+        85533005619882,
+        85533220616647
+      ],
+      "provider": [
+        85533221534220,
+        85533223029286
+      ],
+      "guest": [
+        110747573876,
+        110751035978
+      ],
+      "bytes": 4357
+    },
+    "on": null
+  },
+  {
+    "step": 14,
+    "phase": "first-reply",
+    "call_id": "call_KOuF0xeric9EltsGRroa0a5a",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 14,
+      "phase": "first-reply",
+      "generation": 9,
+      "join": "3f2e7c73e680c4995e5e85b6ca8d732a9d66949bc89a7c7c159c54a7b93a6a95",
+      "mem_total": 4130639872,
+      "mem_available": 3858624512,
+      "guest_estimate": 272015360,
+      "workload": 49684480,
+      "feed": 15884288,
+      "cli": [
+        85796242381518,
+        85796304862821
+      ],
+      "callback": [
+        85796179889059,
+        85796344535347
+      ],
+      "provider": [
+        85796345458616,
+        85796346864062
+      ],
+      "guest": [
+        116476233616,
+        116477135164
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 14,
+      "phase": "first-reply",
+      "generation": 8,
+      "join": "c8d9b204aae6e0126cc82edde92f7c513133f2d19821edda1d7df0ec88d1eadf",
+      "mem_total": 4130639872,
+      "mem_available": 3854929920,
+      "guest_estimate": 275709952,
+      "workload": 48447488,
+      "feed": 20000768,
+      "cli": [
+        86978466964044,
+        86978533788434
+      ],
+      "callback": [
+        86978403588441,
+        86978568234986
+      ],
+      "provider": [
+        86978569149607,
+        86978570496875
+      ],
+      "guest": [
+        141321511486,
+        141322418739
+      ],
+      "bytes": 4360
+    }
+  },
+  {
+    "step": 14,
+    "phase": "pre-publish",
+    "call_id": "call_KOuF0xeric9EltsGRroa0a5a",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 14,
+      "phase": "pre-publish",
+      "generation": 9,
+      "join": "a5b5455f547d76cacbf80c85aadb9a3acad794eaf94029381b0be0420ad419c6",
+      "mem_total": 4130639872,
+      "mem_available": 3864432640,
+      "guest_estimate": 266207232,
+      "workload": 49684480,
+      "feed": 15884288,
+      "cli": [
+        85796907582766,
+        85796985915311
+      ],
+      "callback": [
+        85796845144221,
+        85797009642589
+      ],
+      "provider": [
+        85797010890126,
+        85797013202606
+      ],
+      "guest": [
+        117154391880,
+        117156414772
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 14,
+      "phase": "pre-publish",
+      "generation": 8,
+      "join": "ff835955efde455a6743cec5308ce55f9680dc46dff2de79abddd7671ccca1ba",
+      "mem_total": 4130639872,
+      "mem_available": 3856678912,
+      "guest_estimate": 273960960,
+      "workload": 48381952,
+      "feed": 20000768,
+      "cli": [
+        86979928771386,
+        86979992691634
+      ],
+      "callback": [
+        86979865881065,
+        86980030450341
+      ],
+      "provider": [
+        86980031634278,
+        86980033907731
+      ],
+      "guest": [
+        142782199604,
+        142783254345
+      ],
+      "bytes": 4359
+    }
+  },
+  {
+    "step": 14,
+    "phase": "pre-tool",
+    "call_id": "call_KOuF0xeric9EltsGRroa0a5a",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 14,
+      "phase": "pre-tool",
+      "generation": 9,
+      "join": "eee128fb0cafd2b81e89e0c6ccbd9c590ef550155f414e506d239cd2299e4fab",
+      "mem_total": 4130639872,
+      "mem_available": 3883147264,
+      "guest_estimate": 247492608,
+      "workload": 31526912,
+      "feed": 15884288,
+      "cli": [
+        85794461167131,
+        85794523521426
+      ],
+      "callback": [
+        85794398358068,
+        85794562981400
+      ],
+      "provider": [
+        85794564248255,
+        85794566367839
+      ],
+      "guest": [
+        114694025473,
+        114694638844
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 14,
+      "phase": "pre-tool",
+      "generation": 8,
+      "join": "db934cc9b856945ff88fe68e3e2e36733465bea2bb1c2e686a850e8fdd6ddd27",
+      "mem_total": 4130639872,
+      "mem_available": 3855962112,
+      "guest_estimate": 274677760,
+      "workload": 30887936,
+      "feed": 20000768,
+      "cli": [
+        86975064737262,
+        86975146252447
+      ],
+      "callback": [
+        86974993819202,
+        86975158796944
+      ],
+      "provider": [
+        86975160112451,
+        86975161960787
+      ],
+      "guest": [
+        137933570115,
+        137935330516
+      ],
+      "bytes": 4355
+    }
+  },
+  {
+    "step": 14,
+    "phase": "restore-ready",
+    "call_id": "call_KOuF0xeric9EltsGRroa0a5a",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 14,
+      "phase": "restore-ready",
+      "generation": 9,
+      "join": "a0fba05f7d03993dadfb6a340087c26c88dd09fc0f615d55afe264e1d8a4f778",
+      "mem_total": 4130639872,
+      "mem_available": 3883147264,
+      "guest_estimate": 247492608,
+      "workload": 31526912,
+      "feed": 15884288,
+      "cli": [
+        85793985087032,
+        85794087911562
+      ],
+      "callback": [
+        85793914795647,
+        85794129412197
+      ],
+      "provider": [
+        85794130891869,
+        85794133286054
+      ],
+      "guest": [
+        114251645409,
+        114255420403
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 14,
+      "phase": "restore-ready",
+      "generation": 8,
+      "join": "b01c6e649edd91d0345bb796932a249629a8583ea963070f678ef65ca2e9fa2b",
+      "mem_total": 4130639872,
+      "mem_available": 3855962112,
+      "guest_estimate": 274677760,
+      "workload": 30887936,
+      "feed": 20000768,
+      "cli": [
+        86974633123031,
+        86974712435014
+      ],
+      "callback": [
+        86974570122501,
+        86974734542689
+      ],
+      "provider": [
+        86974735446702,
+        86974736756561
+      ],
+      "guest": [
+        137498800390,
+        137500659584
+      ],
+      "bytes": 4355
+    }
+  },
+  {
+    "step": 16,
+    "phase": "first-reply",
+    "call_id": "call_QJFhO5EEXXU4pJ7cpYHFIfVx",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 16,
+      "phase": "first-reply",
+      "generation": 10,
+      "join": "8bf8c83af5e44eab26c9cc774707acf209436213437b20e68fcbcced8bce3ae6",
+      "mem_total": 4130639872,
+      "mem_available": 3860381696,
+      "guest_estimate": 270258176,
+      "workload": 53755904,
+      "feed": 15884288,
+      "cli": [
+        85891754850211,
+        85891822821478
+      ],
+      "callback": [
+        85891692287995,
+        85891856856229
+      ],
+      "provider": [
+        85891857800553,
+        85891859411028
+      ],
+      "guest": [
+        123198716825,
+        123200588814
+      ],
+      "bytes": 4359
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 16,
+      "phase": "first-reply",
+      "generation": 9,
+      "join": "e52f04b9925b7f724a83d50161895bcc5dc740d76a87c7cc4ff4d48c436e6750",
+      "mem_total": 4130639872,
+      "mem_available": 3826429952,
+      "guest_estimate": 304209920,
+      "workload": 45985792,
+      "feed": 19890176,
+      "cli": [
+        87078047321383,
+        87078126454646
+      ],
+      "callback": [
+        87077982079793,
+        87078146582595
+      ],
+      "provider": [
+        87078147919747,
+        87078150169002
+      ],
+      "guest": [
+        152887284975,
+        152888378500
+      ],
+      "bytes": 4362
+    }
+  },
+  {
+    "step": 16,
+    "phase": "pre-publish",
+    "call_id": "call_QJFhO5EEXXU4pJ7cpYHFIfVx",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 16,
+      "phase": "pre-publish",
+      "generation": 10,
+      "join": "96bbda6dfda7c777710771a8ff231156eb12cbd8a9549b4fd0ca29fc18901a99",
+      "mem_total": 4130639872,
+      "mem_available": 3863597056,
+      "guest_estimate": 267042816,
+      "workload": 53755904,
+      "feed": 15884288,
+      "cli": [
+        85892467243407,
+        85892531555644
+      ],
+      "callback": [
+        85892404741545,
+        85892569319568
+      ],
+      "provider": [
+        85892570291868,
+        85892572367374
+      ],
+      "guest": [
+        123908768392,
+        123909744664
+      ],
+      "bytes": 4359
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 16,
+      "phase": "pre-publish",
+      "generation": 9,
+      "join": "dca7453409e747a79707fd647ae738683fbfad86723586978c1d8dd7d3d0501f",
+      "mem_total": 4130639872,
+      "mem_available": 3842523136,
+      "guest_estimate": 288116736,
+      "workload": 45953024,
+      "feed": 19890176,
+      "cli": [
+        87079828211062,
+        87079890684397
+      ],
+      "callback": [
+        87079765604329,
+        87079929897225
+      ],
+      "provider": [
+        87079930637112,
+        87079932100086
+      ],
+      "guest": [
+        154652417934,
+        154653437707
+      ],
+      "bytes": 4362
+    }
+  },
+  {
+    "step": 16,
+    "phase": "pre-tool",
+    "call_id": "call_QJFhO5EEXXU4pJ7cpYHFIfVx",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 16,
+      "phase": "pre-tool",
+      "generation": 10,
+      "join": "6906cfa63bf8cd48ebe9d9f692d62efcd2fc399c6fcb429ed6f121d09f06cc85",
+      "mem_total": 4130639872,
+      "mem_available": 3868708864,
+      "guest_estimate": 261931008,
+      "workload": 49606656,
+      "feed": 15884288,
+      "cli": [
+        85888030234600,
+        85888107798718
+      ],
+      "callback": [
+        85887959125277,
+        85888124103265
+      ],
+      "provider": [
+        85888125436169,
+        85888127590105
+      ],
+      "guest": [
+        119484362390,
+        119485355258
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 16,
+      "phase": "pre-tool",
+      "generation": 9,
+      "join": "58a703d3f14875dea21868117d7bda9bd26f951524ea4cea7aeb84dc514e348b",
+      "mem_total": 4130639872,
+      "mem_available": 3858956288,
+      "guest_estimate": 271683584,
+      "workload": 48381952,
+      "feed": 20000768,
+      "cli": [
+        87070240457265,
+        87070315629296
+      ],
+      "callback": [
+        87070169393815,
+        87070334317595
+      ],
+      "provider": [
+        87070335214496,
+        87070336545396
+      ],
+      "guest": [
+        145076562905,
+        145077620243
+      ],
+      "bytes": 4359
+    }
+  },
+  {
+    "step": 16,
+    "phase": "restore-ready",
+    "call_id": "call_QJFhO5EEXXU4pJ7cpYHFIfVx",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 16,
+      "phase": "restore-ready",
+      "generation": 10,
+      "join": "b19754086f936c7116abed46b7189b9de58122dac5316e2a70b7a60545c07bc0",
+      "mem_total": 4130639872,
+      "mem_available": 3868762112,
+      "guest_estimate": 261877760,
+      "workload": 49684480,
+      "feed": 15884288,
+      "cli": [
+        85887598908780,
+        85887671966672
+      ],
+      "callback": [
+        85887535805458,
+        85887700347528
+      ],
+      "provider": [
+        85887701228037,
+        85887702620767
+      ],
+      "guest": [
+        119046807855,
+        119048511126
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 16,
+      "phase": "restore-ready",
+      "generation": 9,
+      "join": "9524e1b45381340989b8556d71565a721833af9780fbe3f4b81c9a663ee35eed",
+      "mem_total": 4130639872,
+      "mem_available": 3858956288,
+      "guest_estimate": 271683584,
+      "workload": 48381952,
+      "feed": 20000768,
+      "cli": [
+        87069806142056,
+        87069884286472
+      ],
+      "callback": [
+        87069743693836,
+        87069908087741
+      ],
+      "provider": [
+        87069908964374,
+        87069910293733
+      ],
+      "guest": [
+        144640746874,
+        144643086447
+      ],
+      "bytes": 4359
+    }
+  },
+  {
+    "step": 17,
+    "phase": "first-reply",
+    "call_id": "call_X2WRYaR04Hk8tFiuNquqkUS3",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 17,
+      "phase": "first-reply",
+      "generation": 11,
+      "join": "c0dd497565945c549e1cd2536dfd7bd8ed800906d8ad952ae0e72bf23cbf128a",
+      "mem_total": 4130639872,
+      "mem_available": 3824812032,
+      "guest_estimate": 305827840,
+      "workload": 109342720,
+      "feed": 15884288,
+      "cli": [
+        85953149490296,
+        85953216454700
+      ],
+      "callback": [
+        85953086762136,
+        85953251362570
+      ],
+      "provider": [
+        85953252272067,
+        85953253443663
+      ],
+      "guest": [
+        127786870546,
+        127787850895
+      ],
+      "bytes": 4374
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 17,
+      "phase": "first-reply",
+      "generation": 10,
+      "join": "0358cbfd545816d034b999d5e9f79ce8f6e211fbaabc069eb2db077e624c2b80",
+      "mem_total": 4130639872,
+      "mem_available": 3782402048,
+      "guest_estimate": 348237824,
+      "workload": 82382848,
+      "feed": 19861504,
+      "cli": [
+        87140252650924,
+        87140317407404
+      ],
+      "callback": [
+        87140187370777,
+        87140352161245
+      ],
+      "provider": [
+        87140353090553,
+        87140354494129
+      ],
+      "guest": [
+        159314624125,
+        159315216628
+      ],
+      "bytes": 4376
+    }
+  },
+  {
+    "step": 17,
+    "phase": "pre-tool",
+    "call_id": "call_X2WRYaR04Hk8tFiuNquqkUS3",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 17,
+      "phase": "pre-tool",
+      "generation": 11,
+      "join": "8b4e98b09601e146fdcb66d0b33f934ef408bc0aa327a3fff95fa7f1f6d93956",
+      "mem_total": 4130639872,
+      "mem_available": 3867172864,
+      "guest_estimate": 263467008,
+      "workload": 53755904,
+      "feed": 15884288,
+      "cli": [
+        85951567443254,
+        85951629445818
+      ],
+      "callback": [
+        85951504897593,
+        85951669536362
+      ],
+      "provider": [
+        85951670434827,
+        85951671824455
+      ],
+      "guest": [
+        126201184364,
+        126201871045
+      ],
+      "bytes": 4359
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 17,
+      "phase": "pre-tool",
+      "generation": 10,
+      "join": "2fbf815747812b71a1743572e94c36033ce0658d94387971b41d349aec2ab88d",
+      "mem_total": 4130639872,
+      "mem_available": 3843088384,
+      "guest_estimate": 287551488,
+      "workload": 44748800,
+      "feed": 19861504,
+      "cli": [
+        87137936713511,
+        87137999953648
+      ],
+      "callback": [
+        87137873845028,
+        87138038546643
+      ],
+      "provider": [
+        87138039872445,
+        87138042391908
+      ],
+      "guest": [
+        156996215691,
+        156996789196
+      ],
+      "bytes": 4360
+    }
+  },
+  {
+    "step": 17,
+    "phase": "restore-ready",
+    "call_id": "call_X2WRYaR04Hk8tFiuNquqkUS3",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 17,
+      "phase": "restore-ready",
+      "generation": 11,
+      "join": "0c845ccd745ba83bae612708717bc2318f0c76f862a4165b16c4199992c96266",
+      "mem_total": 4130639872,
+      "mem_available": 3865501696,
+      "guest_estimate": 265138176,
+      "workload": 53755904,
+      "feed": 15884288,
+      "cli": [
+        85951100996933,
+        85951189582636
+      ],
+      "callback": [
+        85951031986856,
+        85951247036665
+      ],
+      "provider": [
+        85951247919604,
+        85951249470968
+      ],
+      "guest": [
+        125757045153,
+        125758591324
+      ],
+      "bytes": 4359
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 17,
+      "phase": "restore-ready",
+      "generation": 10,
+      "join": "eba5cd11fb972aacc6f071d67644f028829f7d57493e2d3fe857942386b7aa0a",
+      "mem_total": 4130639872,
+      "mem_available": 3843088384,
+      "guest_estimate": 287551488,
+      "workload": 44748800,
+      "feed": 19861504,
+      "cli": [
+        87137511570690,
+        87137585478449
+      ],
+      "callback": [
+        87137448966354,
+        87137613480713
+      ],
+      "provider": [
+        87137614366846,
+        87137615841911
+      ],
+      "guest": [
+        156578308173,
+        156579824769
+      ],
+      "bytes": 4360
+    }
+  },
+  {
+    "step": 18,
+    "phase": "first-reply",
+    "call_id": "call_Aht5gimofX8SlPC6zzYhPm3o",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 18,
+      "phase": "first-reply",
+      "generation": 11,
+      "join": "598020ca868f3b0bae02c314d2ae227a71e12dd564cd75de17a388579dd34929",
+      "mem_total": 4130639872,
+      "mem_available": 3852685312,
+      "guest_estimate": 277954560,
+      "workload": 36638720,
+      "feed": 15433728,
+      "cli": [
+        86012393458195,
+        86012455372345
+      ],
+      "callback": [
+        86012330995459,
+        86012495568800
+      ],
+      "provider": [
+        86012496499600,
+        86012497936296
+      ],
+      "guest": [
+        187027977072,
+        187028612219
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 18,
+      "phase": "first-reply",
+      "generation": 10,
+      "join": "4d65a96d89689866fcea9ed51a6a8b50c6de7a85a813827e9bc5864071ae7a11",
+      "mem_total": 4130639872,
+      "mem_available": 3832893440,
+      "guest_estimate": 297746432,
+      "workload": 36438016,
+      "feed": 15237120,
+      "cli": [
+        87203341612653,
+        87203410301837
+      ],
+      "callback": [
+        87203270400404,
+        87203435337853
+      ],
+      "provider": [
+        87203436295222,
+        87203437741414
+      ],
+      "guest": [
+        222405899474,
+        222407207939
+      ],
+      "bytes": 4358
+    }
+  },
+  {
+    "step": 18,
+    "phase": "pre-publish",
+    "call_id": "call_Aht5gimofX8SlPC6zzYhPm3o",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 18,
+      "phase": "pre-publish",
+      "generation": 11,
+      "join": "477e1a363d70c386f1418771904d0f855d12bfa28205165de4965e8dbdf32a51",
+      "mem_total": 4130639872,
+      "mem_available": 3853914112,
+      "guest_estimate": 276725760,
+      "workload": 36638720,
+      "feed": 15433728,
+      "cli": [
+        86013127018636,
+        86013194151955
+      ],
+      "callback": [
+        86013055870189,
+        86013220844306
+      ],
+      "provider": [
+        86013221561963,
+        86013222864459
+      ],
+      "guest": [
+        187766890497,
+        187767478494
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 18,
+      "phase": "pre-publish",
+      "generation": 10,
+      "join": "73493cc49bddf85b34e73be8939f58e482880fb0f99183be0ee1b4b422c20105",
+      "mem_total": 4130639872,
+      "mem_available": 3843252224,
+      "guest_estimate": 287387648,
+      "workload": 35741696,
+      "feed": 15237120,
+      "cli": [
+        87205149488307,
+        87205225214329
+      ],
+      "callback": [
+        87205077825433,
+        87205242890065
+      ],
+      "provider": [
+        87205244107999,
+        87205246232480
+      ],
+      "guest": [
+        224222344785,
+        224223336472
+      ],
+      "bytes": 4357
+    }
+  },
+  {
+    "step": 18,
+    "phase": "pre-tool",
+    "call_id": "call_Aht5gimofX8SlPC6zzYhPm3o",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 18,
+      "phase": "pre-tool",
+      "generation": 11,
+      "join": "ec93b9b6bc838c21516bcbe006c44e910553c6030246e2597b6094785e117ed7",
+      "mem_total": 4130639872,
+      "mem_available": 3915837440,
+      "guest_estimate": 214802432,
+      "workload": 10018816,
+      "feed": 15433728,
+      "cli": [
+        86009119874846,
+        86009204455294
+      ],
+      "callback": [
+        86009049318232,
+        86009264432891
+      ],
+      "provider": [
+        86009265342586,
+        86009266844282
+      ],
+      "guest": [
+        183776162857,
+        183776950113
+      ],
+      "bytes": 4333
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 18,
+      "phase": "pre-tool",
+      "generation": 10,
+      "join": "a3ee30112db8398ba027766e659d67389efb244d430ada3c5ec48364a0979585",
+      "mem_total": 4130639872,
+      "mem_available": 3884916736,
+      "guest_estimate": 245723136,
+      "workload": 10153984,
+      "feed": 15237120,
+      "cli": [
+        87196221523366,
+        87196327610670
+      ],
+      "callback": [
+        87196150390551,
+        87196365438511
+      ],
+      "provider": [
+        87196366373076,
+        87196367927027
+      ],
+      "guest": [
+        215325042374,
+        215325770432
+      ],
+      "bytes": 4345
+    }
+  },
+  {
+    "step": 19,
+    "phase": "first-reply",
+    "call_id": "call_IKw9rnkRRWUMGByDaDkSrsfA",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 19,
+      "phase": "first-reply",
+      "generation": 12,
+      "join": "bc9dc0ec0efeaaf76162d2e4190a8f48343f56181a12d0c91054334279420472",
+      "mem_total": 4130639872,
+      "mem_available": 3884302336,
+      "guest_estimate": 246337536,
+      "workload": 36257792,
+      "feed": 15433728,
+      "cli": [
+        86087323957686,
+        86087386095530
+      ],
+      "callback": [
+        86087261729775,
+        86087426342019
+      ],
+      "provider": [
+        86087427256771,
+        86087428710244
+      ],
+      "guest": [
+        193329638392,
+        193330219173
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 19,
+      "phase": "first-reply",
+      "generation": 11,
+      "join": "270db56b987ed7f5709cd3275c6812739fc5eef8db4dace686205c754969caea",
+      "mem_total": 4130639872,
+      "mem_available": 3853545472,
+      "guest_estimate": 277094400,
+      "workload": 31019008,
+      "feed": 15237120,
+      "cli": [
+        87282363947404,
+        87282438123643
+      ],
+      "callback": [
+        87282292255042,
+        87282457131293
+      ],
+      "provider": [
+        87282458215692,
+        87282459646254
+      ],
+      "guest": [
+        233853464099,
+        233854698958
+      ],
+      "bytes": 4357
+    }
+  },
+  {
+    "step": 19,
+    "phase": "pre-publish",
+    "call_id": "call_IKw9rnkRRWUMGByDaDkSrsfA",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 19,
+      "phase": "pre-publish",
+      "generation": 12,
+      "join": "e8bd31567e7c2b7a67efe222b14e7c048e527f2ade14109a88817b0ea6d8fcbe",
+      "mem_total": 4130639872,
+      "mem_available": 3883663360,
+      "guest_estimate": 246976512,
+      "workload": 36257792,
+      "feed": 15433728,
+      "cli": [
+        86088028096747,
+        86088104154204
+      ],
+      "callback": [
+        86087962814380,
+        86088127258321
+      ],
+      "provider": [
+        86088128447738,
+        86088130752364
+      ],
+      "guest": [
+        194046507163,
+        194047537371
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 19,
+      "phase": "pre-publish",
+      "generation": 11,
+      "join": "c8ac1e2daee306083a49aab11ec4b5ed57fe92044b9db5ebffe38d68a6cc5dbc",
+      "mem_total": 4130639872,
+      "mem_available": 3828760576,
+      "guest_estimate": 301879296,
+      "workload": 30392320,
+      "feed": 15237120,
+      "cli": [
+        87284255131550,
+        87284329313097
+      ],
+      "callback": [
+        87284184307734,
+        87284349333848
+      ],
+      "provider": [
+        87284350064488,
+        87284351480912
+      ],
+      "guest": [
+        235746161912,
+        235746864155
+      ],
+      "bytes": 4356
+    }
+  },
+  {
+    "step": 19,
+    "phase": "pre-tool",
+    "call_id": "call_IKw9rnkRRWUMGByDaDkSrsfA",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 19,
+      "phase": "pre-tool",
+      "generation": 12,
+      "join": "7008ac423d86b5f312f7b7af1d24375608ac5d8a854d8943e43b7a2a9612a48c",
+      "mem_total": 4130639872,
+      "mem_available": 3868786688,
+      "guest_estimate": 261853184,
+      "workload": 35303424,
+      "feed": 15433728,
+      "cli": [
+        86083943318651,
+        86084005119901
+      ],
+      "callback": [
+        86083880805850,
+        86084045458280
+      ],
+      "provider": [
+        86084046803351,
+        86084048963124
+      ],
+      "guest": [
+        189948668422,
+        189949322466
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 19,
+      "phase": "pre-tool",
+      "generation": 11,
+      "join": "726bcc7d8cdaac7d3b901fec18999d1504e9d704e975e3b38534aabd18113e89",
+      "mem_total": 4130639872,
+      "mem_available": 3842011136,
+      "guest_estimate": 288628736,
+      "workload": 34009088,
+      "feed": 15237120,
+      "cli": [
+        87275057620486,
+        87275145636477
+      ],
+      "callback": [
+        87274994813133,
+        87275159558459
+      ],
+      "provider": [
+        87275160872359,
+        87275163131599
+      ],
+      "guest": [
+        226558357036,
+        226560676801
+      ],
+      "bytes": 4357
+    }
+  },
+  {
+    "step": 19,
+    "phase": "restore-ready",
+    "call_id": "call_IKw9rnkRRWUMGByDaDkSrsfA",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 19,
+      "phase": "restore-ready",
+      "generation": 12,
+      "join": "962c7033687eed6af7d955eb42da924b64c04db62a5f3acdab08d382dbc77f87",
+      "mem_total": 4130639872,
+      "mem_available": 3868782592,
+      "guest_estimate": 261857280,
+      "workload": 35303424,
+      "feed": 15433728,
+      "cli": [
+        86083520550642,
+        86083598574273
+      ],
+      "callback": [
+        86083457849471,
+        86083622383727
+      ],
+      "provider": [
+        86083623315565,
+        86083625324247
+      ],
+      "guest": [
+        189537413444,
+        189539524749
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 19,
+      "phase": "restore-ready",
+      "generation": 11,
+      "join": "b07f395562b5385890e22d3b846f51ef3e0742e6232bf13578462902353b4200",
+      "mem_total": 4130639872,
+      "mem_available": 3843432448,
+      "guest_estimate": 287207424,
+      "workload": 35504128,
+      "feed": 15237120,
+      "cli": [
+        87274632918559,
+        87274711601973
+      ],
+      "callback": [
+        87274569833876,
+        87274734308366
+      ],
+      "provider": [
+        87274735187179,
+        87274736457030
+      ],
+      "guest": [
+        226123197802,
+        226125656626
+      ],
+      "bytes": 4357
+    }
+  },
+  {
+    "step": 20,
+    "phase": "first-reply",
+    "call_id": "call_X0cUm2hVJ8UmezKbozmxb1bo",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 20,
+      "phase": "first-reply",
+      "generation": 13,
+      "join": "56d39b8c8cb312a21f112edc05880a7264abbe280912593667b515612c3fce86",
+      "mem_total": 4130639872,
+      "mem_available": 3867443200,
+      "guest_estimate": 263196672,
+      "workload": 36315136,
+      "feed": 15433728,
+      "cli": [
+        86131066390948,
+        86131142551797
+      ],
+      "callback": [
+        86130995113529,
+        86131160021041
+      ],
+      "provider": [
+        86131160919178,
+        86131162208971
+      ],
+      "guest": [
+        197493869950,
+        197494936084
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 20,
+      "phase": "first-reply",
+      "generation": 12,
+      "join": "fc41fdba876c006f60d3d82eccc23485eb91660edd2b4c279d6f537280f6a47e",
+      "mem_total": 4130639872,
+      "mem_available": 3833454592,
+      "guest_estimate": 297185280,
+      "workload": 34869248,
+      "feed": 15237120,
+      "cli": [
+        87327564357857,
+        87327630755273
+      ],
+      "callback": [
+        87327501862667,
+        87327666498480
+      ],
+      "provider": [
+        87327667414501,
+        87327668716275
+      ],
+      "guest": [
+        240611509770,
+        240612523365
+      ],
+      "bytes": 4358
+    }
+  },
+  {
+    "step": 20,
+    "phase": "pre-publish",
+    "call_id": "call_X0cUm2hVJ8UmezKbozmxb1bo",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 20,
+      "phase": "pre-publish",
+      "generation": 13,
+      "join": "688299e2eecb59c8314012de50e0325361564a50345043efa32af21251c0ec59",
+      "mem_total": 4130639872,
+      "mem_available": 3868856320,
+      "guest_estimate": 261783552,
+      "workload": 35438592,
+      "feed": 15433728,
+      "cli": [
+        86131772670827,
+        86131835965832
+      ],
+      "callback": [
+        86131710031893,
+        86131874482029
+      ],
+      "provider": [
+        86131875204046,
+        86131876786149
+      ],
+      "guest": [
+        198187943098,
+        198188747021
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 20,
+      "phase": "pre-publish",
+      "generation": 12,
+      "join": "1b07c789f856c166454d96a388113c10e2ef1e3c3fb6cc1503d9e75bdafcb759",
+      "mem_total": 4130639872,
+      "mem_available": 3826311168,
+      "guest_estimate": 304328704,
+      "workload": 34799616,
+      "feed": 15237120,
+      "cli": [
+        87329047031554,
+        87329127498156
+      ],
+      "callback": [
+        87328983957255,
+        87329148492080
+      ],
+      "provider": [
+        87329149704444,
+        87329151796082
+      ],
+      "guest": [
+        242106439806,
+        242108519945
+      ],
+      "bytes": 4358
+    }
+  },
+  {
+    "step": 20,
+    "phase": "pre-tool",
+    "call_id": "call_X0cUm2hVJ8UmezKbozmxb1bo",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 20,
+      "phase": "pre-tool",
+      "generation": 13,
+      "join": "d85e68a2c0041465e198cfe62bb3483f335235c001a69ef6bdfa2705eb1f3e55",
+      "mem_total": 4130639872,
+      "mem_available": 3879043072,
+      "guest_estimate": 251596800,
+      "workload": 31789056,
+      "feed": 15433728,
+      "cli": [
+        86129859950357,
+        86129923979232
+      ],
+      "callback": [
+        86129797784438,
+        86129962381096
+      ],
+      "provider": [
+        86129963303787,
+        86129964953524
+      ],
+      "guest": [
+        196275219593,
+        196276264840
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 20,
+      "phase": "pre-tool",
+      "generation": 12,
+      "join": "87feb3225bd4355466c9a6eb7c11fc56c3d74f28c0e938114a924c786899642c",
+      "mem_total": 4130639872,
+      "mem_available": 3833004032,
+      "guest_estimate": 297635840,
+      "workload": 14413824,
+      "feed": 15237120,
+      "cli": [
+        87324967150603,
+        87325044829028
+      ],
+      "callback": [
+        87324904197763,
+        87325068895285
+      ],
+      "provider": [
+        87325070267649,
+        87325072346929
+      ],
+      "guest": [
+        238025412950,
+        238026762690
+      ],
+      "bytes": 4349
+    }
+  },
+  {
+    "step": 20,
+    "phase": "restore-ready",
+    "call_id": "call_X0cUm2hVJ8UmezKbozmxb1bo",
+    "off": {
+      "arm": "off",
+      "kind": "point",
+      "step": 20,
+      "phase": "restore-ready",
+      "generation": 13,
+      "join": "39e2d0e8c5a4ab1b2ec69be5e7d5487be3c2caedd790899e59af603a7795a193",
+      "mem_total": 4130639872,
+      "mem_available": 3878834176,
+      "guest_estimate": 251805696,
+      "workload": 31789056,
+      "feed": 15433728,
+      "cli": [
+        86129435424132,
+        86129509356077
+      ],
+      "callback": [
+        86129372899004,
+        86129537202244
+      ],
+      "provider": [
+        86129538100301,
+        86129539551224
+      ],
+      "guest": [
+        195856772176,
+        195859390260
+      ],
+      "bytes": 4357
+    },
+    "on": {
+      "arm": "on",
+      "kind": "point",
+      "step": 20,
+      "phase": "restore-ready",
+      "generation": 12,
+      "join": "dcbe3889b7e4fe5e840cfbac2c6a5101437255ef9c4cc53182e5e090ecdf5fb7",
+      "mem_total": 4130639872,
+      "mem_available": 3833712640,
+      "guest_estimate": 296927232,
+      "workload": 30392320,
+      "feed": 15237120,
+      "cli": [
+        87324533962410,
+        87324617604709
+      ],
+      "callback": [
+        87324471638790,
+        87324636170374
+      ],
+      "provider": [
+        87324637347076,
+        87324638845786
+      ],
+      "guest": [
+        237591049727,
+        237594437234
+      ],
+      "bytes": 4356
+    }
+  }
+]

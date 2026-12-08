@@ -1,0 +1,118 @@
+== syntax
+PASS bash -n F1C-scope-serve.sh
+PASS bash -n F1C-f1cli.sh
+PASS bash -n F1C-scope-teardown.sh
+PASS bash -n F1C-local-mocks.sh
+INFO shellcheck is not installed; not run
+== serve: command line refusals (no sudo)
+PASS serve wrong scope pattern
+PASS serve relative script path
+PASS serve backing in stock home
+PASS serve relative backing
+PASS serve argument count
+== serve: elevation text
+PASS serve --check elevates with the stock unshare line
+PASS serve start elevates with the stock unshare line
+== serve: functions
+PASS seed_check: 23 files pass
+PASS seed_check: wrong file hash refuses
+PASS seed_check: manifest pin differs refuses
+PASS seed_check: 22 entries refuses
+PASS seed_check: record missing refuses
+PASS seed_check: dot-dot path refuses
+PASS scope_check: existing scope refuses
+PASS scope_check: missing backing refuses
+PASS scope_check: manifest not regular refuses
+PASS scope_check: clean inputs pass
+PASS scope_check: scope parent is a symlink refuses
+PASS scope_check: backing with a dot part inside the stock home refuses
+PASS scope_check: backing with a dot-dot part inside the stock home refuses
+PASS scope_check: backing through a symlink into the stock home refuses
+PASS scope_check: a backing outside the canonical stock home passes
+== serve: seed copy from another working directory (S1)
+PASS seed_copy: from cwd /, 23 files copied into the store and verified
+PASS seed_copy: a manifest with a wrong hash stops (X1)
+PASS seed_copy: a missing backing stops (X1); files in the store: 0
+== serve: read-only binds and the registry start gate (S2)
+PASS bind_readonly: --bind D D, then -o remount,bind,ro D
+PASS start_scope: the overlaybd bind is -o ro (text)
+PASS wait_registry: a dead registry PID returns 1
+PASS wait_registry: a registry that does not answer returns 1 (the caller closes the scope)
+PASS wait_registry: an answering registry returns 0
+PASS registry data directory is read from registry/config.yml
+PASS R1 form: grep -q 'shared:' /proc/self/mountinfo runs (this host has a shared mount; the worker scope must have none)
+PASS L1: the launcher sets -E (the ERR trap reaches functions)
+PASS L3: data-mount takes the last mountinfo entry of the data directory (ro,relatime)
+PASS L3: the old first-entry rule would have printed the lower rw entry (rw,relatime): the fix is needed
+PASS trap move: the EXIT trap line (329) comes before the scope mkdir line (333)
+PASS short bind: scope bound on /mnt, server home /mnt/home, runtime /mnt/run, /mnt in R3 (text)
+PASS socket paths under the short bind: ublk 25 bytes, firecracker 64 bytes (limit 107)
+PASS pins_check: missing pinned file refuses
+PASS actor_check: not root refuses
+PASS ports_check: free ports pass
+PASS ports_check: port 18762 in use refuses
+PASS stock_record: pid ticks comm for each task of a cgroup, from /proc (14 tasks)
+== f1cli: command line refusals (no sudo)
+PASS f1cli wrong verb
+PASS f1cli argv0 not pinned
+PASS f1cli cli without argv
+PASS f1cli pinned CLI missing locally
+PASS f1cli bad sandbox id
+PASS f1cli two ids
+PASS f1cli wrong scope pattern
+PASS f1cli OUT missing
+PASS f1cli OUT not empty
+PASS f1cli relative script path
+PASS f1cli manifest one arg
+PASS f1cli manifest bad digest
+PASS f1cli manifest slash in name
+PASS f1cli refusals wrote no file
+== f1cli: elevation text and root part
+PASS f1cli detail: one elevation line
+PASS f1cli code: one elevation line
+PASS f1cli manifest: one elevation line
+PASS f1cli prechecks: detail with a valid id passes
+PASS f1cli root_part: refuses as non-root before any file
+PASS f1cli: prechecks and root_part wrote no file
+== f1cli: chain (RUNBOOK text) with a fake command
+PASS chain: rc 0, stdout, empty stderr, empty watchdog, modes 600
+PASS chain: reused OUT refuses, prior stdout unchanged
+PASS chain: exit 23, stdout and stderr separate, watchdog empty
+PASS chain: argv array exact with spaces and quotes (python3 -c: argv[0] is -c, then f)
+PASS chain: fd 0 is /dev/null, no tty
+PASS chain: observation (in-caller-group fd0-open)
+== f1cli: detail and code with a fake curl (header on stdin, never in argv)
+PASS detail: token value absent, long auto string redacted, state, template and auto flags present
+PASS detail: curl got the header on stdin
+PASS detail: key in no curl argument (args: -fsS -H @- http://127.0.0.1:18763/sandboxes/01a22655-3ec1-79b1-bdff-6e8f54771b9b )
+PASS code: prints the status, key in no curl argument
+PASS code: a failed GET gives a nonzero status and no key
+PASS manifest: status on stdout, body in OUT/manifest.json, Accept header sent
+== structural: chain text equals RUNBOOK section 5
+PASS F1C-f1cli chain block == RUNBOOK lines 110-117
+== teardown
+PASS teardown wrong scope pattern
+PASS teardown argument count
+PASS teardown --check: one elevation line
+PASS teardown: one elevation line
+PASS teardown verify: not root refuses
+PASS teardown: wrong executable refuses, no signal
+PASS teardown: the refused PID is alive (no signal sent)
+PASS teardown: start ticks differ refuses
+PASS teardown: gone PID refuses
+PASS teardown: missing record refuses
+PASS teardown: remaining scope pids lists the live server
+PASS teardown: remaining scope pids is empty after exit
+PASS teardown: stock_record reads a cgroup from /proc
+PASS teardown: no refusal path signalled a process (the mock ended the sleep)
+== holder
+PASS py_compile (temp copy; no pyc next to the file)
+PASS ast.parse feature_version 3.9
+PASS no __pycache__ in the deliverables directory
+PASS holder: held then exited, monotonic order (466824885805292 < 466826887094153)
+PASS holder: wrong start ticks refuses
+PASS holder: gone PID refuses (refused: pidfd_open: No such process)
+PASS holder: non-numeric PID refuses
+PASS holder: argument count refuses
+PASS holder: refusals wrote nothing to the file
+== result: pass=103 fail=0; temp=/tmp/opencode/f1c-mocks.pni5FC

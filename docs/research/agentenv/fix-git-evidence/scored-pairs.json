@@ -1,0 +1,465 @@
+[
+  {
+    "pair": 1,
+    "valid": true,
+    "raw_mismatch": [
+      15
+    ],
+    "deltas": {
+      "cg_wait_MiB": 3.4648066254790706,
+      "cg_wait_peak_MiB": 6.3828125,
+      "cg_full_GiBs": 0.01382197023302334,
+      "cache_wait_MiB": -1.2122009735674908,
+      "pss_wait_MiB": -5.6878623340239045,
+      "first_post_restore_ms": -12.036549999999977
+    },
+    "latency_deltas_ms": {
+      "1": {
+        "arrival_to_first": 0.05312399999999684,
+        "arrival_to_end": 0.05412600000002499,
+        "dispatch_to_end": 0.054082999999991443,
+        "admission": 4.299999999999985e-05,
+        "dependency_wait": 0.0,
+        "bridge_tool": 1
+      },
+      "2": {
+        "arrival_to_first": -24.725392999999997,
+        "arrival_to_end": -24.723707000000005,
+        "dispatch_to_end": -24.723786000000004,
+        "admission": 7.900000000000008e-05,
+        "dependency_wait": 0.0,
+        "bridge_tool": -24
+      },
+      "3": {
+        "arrival_to_first": -12.036549999999977,
+        "arrival_to_end": -12.039168999999958,
+        "dispatch_to_end": 2.680681,
+        "admission": -14.719849999999951,
+        "dependency_wait": 0.0,
+        "bridge_tool": 3
+      },
+      "4": {
+        "arrival_to_first": 128.77541100000008,
+        "arrival_to_end": 128.76746800000024,
+        "dispatch_to_end": 143.34985200000006,
+        "admission": -14.582384000000047,
+        "dependency_wait": 0.0,
+        "bridge_tool": 144
+      },
+      "5": {
+        "arrival_to_first": 54.025915999999995,
+        "arrival_to_end": 54.023888,
+        "dispatch_to_end": 54.023764,
+        "admission": 0.00012399999999999998,
+        "dependency_wait": 0.0,
+        "bridge_tool": 54
+      },
+      "6": {
+        "arrival_to_first": -104.443448,
+        "arrival_to_end": -104.44629800000001,
+        "dispatch_to_end": -104.44571200000001,
+        "admission": -0.0005859999999999997,
+        "dependency_wait": 0.0,
+        "bridge_tool": -105
+      },
+      "7": {
+        "arrival_to_first": -41.4327330000001,
+        "arrival_to_end": -41.43504299999995,
+        "dispatch_to_end": -41.46766700000012,
+        "admission": 0.032624,
+        "dependency_wait": 0.0,
+        "bridge_tool": -41
+      },
+      "8": {
+        "arrival_to_first": -38.13634499999989,
+        "arrival_to_end": -37.31175899999994,
+        "dispatch_to_end": -37.31242600000019,
+        "admission": 0.0006670000000000001,
+        "dependency_wait": 0.0,
+        "bridge_tool": -37
+      },
+      "9": {
+        "arrival_to_first": -40.00943599999982,
+        "arrival_to_end": -40.08191499999998,
+        "dispatch_to_end": -40.08241900000007,
+        "admission": 0.0005040000000000001,
+        "dependency_wait": 0.0,
+        "bridge_tool": -40
+      },
+      "10": {
+        "arrival_to_first": 28.63861399999999,
+        "arrival_to_end": 27.058449999999993,
+        "dispatch_to_end": 27.058336999999995,
+        "admission": 0.00011299999999999939,
+        "dependency_wait": 0.0,
+        "bridge_tool": 27
+      },
+      "11": {
+        "arrival_to_first": 27.942057000000005,
+        "arrival_to_end": 27.619709,
+        "dispatch_to_end": 27.62188500000002,
+        "admission": -0.002176,
+        "dependency_wait": 0.0,
+        "bridge_tool": 28
+      },
+      "12": {
+        "arrival_to_first": 27.350153000000006,
+        "arrival_to_end": 27.35332199999999,
+        "dispatch_to_end": 27.353879000000006,
+        "admission": -0.0005570000000000002,
+        "dependency_wait": 0.0,
+        "bridge_tool": 27
+      },
+      "13": {
+        "arrival_to_first": 64.997907,
+        "arrival_to_end": 64.99722000000003,
+        "dispatch_to_end": 37.678484,
+        "admission": 27.318736,
+        "dependency_wait": 27.318412999999993,
+        "bridge_tool": 36
+      },
+      "14": {
+        "arrival_to_first": 10.35002399999999,
+        "arrival_to_end": 10.353409999999997,
+        "dispatch_to_end": 10.353104000000002,
+        "admission": 0.00030599999999999985,
+        "dependency_wait": 0.0,
+        "bridge_tool": 10
+      },
+      "15": {
+        "arrival_to_first": 40.36692400000001,
+        "arrival_to_end": 40.370564,
+        "dispatch_to_end": 40.371511,
+        "admission": -0.0009469999999999999,
+        "dependency_wait": 0.0,
+        "bridge_tool": 41
+      },
+      "16": {
+        "arrival_to_first": -13.486148999999997,
+        "arrival_to_end": -13.489219000000006,
+        "dispatch_to_end": -13.489639999999994,
+        "admission": 0.00042100000000000037,
+        "dependency_wait": 0.0,
+        "bridge_tool": -14
+      },
+      "17": {
+        "arrival_to_first": -8.242615999999998,
+        "arrival_to_end": -8.242187000000058,
+        "dispatch_to_end": -8.242405999999846,
+        "admission": 0.00021899999999999958,
+        "dependency_wait": 0.0,
+        "bridge_tool": -9
+      }
+    }
+  },
+  {
+    "pair": 2,
+    "valid": false,
+    "raw_mismatch": [
+      10,
+      11,
+      15
+    ],
+    "deltas": {
+      "cg_wait_MiB": 25.532772401972466,
+      "cg_wait_peak_MiB": -10.859375,
+      "cg_full_GiBs": 0.07402778059036819,
+      "cache_wait_MiB": -0.13129969469230218,
+      "pss_wait_MiB": 12.962651407988076,
+      "first_post_restore_ms": -41.58077500000002
+    },
+    "latency_deltas_ms": {
+      "1": {
+        "arrival_to_first": 26.431044000000014,
+        "arrival_to_end": 26.430866999999978,
+        "dispatch_to_end": 26.430847999999997,
+        "admission": 1.9000000000000028e-05,
+        "dependency_wait": 0.0,
+        "bridge_tool": 27
+      },
+      "2": {
+        "arrival_to_first": -22.82429300000001,
+        "arrival_to_end": -22.826058999999987,
+        "dispatch_to_end": -22.826042,
+        "admission": -1.699999999999987e-05,
+        "dependency_wait": 0.0,
+        "bridge_tool": -23
+      },
+      "3": {
+        "arrival_to_first": -41.58077500000002,
+        "arrival_to_end": -41.64854299999996,
+        "dispatch_to_end": -8.147362999999999,
+        "admission": -33.50118000000003,
+        "dependency_wait": 0.0,
+        "bridge_tool": -9
+      },
+      "4": {
+        "arrival_to_first": -994.2975920000001,
+        "arrival_to_end": -994.272168,
+        "dispatch_to_end": -960.9442819999999,
+        "admission": -33.32788599999998,
+        "dependency_wait": 0.0,
+        "bridge_tool": -961
+      },
+      "5": {
+        "arrival_to_first": -19.100067999999965,
+        "arrival_to_end": -19.11830100000003,
+        "dispatch_to_end": -19.09916400000003,
+        "admission": -0.019137,
+        "dependency_wait": 0.0,
+        "bridge_tool": -19
+      },
+      "6": {
+        "arrival_to_first": 284.429399,
+        "arrival_to_end": 284.415613,
+        "dispatch_to_end": 284.416644,
+        "admission": -0.0010309999999999998,
+        "dependency_wait": 0.0,
+        "bridge_tool": 284
+      },
+      "7": {
+        "arrival_to_first": 282.05487600000015,
+        "arrival_to_end": 282.0542639999999,
+        "dispatch_to_end": 282.0530580000002,
+        "admission": 0.0012059999999999996,
+        "dependency_wait": 0.0,
+        "bridge_tool": 282
+      },
+      "8": {
+        "arrival_to_first": 280.37139100000013,
+        "arrival_to_end": 285.29879600000004,
+        "dispatch_to_end": 285.2991690000001,
+        "admission": -0.00037300000000000007,
+        "dependency_wait": 0.0,
+        "bridge_tool": 285
+      },
+      "9": {
+        "arrival_to_first": 282.73967400000015,
+        "arrival_to_end": 282.72210500000006,
+        "dispatch_to_end": 282.72314800000004,
+        "admission": -0.001043,
+        "dependency_wait": 0.0,
+        "bridge_tool": 283
+      },
+      "10": {
+        "arrival_to_first": 89.42856699999996,
+        "arrival_to_end": 93.79193300000003,
+        "dispatch_to_end": 93.79183299999997,
+        "admission": 0.00010000000000000026,
+        "dependency_wait": 0.0,
+        "bridge_tool": 94
+      },
+      "11": {
+        "arrival_to_first": 80.180542,
+        "arrival_to_end": 90.74702199999999,
+        "dispatch_to_end": 90.747435,
+        "admission": -0.00041300000000000017,
+        "dependency_wait": 0.0,
+        "bridge_tool": 90
+      },
+      "12": {
+        "arrival_to_first": 93.386359,
+        "arrival_to_end": 93.38948700000003,
+        "dispatch_to_end": 93.38906399999999,
+        "admission": 0.00042299999999999977,
+        "dependency_wait": 0.0,
+        "bridge_tool": 93
+      },
+      "13": {
+        "arrival_to_first": 17.326123999999993,
+        "arrival_to_end": 17.322457999999983,
+        "dispatch_to_end": -75.687056,
+        "admission": 93.00951400000001,
+        "dependency_wait": 93.008823,
+        "bridge_tool": -76
+      },
+      "14": {
+        "arrival_to_first": -33.582087,
+        "arrival_to_end": -33.59642699999999,
+        "dispatch_to_end": -33.61471399999999,
+        "admission": 0.018286999999999998,
+        "dependency_wait": 0.0,
+        "bridge_tool": -33
+      },
+      "15": {
+        "arrival_to_first": 47.05294000000001,
+        "arrival_to_end": 47.06728799999999,
+        "dispatch_to_end": 47.06704499999998,
+        "admission": 0.00024300000000000016,
+        "dependency_wait": 0.0,
+        "bridge_tool": 47
+      },
+      "16": {
+        "arrival_to_first": -15.909181000000004,
+        "arrival_to_end": -15.891292000000007,
+        "dispatch_to_end": -15.890589000000006,
+        "admission": -0.0007029999999999996,
+        "dependency_wait": 0.0,
+        "bridge_tool": -17
+      },
+      "17": {
+        "arrival_to_first": 46.187032000000045,
+        "arrival_to_end": 46.18842400000017,
+        "dispatch_to_end": 46.18776500000013,
+        "admission": 0.0006589999999999999,
+        "dependency_wait": 0.0,
+        "bridge_tool": 47
+      }
+    }
+  },
+  {
+    "pair": 3,
+    "valid": false,
+    "raw_mismatch": [
+      10,
+      11,
+      15
+    ],
+    "deltas": {
+      "cg_wait_MiB": 3.350737140075637,
+      "cg_wait_peak_MiB": -1.53515625,
+      "cg_full_GiBs": 0.016665696683288322,
+      "cache_wait_MiB": 0.10805622528222614,
+      "pss_wait_MiB": 2.080109014595095,
+      "first_post_restore_ms": 43.21432600000003
+    },
+    "latency_deltas_ms": {
+      "1": {
+        "arrival_to_first": -22.84153900000001,
+        "arrival_to_end": -22.844268,
+        "dispatch_to_end": -22.844165000000004,
+        "admission": -0.00010300000000000001,
+        "dependency_wait": 0.0,
+        "bridge_tool": -24
+      },
+      "2": {
+        "arrival_to_first": 29.01976099999999,
+        "arrival_to_end": 29.019330999999994,
+        "dispatch_to_end": 29.019297999999992,
+        "admission": 3.300000000000004e-05,
+        "dependency_wait": 0.0,
+        "bridge_tool": 29
+      },
+      "3": {
+        "arrival_to_first": 43.21432600000003,
+        "arrival_to_end": 43.21274099999994,
+        "dispatch_to_end": -4.843560000000004,
+        "admission": 48.056301000000076,
+        "dependency_wait": 0.0,
+        "bridge_tool": -5
+      },
+      "4": {
+        "arrival_to_first": 1121.7675869999998,
+        "arrival_to_end": 1121.7728779999998,
+        "dispatch_to_end": 1073.7359159999999,
+        "admission": 48.03696200000002,
+        "dependency_wait": 0.0,
+        "bridge_tool": 1074
+      },
+      "5": {
+        "arrival_to_first": 517.8320239999999,
+        "arrival_to_end": 517.829255,
+        "dispatch_to_end": 517.832268,
+        "admission": -0.003013000000000001,
+        "dependency_wait": 0.0,
+        "bridge_tool": 518
+      },
+      "6": {
+        "arrival_to_first": -403.88498000000004,
+        "arrival_to_end": -403.88063,
+        "dispatch_to_end": -403.84767999999997,
+        "admission": -0.03295,
+        "dependency_wait": 0.0,
+        "bridge_tool": -403
+      },
+      "7": {
+        "arrival_to_first": -250.49924499999997,
+        "arrival_to_end": -250.5085029999998,
+        "dispatch_to_end": -250.55265199999985,
+        "admission": 0.044149,
+        "dependency_wait": 0.0,
+        "bridge_tool": -251
+      },
+      "8": {
+        "arrival_to_first": -257.084799,
+        "arrival_to_end": -255.49635500000022,
+        "dispatch_to_end": -255.4961619999999,
+        "admission": -0.00019300000000000003,
+        "dependency_wait": 0.0,
+        "bridge_tool": -255
+      },
+      "9": {
+        "arrival_to_first": -253.33319400000005,
+        "arrival_to_end": -253.12936600000012,
+        "dispatch_to_end": -253.1295459999999,
+        "admission": 0.00018000000000000004,
+        "dependency_wait": 0.0,
+        "bridge_tool": -253
+      },
+      "10": {
+        "arrival_to_first": -105.42575900000003,
+        "arrival_to_end": -80.55557999999999,
+        "dispatch_to_end": -80.55710699999997,
+        "admission": 0.0015269999999999997,
+        "dependency_wait": 0.0,
+        "bridge_tool": -81
+      },
+      "11": {
+        "arrival_to_first": -41.380044,
+        "arrival_to_end": -37.182117000000034,
+        "dispatch_to_end": -37.183040000000005,
+        "admission": 0.0009229999999999998,
+        "dependency_wait": 0.0,
+        "bridge_tool": -37
+      },
+      "12": {
+        "arrival_to_first": -37.641312,
+        "arrival_to_end": -37.639005000000026,
+        "dispatch_to_end": -37.63898499999999,
+        "admission": -2.0000000000000052e-05,
+        "dependency_wait": 0.0,
+        "bridge_tool": -37
+      },
+      "13": {
+        "arrival_to_first": -34.54228600000002,
+        "arrival_to_end": -34.542013,
+        "dispatch_to_end": 2.7971040000000045,
+        "admission": -37.339117,
+        "dependency_wait": -37.339844,
+        "bridge_tool": 2
+      },
+      "14": {
+        "arrival_to_first": 0.6135030000000086,
+        "arrival_to_end": 0.6394520000000057,
+        "dispatch_to_end": 0.6420949999999834,
+        "admission": -0.0026429999999999995,
+        "dependency_wait": 0.0,
+        "bridge_tool": 0
+      },
+      "15": {
+        "arrival_to_first": 60.517956,
+        "arrival_to_end": 60.51007799999999,
+        "dispatch_to_end": 60.510721000000004,
+        "admission": -0.0006429999999999995,
+        "dependency_wait": 0.0,
+        "bridge_tool": 60
+      },
+      "16": {
+        "arrival_to_first": -45.33707599999998,
+        "arrival_to_end": -45.335763,
+        "dispatch_to_end": -45.33571300000001,
+        "admission": -4.99999999999997e-05,
+        "dependency_wait": 0.0,
+        "bridge_tool": -45
+      },
+      "17": {
+        "arrival_to_first": -146.97623900000008,
+        "arrival_to_end": -146.97248499999978,
+        "dispatch_to_end": -146.94845999999984,
+        "admission": -0.024024999999999998,
+        "dependency_wait": 0.0,
+        "bridge_tool": -147
+      }
+    }
+  }
+]

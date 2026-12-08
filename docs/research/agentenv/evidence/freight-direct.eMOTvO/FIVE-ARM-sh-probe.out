@@ -1,0 +1,28 @@
+== dash (dash)
+  [1] stdin through "cmd <&0 &": the child printed the line above, or nothing
+  SigIgn of the child: 0000000001001006 (0x...6 = INT and QUIT ignored)
+sh: 1: set: can't access tty; job control turned off
+  [3] set -m: pgrp 843931 parent pgrp 843931
+  [4] TERM sent at uptime 543365.03 to a shell that waits for a foreground tool of 1 s:
+  trap-ran at uptime 543365.73
+  foreground-done at uptime 543365.73
+== bash (bash)
+X
+  [1] stdin through "cmd <&0 &": the child printed the line above, or nothing
+  SigIgn of the child: 0000000001001000 (0x...6 = INT and QUIT ignored)
+  [3] set -m: pgrp 843948 parent pgrp 843946
+  [4] TERM sent at uptime 543366.11 to a shell that waits for a foreground tool of 1 s:
+  trap-ran at uptime 543366.81
+  foreground-done at uptime 543366.81
+== busybox sh (sh)
+  [1] stdin through "cmd <&0 &": the child printed the line above, or nothing
+  SigIgn of the child: 0000000001001006 (0x...6 = INT and QUIT ignored)
+sh: set: line 0: can't access tty; job control turned off
+  [3] set -m: pgrp 843961 parent pgrp 843961
+  [4] TERM sent at uptime 543367.20 to a shell that waits for a foreground tool of 1 s:
+  trap-ran at uptime 543367.20
+  foreground-done at uptime 543367.20
+[1] dash and busybox ash: the background child reads an empty stdin (the line X is lost); bash passes it.
+[2] dash and busybox ash: INT and QUIT stay ignored in the child, also after trap - INT QUIT; bash resets them.
+[3] set -m (job control) works only in bash here, and it puts the tool into its own process group; dash and busybox ash report: can't access tty.
+[4] dash and bash run the trap when the foreground tool ends (same uptime), 0.7 s after TERM: no forwarding while the tool runs. busybox ash runs the trap at once, but sh has no pid of a foreground tool ($! is empty), so it cannot forward either.

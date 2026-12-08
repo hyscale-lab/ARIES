@@ -1,0 +1,47 @@
+--- /tmp/opencode/x2-no-deadline.OzisCX/kit-build.QwYGOh/kit/pilot.py	2026-12-01 08:16:12.320660435 +0000
++++ /tmp/opencode/x2-off-kit.aiuGtx/kit/pilot.py	2026-12-01 13:15:27.119505259 +0000
+@@ -3,7 +3,7 @@
+ 
+ Runs as root inside the namespaces of the F1 scope (the way the earlier kits ran
+ inside their service). Model: optimistic-real-freight-pair-v2/pilot.py.
+-Usage: pilot.py KIT SCOPE RUN [direct-shadow|direct-execute]
++Usage: pilot.py KIT SCOPE RUN [off|direct-shadow|direct-execute]
+ """
+ import ast, hashlib, json, os, pwd, subprocess as sp, sys, time
+ from pathlib import Path as P
+@@ -11,7 +11,7 @@
+ 
+ os.umask(0o077)
+ kit, scope, run = P(sys.argv[1]).resolve(), P(sys.argv[2]), sys.argv[3]
+-MODE = sys.argv[4] if len(sys.argv) > 4 else 'direct-shadow'; assert MODE in ('direct-shadow', 'direct-execute')
++MODE = sys.argv[4] if len(sys.argv) > 4 else 'direct-shadow'; assert MODE in ('off', 'direct-shadow', 'direct-execute')
+ base = P('/local/zb-study3-stock'); src = base/'freight-dispatch-shift'
+ snap = '01a22655-3ec1-79b1-bdff-6e8f54771b9b'
+ ARTIFACT = 'c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363  /workspace/dispatch'
+@@ -56,14 +56,18 @@
+         assert sha(kit/name) == h; call('upload', vm, kit/name, LIVE + '/' + name); call('exec', vm, 'chmod', '500', LIVE + '/' + name)
+         assert call('exec', vm, 'sha256sum', LIVE + '/' + name).decode().split()[0] == h
+     stage = 'stage-direct'
+-    call('exec', vm, 'sh', '-ec', f'test -d /workload/rootfs/opt && test ! -e {DROOT} && mkdir -m 700 {DROOT}')
+-    for name, mode, h in (('strace', '500', TRACER), ('verify.py', '400', VERIFIER)):
+-        call('upload', vm, kit/name, DROOT + '/' + name); call('exec', vm, 'chmod', mode, DROOT + '/' + name)
+-        assert call('exec', vm, 'sha256sum', DROOT + '/' + name).decode().split()[0] == h
+-    # C1b pattern: owner equal to the workload UID, so the tracer can create call directories.
+-    staged = call('exec', vm, 'runc', 'exec', '--user', '0:0', 'zb-workload', 'sh', '-ec',
+-                  f'[ "$(id -u)" = 0 ] && [ ! -L /opt/aries-freight-direct ] && chown 0:0 /opt/aries-freight-direct /opt/aries-freight-direct/strace /opt/aries-freight-direct/verify.py && chmod 700 /opt/aries-freight-direct && ls -lan /opt/aries-freight-direct && test -w /opt/aries-freight-direct')
+-    (prep/'direct-staging.txt').write_bytes(staged); r['direct_staged_ns'] = time.monotonic_ns(); dump()
++    if MODE == 'off':
++        # run-pilot.py copies this document for every non-direct mode, and off never reads it (the only reader is live_boundary.py:208, inside identity(), which only Pilot.audit calls, in the optimistic modes).
++        (prep/'freight-live-pins.json').write_text(json.dumps({'live-export': POINTS['live-export'], 'strace': TRACER}))
++    else:
++        call('exec', vm, 'sh', '-ec', f'test -d /workload/rootfs/opt && test ! -e {DROOT} && mkdir -m 700 {DROOT}')
++        for name, mode, h in (('strace', '500', TRACER), ('verify.py', '400', VERIFIER)):
++            call('upload', vm, kit/name, DROOT + '/' + name); call('exec', vm, 'chmod', mode, DROOT + '/' + name)
++            assert call('exec', vm, 'sha256sum', DROOT + '/' + name).decode().split()[0] == h
++        # C1b pattern: owner equal to the workload UID, so the tracer can create call directories.
++        staged = call('exec', vm, 'runc', 'exec', '--user', '0:0', 'zb-workload', 'sh', '-ec',
++                      f'[ "$(id -u)" = 0 ] && [ ! -L /opt/aries-freight-direct ] && chown 0:0 /opt/aries-freight-direct /opt/aries-freight-direct/strace /opt/aries-freight-direct/verify.py && chmod 700 /opt/aries-freight-direct && ls -lan /opt/aries-freight-direct && test -w /opt/aries-freight-direct')
++        (prep/'direct-staging.txt').write_bytes(staged); r['direct_staged_ns'] = time.monotonic_ns(); dump()
+     (prep/'role-bindings').mkdir(mode=0o700)
+     os.environ.update(STOCK_REPLAY_BINARY=str(kit/'runner'), POINT_BINDINGS=str(prep/'role-bindings'),
+                       FREIGHT_LIVE_PROBE=str(kit/'scripts/zb-trace/stock/callback.py'))

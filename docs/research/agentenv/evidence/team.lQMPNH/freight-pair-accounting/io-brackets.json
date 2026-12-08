@@ -1,0 +1,6080 @@
+[
+  {
+    "arm": "off",
+    "phase": "setup",
+    "device": "8:0",
+    "eligible_ns": 33840285513,
+    "endpoint_brackets": [
+      [
+        85301430773607,
+        85301435348744
+      ],
+      [
+        85334440262904,
+        85334450370563
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012255558,
+    "delta": {
+      "rbytes": 26972160,
+      "wbytes": 159744
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "initial",
+    "device": "259:10",
+    "eligible_ns": 52601754100,
+    "endpoint_brackets": [
+      [
+        85335434815663,
+        85335449580123
+      ],
+      [
+        85387451046607,
+        85387474201365
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "initial",
+    "device": "259:11",
+    "eligible_ns": 52601754100,
+    "endpoint_brackets": [
+      [
+        85335434815663,
+        85335449580123
+      ],
+      [
+        85387451046607,
+        85387474201365
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "initial",
+    "device": "259:12",
+    "eligible_ns": 52601754100,
+    "endpoint_brackets": [
+      [
+        85335434815663,
+        85335449580123
+      ],
+      [
+        85387451046607,
+        85387474201365
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "initial",
+    "device": "259:13",
+    "eligible_ns": 52601754100,
+    "endpoint_brackets": [
+      [
+        85335434815663,
+        85335449580123
+      ],
+      [
+        85387451046607,
+        85387474201365
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "initial",
+    "device": "259:14",
+    "eligible_ns": 52601754100,
+    "endpoint_brackets": [
+      [
+        85335434815663,
+        85335449580123
+      ],
+      [
+        85387451046607,
+        85387474201365
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "initial",
+    "device": "8:0",
+    "eligible_ns": 52601754100,
+    "endpoint_brackets": [
+      [
+        85335434815663,
+        85335449580123
+      ],
+      [
+        85387451046607,
+        85387474201365
+      ]
+    ],
+    "bracket_midpoint_span_ns": 52020426093,
+    "delta": {
+      "rbytes": 625917952,
+      "wbytes": 151552
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "(unknown)",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:10",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": 756097449573,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:11",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": 756097449573,
+    "delta": {
+      "rbytes": 11841536,
+      "wbytes": 12288
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:12",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": 756097449573,
+    "delta": {
+      "rbytes": 13651968,
+      "wbytes": 573440
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:13",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": 756097449573,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:14",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": 756097449573,
+    "delta": {
+      "rbytes": 3847995392,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:15",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:16",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:17",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "259:18",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "session",
+    "device": "8:0",
+    "eligible_ns": 758048143474,
+    "endpoint_brackets": [
+      [
+        85390442910061,
+        85390468694650
+      ],
+      [
+        86146544342947,
+        86146562160911
+      ]
+    ],
+    "bracket_midpoint_span_ns": 756097449573,
+    "delta": {
+      "rbytes": 113864704,
+      "wbytes": 8445952
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "259:10",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "259:11",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 1277952,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "259:12",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 5349376,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "259:13",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "259:14",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 70651904,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "259:15",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "259:16",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "259:17",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "inspection_oracle",
+    "device": "8:0",
+    "eligible_ns": 4297671050,
+    "endpoint_brackets": [
+      [
+        86148545145934,
+        86148567203170
+      ],
+      [
+        86151553562087,
+        86151574955292
+      ]
+    ],
+    "bracket_midpoint_span_ns": 3008084137,
+    "delta": {
+      "rbytes": 61440,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "cleanup",
+    "device": "8:0",
+    "eligible_ns": 335379318,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "259:10",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "259:11",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "259:12",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "259:13",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "259:14",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "259:15",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "259:16",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "259:17",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "retention",
+    "device": "8:0",
+    "eligible_ns": 30000612220,
+    "endpoint_brackets": [
+      [
+        86152553116974,
+        86152567749042
+      ],
+      [
+        86181558012478,
+        86181572582598
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29004864530,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 360448
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "runner_to_session",
+    "device": "259:10",
+    "eligible_ns": 1764116229,
+    "endpoint_brackets": [
+      [
+        85388452068144,
+        85388477969109
+      ],
+      [
+        85389442906401,
+        85389468025086
+      ]
+    ],
+    "bracket_midpoint_span_ns": 990447117,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "runner_to_session",
+    "device": "259:11",
+    "eligible_ns": 1764116229,
+    "endpoint_brackets": [
+      [
+        85388452068144,
+        85388477969109
+      ],
+      [
+        85389442906401,
+        85389468025086
+      ]
+    ],
+    "bracket_midpoint_span_ns": 990447117,
+    "delta": {
+      "rbytes": 3469312,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "runner_to_session",
+    "device": "259:12",
+    "eligible_ns": 1764116229,
+    "endpoint_brackets": [
+      [
+        85388452068144,
+        85388477969109
+      ],
+      [
+        85389442906401,
+        85389468025086
+      ]
+    ],
+    "bracket_midpoint_span_ns": 990447117,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 24416256
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "runner_to_session",
+    "device": "259:13",
+    "eligible_ns": 1764116229,
+    "endpoint_brackets": [
+      [
+        85388452068144,
+        85388477969109
+      ],
+      [
+        85389442906401,
+        85389468025086
+      ]
+    ],
+    "bracket_midpoint_span_ns": 990447117,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "runner_to_session",
+    "device": "259:14",
+    "eligible_ns": 1764116229,
+    "endpoint_brackets": [
+      [
+        85388452068144,
+        85388477969109
+      ],
+      [
+        85389442906401,
+        85389468025086
+      ]
+    ],
+    "bracket_midpoint_span_ns": 990447117,
+    "delta": {
+      "rbytes": 6995968,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "runner_to_session",
+    "device": "8:0",
+    "eligible_ns": 1764116229,
+    "endpoint_brackets": [
+      [
+        85388452068144,
+        85388477969109
+      ],
+      [
+        85389442906401,
+        85389468025086
+      ]
+    ],
+    "bracket_midpoint_span_ns": 990447117,
+    "delta": {
+      "rbytes": 8290304,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-9313-7cd2-86b8-498e07a4e060",
+    "device": "8:0",
+    "eligible_ns": 850544877,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:10",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998367956,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:11",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998367956,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:12",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998367956,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:13",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998367956,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:14",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998367956,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:15",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998367956,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:16",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998367956,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:17",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "259:18",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-c2db-7931-b994-644f1b56b85a",
+    "device": "8:0",
+    "eligible_ns": 1914801109,
+    "endpoint_brackets": [
+      [
+        85410445610721,
+        85410467141000
+      ],
+      [
+        85411445476050,
+        85411464011583
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998367956,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 8192
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:10",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998907481,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:11",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998907481,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:12",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998907481,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:13",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998907481,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:14",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998907481,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:15",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998907481,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:16",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998907481,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:17",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "259:18",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "device": "8:0",
+    "eligible_ns": 1956087634,
+    "endpoint_brackets": [
+      [
+        85418446669573,
+        85418468517198
+      ],
+      [
+        85419447192720,
+        85419465809014
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998907481,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 24576
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "(unknown)",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:10",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": 1998872773,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:11",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": 1998872773,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:12",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": 1998872773,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:13",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": 1998872773,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:14",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": 1998872773,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:15",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": 1998872773,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:16",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": 1998872773,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:17",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "259:18",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "device": "8:0",
+    "eligible_ns": 2218358438,
+    "endpoint_brackets": [
+      [
+        85425447655552,
+        85425469238511
+      ],
+      [
+        85427447977592,
+        85427466662018
+      ]
+    ],
+    "bracket_midpoint_span_ns": 1998872773,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 114688
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:10",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": 68006476943,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:11",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": 68006476943,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:12",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": 68006476943,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:13",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": 68006476943,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:14",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": 68006476943,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:15",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": 68006476943,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:16",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": 68006476943,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:17",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "259:18",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22946-1db2-77c2-852b-db5904469bf9",
+    "device": "8:0",
+    "eligible_ns": 68915592101,
+    "endpoint_brackets": [
+      [
+        85433449331793,
+        85433470874977
+      ],
+      [
+        85501457811905,
+        85501475348752
+      ]
+    ],
+    "bracket_midpoint_span_ns": 68006476943,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 770048
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:10",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998824428,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:11",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998824428,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:12",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998824428,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:13",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998824428,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:14",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998824428,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:15",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998824428,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:16",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998824428,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:17",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "259:18",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-408b-7482-b2b3-1a799fa2add6",
+    "device": "8:0",
+    "eligible_ns": 1966479664,
+    "endpoint_brackets": [
+      [
+        85508459064803,
+        85508480708451
+      ],
+      [
+        85509459213538,
+        85509478208573
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998824428,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 24576
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:10",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": 5999448973,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:11",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": 5999448973,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:12",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": 5999448973,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:13",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": 5999448973,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:14",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": 5999448973,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:15",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": 5999448973,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:16",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": 5999448973,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:17",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "259:18",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "device": "8:0",
+    "eligible_ns": 6552810928,
+    "endpoint_brackets": [
+      [
+        85525461239867,
+        85525483033799
+      ],
+      [
+        85531462049125,
+        85531481122488
+      ]
+    ],
+    "bracket_midpoint_span_ns": 5999448973,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 28672
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:10",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": 254032324681,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:11",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": 254032324681,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:12",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": 254032324681,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:13",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": 254032324681,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:14",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": 254032324681,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:15",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": 254032324681,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:16",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": 254032324681,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:17",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "259:18",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "device": "8:0",
+    "eligible_ns": 255100882757,
+    "endpoint_brackets": [
+      [
+        85538462641449,
+        85538484182174
+      ],
+      [
+        85792496273762,
+        85792515199224
+      ]
+    ],
+    "bracket_midpoint_span_ns": 254032324681,
+    "delta": {
+      "rbytes": 20480,
+      "wbytes": 1798144
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:10",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": 85009540784,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:11",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": 85009540784,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:12",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": 85009540784,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:13",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": 85009540784,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:14",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": 85009540784,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:15",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": 85009540784,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:16",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": 85009540784,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:17",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "259:18",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "device": "8:0",
+    "eligible_ns": 85874611940,
+    "endpoint_brackets": [
+      [
+        85800497319245,
+        85800519124735
+      ],
+      [
+        85885508888651,
+        85885526636898
+      ]
+    ],
+    "bracket_midpoint_span_ns": 85009540784,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 643072
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:10",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": 53005564990,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:11",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": 53005564990,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:12",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": 53005564990,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:13",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": 53005564990,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:14",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": 53005564990,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:15",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": 53005564990,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:16",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": 53005564990,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:17",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "259:18",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "device": "8:0",
+    "eligible_ns": 53795579507,
+    "endpoint_brackets": [
+      [
+        85896510831643,
+        85896532783284
+      ],
+      [
+        85949517818456,
+        85949536926452
+      ]
+    ],
+    "bracket_midpoint_span_ns": 53005564990,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 688128
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "259:10",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "259:11",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "259:12",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "259:13",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "259:14",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "259:15",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "259:16",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "259:17",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a2294f-054c-7210-addb-8aac99156a7b",
+    "device": "8:0",
+    "eligible_ns": 63802317286,
+    "endpoint_brackets": [
+      [
+        86018527297482,
+        86018546269450
+      ],
+      [
+        86081535545342,
+        86081554195616
+      ]
+    ],
+    "bracket_midpoint_span_ns": 63008087013,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 577536
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:10",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:11",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:12",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:13",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:14",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:15",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:16",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:17",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "259:18",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-2695-71e3-b103-37c425d26de3",
+    "device": "8:0",
+    "eligible_ns": 36469510447,
+    "endpoint_brackets": [
+      [
+        86091537471120,
+        86091558823994
+      ],
+      [
+        86127541957090,
+        86127559076728
+      ]
+    ],
+    "bracket_midpoint_span_ns": 36002369352,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 610304
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:10",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:11",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:12",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:13",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:14",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:15",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:16",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:17",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "259:18",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "off",
+    "phase": "absence_01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "device": "8:0",
+    "eligible_ns": 13267148217,
+    "endpoint_brackets": [
+      [
+        86135543273933,
+        86135565333110
+      ],
+      [
+        86147544526191,
+        86147562464388
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11999191768,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 487424
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "setup",
+    "device": "8:0",
+    "eligible_ns": 32793843497,
+    "endpoint_brackets": [
+      [
+        86469214409270,
+        86469219671634
+      ],
+      [
+        86501222903646,
+        86501233176829
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "initial",
+    "device": "259:10",
+    "eligible_ns": 53303618352,
+    "endpoint_brackets": [
+      [
+        86502219633697,
+        86502234553548
+      ],
+      [
+        86554234367093,
+        86554256840865
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "initial",
+    "device": "259:11",
+    "eligible_ns": 53303618352,
+    "endpoint_brackets": [
+      [
+        86502219633697,
+        86502234553548
+      ],
+      [
+        86554234367093,
+        86554256840865
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "initial",
+    "device": "259:12",
+    "eligible_ns": 53303618352,
+    "endpoint_brackets": [
+      [
+        86502219633697,
+        86502234553548
+      ],
+      [
+        86554234367093,
+        86554256840865
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "initial",
+    "device": "259:13",
+    "eligible_ns": 53303618352,
+    "endpoint_brackets": [
+      [
+        86502219633697,
+        86502234553548
+      ],
+      [
+        86554234367093,
+        86554256840865
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "initial",
+    "device": "259:14",
+    "eligible_ns": 53303618352,
+    "endpoint_brackets": [
+      [
+        86502219633697,
+        86502234553548
+      ],
+      [
+        86554234367093,
+        86554256840865
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "initial",
+    "device": "8:0",
+    "eligible_ns": 53303618352,
+    "endpoint_brackets": [
+      [
+        86502219633697,
+        86502234553548
+      ],
+      [
+        86554234367093,
+        86554256840865
+      ]
+    ],
+    "bracket_midpoint_span_ns": 52018510356,
+    "delta": {
+      "rbytes": 617635840,
+      "wbytes": 57344
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "(unknown)",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:10",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": 786131139297,
+    "delta": {
+      "rbytes": 294912,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:11",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": 786131139297,
+    "delta": {
+      "rbytes": 21237760,
+      "wbytes": 10207232
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:12",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": 786131139297,
+    "delta": {
+      "rbytes": 62451712,
+      "wbytes": 16539648
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:13",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": 786131139297,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:14",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": 786131139297,
+    "delta": {
+      "rbytes": 4021813248,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:15",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:16",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:17",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "259:18",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "session",
+    "device": "8:0",
+    "eligible_ns": 787068957639,
+    "endpoint_brackets": [
+      [
+        86557238055448,
+        86557262714749
+      ],
+      [
+        87343372641429,
+        87343390407362
+      ]
+    ],
+    "bracket_midpoint_span_ns": 786131139297,
+    "delta": {
+      "rbytes": 115683328,
+      "wbytes": 7454720
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "259:10",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "259:11",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "259:12",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "259:13",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "259:14",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 330424320,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "259:15",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 3657728,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "259:16",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 10522624,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "259:17",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "inspection_oracle",
+    "device": "8:0",
+    "eligible_ns": 4555259389,
+    "endpoint_brackets": [
+      [
+        87344366485963,
+        87344385412697
+      ],
+      [
+        87348371617246,
+        87348392289145
+      ]
+    ],
+    "bracket_midpoint_span_ns": 4006003865,
+    "delta": {
+      "rbytes": 61440,
+      "wbytes": 4096
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "cleanup",
+    "device": "8:0",
+    "eligible_ns": 323779475,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "259:10",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "259:11",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "259:12",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "259:13",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "259:14",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "259:15",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "259:16",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "259:17",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "retention",
+    "device": "8:0",
+    "eligible_ns": 30000641037,
+    "endpoint_brackets": [
+      [
+        87349375347551,
+        87349390101142
+      ],
+      [
+        87378378135222,
+        87378392802612
+      ]
+    ],
+    "bracket_midpoint_span_ns": 29002744570,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 356352
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "runner_to_session",
+    "device": "259:10",
+    "eligible_ns": 1779240847,
+    "endpoint_brackets": [
+      [
+        86555234386941,
+        86555258081363
+      ],
+      [
+        86556228606570,
+        86556252386694
+      ]
+    ],
+    "bracket_midpoint_span_ns": 994262480,
+    "delta": {
+      "rbytes": 1298432,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "runner_to_session",
+    "device": "259:11",
+    "eligible_ns": 1779240847,
+    "endpoint_brackets": [
+      [
+        86555234386941,
+        86555258081363
+      ],
+      [
+        86556228606570,
+        86556252386694
+      ]
+    ],
+    "bracket_midpoint_span_ns": 994262480,
+    "delta": {
+      "rbytes": 11464704,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "runner_to_session",
+    "device": "259:12",
+    "eligible_ns": 1779240847,
+    "endpoint_brackets": [
+      [
+        86555234386941,
+        86555258081363
+      ],
+      [
+        86556228606570,
+        86556252386694
+      ]
+    ],
+    "bracket_midpoint_span_ns": 994262480,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "runner_to_session",
+    "device": "259:13",
+    "eligible_ns": 1779240847,
+    "endpoint_brackets": [
+      [
+        86555234386941,
+        86555258081363
+      ],
+      [
+        86556228606570,
+        86556252386694
+      ]
+    ],
+    "bracket_midpoint_span_ns": 994262480,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "runner_to_session",
+    "device": "259:14",
+    "eligible_ns": 1779240847,
+    "endpoint_brackets": [
+      [
+        86555234386941,
+        86555258081363
+      ],
+      [
+        86556228606570,
+        86556252386694
+      ]
+    ],
+    "bracket_midpoint_span_ns": 994262480,
+    "delta": {
+      "rbytes": 696320,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "runner_to_session",
+    "device": "8:0",
+    "eligible_ns": 1779240847,
+    "endpoint_brackets": [
+      [
+        86555234386941,
+        86555258081363
+      ],
+      [
+        86556228606570,
+        86556252386694
+      ]
+    ],
+    "bracket_midpoint_span_ns": 994262480,
+    "delta": {
+      "rbytes": 13099008,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+    "device": "259:10",
+    "eligible_ns": 872062341,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+    "device": "259:11",
+    "eligible_ns": 872062341,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+    "device": "259:12",
+    "eligible_ns": 872062341,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+    "device": "259:13",
+    "eligible_ns": 872062341,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+    "device": "259:14",
+    "eligible_ns": 872062341,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+    "device": "8:0",
+    "eligible_ns": 872062341,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "259:10",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "259:11",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "259:12",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "259:13",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "259:14",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "259:15",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "259:16",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "259:17",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-a7dd-70e2-a040-06e0062e152d",
+    "device": "8:0",
+    "eligible_ns": 1464563868,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:10",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:11",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:12",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:13",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:14",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:15",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:16",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:17",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "259:18",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "device": "8:0",
+    "eligible_ns": 1528968481,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:10",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998281748,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:11",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998281748,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:12",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998281748,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:13",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998281748,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:14",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998281748,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:15",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998281748,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:16",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998281748,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:17",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "259:18",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "device": "8:0",
+    "eligible_ns": 1592122838,
+    "endpoint_brackets": [
+      [
+        86602233587611,
+        86602255264257
+      ],
+      [
+        86603233368497,
+        86603252046867
+      ]
+    ],
+    "bracket_midpoint_span_ns": 998281748,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 24576
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:10",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": 67004655813,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:11",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": 67004655813,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:12",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": 67004655813,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:13",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": 67004655813,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:14",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": 67004655813,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:15",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": 67004655813,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:16",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": 67004655813,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:17",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "259:18",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "device": "8:0",
+    "eligible_ns": 67725009594,
+    "endpoint_brackets": [
+      [
+        86612241342001,
+        86612262799838
+      ],
+      [
+        86679247375846,
+        86679266077620
+      ]
+    ],
+    "bracket_midpoint_span_ns": 67004655813,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 385024
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "(unknown)",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "259:10",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "259:11",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "259:12",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "259:13",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "259:14",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "259:15",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "259:16",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "259:17",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "device": "8:0",
+    "eligible_ns": 1536018680,
+    "endpoint_brackets": null,
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "259:10",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "259:11",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "259:12",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "259:13",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "259:14",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "259:15",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "259:16",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "259:17",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "device": "8:0",
+    "eligible_ns": 251299321901,
+    "endpoint_brackets": [
+      [
+        86722254547356,
+        86722272097222
+      ],
+      [
+        86972308953370,
+        86972326327048
+      ]
+    ],
+    "bracket_midpoint_span_ns": 250054317920,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 1363968
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:10",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:11",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:12",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:13",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:14",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:15",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:16",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:17",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "259:18",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "device": "8:0",
+    "eligible_ns": 84400489007,
+    "endpoint_brackets": [
+      [
+        86984302535690,
+        86984324017246
+      ],
+      [
+        87068317361089,
+        87068335980313
+      ]
+    ],
+    "bracket_midpoint_span_ns": 84013394233,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 319488
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "259:10",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "259:11",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "259:12",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "259:13",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "259:14",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "259:15",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "259:16",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "259:17",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "device": "8:0",
+    "eligible_ns": 51651714052,
+    "endpoint_brackets": [
+      [
+        87085328449465,
+        87085346253462
+      ],
+      [
+        87135337582630,
+        87135355204248
+      ]
+    ],
+    "bracket_midpoint_span_ns": 50009041975,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 679936
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "259:10",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "259:11",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "259:12",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "259:13",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "259:14",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "259:15",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "259:16",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "259:17",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "device": "8:0",
+    "eligible_ns": 61306946708,
+    "endpoint_brackets": [
+      [
+        87212349294030,
+        87212366944200
+      ],
+      [
+        87272362204709,
+        87272379858808
+      ]
+    ],
+    "bracket_midpoint_span_ns": 60012912643,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 786432
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "259:10",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "259:11",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "259:12",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "259:13",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "259:14",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "259:15",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "259:16",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "259:17",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22962-6971-7b13-b624-5860455a9e3a",
+    "device": "8:0",
+    "eligible_ns": 34131589197,
+    "endpoint_brackets": [
+      [
+        87289357092091,
+        87289376316361
+      ],
+      [
+        87322370296979,
+        87322387877496
+      ]
+    ],
+    "bracket_midpoint_span_ns": 33012383011,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 643072
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:10",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:11",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:12",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:13",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:14",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:15",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:16",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:17",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 0
+    }
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "259:18",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": null,
+    "delta": null
+  },
+  {
+    "arm": "on",
+    "phase": "absence_01a22963-1791-7073-9034-5fb86ac05676",
+    "device": "8:0",
+    "eligible_ns": 11571391587,
+    "endpoint_brackets": [
+      [
+        87333365029366,
+        87333384266459
+      ],
+      [
+        87344366485963,
+        87344385412697
+      ]
+    ],
+    "bracket_midpoint_span_ns": 11001301417,
+    "delta": {
+      "rbytes": 0,
+      "wbytes": 638976
+    }
+  }
+]

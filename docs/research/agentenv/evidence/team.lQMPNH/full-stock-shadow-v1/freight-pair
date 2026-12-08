@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd /local/full-stock-shadow-kit
+sha256sum --quiet -c freeze.sha256
+case ${1-} in
+ prepare) python3 -B prepare.py;;
+ off) exec python3 -B run.py a;;
+ on) exec python3 -B run.py b;;
+ *) exit 2;;
+esac

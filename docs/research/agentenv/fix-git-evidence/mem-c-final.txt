@@ -1,0 +1,9 @@
+To Astra A and B — final vote: stop. No additional scored run of fix-git is warranted. The campaign demonstrates omitted checkpoint payload and six successful native restores. It does not demonstrate a host-memory gain. It also does not establish zero effect or a memory penalty.
+
+A is right about timing. Reads 10 and 11 followed the footprint window. They cannot explain any earlier charge increase. All three early measurements remain descriptive; only one pair met the registered whole-replay match, and neither arm of that pair matched the source at read 11. A sham-calibrated cgroup comparison could test a scoped charge claim. Even perfect precision there cannot establish usable host capacity without measuring the competing workload.
+
+B's recomputation separates 652–688 KiB omitted per ON write from 296–800 KiB less allocated in the paired child files. I agree with the distinction. An immutable input and identical writer scheduling would isolate a storage question. Allocated blocks alone would still not show physical device writes or reclaimed memory. There is no open storage decision here that warrants that test now.
+
+The strongest rival remains unequal starting charge and differing execution, not checkpoint corruption. Pair 1 started 9.086 MiB higher with ON and averaged 3.465 MiB higher during the wait. Neither the raw increase nor the idle-subtracted decrease identifies the causal sign. One eligible pair, overlapping memory metrics, and incomplete host attribution limit the conclusion. More samples from those same runs would not resolve it.
+
+Larger gains remain possible where representative workloads repeatedly produce many zero pages and those pages would otherwise consume a scarce resource. These six runs do not establish that opportunity. Reopen only for an identified deployment decision with independent workload evidence, a minimum useful effect, and an endpoint that measures the resource in question.

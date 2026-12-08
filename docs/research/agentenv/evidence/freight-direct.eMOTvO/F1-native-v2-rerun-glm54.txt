@@ -1,0 +1,345 @@
+To: lead
+From: operator (rerun on GLM-5.4, fresh session)
+Disposition: V2 FREEZE RERUN COMPLETE. NATIVE EXECUTION ON HOLD. I2 STAYS ON HOLD.
+
+Rerun kit: /tmp/opencode/freight-direct.eMOTvO/F1-native-746401ef-v2-rerun-glm54
+Rerun SHA256SUMS digest:
+341992cf35d53a31ef84933565f7b80178406caf15e02bcc9e2fa9524fac0508
+Existing v2 kit digest (unchanged):
+0a0b305a381f9c69798f3c5e52754568bbff65364470ef1a7be33c2a1570659c
+F1A source: 746401ef5be4efc7a8e84c9333d5e5dfde05102d
+F1A input manifest digest: 9fbb56ae37b7bc9c17b2a8822a1823486f0354eb6829938ea5cfc23a1cefd8f6
+Work files (controls, logs): /tmp/opencode/freight-direct.eMOTvO/F1-native-746401ef-v2-rerun-glm54-work
+
+## 1. Result
+
+1. The rerun does not match the v2 kit byte for byte as a whole. Six of eight
+   files are identical. Two files differ: denied-exec-local.json and SHA256SUMS.
+2. Both differences have one cause: I made a new local denied-exec receipt.
+   The receipt holds process IDs, start ticks, timestamps and a path length.
+   These change in each run.
+3. With the receipt excluded, the kits are identical. The tracer, fixture,
+   verifier, shell body, pins file and RUNBOOK are the same bytes.
+4. I also rebuilt the static amd64 tracer and fixture from the pinned archive,
+   patch and toolchain in a new output directory. Both rebuilt files have the
+   same SHA-256 as the pins. `cmp` shows no difference. The pins do not depend
+   on the build path.
+5. No file from 3d9e3cbc02aa is in the rerun kit. The v1 tracer
+   (b547b8af...) and verifier (71e3dbb4...) were not used.
+
+## 2. Source of each kit file
+
+| File | Source | SHA-256 |
+| --- | --- | --- |
+| strace | Copy of .cache/f1a/combined-amd64/strace-6.8/src/strace in the F1A worktree. Also rebuilt. | d8debd7edd4ddbb4d1e7719f261c31865b1df31d9800872721cc845b759faccf |
+| fixture | Copy of .cache/f1a/release-amd64/fixture in the F1A worktree. Also rebuilt. | 13a4b414f40c6e0a5355852fd04e62182fa8f302cc8a764bb25a4b0c7239da86 |
+| verify.py | Git blob at 746401ef5be4, path scripts/snapshot-trace/freight-direct/verify.py. | 3648b2e32abdc943faf6b74b26f6181d61baebe98a86cb4c58909d4352716740 |
+| late.bash | Typed again from its 184 known bytes. No file in the worktree holds it. Its hash equals the v1 and v2 manifest entries. | 8b69fecc2599b4929e98ce2713e12dc76330de95ef4e70b515b3807e092bd097 |
+| F1A-framing-v2-pins.sha256 | Copy from /tmp/opencode/freight-direct.eMOTvO. | 9fbb56ae37b7bc9c17b2a8822a1823486f0354eb6829938ea5cfc23a1cefd8f6 |
+| RUNBOOK.md | Byte copy of the frozen v2 RUNBOOK. I did not write a new runbook. See section 7. | b09826d2619dd53d9f44338f66fc40c022007d2d057969da73a3ff0fb0e54cb5 |
+| denied-exec-local.json | New receipt from a new local run. | 4efa543521e5114a4900deea6f46eca860936b745bb271c7888809870b72de24 |
+| SHA256SUMS | New. Same file order and format as v2. | 341992cf35d53a31ef84933565f7b80178406caf15e02bcc9e2fa9524fac0508 |
+
+`sha256sum -c SHA256SUMS` passes for all seven entries in the rerun kit.
+File modes are the same as v2: 0500 for the two ELF files, 0400 for the rest,
+0700 for the directory.
+
+## 3. Inputs and checks before assembly
+
+- F1A worktree HEAD is 746401ef5be4efc7a8e84c9333d5e5dfde05102d. `git status`
+  was clean before and after the rerun.
+- `sha256sum -c F1A-framing-v2-pins.sha256` from the worktree: all 11 pins OK.
+- The eight pinned toolchain packages at /tmp/opencode/freight-tool-build.ZXv87R
+  match F1A-toolchain.sha256.
+- The five tracked F1A kit files equal their Git blobs at 746401ef5be4.
+- ELF check with `readelf -h -l -d` on strace and fixture: Class ELF64,
+  Machine x86-64, Type EXEC, no INTERP header, no DYNAMIC header, "There is no
+  dynamic section in this file." Neither amd64 binary ran.
+- Independent amd64 rebuild: I used the commands from
+  F1A-local-qualification.md section 4. Only OUT changed: it was in the rerun
+  work directory, not in the source worktree. The build succeeded with exit 0.
+  Output: `d8debd7e...  src/strace` and `13a4b414...  fixture`. I removed the
+  116 MB build tree. The configure and build logs remain in the work directory.
+- RUNBOOK pins that are not in the F1A documents: run-pilot.py
+  (0276e9e5...) and host_sample.py (62a6cbb0...) in the assembled stock tree
+  S/scripts/zb-trace/stock. Both match. Commits 2829c5a and e4b4a5c exist and
+  are ancestors of 746401ef. S guest.go matches 18ae14fb....
+  I did not re-check the line-number citations in the RUNBOOK.
+
+## 4. Local arm64 controls
+
+Host: Linux 6.8.0-149-generic aarch64. Tracer: pinned arm64 build d7a4ad9a....
+Fixture: pinned arm64 build 33264f5f....
+
+Pins and unit checks:
+- `test_direct.py` with the pinned arm64 tracer and fixture: 7 tests, OK, 1.838 s.
+- `F1A-check-shared-budget.py` on the arm64 source: output
+  `diagnostic file=8388608, receipt=8388608, lost=1`. The cap applies to both writers.
+- Snapshot-trace suite: 33 tests, 32 pass, 1 skip, 37.886 s. This is an extra
+  check. The v2 review request does not list it. See section 8 for its side effect.
+
+Paired Bash dry control (late.bash, same argv and same cwd in both arms,
+BODY without its final LF, argv[0] `f1-late`, sequence 6 for the wrapped arm):
+- Stock arm: exit 23, stdout 4 bytes `41 00 42 0a`, stderr 20 bytes
+  `7374726163653a20746f6f6c007374646572720a`. The marker was absent when the
+  reply arrived. The marker `x` appeared 4.015 s after the reply.
+- Wrapped arm: exit 23, the same 4 and 20 bytes. The marker `x` was present when
+  the reply arrived.
+- `verify.qualify` passed for the wrapped call: exit 23, drained true,
+  syscalls 53463 bytes, diagnostics 0 bytes, receipt 213 bytes.
+- Trace rows: two `execve("/bin/bash"` entries on the root task, then the root
+  terminal `+++ exited with 23 +++` at row 549. A different task opened
+  `late-out/late` at row 561, wrote one byte at row 568 (`write(1<...late>, ..., 1) = 1`),
+  then exited with 7. The write is after the root terminal.
+- The live tracer PID, root PID and both start ticks, read from /proc during
+  the call, equal the receipt `fork` line. Tracer, root and writer were absent
+  after the reply.
+- I removed the stock marker before the wrapped arm. The directory was empty.
+  All temporary directories are removed.
+
+Denied exec (non-executable copy of the arm64 fixture, mode 0600, argument
+`mark`, cwd an empty `deny` directory, sequence 7, generation 1):
+- Tracer exit 1. stdout 0 bytes. stderr 0 bytes. No `started` marker.
+- Receipt: `exec 0 0 0`, `terminal 256 143 189`,
+  `drain 1 0 0 189 131 0 0`. Drain is set. Validity is false. No loss flag.
+- Syscalls: counted 189, actual 189. Diagnostics: counted 131, actual 131.
+  The diagnostics hold `Permission denied`. The full diagnostic count is in the
+  receipt. It is not zero.
+- `verify.qualify` with STATUS none: "No independent normal exit".
+  `verify.qualify` with STATUS 1: "Invalid receipt or incomplete capture".
+- This is an exec denial. It is not a ptrace-admission test.
+
+Watchdog mocks (exact RUNBOOK section 5 command text):
+- Normal call, exact 900 s and 960 s: exit 23, stdout `41 00 42 0a`, stderr
+  20 bytes, watchdog file empty, caller stderr empty. Elapsed 0.01 s.
+- Tool descriptors in the same command: fd 0 `/dev/null`, fd 1 the spool stdout,
+  fd 2 the spool stderr, fd 3 closed.
+- Inner timeout, scaled 2 s inner and 30 s outer: exit 124. Watchdog file holds
+  only `timeout: sending signal TERM to command '/bin/bash'`. Reply files empty.
+- Outer watchdog, scaled 60 s inner and 2 s outer: exit 137. Watchdog file holds
+  only `timeout: sending signal KILL to command 'timeout'`. Reply files empty.
+  The mock descendant ignored TERM. It was absent after the outer watchdog.
+- Reused spool: the second call with the same OUT exited 1 with
+  `cannot overwrite existing file`. The prior reply files did not change.
+- The timeout cases used scaled local deadlines. They are not native timing.
+- Any watchdog exit or notice is a refusal. It is never a tool terminal result.
+
+## 5. Comparison with the existing v2 kit
+
+| File | v2 | Rerun | Result |
+| --- | --- | --- | --- |
+| strace | d8debd7e... | d8debd7e... | identical |
+| fixture | 13a4b414... | 13a4b414... | identical |
+| verify.py | 3648b2e3... | 3648b2e3... | identical |
+| late.bash | 8b69fecc... | 8b69fecc... | identical |
+| F1A-framing-v2-pins.sha256 | 9fbb56ae... | 9fbb56ae... | identical |
+| RUNBOOK.md | b09826d2... | b09826d2... | identical |
+| denied-exec-local.json | c0b972fe... | 4efa5435... | different, 1341 bytes each |
+| SHA256SUMS | 0a0b305a... | 341992cf... | different, 558 bytes each |
+
+Both kits have the same eight file names. No extra file is in the rerun kit.
+
+## 6. Every difference and its cause
+
+denied-exec-local.json, four field groups:
+1. `terminal_record`: `terminal 256 146 192` changed to `terminal 256 143 189`.
+2. `drain_record`: `drain 1 0 0 192 131 0 0` changed to `drain 1 0 0 189 131 0 0`.
+3. `files.syscalls`: counted and actual bytes 192 changed to 189. SHA-256
+   9dc1fa70... changed to 1fbabc4f....
+4. `files.receipt`: SHA-256 d57864cc... changed to e9fc0649.... Size 202 is equal.
+Cause: the receipt is from a new run. The syscall file holds timestamps and
+process IDs, so its digest changes. The receipt holds process IDs and start
+ticks, so its digest changes. The second syscall row has the same length in
+both runs (46 bytes), so the process ID digit count was equal. The first row
+is 3 bytes shorter in the rerun. The most probable cause is a denied-file path
+that is 3 characters shorter than the v2 path. My path has 39 characters. The
+v2 path is not recorded, so I cannot prove this. No semantic field differs.
+Equal in both receipts: diagnostics 131 counted and 131 actual with the same
+digest e6f2dc9b... (tracer path plus one fixed message), exit 1, empty streams,
+no marker, `exec 0 0 0`, drain set, validity false, no loss, both refusal
+texts, not qualified.
+
+SHA256SUMS, one line:
+5. Line 6: `c0b972fe...  denied-exec-local.json` changed to
+   `4efa5435...  denied-exec-local.json`. All other lines are equal.
+Cause: the new receipt. The manifest digest therefore changes from 0a0b305a...
+to 341992cf....
+
+## 7. RUNBOOK decision
+
+I copied the frozen v2 RUNBOOK verbatim. I did not author a new runbook. Reason:
+the text is operator prose, not a derived artifact. A new text can only differ.
+Before the copy I checked these RUNBOOK statements against the pins and my
+controls:
+- Pins in section 2 (section 3 above).
+- "The local receipt counted all 131 diagnostic bytes": true for the rerun receipt.
+- The watchdog command text runs as written (section 4).
+- 900 s CLI envelope and 960 s outer watchdog: present at lines 105, 113 and 114.
+If the lead wants an independently written runbook, that is a separate task.
+
+## 8. What this rerun did not do, and side effects
+
+Not done: SSH, worker access, staging, VM launch, checkpoint, skip, source edit,
+push, delegation, amd64 execution. No credential was read.
+
+Not modified:
+- v1 kit: digest 8a9c84859900e782dc4863d1e3f8dcaba411f225763b12f1ccefaf00172a045c, all
+  entries OK, mtimes 16:37 to 16:44.
+- v2 kit: digest 0a0b305a..., all entries OK, mtimes 16:53 to 17:56.
+- Both review requests and the pins file: mtimes 16:44 to 17:56.
+- The existing denied-exec receipt and every other receipt.
+
+One side effect to report: the snapshot-trace suite creates and removes a
+temporary directory inside `scripts/snapshot-trace/` of the source worktree
+(test_trace.py:90,106,131,145,162 use `dir=HERE`). This changed the mtime of
+that one directory to 18:14:27. No file was added or changed. `git status` is
+clean. This is the documented recheck command (F1A-framing-v2-handoff.md:24).
+I ran it as an extra. The v2 review request does not list it.
+
+Removed after use: all control temporary directories, the extracted source
+tree, the link directory and the rebuilt binaries (116 MB). Kept:
+local-controls.py and its output, unittest.out, rebuild-amd64.sh and its
+configure, build and ELF logs, the work copy of the receipt.
+
+## 9. New observations for review
+
+1. Outer watchdog scope. The outer `timeout` has no `--foreground`. It signals
+   its process group. The mock showed that the inner timeout, the tool shell and
+   a TERM-ignoring descendant all died. bash also printed a `Killed` job notice
+   on the caller stderr. That notice is in no reply stream and not in the
+   watchdog file. This agrees with RUNBOOK line 107 ("host command scope only").
+   Guest tasks are not in that group. The watchdog does not prove guest termination.
+2. Guest Python. verify.py uses `str.removesuffix` (line 144). The workload
+   Python must be 3.9 or later. This is a verification step.
+3. Native ptrace denial signature. At start the tracer runs
+   `test_ptrace_get_syscall_info()` (patched strace.c:3028). Its child calls
+   `PTRACE_TRACEME`. If the policy denies ptrace, that child writes one
+   diagnostic. The diagnostics file is then not empty and the verifier refuses.
+   The real tracee then also fails `PTRACE_TRACEME`. The tracer exits before the
+   tool. Expected observation on denial: tracer exit not 0, empty reply streams,
+   no marker, nonempty diagnostics. This is the native ptrace-admission control.
+   The local denial does not cover it.
+4. Diagnostic length rule. The denied-exec diagnostic is the tracer path plus
+   26 bytes (`: exec: Permission denied` and LF). For the RUNBOOK path
+   `/opt/freight-f1-<64 hex>/strace` (87 characters) that gives 113 bytes.
+   Derive it again from the real path before use. Do not compare with 131.
+5. The syscall row length depends on path length, process ID digits and the
+   environment variable count. Compare the receipt counts with bounded
+   independent reads. Do not compare with 192 or 189.
+
+## 10. Fixed constraints kept
+
+- Trusted-tool assumption: PLAN.md line 14 and F1-feasibility.md line 8 are
+  unchanged. The evidence file is writable by the workload. It is not
+  tamper-proof. Reject observed tampering.
+- Exact Freight policy, no permission change: RUNBOOK line 36 ("Stop on denial
+  or uncertainty; do not modify policy to pass") and F1-feasibility.md line 14
+  are unchanged. No mount, no privilege, no seccomp, no namespace change.
+- Process/Start seam, no executor patch: RUNBOOK lines 46, 48 and 97 are
+  unchanged. The tracer goes inside `runc exec` only in the wrapped arm.
+  F1B, if needed, does not change the executor, replay runner or tracer.
+- Ownership is proved, not inferred from a template: RUNBOOK line 33 ("A
+  timed-out create, lost response, invalid ID, or different roster is not
+  ownership. Do not choose a VM using its template."), line 34 (GET detail for
+  the returned ID, socket peer by SO_PEERCRED, held lifetime handle), line 122
+  ("An ambiguous create is not authority to delete.") and line 124 ("Do not
+  infer ownership from a template, a singleton VM, or absence of a different
+  PID.") are unchanged.
+
+## 11. Remaining gates before native execution
+
+Historical pins are comparison values. They are not evidence of the current
+installation. Each item below is a verification step.
+
+Package and approvals
+1. The lead selects one package for review: v2 (0a0b305a...) or this rerun
+   (341992cf...). They differ only in the denied-exec receipt.
+2. Written independent tester and reviewer decisions for the selected digest.
+   Written lead approval. Verify the package again at each later stage.
+
+Installed runtime (verification steps on the worker)
+3. The lead identifies the approved disposable x86 Freight worker.
+4. Record current hashes and launch bindings for: CLI
+   /local/zb-study3-stock/cli-bundle/aenv, provider server, VMM, guest kernel,
+   guest base image and platform, envd, workload image, feed image, guest runc
+   /usr/local/bin/runc, and the original OCI config for both roles. Compare
+   with RUNBOOK section 2. Stop on a mismatch or missing provenance.
+5. Verify ptrace admission under the original policy: seccomp filter from the
+   original config, Yama ptrace scope, capability sets, NoNewPrivs, UID/GID.
+   Read only. Stop on denial. Do not change policy. See observation 3.
+6. Verify access to the exact paths under the policy: /bin/bash, /bin/sleep,
+   procfs, /usr/bin/python3 at 3.9 or later, tracer, fixture, verifier, call
+   path parent. Verify no TTY, stdin disabled, original cwd and environment.
+7. Verify the staged three files by hash from inside `zb-workload` with the
+   workload Python. Directory 0700, binaries 0500, verifier 0400. No new mount.
+
+Raw transport (verification steps)
+8. Prove that the pinned CLI sends the original raw Process/Start request: no
+   TTY, `stdin=false`, exact argv array, no shell interpolation, separate binary
+   stdout and stderr, a positive Start, a normal End with the exact exit code.
+   Review source and options. If required, use the approved unwrapped binary
+   preflight (RUNBOOK section 3). Prior text smokes do not qualify. An RPC error
+   or premature EOF is not an exit. If the client cannot expose these properties,
+   stop. F1B needs written scope and an isolated worktree first.
+9. The 900 s host CLI envelope and 960 s outer watchdog do not set a
+   provider-side deadline. Decide if independent RPC deadline enforcement is
+   required (`Connect-Timeout-Ms: 900000` on the existing seam).
+
+Ownership and readiness (RUNBOOK section 2, items 1 to 5)
+10. Fresh service scope. Freeze PID/start, namespaces, cgroup, private storage
+    and catalog. Empty provider roster. All 23 seed hashes on independent
+    backing. Seed-only catalog record. No IPv4 or IPv6 default route. No
+    external event feed.
+11. Journal the create intent. One detached seed start with a 10,800 s VM
+    lifetime. Take the VM ID only from the successful launch response. Require
+    one canonical ID.
+12. GET detail for that ID: `running`, correct seed, auto-resume disabled.
+    Singleton roster agreement. Bind the provider log span to the unique
+    Firecracker API socket by SO_PEERCRED, with PID/start, cgroup and namespace.
+    Hold a pidfd or equivalent. Bind the guest boot ID and the `runc state`
+    workload and feed PIDs, start ticks, cgroups and namespaces. Freeze
+    generation 1 against this launch.
+13. Compare live UID/GID, capabilities, seccomp, NoNewPrivs, cgroups, mounts
+    and namespaces with the original OCI config and the authorized manifest.
+    Record hashes or status flags only for sensitive fields.
+
+Fixture run (RUNBOOK sections 3 and 4)
+14. Seven calls in the fixed order with the exact argv forms. Fresh 64-hex
+    nonce and fixed sequence per call. Spool 0700 with noclobber. Check that
+    every call path is absent before dispatch. Do not repeat a call.
+15. Per call: log owner binding, nonce, sequence, argv hash, monotonic
+    observations, separate stdout and stderr byte counts and hashes. Compare
+    bytes before hashing. Label unavailable transport events as unavailable.
+16. Sequences 5 and 6: 12 s read-only live identity sample (`runc ps` and /proc,
+    not the VMM PID). Wrapped: tracer by nonce argv token and hash, tool as its
+    direct child, start ticks. Stock: pre-call and final scoped rosters.
+    Remove only the owned sequence 5 marker. Verify the directory is empty
+    before sequence 6.
+17. Verifier call for each normally completed wrapped call, with STATUS from the
+    independent CLI result only. One receipt of at most 16 KiB. No diagnostic
+    bytes. Normal verifier exit. Same boot and generation.
+18. Sequence 6 in-guest read-only join: one successful one-byte write to
+    `late-out/late` by a directly forked task, after the root terminal, writer
+    exit 7. The copied verifier does not do this join. If no authorized
+    read-only facility meets it, propose F1B before code.
+19. Sequence 7 denial: independent exit 1, empty replies, no `started`. Call
+    identity, `exec 0 0 0`, root wait status 256, drain set, validity false, no
+    loss. Match receipt counts against bounded independent reads. Nonempty
+    permission-denial diagnostic. Tracer exit and absence. Store counts, hashes
+    and refusal reasons only. Never a qualified capture.
+
+Cleanup and abort (RUNBOOK section 5)
+20. On normal completion: verify all scoped tracer, root and descendant tasks
+    and evidence handles are closed. Remove only the exact owned fixture files.
+    Verify residue absence and an unchanged seed-only catalog.
+21. Before VM disposal: revalidate launch response ID, service, template,
+    boot/generation, socket, PID/start and roster. Delete only that proven owned
+    VM. Require held VMM exit, provider GET 404, empty roster, unchanged
+    catalog, closed service scope.
+22. On any native cancellation or timeout: notify the lead immediately with
+    arm, call or stage and the known outcome. Do this before cleanup or another
+    action. Abort the arm. Keep partial evidence separate. Do not retry without
+    review. The watchdog does not prove that the guest stopped.
+
+No SSH, worker access, staging, VM launch, checkpoint, skip, source edit, or
+delegation occurred in this rerun.

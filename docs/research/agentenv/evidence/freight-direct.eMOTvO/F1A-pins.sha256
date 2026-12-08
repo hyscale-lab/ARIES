@@ -1,0 +1,10 @@
+ba6950a96824cdf93a584fa04f0a733896d2a6bc5f0ad9ffe505d9b41e970149  /home/user/ntu/aries/.worktrees/session-snapshot-trace/.cache/strace-6.8.tar.xz
+825caaf5fa5f13e2afc9a65966d172442f1672dfd488aca298b6436c239778b9  scripts/snapshot-trace/freight-direct/strace-6.8.patch
+4aff755b89816ad5029ef82feed2bd2f83172e91d19925cc259ab90735523121  scripts/snapshot-trace/freight-direct/fixture.c
+70f1de95a86b84ce3050900fa2fef49cb449da70197a5d0910ec9e4b930a665d  scripts/snapshot-trace/freight-direct/test_direct.py
+71e3dbb4383fc2a35f28b41724f336d1fc947ffd46ec3f158c527090d1a3687e  scripts/snapshot-trace/freight-direct/verify.py
+6bc93adce2c32d243822a52dc88abc3db427387f811d59ecff2570094a045236  scripts/snapshot-trace/freight-direct/BUILD.md
+85f6f6a912853bf0e50abee059b0f13e7c020893e2b1a34eb973f32e27309369  .cache/f1a/release-arm64/strace-6.8/src/strace
+33264f5fe32c3dfef4e5478ffee8c0ff990bd68ddb452b7e4b0e52b3f932910e  .cache/f1a/release-arm64/fixture
+b547b8af7365b6f22b2e400275a3a5933551961599d9e7e07a22aac274559f91  .cache/f1a/release-amd64/strace-6.8/src/strace
+13a4b414f40c6e0a5355852fd04e62182fa8f302cc8a764bb25a4b0c7239da86  .cache/f1a/release-amd64/fixture

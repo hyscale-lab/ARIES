@@ -1,0 +1,4 @@
+fix(replay): reject malformed Freight syscall records
+
+Require complete records and pair resumes by task and syscall.
+Test same-length damage without changing the receipt.

@@ -1,0 +1,21 @@
+100 1.000001 execve("/bin/bash", ["/bin/bash", "-c", "printf 1"], 0x1 /* 2 vars */) = 0
+100 1.000001 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0xff01) = 101
+101 1.000001 execve("/bin/sleep", ["/bin/sleep", "12"], 0x1 /* 2 vars */) = 0
+101 1.000001 +++ exited with 0 +++
+100 1.000001 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=101, si_uid=1000} ---
+100 1.000001 wait4(-1, [{WIFEXITED(s)}], 0, NULL) = 101
+100 1.000001 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0xff02) = 102
+100 1.000001 execve("/bin/bash", ["/bin/bash", "-c", "exit 23"], 0x1 /* 2 vars */) = 0
+100 1.000001 write(1</tmp/opencode/f1b-probe-a8npx518/late-out/late>, ""..., 1) = 1
+100 1.000001 +++ exited with 23 +++
+102 1.000001 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0xff03) = 103
+103 1.000001 execve("/bin/sleep", ["/bin/sleep", "4"], 0x1 /* 2 vars */) = 0
+103 1.000001 +++ exited with 0 +++
+102 1.000001 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=103, si_uid=1000} ---
+102 1.000001 wait4(-1, [{WIFEXITED(s)}], 0, NULL) = 103
+102 1.000001 openat(AT_FDCWD, "/tmp/opencode/f1b-probe-a8npx518/late-out/late", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3
+102 1.000001 dup2(3, 1) = 1
+102 1.000001 close(3) = 0
+102 1.000001 write(1</tmp/opencode/f1b-probe-a8npx518/late-out/late>, ""..., 1) = 1
+102 1.000001 exit_group(7) = ?
+102 1.000001 +++ exited with 7 +++

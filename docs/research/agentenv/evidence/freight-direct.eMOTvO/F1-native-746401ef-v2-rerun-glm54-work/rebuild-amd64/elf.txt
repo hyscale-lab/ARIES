@@ -1,0 +1,122 @@
+
+File: src/strace
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 03 00 00 00 00 00 00 00 00 
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - GNU
+  ABI Version:                       0
+  Type:                              EXEC (Executable file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x402dc0
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          2698160 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         10
+  Size of section headers:           64 (bytes)
+  Number of section headers:         26
+  Section header string table index: 25
+
+Program Headers:
+  Type           Offset             VirtAddr           PhysAddr
+                 FileSiz            MemSiz              Flags  Align
+  LOAD           0x0000000000000000 0x0000000000400000 0x0000000000400000
+                 0x0000000000000600 0x0000000000000600  R      0x1000
+  LOAD           0x0000000000001000 0x0000000000401000 0x0000000000401000
+                 0x000000000015982d 0x000000000015982d  R E    0x1000
+  LOAD           0x000000000015b000 0x000000000055b000 0x000000000055b000
+                 0x0000000000089b55 0x0000000000089b55  R      0x1000
+  LOAD           0x00000000001e5460 0x00000000005e5460 0x00000000005e5460
+                 0x000000000006aa08 0x000000000009b968  RW     0x1000
+  NOTE           0x0000000000000270 0x0000000000400270 0x0000000000400270
+                 0x0000000000000030 0x0000000000000030  R      0x8
+  NOTE           0x00000000000002a0 0x00000000004002a0 0x00000000004002a0
+                 0x0000000000000044 0x0000000000000044  R      0x4
+  TLS            0x00000000001e5460 0x00000000005e5460 0x00000000005e5460
+                 0x0000000000000028 0x0000000000000074  R      0x8
+  GNU_PROPERTY   0x0000000000000270 0x0000000000400270 0x0000000000400270
+                 0x0000000000000030 0x0000000000000030  R      0x8
+  GNU_STACK      0x0000000000000000 0x0000000000000000 0x0000000000000000
+                 0x0000000000000000 0x0000000000000000  RW     0x10
+  GNU_RELRO      0x00000000001e5460 0x00000000005e5460 0x00000000005e5460
+                 0x0000000000068ba0 0x0000000000068ba0  R      0x1
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     .note.gnu.property .note.gnu.build-id .note.ABI-tag .rela.plt 
+   01     .init .plt .text .fini 
+   02     .rodata rodata.cst32 .eh_frame .gcc_except_table 
+   03     .tdata .init_array .fini_array .data.rel.ro .got .got.plt .data .bss 
+   04     .note.gnu.property 
+   05     .note.gnu.build-id .note.ABI-tag 
+   06     .tdata .tbss 
+   07     .note.gnu.property 
+   08     
+   09     .tdata .init_array .fini_array .data.rel.ro .got 
+
+There is no dynamic section in this file.
+
+File: /tmp/opencode/freight-direct.eMOTvO/F1-native-746401ef-v2-rerun-glm54-work/rebuild-amd64/fixture
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 03 00 00 00 00 00 00 00 00 
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - GNU
+  ABI Version:                       0
+  Type:                              EXEC (Executable file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x401b30
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          783464 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         10
+  Size of section headers:           64 (bytes)
+  Number of section headers:         26
+  Section header string table index: 25
+
+Program Headers:
+  Type           Offset             VirtAddr           PhysAddr
+                 FileSiz            MemSiz              Flags  Align
+  LOAD           0x0000000000000000 0x0000000000400000 0x0000000000400000
+                 0x00000000000004f8 0x00000000000004f8  R      0x1000
+  LOAD           0x0000000000001000 0x0000000000401000 0x0000000000401000
+                 0x000000000007ee5d 0x000000000007ee5d  R E    0x1000
+  LOAD           0x0000000000080000 0x0000000000480000 0x0000000000480000
+                 0x0000000000025c84 0x0000000000025c84  R      0x1000
+  LOAD           0x00000000000a5f10 0x00000000004a6f10 0x00000000004a6f10
+                 0x0000000000005bb8 0x000000000000bad8  RW     0x1000
+  NOTE           0x0000000000000270 0x0000000000400270 0x0000000000400270
+                 0x0000000000000030 0x0000000000000030  R      0x8
+  NOTE           0x00000000000002a0 0x00000000004002a0 0x00000000004002a0
+                 0x0000000000000044 0x0000000000000044  R      0x4
+  TLS            0x00000000000a5f10 0x00000000004a6f10 0x00000000004a6f10
+                 0x0000000000000018 0x0000000000000058  R      0x8
+  GNU_PROPERTY   0x0000000000000270 0x0000000000400270 0x0000000000400270
+                 0x0000000000000030 0x0000000000000030  R      0x8
+  GNU_STACK      0x0000000000000000 0x0000000000000000 0x0000000000000000
+                 0x0000000000000000 0x0000000000000000  RW     0x10
+  GNU_RELRO      0x00000000000a5f10 0x00000000004a6f10 0x00000000004a6f10
+                 0x00000000000040f0 0x00000000000040f0  R      0x1
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     .note.gnu.property .note.gnu.build-id .note.ABI-tag .rela.plt 
+   01     .init .plt .text .fini 
+   02     .rodata rodata.cst32 .eh_frame .gcc_except_table 
+   03     .tdata .init_array .fini_array .data.rel.ro .got .got.plt .data .bss 
+   04     .note.gnu.property 
+   05     .note.gnu.build-id .note.ABI-tag 
+   06     .tdata .tbss 
+   07     .note.gnu.property 
+   08     
+   09     .tdata .init_array .fini_array .data.rel.ro .got 
+
+There is no dynamic section in this file.

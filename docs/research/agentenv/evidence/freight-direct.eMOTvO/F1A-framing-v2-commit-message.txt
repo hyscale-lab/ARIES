@@ -1,0 +1,4 @@
+fix(replay): validate Freight evidence framing and bounds
+
+Check result annotations and both syscall fragments. Share the diagnostic
+byte limit and loss flag with the tracer's pre-exec children.

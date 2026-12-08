@@ -1,0 +1,106 @@
+{
+  "scope": "local arm64 only; same argv and cwd as the kit control (F1-native-746401ef-v2-rerun-glm54-work/local-controls.py paired)",
+  "source_commit": "061b257419b6b913c50c05672e734a73678ded51",
+  "join_sha256": "d675d485d684299d37db75898d5f24a1f68c092ffd32fd6c857dbf913ef44b50",
+  "verify_sha256": "3648b2e32abdc943faf6b74b26f6181d61baebe98a86cb4c58909d4352716740",
+  "bytecode_residue_after_run": false,
+  "python": "3.12.3",
+  "pins": {
+    "tracer": true,
+    "fixture": true,
+    "verify_matches_kit": true,
+    "kit_sums": true
+  },
+  "argv_sha256": "7db96cc454478139fbe2313ef19d938a1eddf47957d47b4895e4c71e3ac3c717",
+  "reply": {
+    "exit": 23,
+    "stdout": "4100420a",
+    "stderr": "7374726163653a20746f6f6c007374646572720a",
+    "marker_at_reply": "78",
+    "marker": "78",
+    "reply_after_s": 16.087
+  },
+  "verifier_receipt": {
+    "tracer": [
+      63653,
+      46202030
+    ],
+    "root": [
+      63656,
+      46202030
+    ],
+    "exit": 23,
+    "drained": true,
+    "files": {
+      "syscalls": {
+        "bytes": 51948,
+        "sha256": "e3ba2c4f4599e662e3f41477a2e71a48d67ee65aba72e875e1abd87201b0a91b"
+      },
+      "diagnostics": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "receipt": {
+        "bytes": 213,
+        "sha256": "9a5bd36e6723b1c6c5bd18f92437e8d31761320fe572d9e9e7931f0db73e2b88"
+      }
+    }
+  },
+  "join_receipt": {
+    "root": 63656,
+    "writer": 63668,
+    "fork_call": "clone",
+    "fork_row": 196,
+    "write_row": 542,
+    "root_terminal_row": 523,
+    "writer_terminal_row": 547,
+    "marker_byte": "0x78",
+    "syscalls_sha256": "e3ba2c4f4599e662e3f41477a2e71a48d67ee65aba72e875e1abd87201b0a91b"
+  },
+  "refusals": {
+    "timeout_none": {
+      "exit": 1,
+      "stdout_bytes": 0,
+      "reason": "No independent normal exit"
+    },
+    "stale_digest": {
+      "exit": 1,
+      "stdout_bytes": 0,
+      "reason": "Stale syscalls digest"
+    },
+    "invalid_digest": {
+      "exit": 1,
+      "stdout_bytes": 0,
+      "reason": "Invalid receipt digest"
+    },
+    "other_marker_path": {
+      "exit": 1,
+      "stdout_bytes": 0,
+      "reason": "Expected exactly one write to the marker"
+    }
+  },
+  "shapes_match_tests": {
+    "fork": true,
+    "write": true,
+    "root_terminal": true,
+    "writer_terminal": true
+  },
+  "counts": {
+    "rows": 548,
+    "signal_rows": 2,
+    "tasks": 4,
+    "root_fork_calls": 2,
+    "root_fork_call_names": [
+      "clone"
+    ],
+    "unfinished_rows": 139,
+    "rows_between_root_terminal_and_write": 18,
+    "fork_row_before_root_terminal": true,
+    "fork_row_is_split_entry": false,
+    "write_row_is_split_entry": false,
+    "root_matching_writes_before_terminal": 0,
+    "writer_distinct_from_root": true
+  },
+  "passed": true,
+  "temporary_directory_removed": true
+}

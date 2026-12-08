@@ -1,0 +1,5 @@
+feat(replay): bind direct Freight tracer evidence
+
+Separate and cap tracer output. Bind the first kernel exec stop and
+root exit to their trace records. Reject incomplete captures and
+non-normal replies without changing cancellation.

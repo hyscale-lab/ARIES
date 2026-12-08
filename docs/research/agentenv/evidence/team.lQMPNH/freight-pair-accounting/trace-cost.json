@@ -1,0 +1,1184 @@
+[
+  {
+    "arm": "off",
+    "sequence": 1,
+    "call_id": "call_ch4GnsBDz852M2vQY4XpgihB",
+    "step": 4,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 4,
+        "begin_ns": 85392425769055,
+        "time_ns": 85392657369019,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1047464177
+  },
+  {
+    "arm": "off",
+    "sequence": 2,
+    "call_id": "call_JZ621O0um7WSuHPWsKsCTr0t",
+    "step": 5,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 5,
+        "begin_ns": 85404370245416,
+        "time_ns": 85404596467216,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1128937409
+  },
+  {
+    "arm": "off",
+    "sequence": 3,
+    "call_id": "call_08wd4aQuHeQjk5DruVDoUNeC",
+    "step": 6,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 6,
+        "begin_ns": 85406334449705,
+        "time_ns": 85406560108199,
+        "ok": true
+      }
+    ],
+    "consider_ns": 943133668
+  },
+  {
+    "arm": "off",
+    "sequence": 4,
+    "call_id": "call_ltC2CvsllYGCoshHIqIIFkLd",
+    "step": 7,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 7,
+        "begin_ns": 85413904691150,
+        "time_ns": 85414132234775,
+        "ok": true
+      }
+    ],
+    "consider_ns": 998148271
+  },
+  {
+    "arm": "off",
+    "sequence": 5,
+    "call_id": "call_VlV5bGhDQBAMcNwhglCfMXye",
+    "step": 8,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 8,
+        "begin_ns": 85421400643628,
+        "time_ns": 85421626918848,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1048928645
+  },
+  {
+    "arm": "off",
+    "sequence": 6,
+    "call_id": "call_WAgavpozkis0uJ3DCbZ4MEcp",
+    "step": 9,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 9,
+        "begin_ns": 85429254829333,
+        "time_ns": 85429480815445,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1041278493
+  },
+  {
+    "arm": "off",
+    "sequence": 7,
+    "call_id": "call_vL9rsWqzKuLpSkV9Rs53Y5F6",
+    "step": 11,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 11,
+        "begin_ns": 85504023538859,
+        "time_ns": 85504250483138,
+        "ok": true
+      }
+    ],
+    "consider_ns": 996851946
+  },
+  {
+    "arm": "off",
+    "sequence": 8,
+    "call_id": "call_HIW0doQPwPRbFzqncviqPzXQ",
+    "step": 12,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 12,
+        "begin_ns": 85511441011926,
+        "time_ns": 85511671492454,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1081416123
+  },
+  {
+    "arm": "off",
+    "sequence": 9,
+    "call_id": "call_EVw28ZbpuL2VPY0ZCw895oZw",
+    "step": 13,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 13,
+        "begin_ns": 85533421946618,
+        "time_ns": 85533647880237,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1043308565
+  },
+  {
+    "arm": "off",
+    "sequence": 10,
+    "call_id": "call_KOuF0xeric9EltsGRroa0a5a",
+    "step": 14,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 14,
+        "begin_ns": 85794340378167,
+        "time_ns": 85794567294724,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1052199648
+  },
+  {
+    "arm": "off",
+    "sequence": 11,
+    "call_id": "call_QJFhO5EEXXU4pJ7cpYHFIfVx",
+    "step": 16,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 16,
+        "begin_ns": 85887900388331,
+        "time_ns": 85888128558261,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1068104734
+  },
+  {
+    "arm": "off",
+    "sequence": 12,
+    "call_id": "call_X2WRYaR04Hk8tFiuNquqkUS3",
+    "step": 17,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 17,
+        "begin_ns": 85951446653526,
+        "time_ns": 85951672451332,
+        "ok": true
+      }
+    ],
+    "consider_ns": 621649626
+  },
+  {
+    "arm": "off",
+    "sequence": 13,
+    "call_id": "call_Aht5gimofX8SlPC6zzYhPm3o",
+    "step": 18,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 18,
+        "begin_ns": 86008990229979,
+        "time_ns": 86009267496827,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1052832647
+  },
+  {
+    "arm": "off",
+    "sequence": 14,
+    "call_id": "call_IKw9rnkRRWUMGByDaDkSrsfA",
+    "step": 19,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 19,
+        "begin_ns": 86083822918279,
+        "time_ns": 86084049929005,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1048298092
+  },
+  {
+    "arm": "off",
+    "sequence": 15,
+    "call_id": "call_X0cUm2hVJ8UmezKbozmxb1bo",
+    "step": 20,
+    "status": "off",
+    "bind": null,
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "off",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 20,
+        "begin_ns": 86129739807788,
+        "time_ns": 86129965630111,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1066222949
+  },
+  {
+    "arm": "on",
+    "sequence": 1,
+    "call_id": "call_ch4GnsBDz852M2vQY4XpgihB",
+    "step": 4,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 4,
+      "call_id": "call_ch4GnsBDz852M2vQY4XpgihB",
+      "generation": 1,
+      "identity_duration_ns": 422775308
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 4,
+      "sequence": 1,
+      "call_id": "call_ch4GnsBDz852M2vQY4XpgihB",
+      "generation": 1,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 80693538,
+      "identity_duration_ns": 320097392,
+      "guest_elapsed_ns": 9923783,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 281361,
+        "max_rss_kib": 2148,
+        "supervisor_cpu_us": 2349,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 510049,
+        "diagnostic_bytes": 638
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 4,
+        "begin_ns": 86559845801697,
+        "time_ns": 86560073788684,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 4,
+        "begin_ns": 86560290393355,
+        "time_ns": 86560790032352,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1557632995
+  },
+  {
+    "arm": "on",
+    "sequence": 2,
+    "call_id": "call_JZ621O0um7WSuHPWsKsCTr0t",
+    "step": 5,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 5,
+      "call_id": "call_JZ621O0um7WSuHPWsKsCTr0t",
+      "generation": 2,
+      "identity_duration_ns": 497184097
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 5,
+      "sequence": 2,
+      "call_id": "call_JZ621O0um7WSuHPWsKsCTr0t",
+      "generation": 2,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 107614902,
+      "identity_duration_ns": 326449570,
+      "guest_elapsed_ns": 15372992,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 229962,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 1802,
+        "supervisor_max_rss_kib": 552
+      },
+      "payload": {
+        "trace_bytes": 519980,
+        "diagnostic_bytes": 617
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 5,
+        "begin_ns": 86573788409912,
+        "time_ns": 86574015813107,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 5,
+        "begin_ns": 86574233203637,
+        "time_ns": 86574789699239,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1646768511
+  },
+  {
+    "arm": "on",
+    "sequence": 3,
+    "call_id": "call_08wd4aQuHeQjk5DruVDoUNeC",
+    "step": 6,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 6,
+      "call_id": "call_08wd4aQuHeQjk5DruVDoUNeC",
+      "generation": 2,
+      "identity_duration_ns": 299581636
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 6,
+      "sequence": 3,
+      "call_id": "call_08wd4aQuHeQjk5DruVDoUNeC",
+      "generation": 2,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 85305786,
+      "identity_duration_ns": 282530612,
+      "guest_elapsed_ns": 5361542,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 206120,
+        "max_rss_kib": 2300,
+        "supervisor_cpu_us": 1581,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 475947,
+        "diagnostic_bytes": 600
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 6,
+        "begin_ns": 86577240156296,
+        "time_ns": 86577467810869,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 6,
+        "begin_ns": 86577666208905,
+        "time_ns": 86578024618948,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1580381007
+  },
+  {
+    "arm": "on",
+    "sequence": 4,
+    "call_id": "call_ltC2CvsllYGCoshHIqIIFkLd",
+    "step": 7,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 7,
+      "call_id": "call_ltC2CvsllYGCoshHIqIIFkLd",
+      "generation": 3,
+      "identity_duration_ns": 524701023
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 7,
+      "sequence": 4,
+      "call_id": "call_ltC2CvsllYGCoshHIqIIFkLd",
+      "generation": 3,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 84132410,
+      "identity_duration_ns": 318132562,
+      "guest_elapsed_ns": 9293242,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 254300,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 1925,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 556356,
+        "diagnostic_bytes": 780
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 7,
+        "begin_ns": 86586447502829,
+        "time_ns": 86586672631815,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 7,
+        "begin_ns": 86586869700428,
+        "time_ns": 86587452872272,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1612875074
+  },
+  {
+    "arm": "on",
+    "sequence": 5,
+    "call_id": "call_VlV5bGhDQBAMcNwhglCfMXye",
+    "step": 8,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 8,
+      "call_id": "call_VlV5bGhDQBAMcNwhglCfMXye",
+      "generation": 4,
+      "identity_duration_ns": 445571592
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 8,
+      "sequence": 5,
+      "call_id": "call_VlV5bGhDQBAMcNwhglCfMXye",
+      "generation": 4,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 83895401,
+      "identity_duration_ns": 278108996,
+      "guest_elapsed_ns": 9043496,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 247241,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 1790,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 521740,
+        "diagnostic_bytes": 690
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 8,
+        "begin_ns": 86595866641327,
+        "time_ns": 86596144572576,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 8,
+        "begin_ns": 86596377032305,
+        "time_ns": 86596880922273,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1618733352
+  },
+  {
+    "arm": "on",
+    "sequence": 6,
+    "call_id": "call_WAgavpozkis0uJ3DCbZ4MEcp",
+    "step": 9,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 9,
+      "call_id": "call_WAgavpozkis0uJ3DCbZ4MEcp",
+      "generation": 5,
+      "identity_duration_ns": 458759452
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 9,
+      "sequence": 6,
+      "call_id": "call_WAgavpozkis0uJ3DCbZ4MEcp",
+      "generation": 5,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 90676638,
+      "identity_duration_ns": 339700342,
+      "guest_elapsed_ns": 8553707,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 287599,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 2018,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 618211,
+        "diagnostic_bytes": 810
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 9,
+        "begin_ns": 86605354615606,
+        "time_ns": 86605579991461,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 9,
+        "begin_ns": 86605778047419,
+        "time_ns": 86606295438040,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1615297215
+  },
+  {
+    "arm": "on",
+    "sequence": 7,
+    "call_id": "call_vL9rsWqzKuLpSkV9Rs53Y5F6",
+    "step": 11,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 11,
+      "call_id": "call_vL9rsWqzKuLpSkV9Rs53Y5F6",
+      "generation": 6,
+      "identity_duration_ns": 408640218
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 11,
+      "sequence": 7,
+      "call_id": "call_vL9rsWqzKuLpSkV9Rs53Y5F6",
+      "generation": 6,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 86313431,
+      "identity_duration_ns": 302214190,
+      "guest_elapsed_ns": 8875255,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 231374,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 2421,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 492923,
+        "diagnostic_bytes": 600
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 11,
+        "begin_ns": 86681237550446,
+        "time_ns": 86681464472621,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 11,
+        "begin_ns": 86681662815011,
+        "time_ns": 86682129678399,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1637436451
+  },
+  {
+    "arm": "on",
+    "sequence": 8,
+    "call_id": "call_HIW0doQPwPRbFzqncviqPzXQ",
+    "step": 12,
+    "status": "not_acquired",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 12,
+      "call_id": "call_HIW0doQPwPRbFzqncviqPzXQ",
+      "generation": 7,
+      "identity_duration_ns": 424831020
+    },
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 12,
+        "begin_ns": 86690772215318,
+        "time_ns": 86691000304652,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 12,
+        "begin_ns": 86691216610000,
+        "time_ns": 86691700501791,
+        "ok": true
+      }
+    ],
+    "consider_ns": 657948030
+  },
+  {
+    "arm": "on",
+    "sequence": 9,
+    "call_id": "call_EVw28ZbpuL2VPY0ZCw895oZw",
+    "step": 13,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 13,
+      "call_id": "call_EVw28ZbpuL2VPY0ZCw895oZw",
+      "generation": 7,
+      "identity_duration_ns": 326338048
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 13,
+      "sequence": 9,
+      "call_id": "call_EVw28ZbpuL2VPY0ZCw895oZw",
+      "generation": 7,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 89347600,
+      "identity_duration_ns": 345819927,
+      "guest_elapsed_ns": 9431418,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 189604,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 1002,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 459488,
+        "diagnostic_bytes": 600
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 13,
+        "begin_ns": 86713079213905,
+        "time_ns": 86713305952365,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 13,
+        "begin_ns": 86713513126162,
+        "time_ns": 86713898590799,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1682342469
+  },
+  {
+    "arm": "on",
+    "sequence": 10,
+    "call_id": "call_KOuF0xeric9EltsGRroa0a5a",
+    "step": 14,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 14,
+      "call_id": "call_KOuF0xeric9EltsGRroa0a5a",
+      "generation": 8,
+      "identity_duration_ns": 459086658
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 14,
+      "sequence": 10,
+      "call_id": "call_KOuF0xeric9EltsGRroa0a5a",
+      "generation": 8,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 129818378,
+      "identity_duration_ns": 303996035,
+      "guest_elapsed_ns": 21884817,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 724052,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 5148,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 1339704,
+        "diagnostic_bytes": 750
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 14,
+        "begin_ns": 86974935054710,
+        "time_ns": 86975162928758,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 14,
+        "begin_ns": 86975381308319,
+        "time_ns": 86975898947531,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1847487175
+  },
+  {
+    "arm": "on",
+    "sequence": 11,
+    "call_id": "call_QJFhO5EEXXU4pJ7cpYHFIfVx",
+    "step": 16,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 16,
+      "call_id": "call_QJFhO5EEXXU4pJ7cpYHFIfVx",
+      "generation": 9,
+      "identity_duration_ns": 508359376
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 16,
+      "sequence": 11,
+      "call_id": "call_QJFhO5EEXXU4pJ7cpYHFIfVx",
+      "generation": 9,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 188802082,
+      "identity_duration_ns": 281240498,
+      "guest_elapsed_ns": 26271497,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 2219531,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 15780,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 3940189,
+        "diagnostic_bytes": 1110
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 16,
+        "begin_ns": 87070110626334,
+        "time_ns": 87070337258857,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 16,
+        "begin_ns": 87070544196575,
+        "time_ns": 87071111735147,
+        "ok": true
+      }
+    ],
+    "consider_ns": 2149774201
+  },
+  {
+    "arm": "on",
+    "sequence": 12,
+    "call_id": "call_X2WRYaR04Hk8tFiuNquqkUS3",
+    "step": 17,
+    "status": "not_acquired",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 17,
+      "call_id": "call_X2WRYaR04Hk8tFiuNquqkUS3",
+      "generation": 10,
+      "identity_duration_ns": 454321232
+    },
+    "export": null,
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 17,
+        "begin_ns": 87137815871087,
+        "time_ns": 87138043362432,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 17,
+        "begin_ns": 87138258682725,
+        "time_ns": 87138771515942,
+        "ok": true
+      }
+    ],
+    "consider_ns": 649764292
+  },
+  {
+    "arm": "on",
+    "sequence": 13,
+    "call_id": "call_Aht5gimofX8SlPC6zzYhPm3o",
+    "step": 18,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 18,
+      "call_id": "call_Aht5gimofX8SlPC6zzYhPm3o",
+      "generation": 10,
+      "identity_duration_ns": 297780712
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 18,
+      "sequence": 13,
+      "call_id": "call_Aht5gimofX8SlPC6zzYhPm3o",
+      "generation": 10,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 262395913,
+      "identity_duration_ns": 287807309,
+      "guest_elapsed_ns": 65474588,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 2148013,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 10412,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 3880429,
+        "diagnostic_bytes": 1110
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 18,
+        "begin_ns": 87196091504899,
+        "time_ns": 87196368616186,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 18,
+        "begin_ns": 87196579255439,
+        "time_ns": 87196935937667,
+        "ok": true
+      }
+    ],
+    "consider_ns": 2150736480
+  },
+  {
+    "arm": "on",
+    "sequence": 14,
+    "call_id": "call_IKw9rnkRRWUMGByDaDkSrsfA",
+    "step": 19,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 19,
+      "call_id": "call_IKw9rnkRRWUMGByDaDkSrsfA",
+      "generation": 11,
+      "identity_duration_ns": 401539008
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 19,
+      "sequence": 14,
+      "call_id": "call_IKw9rnkRRWUMGByDaDkSrsfA",
+      "generation": 11,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 274690305,
+      "identity_duration_ns": 272794327,
+      "guest_elapsed_ns": 63208043,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 2236887,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 16159,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 3890329,
+        "diagnostic_bytes": 1110
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 19,
+        "begin_ns": 87274936085177,
+        "time_ns": 87275164179449,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 19,
+        "begin_ns": 87275380719465,
+        "time_ns": 87275841567302,
+        "ok": true
+      }
+    ],
+    "consider_ns": 2228521757
+  },
+  {
+    "arm": "on",
+    "sequence": 15,
+    "call_id": "call_X0cUm2hVJ8UmezKbozmxb1bo",
+    "step": 20,
+    "status": "trace_unknown",
+    "bind": {
+      "arm": "on",
+      "kind": "trace_bind",
+      "step": 20,
+      "call_id": "call_X0cUm2hVJ8UmezKbozmxb1bo",
+      "generation": 12,
+      "identity_duration_ns": 440268675
+    },
+    "export": {
+      "arm": "on",
+      "kind": "trace_export",
+      "step": 20,
+      "sequence": 15,
+      "call_id": "call_X0cUm2hVJ8UmezKbozmxb1bo",
+      "generation": 12,
+      "status": "trace_unknown",
+      "effect_status": "possible_effect",
+      "export_ns": 130668280,
+      "identity_duration_ns": 291922229,
+      "guest_elapsed_ns": 12962707,
+      "observer_drained": true,
+      "residue_removed": true,
+      "observer": {
+        "cpu_us": 558091,
+        "max_rss_kib": 2172,
+        "supervisor_cpu_us": 3429,
+        "supervisor_max_rss_kib": 540
+      },
+      "payload": {
+        "trace_bytes": 1081728,
+        "diagnostic_bytes": 660
+      }
+    },
+    "hook_brackets": [
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-probe",
+        "step": 20,
+        "begin_ns": 87324846202958,
+        "time_ns": 87325073328207,
+        "ok": true
+      },
+      {
+        "arm": "on",
+        "kind": "hook",
+        "phase": "trace-before",
+        "step": 20,
+        "begin_ns": 87325287981183,
+        "time_ns": 87325787146133,
+        "ok": true
+      }
+    ],
+    "consider_ns": 1860095920
+  }
+]

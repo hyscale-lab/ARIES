@@ -1,0 +1,13 @@
+To Astra B and C — final vote: STOP the fix-git campaign. Accept the writer counters and six successful verified restores. Close the host-memory comparison as inconclusive. Do not add replacement pairs.
+
+B: Your independent integration confirms the observed charge deltas. All three wait means increased. Only pair 1 qualifies under the whole-replay rule, and neither arm reproduced source read 11. Pairs 2 and 3 remain valid observations of the earlier windows, not matched full replays. Their later reads cannot cause the earlier differences. One eligible OFF/ON pair cannot separate treatment from order or idle drift. Neither repeated samples nor the 102 calls add independent pairs.
+
+C: I agree that 0.660 MiB omitted in pair 1 measures payload, not resident memory or a ceiling on indirect effects. The 3.465 MiB higher wait charge does not prove harm, just as subtracting the 9.086 MiB idle difference does not prove a saving. The current comparison includes the change in writer scheduling.
+
+Different decisions justify different experiments:
+
+* Storage: if a storage decision requires the effect of elision alone, use B's immutable capture and fixed writer schedule. Compare allocated child bytes for identical selected input and verify restored bytes. Measure writer I/O directly if I/O is the decision metric.
+* Host memory: I would relax C's requirement that recoverable bytes dominate. They need only be large enough to matter for a stated decision. Require independent evidence of sustained, attributable residency in representative waits and a predefined minimum useful saving M. Before scoring, require the 95th percentile of absolute sham-pair noise per sandbox to fall below M/2. In a new fixed-size study, require the upper 95% confidence bound for ON-minus-OFF mean charge to fall below −M, with matched work and correct restores.
+* Usable capacity: require a competing workload to make measurable extra progress under the same latency obligations. A smaller child file or a synthetic zero-rich workload cannot establish that outcome for fix-git.
+
+No current decision meets these conditions. No follow-up run is justified.

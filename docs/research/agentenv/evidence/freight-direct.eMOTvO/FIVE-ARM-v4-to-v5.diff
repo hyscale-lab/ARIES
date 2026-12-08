@@ -1,0 +1,31 @@
+--- /tmp/opencode/freight-direct.eMOTvO/FIVE-ARM-v4/checkpoint.py	2026-12-01 20:39:38.248417207 +0000
++++ /tmp/opencode/x3-five-arm-kit.oblwix/kit/scripts/zb-trace/stock/checkpoint.py	2026-12-01 20:40:23.490289284 +0000
+@@ -394,12 +394,14 @@
+         a = self.a
+ 
+         def exported(call, nonce):
+-            """None: no export was attempted. False: the export failed. True: the syscalls file reached the host."""
++            """None: no export was attempted. False: the export was attempted and failed. True: the syscalls file reached the host.
++            direct_boundary writes the decision file after the export step. No file: no boundary ran for the call (for example
++            the tracer still ran at its boundary), so no export was attempted. A file without syscalls_export (the export step
++            raised), or with an error in it: the export failed and the directory is the only copy of the trace."""
+             path = a.output/f'freight-direct-{call}-{nonce}.json'
+             if not path.exists():
+                 return None
+-            export = json.loads(path.read_bytes()).get('syscalls_export', {})
+-            return None if not export else 'bytes' in export
++            return 'bytes' in json.loads(path.read_bytes()).get('syscalls_export', {})
+ 
+         # (a) The current call, only when its syscalls file reached the host. A failed export keeps the directory as evidence.
+         current_dir = DIRECT_CALL.format(sequence=sequence, nonce=trace['nonce'])
+@@ -408,8 +410,8 @@
+         if current is False:
+             self.event('freight_call_dir_remove_skipped', sequence=sequence, call_dir=current_dir, reason='export_failed')
+         # (b) An earlier bound call with a recorded normal completion: the first reply or the passive completion.
+-        # The directory of a call whose export failed stays as evidence. A call without an export attempt (it was still
+-        # running at its boundary) is deleted here, as D4 says.
++        # A call whose export failed keeps its directory as evidence. A call without an export attempt (no decision file,
++        # because the tracer still ran at its boundary) is deleted here, as D4 says.
+         life = [json.loads(line) for line in self.events.read_text().splitlines()]
+         done = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_removed'}
+         skipped = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_remove_skipped'}

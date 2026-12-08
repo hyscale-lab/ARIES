@@ -1,0 +1,62 @@
+{
+  "denominator": 15,
+  "oracle_match": true,
+  "counts": {
+    "armed_kernel_attach_with_independent_vm_binding": 15,
+    "attach_not_established": 0,
+    "missing_observer": 0,
+    "explicit_attach_denial": 0,
+    "missing_trace_files": 0,
+    "positive_clipping_evidence": 1,
+    "lease_expired": 0,
+    "terminal_root_exit_matches": 14,
+    "bound_passive_completion": 1
+  },
+  "sequences": {
+    "armed_kernel_attach_with_independent_vm_binding": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "attach_not_established": [],
+    "missing_observer": [],
+    "explicit_attach_denial": [],
+    "missing_trace_files": [],
+    "positive_clipping_evidence": [
+      8
+    ],
+    "lease_expired": [],
+    "terminal_root_exit_matches": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "bound_passive_completion": [
+      12
+    ]
+  },
+  "scope": "Kernel PID is launcher evidence. Independent brackets bind the VM and pins, not every syscall."
+}

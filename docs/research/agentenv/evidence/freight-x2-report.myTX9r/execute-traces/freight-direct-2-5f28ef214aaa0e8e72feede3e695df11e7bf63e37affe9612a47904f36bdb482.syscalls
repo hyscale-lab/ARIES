@@ -1,0 +1,668 @@
+87    1796126712.327617 execve("/bin/bash", [...], 0x7fff34c74290 /* 6 vars */) = 0
+87    1796126712.362409 brk(NULL)       = 0x56403e249000
+87    1796126712.362678 mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7fd44647e000
+87    1796126712.362836 access("/etc/ld.so.preload", R_OK) = -1 ENOENT (No such file or directory)
+87    1796126712.363028 openat(AT_FDCWD</workspace>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+87    1796126712.363418 fstat(3</etc/ld.so.cache>, {st_mode=S_IFREG|0644, st_size=5907, ...}) = 0
+87    1796126712.363556 mmap(NULL, 5907, PROT_READ, MAP_PRIVATE, 3</etc/ld.so.cache>, 0) = 0x7fd44647c000
+87    1796126712.363651 close(3</etc/ld.so.cache>) = 0
+87    1796126712.363741 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libtinfo.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libtinfo.so.6.5>
+87    1796126712.363863 read(3</usr/lib/x86_64-linux-gnu/libtinfo.so.6.5>, ""..., 832) = 832
+87    1796126712.364455 fstat(3</usr/lib/x86_64-linux-gnu/libtinfo.so.6.5>, {st_mode=S_IFREG|0644, st_size=220464, ...}) = 0
+87    1796126712.364579 mmap(NULL, 219456, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libtinfo.so.6.5>, 0) = 0x7fd446446000
+87    1796126712.364674 mmap(0x7fd446455000, 81920, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libtinfo.so.6.5>, 0xf000) = 0x7fd446455000
+87    1796126712.364784 mmap(0x7fd446469000, 57344, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libtinfo.so.6.5>, 0x23000) = 0x7fd446469000
+87    1796126712.364879 mmap(0x7fd446477000, 20480, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libtinfo.so.6.5>, 0x31000) = 0x7fd446477000
+87    1796126712.365877 close(3</usr/lib/x86_64-linux-gnu/libtinfo.so.6.5>) = 0
+87    1796126712.366065 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+87    1796126712.366225 read(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 832) = 832
+87    1796126712.366322 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+87    1796126712.366416 fstat(3</usr/lib/x86_64-linux-gnu/libc.so.6>, {st_mode=S_IFREG|0755, st_size=1995216, ...}) = 0
+87    1796126712.366554 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+87    1796126712.366657 mmap(NULL, 2047568, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0) = 0x7fd446252000
+87    1796126712.366759 mmap(0x7fd44627a000, 1454080, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x28000) = 0x7fd44627a000
+87    1796126712.366857 mmap(0x7fd4463dd000, 352256, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x18b000) = 0x7fd4463dd000
+87    1796126712.366953 mmap(0x7fd446433000, 24576, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x1e0000) = 0x7fd446433000
+87    1796126712.367127 mmap(0x7fd446439000, 52816, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS, -1, 0) = 0x7fd446439000
+87    1796126712.367258 close(3</usr/lib/x86_64-linux-gnu/libc.so.6>) = 0
+87    1796126712.367371 mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7fd446250000
+87    1796126712.367506 arch_prctl(ARCH_SET_FS, 0x7fd446250b80) = 0
+87    1796126712.367568 set_tid_address(0x7fd446250e50) = 87
+87    1796126712.367636 set_robust_list(0x7fd446250e60, 24) = 0
+87    1796126712.367695 rseq(0x7fd446250ac0, 0x20, 0, 0x53053053) = 0
+87    1796126712.367965 mprotect(0x7fd446433000, 16384, PROT_READ) = 0
+87    1796126712.368285 mprotect(0x7fd446477000, 16384, PROT_READ) = 0
+87    1796126712.368924 mprotect(0x564019323000, 16384, PROT_READ) = 0
+87    1796126712.369075 mprotect(0x7fd4464bc000, 8192, PROT_READ) = 0
+87    1796126712.369268 prlimit64(0, RLIMIT_STACK, NULL, {rlim_cur=8192*1024, rlim_max=RLIM64_INFINITY}) = 0
+87    1796126712.369498 munmap(0x7fd44647c000, 5907) = 0
+87    1796126712.369755 openat(AT_FDCWD</workspace>, "/dev/tty", O_RDWR|O_NONBLOCK) = -1 ENXIO (No such device or address)
+87    1796126712.369990 ioctl(0<pipe:[3635]>, TCGETS, 0x7ffc3fbfaa90) = -1 ENOTTY (Inappropriate ioctl for device)
+87    1796126712.370178 getrandom(""..., 8, GRND_NONBLOCK) = 8
+87    1796126712.370263 brk(NULL)       = 0x56403e249000
+87    1796126712.370335 brk(0x56403e26a000) = 0x56403e26a000
+87    1796126712.370466 getuid()        = 0
+87    1796126712.370535 getgid()        = 0
+87    1796126712.370609 geteuid()       = 0
+87    1796126712.370682 getegid()       = 0
+87    1796126712.370782 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.371025 rt_sigaction(SIGCHLD, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=0}, 8) = 0
+87    1796126712.371122 rt_sigaction(SIGCHLD, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.371211 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=0}, 8) = 0
+87    1796126712.371298 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.371376 rt_sigaction(SIGQUIT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=0}, 8) = 0
+87    1796126712.371459 rt_sigaction(SIGQUIT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.371563 rt_sigaction(SIGTSTP, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=0}, 8) = 0
+87    1796126712.371652 rt_sigaction(SIGTSTP, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.371744 rt_sigaction(SIGTTIN, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=0}, 8) = 0
+87    1796126712.371830 rt_sigaction(SIGTTIN, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.371916 rt_sigaction(SIGTTOU, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=0}, 8) = 0
+87    1796126712.372002 rt_sigaction(SIGTTOU, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.372141 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.372221 rt_sigaction(SIGQUIT, {sa_handler=SIG_IGN, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.372315 uname({sysname="Linux", nodename="runc", ...}) = 0
+87    1796126712.372548 getcwd("/workspace", 4096) = 11
+87    1796126712.372641 getpid()        = 87
+87    1796126712.372724 getppid()       = 80
+87    1796126712.372818 socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK, 0) = 3<UNIX-STREAM:[2875]>
+87    1796126712.373397 connect(3<UNIX-STREAM:[2875]>, {sa_family=AF_UNIX, sun_path="/var/run/nscd/socket"}, 110) = -1 ENOENT (No such file or directory)
+87    1796126712.373632 close(3<UNIX-STREAM:[2875]>) = 0
+87    1796126712.373835 socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK, 0) = 3<UNIX-STREAM:[2876]>
+87    1796126712.373982 connect(3<UNIX-STREAM:[2876]>, {sa_family=AF_UNIX, sun_path="/var/run/nscd/socket"}, 110) = -1 ENOENT (No such file or directory)
+87    1796126712.374218 close(3<UNIX-STREAM:[2876]>) = 0
+87    1796126712.374354 newfstatat(AT_FDCWD</workspace>, "/etc/nsswitch.conf", {st_mode=S_IFREG|0644, st_size=494, ...}, 0) = 0
+87    1796126712.374455 newfstatat(AT_FDCWD</workspace>, "/", {st_mode=S_IFDIR|0755, st_size=4096, ...}, 0) = 0
+87    1796126712.374555 openat(AT_FDCWD</workspace>, "/etc/nsswitch.conf", O_RDONLY|O_CLOEXEC) = 3</etc/nsswitch.conf>
+87    1796126712.374674 fstat(3</etc/nsswitch.conf>, {st_mode=S_IFREG|0644, st_size=494, ...}) = 0
+87    1796126712.374809 read(3</etc/nsswitch.conf>, ""..., 4096) = 494
+87    1796126712.375413 read(3</etc/nsswitch.conf>, "", 4096) = 0
+87    1796126712.375569 fstat(3</etc/nsswitch.conf>, {st_mode=S_IFREG|0644, st_size=494, ...}) = 0
+87    1796126712.375675 close(3</etc/nsswitch.conf>) = 0
+87    1796126712.375764 openat(AT_FDCWD</workspace>, "/etc/passwd", O_RDONLY|O_CLOEXEC) = 3</etc/passwd>
+87    1796126712.375877 fstat(3</etc/passwd>, {st_mode=S_IFREG|0644, st_size=839, ...}) = 0
+87    1796126712.375975 lseek(3</etc/passwd>, 0, SEEK_SET) = 0
+87    1796126712.376067 read(3</etc/passwd>, ""..., 4096) = 839
+87    1796126712.376162 close(3</etc/passwd>) = 0
+87    1796126712.376308 getpid()        = 87
+87    1796126712.376383 getppid()       = 80
+87    1796126712.376451 getpid()        = 87
+87    1796126712.376517 getppid()       = 80
+87    1796126712.376712 getpgrp()       = 80
+87    1796126712.376785 ioctl(2<pipe:[3637]>, TIOCGPGRP, 0x7ffc3fbfa9e4) = -1 ENOTTY (Inappropriate ioctl for device)
+87    1796126712.376950 rt_sigaction(SIGCHLD, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.377073 ioctl(2<pipe:[3637]>, TIOCGPGRP, 0x7ffc3fbfa9c4) = -1 ENOTTY (Inappropriate ioctl for device)
+87    1796126712.377168 prlimit64(0, RLIMIT_NPROC, NULL, {rlim_cur=15745, rlim_max=15745}) = 0
+87    1796126712.377335 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.377487 openat(AT_FDCWD</workspace>, "/etc/profile", O_RDONLY) = 3</etc/profile>
+87    1796126712.377619 fstat(3</etc/profile>, {st_mode=S_IFREG|0644, st_size=828, ...}) = 0
+87    1796126712.377737 read(3</etc/profile>, ""..., 828) = 828
+87    1796126712.378227 close(3</etc/profile>) = 0
+87    1796126712.378367 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.378704 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.378822 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.378921 pipe2([...], 0) = 0
+87    1796126712.379035 rt_sigprocmask(SIG_BLOCK, [CHLD], [], 8) = 0
+87    1796126712.379186 rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+87    1796126712.379286 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.379364 rt_sigprocmask(SIG_BLOCK, [INT TERM CHLD], [], 8) = 0
+87    1796126712.379461 rt_sigprocmask(SIG_BLOCK, ~[], [INT TERM CHLD], 8) = 0
+87    1796126712.379550 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7fd446250e50) = 88
+88    1796126712.379816 set_robust_list(0x7fd446250e60, 24 <unfinished ...>
+87    1796126712.379855 rt_sigprocmask(SIG_SETMASK, [INT TERM CHLD], NULL, 8) = 0
+88    1796126712.379919 <... set_robust_list resumed>) = 0
+88    1796126712.380041 rt_sigprocmask(SIG_SETMASK, [INT TERM CHLD],  <unfinished ...>
+87    1796126712.380081 rt_sigprocmask(SIG_SETMASK, [],  <unfinished ...>
+88    1796126712.380113 <... rt_sigprocmask resumed>NULL, 8) = 0
+87    1796126712.380137 <... rt_sigprocmask resumed>NULL, 8) = 0
+87    1796126712.380197 rt_sigaction(SIGCHLD, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0},  <unfinished ...>
+88    1796126712.380234 getpid( <unfinished ...>
+87    1796126712.380257 <... rt_sigaction resumed>{sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.380315 <... getpid resumed>) = 88
+87    1796126712.380343 close(4<pipe:[2877]> <unfinished ...>
+88    1796126712.380437 rt_sigprocmask(SIG_SETMASK, [],  <unfinished ...>
+87    1796126712.380473 <... close resumed>) = 0
+88    1796126712.380497 <... rt_sigprocmask resumed>NULL, 8) = 0
+88    1796126712.380545 rt_sigaction(SIGTSTP, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0},  <unfinished ...>
+87    1796126712.380590 rt_sigprocmask(SIG_BLOCK, [INT],  <unfinished ...>
+88    1796126712.380621 <... rt_sigaction resumed>{sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.380652 <... rt_sigprocmask resumed>[], 8) = 0
+88    1796126712.380681 rt_sigaction(SIGTTIN, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0},  <unfinished ...>
+87    1796126712.380731 read(3<pipe:[2877]>,  <unfinished ...>
+88    1796126712.380766 <... rt_sigaction resumed>{sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.380821 rt_sigaction(SIGTTOU, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.380947 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.381043 rt_sigaction(SIGQUIT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_IGN, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.381132 rt_sigaction(SIGCHLD, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.381224 rt_sigaction(SIGCHLD, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.381340 rt_sigaction(SIGINT, {sa_handler=0x564019277640, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.381432 dup2(4<pipe:[2877]>, 1<pipe:[3636]>) = 1<pipe:[2877]>
+88    1796126712.381736 close(4<pipe:[2877]>) = 0
+88    1796126712.381811 close(3<pipe:[2877]>) = 0
+88    1796126712.382102 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+88    1796126712.382311 newfstatat(AT_FDCWD</workspace>, ".", {st_mode=S_IFDIR|0755, st_size=4096, ...}, 0) = 0
+88    1796126712.382440 newfstatat(AT_FDCWD</workspace>, "/usr/local/bin/id", 0x7ffc3fbf9b40, 0) = -1 ENOENT (No such file or directory)
+88    1796126712.382544 newfstatat(AT_FDCWD</workspace>, "/usr/local/sbin/id", 0x7ffc3fbf9b40, 0) = -1 ENOENT (No such file or directory)
+88    1796126712.382643 newfstatat(AT_FDCWD</workspace>, "/usr/local/bin/id", 0x7ffc3fbf9b40, 0) = -1 ENOENT (No such file or directory)
+88    1796126712.382726 newfstatat(AT_FDCWD</workspace>, "/usr/sbin/id", 0x7ffc3fbf9b40, 0) = -1 ENOENT (No such file or directory)
+88    1796126712.382822 newfstatat(AT_FDCWD</workspace>, "/usr/bin/id", {st_mode=S_IFREG|0755, st_size=51656, ...}, 0) = 0
+88    1796126712.383030 newfstatat(AT_FDCWD</workspace>, "/usr/bin/id", {st_mode=S_IFREG|0755, st_size=51656, ...}, 0) = 0
+88    1796126712.383153 geteuid()       = 0
+88    1796126712.383223 getegid()       = 0
+88    1796126712.383297 getuid()        = 0
+88    1796126712.383357 getgid()        = 0
+88    1796126712.383430 access("/usr/bin/id", X_OK) = 0
+88    1796126712.383519 newfstatat(AT_FDCWD</workspace>, "/usr/bin/id", {st_mode=S_IFREG|0755, st_size=51656, ...}, 0) = 0
+88    1796126712.383616 geteuid()       = 0
+88    1796126712.383700 getegid()       = 0
+88    1796126712.383792 getuid()        = 0
+88    1796126712.383879 getgid()        = 0
+88    1796126712.383940 access("/usr/bin/id", R_OK) = 0
+88    1796126712.384099 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019277640, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.384197 rt_sigaction(SIGQUIT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.384276 rt_sigaction(SIGCHLD, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+88    1796126712.384362 execve("/usr/bin/id", [...], 0x56403e255920 /* 9 vars */) = 0
+88    1796126712.385519 brk(NULL)       = 0x558a4c576000
+88    1796126712.385790 mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7fccf614d000
+88    1796126712.385898 access("/etc/ld.so.preload", R_OK) = -1 ENOENT (No such file or directory)
+88    1796126712.385996 openat(AT_FDCWD</workspace>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+88    1796126712.386137 fstat(3</etc/ld.so.cache>, {st_mode=S_IFREG|0644, st_size=5907, ...}) = 0
+88    1796126712.386220 mmap(NULL, 5907, PROT_READ, MAP_PRIVATE, 3</etc/ld.so.cache>, 0) = 0x7fccf614b000
+88    1796126712.386311 close(3</etc/ld.so.cache>) = 0
+88    1796126712.386400 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libselinux.so.1", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>
+88    1796126712.386506 read(3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, ""..., 832) = 832
+88    1796126712.386824 fstat(3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, {st_mode=S_IFREG|0644, st_size=202984, ...}) = 0
+88    1796126712.386915 mmap(NULL, 210640, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, 0) = 0x7fccf6117000
+88    1796126712.387021 mmap(0x7fccf611e000, 131072, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, 0x7000) = 0x7fccf611e000
+88    1796126712.387138 mmap(0x7fccf613e000, 36864, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, 0x27000) = 0x7fccf613e000
+88    1796126712.387235 mmap(0x7fccf6147000, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, 0x30000) = 0x7fccf6147000
+88    1796126712.400129 mmap(0x7fccf6149000, 5840, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS, -1, 0) = 0x7fccf6149000
+88    1796126712.400347 close(3</usr/lib/x86_64-linux-gnu/libselinux.so.1>) = 0
+88    1796126712.400471 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+88    1796126712.400610 read(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 832) = 832
+88    1796126712.400704 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+88    1796126712.400794 fstat(3</usr/lib/x86_64-linux-gnu/libc.so.6>, {st_mode=S_IFREG|0755, st_size=1995216, ...}) = 0
+88    1796126712.400914 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+88    1796126712.401016 mmap(NULL, 2047568, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0) = 0x7fccf5f23000
+88    1796126712.401124 mmap(0x7fccf5f4b000, 1454080, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x28000) = 0x7fccf5f4b000
+88    1796126712.401226 mmap(0x7fccf60ae000, 352256, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x18b000) = 0x7fccf60ae000
+88    1796126712.401324 mmap(0x7fccf6104000, 24576, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x1e0000) = 0x7fccf6104000
+88    1796126712.401476 mmap(0x7fccf610a000, 52816, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS, -1, 0) = 0x7fccf610a000
+88    1796126712.401627 close(3</usr/lib/x86_64-linux-gnu/libc.so.6>) = 0
+88    1796126712.401727 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libpcre2-8.so.0", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>
+88    1796126712.401866 read(3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, ""..., 832) = 832
+88    1796126712.402267 fstat(3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, {st_mode=S_IFREG|0644, st_size=711216, ...}) = 0
+88    1796126712.402367 mmap(NULL, 713544, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, 0) = 0x7fccf5e74000
+88    1796126712.402484 mmap(0x7fccf5e77000, 503808, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, 0x3000) = 0x7fccf5e77000
+88    1796126712.402617 mmap(0x7fccf5ef2000, 192512, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, 0x7e000) = 0x7fccf5ef2000
+88    1796126712.402720 mmap(0x7fccf5f21000, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, 0xac000) = 0x7fccf5f21000
+88    1796126712.429823 close(3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>) = 0
+88    1796126712.430159 mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7fccf5e72000
+88    1796126712.430393 arch_prctl(ARCH_SET_FS, 0x7fccf5e73280) = 0
+88    1796126712.430468 set_tid_address(0x7fccf5e73550) = 88
+88    1796126712.430533 set_robust_list(0x7fccf5e73560, 24) = 0
+88    1796126712.430594 rseq(0x7fccf5e730e0, 0x20, 0, 0x53053053) = 0
+88    1796126712.430831 mprotect(0x7fccf6104000, 16384, PROT_READ) = 0
+88    1796126712.430943 mprotect(0x7fccf5f21000, 4096, PROT_READ) = 0
+88    1796126712.431143 mprotect(0x7fccf6147000, 4096, PROT_READ) = 0
+88    1796126712.431254 mprotect(0x558a37366000, 4096, PROT_READ) = 0
+88    1796126712.431341 mprotect(0x7fccf618b000, 8192, PROT_READ) = 0
+88    1796126712.431446 prlimit64(0, RLIMIT_STACK, NULL, {rlim_cur=8192*1024, rlim_max=RLIM64_INFINITY}) = 0
+88    1796126712.431583 munmap(0x7fccf614b000, 5907) = 0
+88    1796126712.431717 statfs("/sys/fs/selinux", {f_type=SYSFS_MAGIC, f_bsize=4096, f_blocks=0, f_bfree=0, f_bavail=0, f_files=0, f_ffree=0, f_fsid={val=[...]}, f_namelen=255, f_frsize=4096, f_flags=ST_VALID|ST_RDONLY|ST_NOSUID|ST_NODEV|ST_NOEXEC|ST_RELATIME}) = 0
+88    1796126712.431866 statfs("/selinux", 0x7ffedeb218f0) = -1 ENOENT (No such file or directory)
+88    1796126712.431968 getrandom(""..., 8, GRND_NONBLOCK) = 8
+88    1796126712.432059 brk(NULL)       = 0x558a4c576000
+88    1796126712.432123 brk(0x558a4c597000) = 0x558a4c597000
+88    1796126712.432227 openat(AT_FDCWD</workspace>, "/proc/filesystems", O_RDONLY|O_CLOEXEC) = 3</proc/filesystems>
+88    1796126712.432357 fstat(3</proc/filesystems>, {st_mode=S_IFREG|0444, st_size=0, ...}) = 0
+88    1796126712.432443 read(3</proc/filesystems>, ""..., 1024) = 367
+88    1796126712.432555 close(3</proc/filesystems>) = 0
+88    1796126712.432631 openat(AT_FDCWD</workspace>, "/proc/mounts", O_RDONLY|O_CLOEXEC) = 3</proc/88/mounts>
+88    1796126712.432812 fstat(3</proc/88/mounts>, {st_mode=S_IFREG|0444, st_size=0, ...}) = 0
+88    1796126712.432898 read(3</proc/88/mounts>, ""..., 1024) = 936
+88    1796126712.433055 read(3</proc/88/mounts>, "", 1024) = 0
+88    1796126712.433135 close(3</proc/88/mounts>) = 0
+88    1796126712.433217 access("/etc/selinux/config", F_OK) = -1 ENOENT (No such file or directory)
+88    1796126712.433355 geteuid()       = 0
+88    1796126712.433461 fstat(1<pipe:[2877]>, {st_mode=S_IFIFO|0600, st_size=0, ...}) = 0
+88    1796126712.433582 write(1<pipe:[2877]>, ""..., 2) = 2
+87    1796126712.433676 <... read resumed>""..., 4096) = 2
+88    1796126712.433723 close(1<pipe:[2877]> <unfinished ...>
+87    1796126712.433760 read(3<pipe:[2877]>,  <unfinished ...>
+88    1796126712.433791 <... close resumed>) = 0
+87    1796126712.433811 <... read resumed>"", 4096) = 0
+88    1796126712.433832 close(2<pipe:[3637]> <unfinished ...>
+87    1796126712.433938 close(3<pipe:[2877]> <unfinished ...>
+88    1796126712.433976 <... close resumed>) = 0
+87    1796126712.433997 <... close resumed>) = 0
+87    1796126712.434061 rt_sigprocmask(SIG_SETMASK, [],  <unfinished ...>
+88    1796126712.434093 exit_group(0 <unfinished ...>
+87    1796126712.434127 <... rt_sigprocmask resumed>NULL, 8) = 0
+88    1796126712.434148 <... exit_group resumed>) = ?
+87    1796126712.434169 rt_sigprocmask(SIG_BLOCK, [CHLD], [], 8) = 0
+87    1796126712.434231 rt_sigaction(SIGINT, {sa_handler=0x564019250e60, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.434337 wait4(-1,  <unfinished ...>
+88    1796126712.434363 +++ exited with 0 +++
+87    1796126712.434417 <... wait4 resumed>[{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 88
+87    1796126712.434478 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019250e60, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.434559 rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+87    1796126712.434655 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=88, si_uid=0, si_status=0, si_utime=0, si_stime=0} ---
+87    1796126712.434718 wait4(-1, 0x7ffc3fbf97d0, WNOHANG, NULL) = -1 ECHILD (No child processes)
+87    1796126712.434790 rt_sigreturn({mask=[]}) = 0
+87    1796126712.435193 newfstatat(AT_FDCWD</workspace>, "/etc/profile.d", {st_mode=S_IFDIR|0755, st_size=4096, ...}, 0) = 0
+87    1796126712.435427 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.435551 pipe2([...], 0) = 0
+87    1796126712.435639 rt_sigprocmask(SIG_BLOCK, [CHLD], [], 8) = 0
+87    1796126712.435710 rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+87    1796126712.435775 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.435839 rt_sigprocmask(SIG_BLOCK, [INT TERM CHLD], [], 8) = 0
+87    1796126712.435909 rt_sigprocmask(SIG_BLOCK, ~[], [INT TERM CHLD], 8) = 0
+87    1796126712.435978 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7fd446250e50) = 89
+89    1796126712.436222 set_robust_list(0x7fd446250e60, 24 <unfinished ...>
+87    1796126712.436253 rt_sigprocmask(SIG_SETMASK, [INT TERM CHLD],  <unfinished ...>
+89    1796126712.436286 <... set_robust_list resumed>) = 0
+87    1796126712.436308 <... rt_sigprocmask resumed>NULL, 8) = 0
+89    1796126712.436330 rt_sigprocmask(SIG_SETMASK, [INT TERM CHLD],  <unfinished ...>
+87    1796126712.436438 rt_sigprocmask(SIG_SETMASK, [],  <unfinished ...>
+89    1796126712.436476 <... rt_sigprocmask resumed>NULL, 8) = 0
+87    1796126712.436502 <... rt_sigprocmask resumed>NULL, 8) = 0
+87    1796126712.436536 rt_sigaction(SIGCHLD, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0},  <unfinished ...>
+89    1796126712.436567 getpid( <unfinished ...>
+87    1796126712.436589 <... rt_sigaction resumed>{sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.436617 <... getpid resumed>) = 89
+87    1796126712.436638 close(4<pipe:[3722]> <unfinished ...>
+89    1796126712.436676 rt_sigprocmask(SIG_SETMASK, [],  <unfinished ...>
+87    1796126712.436704 <... close resumed>) = 0
+89    1796126712.436726 <... rt_sigprocmask resumed>NULL, 8) = 0
+87    1796126712.436747 rt_sigprocmask(SIG_BLOCK, [INT], [], 8) = 0
+89    1796126712.436805 rt_sigaction(SIGTSTP, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0},  <unfinished ...>
+87    1796126712.436834 read(3<pipe:[3722]>,  <unfinished ...>
+89    1796126712.436867 <... rt_sigaction resumed>{sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.436916 rt_sigaction(SIGTTIN, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.436995 rt_sigaction(SIGTTOU, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.437112 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.437199 rt_sigaction(SIGQUIT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_IGN, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.437272 rt_sigaction(SIGCHLD, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.437359 rt_sigaction(SIGCHLD, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.437462 rt_sigaction(SIGINT, {sa_handler=0x564019277640, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.437556 dup2(4<pipe:[3722]>, 1<pipe:[3636]>) = 1<pipe:[3722]>
+89    1796126712.437805 close(4<pipe:[3722]>) = 0
+89    1796126712.437875 close(3<pipe:[3722]>) = 0
+89    1796126712.438083 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+89    1796126712.438218 newfstatat(AT_FDCWD</workspace>, ".", {st_mode=S_IFDIR|0755, st_size=4096, ...}, 0) = 0
+89    1796126712.438382 newfstatat(AT_FDCWD</workspace>, "/usr/local/sbin/run-parts", 0x7ffc3fbf9aa0, 0) = -1 ENOENT (No such file or directory)
+89    1796126712.438479 newfstatat(AT_FDCWD</workspace>, "/usr/local/bin/run-parts", 0x7ffc3fbf9aa0, 0) = -1 ENOENT (No such file or directory)
+89    1796126712.438576 newfstatat(AT_FDCWD</workspace>, "/usr/sbin/run-parts", 0x7ffc3fbf9aa0, 0) = -1 ENOENT (No such file or directory)
+89    1796126712.438679 newfstatat(AT_FDCWD</workspace>, "/usr/bin/run-parts", {st_mode=S_IFREG|0755, st_size=27392, ...}, 0) = 0
+89    1796126712.438777 newfstatat(AT_FDCWD</workspace>, "/usr/bin/run-parts", {st_mode=S_IFREG|0755, st_size=27392, ...}, 0) = 0
+89    1796126712.438884 geteuid()       = 0
+89    1796126712.438946 getegid()       = 0
+89    1796126712.439005 getuid()        = 0
+89    1796126712.439083 getgid()        = 0
+89    1796126712.439143 access("/usr/bin/run-parts", X_OK) = 0
+89    1796126712.439224 newfstatat(AT_FDCWD</workspace>, "/usr/bin/run-parts", {st_mode=S_IFREG|0755, st_size=27392, ...}, 0) = 0
+89    1796126712.439330 geteuid()       = 0
+89    1796126712.439392 getegid()       = 0
+89    1796126712.439452 getuid()        = 0
+89    1796126712.439512 getgid()        = 0
+89    1796126712.439596 access("/usr/bin/run-parts", R_OK) = 0
+89    1796126712.439741 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019277640, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.439837 rt_sigaction(SIGQUIT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.439912 rt_sigaction(SIGCHLD, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+89    1796126712.439991 execve("/usr/bin/run-parts", [...], 0x56403e255920 /* 9 vars */) = 0
+89    1796126712.441301 brk(NULL)       = 0x55fade288000
+89    1796126712.441529 mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f1f966f0000
+89    1796126712.441634 access("/etc/ld.so.preload", R_OK) = -1 ENOENT (No such file or directory)
+89    1796126712.441740 openat(AT_FDCWD</workspace>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+89    1796126712.441850 fstat(3</etc/ld.so.cache>, {st_mode=S_IFREG|0644, st_size=5907, ...}) = 0
+89    1796126712.441943 mmap(NULL, 5907, PROT_READ, MAP_PRIVATE, 3</etc/ld.so.cache>, 0) = 0x7f1f966ee000
+89    1796126712.442044 close(3</etc/ld.so.cache>) = 0
+89    1796126712.442131 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+89    1796126712.442238 read(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 832) = 832
+89    1796126712.442323 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+89    1796126712.442401 fstat(3</usr/lib/x86_64-linux-gnu/libc.so.6>, {st_mode=S_IFREG|0755, st_size=1995216, ...}) = 0
+89    1796126712.442479 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+89    1796126712.442556 mmap(NULL, 2047568, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0) = 0x7f1f964fa000
+89    1796126712.442640 mmap(0x7f1f96522000, 1454080, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x28000) = 0x7f1f96522000
+89    1796126712.442728 mmap(0x7f1f96685000, 352256, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x18b000) = 0x7f1f96685000
+89    1796126712.442827 mmap(0x7f1f966db000, 24576, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x1e0000) = 0x7f1f966db000
+89    1796126712.442948 mmap(0x7f1f966e1000, 52816, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS, -1, 0) = 0x7f1f966e1000
+89    1796126712.443092 close(3</usr/lib/x86_64-linux-gnu/libc.so.6>) = 0
+89    1796126712.443204 mmap(NULL, 12288, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f1f964f7000
+89    1796126712.443323 arch_prctl(ARCH_SET_FS, 0x7f1f964f7740) = 0
+89    1796126712.443387 set_tid_address(0x7f1f964f7a10) = 89
+89    1796126712.443443 set_robust_list(0x7f1f964f7a20, 24) = 0
+89    1796126712.443506 rseq(0x7f1f964f7680, 0x20, 0, 0x53053053) = 0
+89    1796126712.443643 mprotect(0x7f1f966db000, 16384, PROT_READ) = 0
+89    1796126712.443755 mprotect(0x55faa6872000, 4096, PROT_READ) = 0
+89    1796126712.443833 mprotect(0x7f1f9672e000, 8192, PROT_READ) = 0
+89    1796126712.443927 prlimit64(0, RLIMIT_STACK, NULL, {rlim_cur=8192*1024, rlim_max=RLIM64_INFINITY}) = 0
+89    1796126712.444026 munmap(0x7f1f966ee000, 5907) = 0
+89    1796126712.444130 umask(022)      = 022
+89    1796126712.444197 getrandom(""..., 8, GRND_NONBLOCK) = 8
+89    1796126712.444270 brk(NULL)       = 0x55fade288000
+89    1796126712.444336 brk(0x55fade2a9000) = 0x55fade2a9000
+89    1796126712.444446 rt_sigaction(SIGCHLD, {sa_handler=0x55faa686f790, sa_mask=[], sa_flags=SA_RESTORER|SA_NOCLDSTOP, sa_restorer=0x7f1f96539df0}, NULL, 8) = 0
+89    1796126712.444521 rt_sigprocmask(SIG_BLOCK, [CHLD], NULL, 8) = 0
+89    1796126712.444656 openat(AT_FDCWD</workspace>, "/etc/profile.d", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3</etc/profile.d>
+89    1796126712.444786 fstat(3</etc/profile.d>, {st_mode=S_IFDIR|0755, st_size=4096, ...}) = 0
+89    1796126712.444892 getdents64(3</etc/profile.d>, 0x55fade289f30 /* 3 entries */, 32768) = 96
+89    1796126712.445894 getdents64(3</etc/profile.d>, 0x55fade289f30 /* 0 entries */, 32768) = 0
+89    1796126712.446026 newfstatat(AT_FDCWD</workspace>, "/etc/profile.d/99-aries-codex-tools.sh", {st_mode=S_IFREG|0644, st_size=405, ...}, 0) = 0
+89    1796126712.446162 newfstatat(AT_FDCWD</workspace>, "/etc/profile.d/99-aries-codex-tools.sh", {st_mode=S_IFREG|0644, st_size=405, ...}, 0) = 0
+89    1796126712.446252 access("/etc/profile.d/99-aries-codex-tools.sh", X_OK) = -1 EACCES (Permission denied)
+89    1796126712.446325 access("/etc/profile.d/99-aries-codex-tools.sh", R_OK) = 0
+89    1796126712.446406 fstat(1<pipe:[3722]>, {st_mode=S_IFIFO|0600, st_size=0, ...}) = 0
+89    1796126712.446571 write(1<pipe:[3722]>, ""..., 39) = 39
+87    1796126712.446678 <... read resumed>""..., 4096) = 39
+89    1796126712.446718 exit_group(0 <unfinished ...>
+87    1796126712.446741 read(3<pipe:[3722]>,  <unfinished ...>
+89    1796126712.446777 <... exit_group resumed>) = ?
+87    1796126712.446928 <... read resumed>"", 4096) = 0
+89    1796126712.446956 +++ exited with 0 +++
+87    1796126712.446974 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=89, si_uid=0, si_status=0, si_utime=0, si_stime=0} ---
+87    1796126712.447030 wait4(-1, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], WNOHANG, NULL) = 89
+87    1796126712.447125 wait4(-1, 0x7ffc3fbf8810, WNOHANG, NULL) = -1 ECHILD (No child processes)
+87    1796126712.447196 rt_sigreturn({mask=[INT]}) = 0
+87    1796126712.447262 close(3<pipe:[3722]>) = 0
+87    1796126712.447345 rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+87    1796126712.447411 rt_sigprocmask(SIG_BLOCK, [CHLD], [], 8) = 0
+87    1796126712.447488 rt_sigaction(SIGINT, {sa_handler=0x564019250e60, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.447568 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019250e60, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.447646 rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+87    1796126712.447747 faccessat2(AT_FDCWD</workspace>, "/etc/profile.d/99-aries-codex-tools.sh", R_OK, AT_EACCESS) = 0
+87    1796126712.447858 openat(AT_FDCWD</workspace>, "/etc/profile.d/99-aries-codex-tools.sh", O_RDONLY) = 3</etc/profile.d/99-aries-codex-tools.sh>
+87    1796126712.447956 fstat(3</etc/profile.d/99-aries-codex-tools.sh>, {st_mode=S_IFREG|0644, st_size=405, ...}) = 0
+87    1796126712.448062 read(3</etc/profile.d/99-aries-codex-tools.sh>, ""..., 405) = 405
+87    1796126712.448597 close(3</etc/profile.d/99-aries-codex-tools.sh>) = 0
+87    1796126712.448715 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.448871 openat(AT_FDCWD</workspace>, "/root/.bash_profile", O_RDONLY) = -1 ENOENT (No such file or directory)
+87    1796126712.449005 openat(AT_FDCWD</workspace>, "/root/.bash_login", O_RDONLY) = -1 ENOENT (No such file or directory)
+87    1796126712.449141 openat(AT_FDCWD</workspace>, "/root/.profile", O_RDONLY) = 3</root/.profile>
+87    1796126712.449253 fstat(3</root/.profile>, {st_mode=S_IFREG|0644, st_size=132, ...}) = 0
+87    1796126712.449332 read(3</root/.profile>, ""..., 132) = 132
+87    1796126712.449746 close(3</root/.profile>) = 0
+87    1796126712.449836 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.449958 newfstatat(AT_FDCWD</workspace>, "/root/.bashrc", {st_mode=S_IFREG|0644, st_size=607, ...}, 0) = 0
+87    1796126712.450100 openat(AT_FDCWD</workspace>, "/root/.bashrc", O_RDONLY) = 3</root/.bashrc>
+87    1796126712.450207 fstat(3</root/.bashrc>, {st_mode=S_IFREG|0644, st_size=607, ...}) = 0
+87    1796126712.450303 read(3</root/.bashrc>, ""..., 607) = 607
+87    1796126712.450604 close(3</root/.bashrc>) = 0
+87    1796126712.450690 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.450801 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.450901 newfstatat(AT_FDCWD</workspace>, ".", {st_mode=S_IFDIR|0755, st_size=4096, ...}, 0) = 0
+87    1796126712.450996 newfstatat(AT_FDCWD</workspace>, "/root/.nvm/versions/node/v22.23.2/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-path/cat", 0x7ffc3fbfa4e0, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.451808 newfstatat(AT_FDCWD</workspace>, "/root/.nvm/versions/node/v22.23.2/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-path/cat", 0x7ffc3fbfa4e0, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.451910 newfstatat(AT_FDCWD</workspace>, "/root/.nvm/versions/node/v22.23.2/bin/cat", 0x7ffc3fbfa4e0, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.452415 newfstatat(AT_FDCWD</workspace>, "/usr/local/sbin/cat", 0x7ffc3fbfa4e0, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.452513 newfstatat(AT_FDCWD</workspace>, "/usr/local/bin/cat", 0x7ffc3fbfa4e0, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.452598 newfstatat(AT_FDCWD</workspace>, "/usr/sbin/cat", 0x7ffc3fbfa4e0, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.452682 newfstatat(AT_FDCWD</workspace>, "/usr/bin/cat", {st_mode=S_IFREG|0755, st_size=47592, ...}, 0) = 0
+87    1796126712.452775 newfstatat(AT_FDCWD</workspace>, "/usr/bin/cat", {st_mode=S_IFREG|0755, st_size=47592, ...}, 0) = 0
+87    1796126712.452865 geteuid()       = 0
+87    1796126712.452932 getegid()       = 0
+87    1796126712.452995 getuid()        = 0
+87    1796126712.453075 getgid()        = 0
+87    1796126712.453132 access("/usr/bin/cat", X_OK) = 0
+87    1796126712.453209 newfstatat(AT_FDCWD</workspace>, "/usr/bin/cat", {st_mode=S_IFREG|0755, st_size=47592, ...}, 0) = 0
+87    1796126712.453293 geteuid()       = 0
+87    1796126712.453358 getegid()       = 0
+87    1796126712.453413 getuid()        = 0
+87    1796126712.453547 getgid()        = 0
+87    1796126712.453619 access("/usr/bin/cat", R_OK) = 0
+87    1796126712.453736 rt_sigprocmask(SIG_BLOCK, NULL, [], 8) = 0
+87    1796126712.453808 rt_sigprocmask(SIG_BLOCK, [INT TERM CHLD], [], 8) = 0
+87    1796126712.453893 rt_sigprocmask(SIG_BLOCK, [CHLD], [INT TERM CHLD], 8) = 0
+87    1796126712.453976 rt_sigprocmask(SIG_SETMASK, [INT TERM CHLD], NULL, 8) = 0
+87    1796126712.454062 rt_sigprocmask(SIG_BLOCK, ~[], [INT TERM CHLD], 8) = 0
+87    1796126712.454147 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7fd446250e50) = 90
+87    1796126712.454452 rt_sigprocmask(SIG_SETMASK, [INT TERM CHLD],  <unfinished ...>
+90    1796126712.454500 set_robust_list(0x7fd446250e60, 24 <unfinished ...>
+87    1796126712.454527 <... rt_sigprocmask resumed>NULL, 8) = 0
+90    1796126712.454550 <... set_robust_list resumed>) = 0
+87    1796126712.454603 rt_sigprocmask(SIG_SETMASK, [],  <unfinished ...>
+90    1796126712.454639 rt_sigprocmask(SIG_SETMASK, [INT TERM CHLD],  <unfinished ...>
+87    1796126712.454669 <... rt_sigprocmask resumed>NULL, 8) = 0
+90    1796126712.454693 <... rt_sigprocmask resumed>NULL, 8) = 0
+87    1796126712.454747 rt_sigprocmask(SIG_BLOCK, [CHLD],  <unfinished ...>
+90    1796126712.454796 getpid( <unfinished ...>
+87    1796126712.454820 <... rt_sigprocmask resumed>[], 8) = 0
+90    1796126712.454849 <... getpid resumed>) = 90
+87    1796126712.454873 rt_sigprocmask(SIG_SETMASK, [],  <unfinished ...>
+90    1796126712.454901 rt_sigprocmask(SIG_SETMASK, [],  <unfinished ...>
+87    1796126712.454930 <... rt_sigprocmask resumed>NULL, 8) = 0
+90    1796126712.454953 <... rt_sigprocmask resumed>NULL, 8) = 0
+87    1796126712.454976 rt_sigprocmask(SIG_BLOCK, [CHLD],  <unfinished ...>
+90    1796126712.455004 rt_sigaction(SIGTSTP, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0},  <unfinished ...>
+87    1796126712.455050 <... rt_sigprocmask resumed>[], 8) = 0
+90    1796126712.455079 <... rt_sigaction resumed>{sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.455110 rt_sigaction(SIGINT, {sa_handler=0x564019250e60, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0},  <unfinished ...>
+90    1796126712.455140 rt_sigaction(SIGTTIN, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0},  <unfinished ...>
+87    1796126712.455176 <... rt_sigaction resumed>{sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+90    1796126712.455205 <... rt_sigaction resumed>{sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.455234 wait4(-1,  <unfinished ...>
+90    1796126712.455258 rt_sigaction(SIGTTOU, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+90    1796126712.455383 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+90    1796126712.455478 rt_sigaction(SIGQUIT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_IGN, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+90    1796126712.455564 rt_sigaction(SIGCHLD, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+90    1796126712.455670 execve("/usr/bin/cat", [...], 0x56403e255920 /* 9 vars */) = 0
+90    1796126712.463355 brk(NULL)       = 0x563c44ec9000
+90    1796126712.463566 mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f8205b7b000
+90    1796126712.463663 access("/etc/ld.so.preload", R_OK) = -1 ENOENT (No such file or directory)
+90    1796126712.463748 openat(AT_FDCWD</workspace>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+90    1796126712.464034 fstat(3</etc/ld.so.cache>, {st_mode=S_IFREG|0644, st_size=5907, ...}) = 0
+90    1796126712.464139 mmap(NULL, 5907, PROT_READ, MAP_PRIVATE, 3</etc/ld.so.cache>, 0) = 0x7f8205b79000
+90    1796126712.464232 close(3</etc/ld.so.cache>) = 0
+90    1796126712.464320 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+90    1796126712.464437 read(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 832) = 832
+90    1796126712.464529 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+90    1796126712.464611 fstat(3</usr/lib/x86_64-linux-gnu/libc.so.6>, {st_mode=S_IFREG|0755, st_size=1995216, ...}) = 0
+90    1796126712.464698 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+90    1796126712.464780 mmap(NULL, 2047568, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0) = 0x7f8205985000
+90    1796126712.464877 mmap(0x7f82059ad000, 1454080, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x28000) = 0x7f82059ad000
+90    1796126712.464971 mmap(0x7f8205b10000, 352256, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x18b000) = 0x7f8205b10000
+90    1796126712.465084 mmap(0x7f8205b66000, 24576, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x1e0000) = 0x7f8205b66000
+90    1796126712.465190 mmap(0x7f8205b6c000, 52816, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS, -1, 0) = 0x7f8205b6c000
+90    1796126712.465294 close(3</usr/lib/x86_64-linux-gnu/libc.so.6>) = 0
+90    1796126712.465408 mmap(NULL, 12288, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f8205982000
+90    1796126712.465556 arch_prctl(ARCH_SET_FS, 0x7f8205982740) = 0
+90    1796126712.465632 set_tid_address(0x7f8205982a10) = 90
+90    1796126712.465707 set_robust_list(0x7f8205982a20, 24) = 0
+90    1796126712.465768 rseq(0x7f8205982680, 0x20, 0, 0x53053053) = 0
+90    1796126712.465999 mprotect(0x7f8205b66000, 16384, PROT_READ) = 0
+90    1796126712.466145 mprotect(0x563c1ff32000, 4096, PROT_READ) = 0
+90    1796126712.466231 mprotect(0x7f8205bb9000, 8192, PROT_READ) = 0
+90    1796126712.466386 prlimit64(0, RLIMIT_STACK, NULL, {rlim_cur=8192*1024, rlim_max=RLIM64_INFINITY}) = 0
+90    1796126712.466546 munmap(0x7f8205b79000, 5907) = 0
+90    1796126712.466669 getrandom(""..., 8, GRND_NONBLOCK) = 8
+90    1796126712.466748 brk(NULL)       = 0x563c44ec9000
+90    1796126712.466819 brk(0x563c44eea000) = 0x563c44eea000
+90    1796126712.466944 fstat(1<pipe:[3636]>, {st_mode=S_IFIFO|0600, st_size=0, ...}) = 0
+90    1796126712.467139 openat(AT_FDCWD</workspace>, "/app/packet/README.md", O_RDONLY) = 3</app/packet/README.md>
+90    1796126712.467343 fstat(3</app/packet/README.md>, {st_mode=S_IFREG|0644, st_size=2434, ...}) = 0
+90    1796126712.467446 fadvise64(3</app/packet/README.md>, 0, 0, POSIX_FADV_SEQUENTIAL) = 0
+90    1796126712.467524 mmap(NULL, 270336, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f8205940000
+90    1796126712.467642 read(3</app/packet/README.md>, ""..., 262144) = 2434
+90    1796126712.468904 write(1<pipe:[3636]>, ""..., 2434) = 2434
+90    1796126712.469054 read(3</app/packet/README.md>, "", 262144) = 0
+90    1796126712.469134 munmap(0x7f8205940000, 270336) = 0
+90    1796126712.469239 close(3</app/packet/README.md>) = 0
+90    1796126712.469384 openat(AT_FDCWD</workspace>, "/app/packet/OUTPUT_SCHEMA.md", O_RDONLY) = 3</app/packet/OUTPUT_SCHEMA.md>
+90    1796126712.469643 fstat(3</app/packet/OUTPUT_SCHEMA.md>, {st_mode=S_IFREG|0644, st_size=7815, ...}) = 0
+90    1796126712.469798 fadvise64(3</app/packet/OUTPUT_SCHEMA.md>, 0, 0, POSIX_FADV_SEQUENTIAL) = 0
+90    1796126712.469929 mmap(NULL, 270336, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f8205940000
+90    1796126712.470096 read(3</app/packet/OUTPUT_SCHEMA.md>, ""..., 262144) = 7815
+90    1796126712.473178 write(1<pipe:[3636]>, ""..., 7815) = 7815
+90    1796126712.478313 read(3</app/packet/OUTPUT_SCHEMA.md>, "", 262144) = 0
+90    1796126712.478392 munmap(0x7f8205940000, 270336) = 0
+90    1796126712.478484 close(3</app/packet/OUTPUT_SCHEMA.md>) = 0
+90    1796126712.478554 openat(AT_FDCWD</workspace>, "/app/packet/EVENT_RECORD_SCHEMA.md", O_RDONLY) = 3</app/packet/EVENT_RECORD_SCHEMA.md>
+90    1796126712.478648 fstat(3</app/packet/EVENT_RECORD_SCHEMA.md>, {st_mode=S_IFREG|0644, st_size=4376, ...}) = 0
+90    1796126712.478721 fadvise64(3</app/packet/EVENT_RECORD_SCHEMA.md>, 0, 0, POSIX_FADV_SEQUENTIAL) = 0
+90    1796126712.478786 mmap(NULL, 270336, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f8205940000
+90    1796126712.478860 read(3</app/packet/EVENT_RECORD_SCHEMA.md>, ""..., 262144) = 4376
+90    1796126712.479392 write(1<pipe:[3636]>, ""..., 4376) = 4376
+90    1796126712.479489 read(3</app/packet/EVENT_RECORD_SCHEMA.md>, "", 262144) = 0
+90    1796126712.479556 munmap(0x7f8205940000, 270336) = 0
+90    1796126712.479808 close(3</app/packet/EVENT_RECORD_SCHEMA.md>) = 0
+90    1796126712.480175 close(1<pipe:[3636]>) = 0
+90    1796126712.480341 close(2<pipe:[3637]>) = 0
+90    1796126712.480523 exit_group(0)   = ?
+90    1796126712.480762 +++ exited with 0 +++
+87    1796126712.480811 <... wait4 resumed>[{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 90
+87    1796126712.480869 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019250e60, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.480960 ioctl(2<pipe:[3637]>, TIOCGWINSZ, 0x7ffc3fbfa610) = -1 ENOTTY (Inappropriate ioctl for device)
+87    1796126712.481092 rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+87    1796126712.481176 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=90, si_uid=0, si_status=0, si_utime=0, si_stime=1 /* 0.01 s */} ---
+87    1796126712.481231 wait4(-1, 0x7ffc3fbf9f90, WNOHANG, NULL) = -1 ECHILD (No child processes)
+87    1796126712.481297 rt_sigreturn({mask=[]}) = 0
+87    1796126712.481424 newfstatat(AT_FDCWD</workspace>, ".", {st_mode=S_IFDIR|0755, st_size=4096, ...}, 0) = 0
+87    1796126712.481572 newfstatat(AT_FDCWD</workspace>, "/root/.nvm/versions/node/v22.23.2/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-path/find", 0x7ffc3fbfa500, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.481685 newfstatat(AT_FDCWD</workspace>, "/root/.nvm/versions/node/v22.23.2/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-path/find", 0x7ffc3fbfa500, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.481778 newfstatat(AT_FDCWD</workspace>, "/root/.nvm/versions/node/v22.23.2/bin/find", 0x7ffc3fbfa500, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.481870 newfstatat(AT_FDCWD</workspace>, "/usr/local/sbin/find", 0x7ffc3fbfa500, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.482046 newfstatat(AT_FDCWD</workspace>, "/usr/local/bin/find", 0x7ffc3fbfa500, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.482145 newfstatat(AT_FDCWD</workspace>, "/usr/sbin/find", 0x7ffc3fbfa500, 0) = -1 ENOENT (No such file or directory)
+87    1796126712.482244 newfstatat(AT_FDCWD</workspace>, "/usr/bin/find", {st_mode=S_IFREG|0755, st_size=233040, ...}, 0) = 0
+87    1796126712.482340 newfstatat(AT_FDCWD</workspace>, "/usr/bin/find", {st_mode=S_IFREG|0755, st_size=233040, ...}, 0) = 0
+87    1796126712.482438 geteuid()       = 0
+87    1796126712.482506 getegid()       = 0
+87    1796126712.482563 getuid()        = 0
+87    1796126712.482636 getgid()        = 0
+87    1796126712.482710 access("/usr/bin/find", X_OK) = 0
+87    1796126712.482790 newfstatat(AT_FDCWD</workspace>, "/usr/bin/find", {st_mode=S_IFREG|0755, st_size=233040, ...}, 0) = 0
+87    1796126712.482887 geteuid()       = 0
+87    1796126712.482954 getegid()       = 0
+87    1796126712.483026 getuid()        = 0
+87    1796126712.483097 getgid()        = 0
+87    1796126712.483166 access("/usr/bin/find", R_OK) = 0
+87    1796126712.483266 rt_sigaction(SIGINT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.483354 rt_sigaction(SIGQUIT, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, {sa_handler=SIG_IGN, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.483430 rt_sigaction(SIGCHLD, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, {sa_handler=0x564019253f50, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7fd446291df0}, 8) = 0
+87    1796126712.483520 execve("/usr/bin/find", [...], 0x56403e255920 /* 9 vars */) = 0
+87    1796126712.496939 brk(NULL)       = 0x56061a07a000
+87    1796126712.497244 mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f7087933000
+87    1796126712.497382 access("/etc/ld.so.preload", R_OK) = -1 ENOENT (No such file or directory)
+87    1796126712.497529 openat(AT_FDCWD</workspace>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+87    1796126712.497646 fstat(3</etc/ld.so.cache>, {st_mode=S_IFREG|0644, st_size=5907, ...}) = 0
+87    1796126712.497721 mmap(NULL, 5907, PROT_READ, MAP_PRIVATE, 3</etc/ld.so.cache>, 0) = 0x7f7087931000
+87    1796126712.497806 close(3</etc/ld.so.cache>) = 0
+87    1796126712.497897 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libselinux.so.1", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>
+87    1796126712.498032 read(3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, ""..., 832) = 832
+87    1796126712.498121 fstat(3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, {st_mode=S_IFREG|0644, st_size=202984, ...}) = 0
+87    1796126712.498195 mmap(NULL, 210640, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, 0) = 0x7f70878fd000
+87    1796126712.498277 mmap(0x7f7087904000, 131072, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, 0x7000) = 0x7f7087904000
+87    1796126712.498366 mmap(0x7f7087924000, 36864, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, 0x27000) = 0x7f7087924000
+87    1796126712.498450 mmap(0x7f708792d000, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>, 0x30000) = 0x7f708792d000
+87    1796126712.498559 mmap(0x7f708792f000, 5840, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS, -1, 0) = 0x7f708792f000
+87    1796126712.498648 close(3</usr/lib/x86_64-linux-gnu/libselinux.so.1>) = 0
+87    1796126712.498738 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libm.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libm.so.6>
+87    1796126712.498915 read(3</usr/lib/x86_64-linux-gnu/libm.so.6>, ""..., 832) = 832
+87    1796126712.499342 fstat(3</usr/lib/x86_64-linux-gnu/libm.so.6>, {st_mode=S_IFREG|0644, st_size=977112, ...}) = 0
+87    1796126712.499442 mmap(NULL, 978968, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libm.so.6>, 0) = 0x7f708780d000
+87    1796126712.499525 mmap(0x7f708781e000, 512000, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libm.so.6>, 0x11000) = 0x7f708781e000
+87    1796126712.499609 mmap(0x7f708789b000, 393216, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libm.so.6>, 0x8e000) = 0x7f708789b000
+87    1796126712.499688 mmap(0x7f70878fb000, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libm.so.6>, 0xed000) = 0x7f70878fb000
+87    1796126712.502042 close(3</usr/lib/x86_64-linux-gnu/libm.so.6>) = 0
+87    1796126712.502132 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+87    1796126712.502230 read(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 832) = 832
+87    1796126712.502300 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+87    1796126712.502369 fstat(3</usr/lib/x86_64-linux-gnu/libc.so.6>, {st_mode=S_IFREG|0755, st_size=1995216, ...}) = 0
+87    1796126712.502440 pread64(3</usr/lib/x86_64-linux-gnu/libc.so.6>, ""..., 840, 64) = 840
+87    1796126712.502515 mmap(NULL, 2047568, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0) = 0x7f7087619000
+87    1796126712.502591 mmap(0x7f7087641000, 1454080, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x28000) = 0x7f7087641000
+87    1796126712.502681 mmap(0x7f70877a4000, 352256, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x18b000) = 0x7f70877a4000
+87    1796126712.502761 mmap(0x7f70877fa000, 24576, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libc.so.6>, 0x1e0000) = 0x7f70877fa000
+87    1796126712.502890 mmap(0x7f7087800000, 52816, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS, -1, 0) = 0x7f7087800000
+87    1796126712.503026 close(3</usr/lib/x86_64-linux-gnu/libc.so.6>) = 0
+87    1796126712.503109 openat(AT_FDCWD</workspace>, "/lib/x86_64-linux-gnu/libpcre2-8.so.0", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>
+87    1796126712.503205 read(3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, ""..., 832) = 832
+87    1796126712.503276 fstat(3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, {st_mode=S_IFREG|0644, st_size=711216, ...}) = 0
+87    1796126712.503347 mmap(NULL, 713544, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, 0) = 0x7f708756a000
+87    1796126712.503422 mmap(0x7f708756d000, 503808, PROT_READ|PROT_EXEC, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, 0x3000) = 0x7f708756d000
+87    1796126712.503502 mmap(0x7f70875e8000, 192512, PROT_READ, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, 0x7e000) = 0x7f70875e8000
+87    1796126712.503580 mmap(0x7f7087617000, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE, 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>, 0xac000) = 0x7f7087617000
+87    1796126712.503761 close(3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>) = 0
+87    1796126712.503910 mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f7087568000
+87    1796126712.504074 mmap(NULL, 12288, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f7087565000
+87    1796126712.504217 arch_prctl(ARCH_SET_FS, 0x7f7087565840) = 0
+87    1796126712.504284 set_tid_address(0x7f7087565b10) = 87
+87    1796126712.504346 set_robust_list(0x7f7087565b20, 24) = 0
+87    1796126712.504407 rseq(0x7f70875656a0, 0x20, 0, 0x53053053) = 0
+87    1796126712.504746 mprotect(0x7f70877fa000, 16384, PROT_READ) = 0
+87    1796126712.504958 mprotect(0x7f7087617000, 4096, PROT_READ) = 0
+87    1796126712.505177 mprotect(0x7f70878fb000, 4096, PROT_READ) = 0
+87    1796126712.505355 mprotect(0x7f708792d000, 4096, PROT_READ) = 0
+87    1796126712.505568 mprotect(0x5605fdb73000, 8192, PROT_READ) = 0
+87    1796126712.505668 mprotect(0x7f7087971000, 8192, PROT_READ) = 0
+87    1796126712.505830 prlimit64(0, RLIMIT_STACK, NULL, {rlim_cur=8192*1024, rlim_max=RLIM64_INFINITY}) = 0
+87    1796126712.505978 munmap(0x7f7087931000, 5907) = 0
+87    1796126712.506144 statfs("/sys/fs/selinux", {f_type=SYSFS_MAGIC, f_bsize=4096, f_blocks=0, f_bfree=0, f_bavail=0, f_files=0, f_ffree=0, f_fsid={val=[...]}, f_namelen=255, f_frsize=4096, f_flags=ST_VALID|ST_RDONLY|ST_NOSUID|ST_NODEV|ST_NOEXEC|ST_RELATIME}) = 0
+87    1796126712.506255 statfs("/selinux", 0x7ffdf4b15c60) = -1 ENOENT (No such file or directory)
+87    1796126712.506341 getrandom(""..., 8, GRND_NONBLOCK) = 8
+87    1796126712.506407 brk(NULL)       = 0x56061a07a000
+87    1796126712.506470 brk(0x56061a09b000) = 0x56061a09b000
+87    1796126712.506590 openat(AT_FDCWD</workspace>, "/proc/filesystems", O_RDONLY|O_CLOEXEC) = 3</proc/filesystems>
+87    1796126712.506765 fstat(3</proc/filesystems>, {st_mode=S_IFREG|0444, st_size=0, ...}) = 0
+87    1796126712.506847 read(3</proc/filesystems>, ""..., 1024) = 367
+87    1796126712.506956 close(3</proc/filesystems>) = 0
+87    1796126712.507057 openat(AT_FDCWD</workspace>, "/proc/mounts", O_RDONLY|O_CLOEXEC) = 3</proc/87/mounts>
+87    1796126712.507239 fstat(3</proc/87/mounts>, {st_mode=S_IFREG|0444, st_size=0, ...}) = 0
+87    1796126712.507317 read(3</proc/87/mounts>, ""..., 1024) = 936
+87    1796126712.507456 read(3</proc/87/mounts>, "", 1024) = 0
+87    1796126712.507533 close(3</proc/87/mounts>) = 0
+87    1796126712.507617 access("/etc/selinux/config", F_OK) = -1 ENOENT (No such file or directory)
+87    1796126712.507719 openat(AT_FDCWD</workspace>, ".", O_RDONLY|O_CLOEXEC) = 3</workspace>
+87    1796126712.507837 uname({sysname="Linux", nodename="runc", ...}) = 0
+87    1796126712.507934 ioctl(0<pipe:[3635]>, TCGETS, 0x7ffdf4b15be0) = -1 ENOTTY (Inappropriate ioctl for device)
+87    1796126712.508091 ioctl(1<pipe:[3636]>, TCGETS, 0x7ffdf4b15b60) = -1 ENOTTY (Inappropriate ioctl for device)
+87    1796126712.508310 newfstatat(AT_FDCWD</workspace>, "/app/packet/static", {st_mode=S_IFDIR|0755, st_size=4096, ...}, AT_SYMLINK_NOFOLLOW) = 0
+87    1796126712.508430 openat(AT_FDCWD</workspace>, "/app/packet/static", O_RDONLY|O_NOCTTY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 4</app/packet/static>
+87    1796126712.508553 fstat(4</app/packet/static>, {st_mode=S_IFDIR|0755, st_size=4096, ...}) = 0
+87    1796126712.508666 fcntl(4</app/packet/static>, F_GETFL) = 0x38800 (flags O_RDONLY|O_NONBLOCK|O_LARGEFILE|O_NOFOLLOW|O_DIRECTORY)
+87    1796126712.508769 fcntl(4</app/packet/static>, F_SETFD, FD_CLOEXEC) = 0
+87    1796126712.508905 fstat(4</app/packet/static>, {st_mode=S_IFDIR|0755, st_size=4096, ...}) = 0
+87    1796126712.508998 fstatfs(4</app/packet/static>, {f_type=EXT2_SUPER_MAGIC, f_bsize=4096, f_blocks=16510949, f_bfree=16259996, f_bavail=15417040, f_files=4194304, f_ffree=4151620, f_fsid={val=[...]}, f_namelen=255, f_frsize=4096, f_flags=ST_VALID|ST_RELATIME}) = 0
+87    1796126712.509112 fcntl(4</app/packet/static>, F_DUPFD_CLOEXEC, 3) = 5</app/packet/static>
+87    1796126712.509278 getdents64(4</app/packet/static>, 0x56061a07cb60 /* 6 entries */, 32768) = 184
+87    1796126712.509469 getdents64(4</app/packet/static>, 0x56061a07cb60 /* 0 entries */, 32768) = 0
+87    1796126712.509561 close(4</app/packet/static>) = 0
+87    1796126712.509640 fcntl(5</app/packet/static>, F_DUPFD_CLOEXEC, 0) = 4</app/packet/static>
+87    1796126712.509801 fstat(1<pipe:[3636]>, {st_mode=S_IFIFO|0600, st_size=0, ...}) = 0
+87    1796126712.509938 close(5</app/packet/static>) = 0
+87    1796126712.510035 close(4</app/packet/static>) = 0
+87    1796126712.510125 newfstatat(AT_FDCWD</workspace>, "/app/packet/sop", {st_mode=S_IFDIR|0755, st_size=4096, ...}, AT_SYMLINK_NOFOLLOW) = 0
+87    1796126712.510225 openat(AT_FDCWD</workspace>, "/app/packet/sop", O_RDONLY|O_NOCTTY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 4</app/packet/sop>
+87    1796126712.510401 fstat(4</app/packet/sop>, {st_mode=S_IFDIR|0755, st_size=4096, ...}) = 0
+87    1796126712.510508 fcntl(4</app/packet/sop>, F_GETFL) = 0x38800 (flags O_RDONLY|O_NONBLOCK|O_LARGEFILE|O_NOFOLLOW|O_DIRECTORY)
+87    1796126712.510585 fcntl(4</app/packet/sop>, F_SETFD, FD_CLOEXEC) = 0
+87    1796126712.510720 fstat(4</app/packet/sop>, {st_mode=S_IFDIR|0755, st_size=4096, ...}) = 0
+87    1796126712.510813 fstatfs(4</app/packet/sop>, {f_type=EXT2_SUPER_MAGIC, f_bsize=4096, f_blocks=16510949, f_bfree=16259995, f_bavail=15417039, f_files=4194304, f_ffree=4151620, f_fsid={val=[...]}, f_namelen=255, f_frsize=4096, f_flags=ST_VALID|ST_RELATIME}) = 0
+87    1796126712.510906 fcntl(4</app/packet/sop>, F_DUPFD_CLOEXEC, 3) = 5</app/packet/sop>
+87    1796126712.511041 getdents64(4</app/packet/sop>, 0x56061a0851c0 /* 4 entries */, 32768) = 128
+87    1796126712.511164 getdents64(4</app/packet/sop>, 0x56061a0851c0 /* 0 entries */, 32768) = 0
+87    1796126712.511238 close(4</app/packet/sop>) = 0
+87    1796126712.511307 fcntl(5</app/packet/sop>, F_DUPFD_CLOEXEC, 0) = 4</app/packet/sop>
+87    1796126712.511391 close(5</app/packet/sop>) = 0
+87    1796126712.511467 close(4</app/packet/sop>) = 0
+87    1796126712.511553 newfstatat(AT_FDCWD</workspace>, "/app/packet/contracts", {st_mode=S_IFDIR|0755, st_size=4096, ...}, AT_SYMLINK_NOFOLLOW) = 0
+87    1796126712.511655 openat(AT_FDCWD</workspace>, "/app/packet/contracts", O_RDONLY|O_NOCTTY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 4</app/packet/contracts>
+87    1796126712.511764 fstat(4</app/packet/contracts>, {st_mode=S_IFDIR|0755, st_size=4096, ...}) = 0
+87    1796126712.511844 fcntl(4</app/packet/contracts>, F_GETFL) = 0x38800 (flags O_RDONLY|O_NONBLOCK|O_LARGEFILE|O_NOFOLLOW|O_DIRECTORY)
+87    1796126712.511940 fcntl(4</app/packet/contracts>, F_SETFD, FD_CLOEXEC) = 0
+87    1796126712.512050 fstat(4</app/packet/contracts>, {st_mode=S_IFDIR|0755, st_size=4096, ...}) = 0
+87    1796126712.512143 fstatfs(4</app/packet/contracts>, {f_type=EXT2_SUPER_MAGIC, f_bsize=4096, f_blocks=16510949, f_bfree=16259995, f_bavail=15417039, f_files=4194304, f_ffree=4151620, f_fsid={val=[...]}, f_namelen=255, f_frsize=4096, f_flags=ST_VALID|ST_RELATIME}) = 0
+87    1796126712.512235 fcntl(4</app/packet/contracts>, F_DUPFD_CLOEXEC, 3) = 5</app/packet/contracts>
+87    1796126712.512357 getdents64(4</app/packet/contracts>, 0x56061a0851c0 /* 3 entries */, 32768) = 96
+87    1796126712.512469 getdents64(4</app/packet/contracts>, 0x56061a0851c0 /* 0 entries */, 32768) = 0
+87    1796126712.512542 close(4</app/packet/contracts>) = 0
+87    1796126712.512611 fcntl(5</app/packet/contracts>, F_DUPFD_CLOEXEC, 0) = 4</app/packet/contracts>
+87    1796126712.512697 close(5</app/packet/contracts>) = 0
+87    1796126712.512772 close(4</app/packet/contracts>) = 0
+87    1796126712.512859 fchdir(3</workspace>) = 0
+87    1796126712.512932 close(3</workspace>) = 0
+87    1796126712.513019 write(1<pipe:[3636]>, ""..., 238) = 238
+87    1796126712.513120 close(1<pipe:[3636]>) = 0
+87    1796126712.513201 close(2<pipe:[3637]>) = 0
+87    1796126712.513336 exit_group(0)   = ?
+87    1796126712.513637 +++ exited with 0 +++

@@ -1,0 +1,13 @@
+--- /tmp/opencode/freight-direct.eMOTvO/FIVE-ARM-v2/checkpoint.py	2026-12-01 20:03:11.197791532 +0000
++++ /tmp/opencode/x3-five-arm-kit.oblwix/kit/scripts/zb-trace/stock/checkpoint.py	2026-12-01 20:03:11.093789459 +0000
+@@ -314,8 +314,8 @@
+                 self.host_cut('first-reply')
+             if policy == 'resident':
+                 # The observation work before any transition, then live: no pre-publish probe, no pause census.
+-                # A tracer that still runs keeps the reason of the control kit, so reports can tell the two apart.
+-                reason = 'first_reply_running' if live_trace in DIRECT_MODES and replies[-1]['exit_code'] < 0 else 'resident_policy'
++                # A first reply that still runs keeps the reason of the control kit, in every mode, so reports can tell the two apart.
++                reason = 'first_reply_running' if replies[-1]['exit_code'] < 0 else 'resident_policy'
+                 if live_trace in DIRECT_MODES and replies[-1]['exit_code'] >= 0:
+                     from live_boundary import direct_boundary
+                     dispatch, = [r for r in rows if r['event'] == 'tool_dispatch' and r['sequence'] == sequence]

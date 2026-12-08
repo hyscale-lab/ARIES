@@ -1,0 +1,40 @@
+{
+  "scope": "local arm64 only",
+  "commit": "746401ef5be4efc7a8e84c9333d5e5dfde05102d",
+  "tracer_sha256": "d7a4ad9a458a25853e467bb5d6dc28839d9027e8bc0cd846ef2ea8afdbde9078",
+  "verifier_sha256": "3648b2e32abdc943faf6b74b26f6181d61baebe98a86cb4c58909d4352716740",
+  "case": "non-executable copy of fixture, mode 0600, mark argument",
+  "sequence": 7,
+  "generation": 1,
+  "executor_exit": 1,
+  "stdout_bytes": 0,
+  "stderr_bytes": 0,
+  "started_marker": false,
+  "permission_denied_diagnostic": true,
+  "call_identity_matched": true,
+  "exec_record": "exec 0 0 0",
+  "terminal_record": "terminal 256 143 189",
+  "drain_record": "drain 1 0 0 189 131 0 0",
+  "files": {
+    "syscalls": {
+      "counted_bytes": 189,
+      "actual_bytes": 189,
+      "sha256": "a5787f60bc9850de85d68a9716f2d08313d7b6d6bef212ee23271fd07f65878e"
+    },
+    "diagnostics": {
+      "counted_bytes": 131,
+      "actual_bytes": 131,
+      "sha256": "e6f2dc9b31c34cca30eb2e5225bb79da359aae981625ed2ee09ebd8fc6d9bb33"
+    },
+    "receipt": {
+      "actual_bytes": 202,
+      "sha256": "0d6c1eae38f4bf7123851a704b8b28da5b055a3a6a3774e5d3fb4f285fdf075f"
+    }
+  },
+  "refusals": {
+    "no_independent_status": "No independent normal exit",
+    "observed_exit_1": "Invalid receipt or incomplete capture"
+  },
+  "qualified": false,
+  "temporary_directory_removed": true
+}

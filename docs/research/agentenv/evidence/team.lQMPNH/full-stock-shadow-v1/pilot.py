@@ -1,0 +1,29 @@
+import ast,json,os,subprocess as sp,sys,time,hashlib
+from pathlib import Path as P
+os.umask(0o077);n=sys.argv[1];assert n in ('a','b');arm={'a':'off','b':'on'}[n];base=P('/local/full-stock-shadow-v1');w=base/n;src=P('/local/zb-study3-stock/freight-dispatch-shift');kit=P('/local/full-stock-shadow-kit');repo=w/'home/snapshot-store/repository';snap='01a22655-3ec1-79b1-bdff-6e8f54771b9b';assert (kit/('approved-'+n)).read_text().strip()==arm;assert not (w/'prepared').exists();prep=w/'prepared';prep.mkdir(mode=0o700);out=prep/'out';cli=str(base/'cli-bundle/aenv');call=lambda *a:sp.check_output([cli,*map(str,a)],timeout=180,stderr=sp.PIPE);ls=lambda:json.loads(call('list','--output','json'));assert not ls();records=lambda:sorted(p.stem for p in (repo/'catalog/records').glob('*.json'));assert records()==[snap];assert not sp.check_output(['ip','route','show','default']).strip() and not sp.check_output(['ip','-6','route','show','default']).strip();sp.run(['sha256sum','-c','pins'],cwd=kit,check=True);logs=[json.loads(z) for z in (w/'server.log').read_text().splitlines() if z.startswith('{')];assert any(x['fields'].get('message')=='firecracker pool primed' and x['fields'].get('warm')==2 for x in logs);cgroup=P('/sys/fs/cgroup')/P('/proc/self/cgroup').read_text().strip().split('::')[1].lstrip('/');members=[P('/proc')/pid for pid in (cgroup/'cgroup.procs').read_text().split()];assert any((p/'exe').exists() and os.readlink(p/'exe')==str(w/'home/ublk/uvm-ublk-daemon') for p in members);seedrows=json.loads((w/'accounting/prelaunch-residency.json').read_bytes())['files'];sys.path.insert(0,str(kit/'scripts/zb-trace'));from backing_residency import cached
+checks=[]
+for sr in seedrows:
+ if sr['role']=='seed':
+  with open(sr['path'],'rb',buffering=0) as stream:
+   stat=os.fstat(stream.fileno());assert (sr['dev'],sr['ino'],sr['size'])==(stat.st_dev,stat.st_ino,stat.st_size);checks.append(dict(**sr,restore_resident=cached(stream.fileno(),sr['size']) if sr['size'] else 0))
+(prep/'cold-before-restore.json').write_text(json.dumps(dict(time_ns=time.monotonic_ns(),seed=checks)));assert len(checks)==23;
+r={'arm':arm,'catalog_before':records(),'started_ns':time.monotonic_ns(),'service_cgroup':str(cgroup)};dump=lambda:(prep/'result.json').write_text(json.dumps(r,indent=2));dump();vm=None;issued=False
+try:
+ assert not ls();issued=True;vm=call('start','-d','--timeout','1800',snap).decode().strip();assert vm;r['source_vm']=vm;dump()
+ assert next(x['templateID'] for x in ls() if x['sandboxID']==vm)==snap;call('exec',vm,'runc','exec','zb-workload','sh','-ec','test ! -e /workspace/dispatch;python3 -c "import urllib.request as u;assert u.urlopen(\'http://event-feed:8080/health\',timeout=2).status==200"');probe=next(ast.literal_eval(x.value) for x in ast.parse((kit/'scripts/zb-trace/stock/checkpoint.py').read_text()).body if isinstance(x,ast.Assign) and getattr(x.targets[0],'id','')=='FREIGHT_CENSUS');roster=call('exec',vm,'sh','-ec',probe).decode().splitlines();(prep/'roster.json').write_text(json.dumps(roster));(prep/'restored-id').write_text(vm);(prep/'snapshot.txt').write_text('Created snapshot '+snap);r['staged_ns']=time.monotonic_ns();dump();root='/run/aries-freight-live'; call('exec',vm,'sh','-ec',f'umask 077;mkdir -m700 {root};mount -t tmpfs -o size=64m,mode=0700,nosuid,nodev tmpfs {root};mkdir -m700 {root}/calls;: >{root}/activity;chmod 600 {root}/activity');digests=json.loads((kit/'guest-pins.json').read_bytes());
+ for name,h in digests.items():
+  f=kit/name if name in ('guest-point','live-export') else P('/local/lv75')/name;assert hashlib.sha256(f.read_bytes()).hexdigest()==h;call('upload',vm,f,root+'/'+name);call('exec',vm,'chmod','500',root+'/'+name);assert call('exec',vm,'sha256sum',root+'/'+name).decode().split()[0]==h
+ (prep/'freight-live-pins.json').write_text(json.dumps({k:v for k,v in digests.items() if k!='guest-point'}));(prep/'role-bindings').mkdir(mode=0o700);os.environ.update(POINT_BINDINGS=str(prep/'role-bindings'),FREIGHT_LIVE_PROBE=str(kit/'scripts/zb-trace/stock/callback.py'));time.sleep(30);r['runner_begin_ns']=time.monotonic_ns();dump();
+ with (prep/'pilot.log').open('xb') as log:r['exit']=sp.run([sys.executable,'-B',str(kit/'scripts/zb-trace/stock/run-pilot.py'),str(prep),str(out),'--base',str(base),'--service',n,'--tb41-dir',str(src),'--checkpoint','--freight-disposable-arm','stock','--freight-live-trace',arm],stdout=sp.DEVNULL,stderr=sp.DEVNULL).returncode
+ r['catalog_after']=records();assert r['exit']==0;final=(out/'final-sandbox-id').read_text().strip();r['inspection_vm']=final;r['oracle_begin_ns']=time.monotonic_ns();meta=json.loads((src/'metadata.json').read_bytes());assert hashlib.sha256((src/'metadata.json').read_bytes()).hexdigest()=='b84924656e9ad59cdff56650a616132f83b4743723faafebb5611c7271ecd63f';r['independent_check']=hashlib.sha256(call('exec',final,'runc','exec','--cwd','/workspace','zb-workload','bash','-lc',meta['final_script'])).hexdigest();r['artifact']=(out/'output.sha256').read_text().strip();r['oracle_match']=r['artifact']=='c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363  /workspace/dispatch';r['oracle_end_ns']=time.monotonic_ns();assert r['oracle_match']
+
+finally:
+ ids={vm} if vm else set();life=out/'lifecycle.jsonl'
+ if life.is_file():ids.update(x['sandbox_id'] for x in map(json.loads,life.read_text().splitlines()) if x['event']=='restore_created');
+ roster=ls();r['cleanup_roster']=[v['sandboxID'] for v in roster];r['uncertain_creation']=issued and not vm;dump()
+ if issued and not vm and len(roster)==1 and roster[0].get('templateID')==snap:ids.add(roster[0]['sandboxID'])
+ for v in roster:
+  if v['sandboxID'] in ids:call('delete',v['sandboxID'])
+ r['empty_after']=not ls() and not (issued and not vm and not ids);r['catalog_end']=records();r['end_ns']=time.monotonic_ns();dump()
+
+assert r['empty_after'];time.sleep(30);r['retention_end_ns']=time.monotonic_ns();dump()

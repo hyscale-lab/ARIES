@@ -1,0 +1,49 @@
+--- /tmp/opencode/freight-direct.eMOTvO/FIVE-ARM-v1/checkpoint.py	2026-12-01 19:55:44.801379656 +0000
++++ /tmp/opencode/x3-five-arm-kit.oblwix/kit/scripts/zb-trace/stock/checkpoint.py	2026-12-01 19:55:33.809335158 +0000
+@@ -314,6 +314,8 @@
+                 self.host_cut('first-reply')
+             if policy == 'resident':
+                 # The observation work before any transition, then live: no pre-publish probe, no pause census.
++                # A tracer that still runs keeps the reason of the control kit, so reports can tell the two apart.
++                reason = 'first_reply_running' if live_trace in DIRECT_MODES and replies[-1]['exit_code'] < 0 else 'resident_policy'
+                 if live_trace in DIRECT_MODES and replies[-1]['exit_code'] >= 0:
+                     from live_boundary import direct_boundary
+                     dispatch, = [r for r in rows if r['event'] == 'tool_dispatch' and r['sequence'] == sequence]
+@@ -321,7 +323,6 @@
+                     trace_status = trace['status']
+                     if os.environ.get('FREIGHT_REMOVE_CALL_DIR') == '1':
+                         removed = self.remove_call_dirs(rows, sequence, trace)
+-                reason = 'resident_policy'
+             elif a.progress == 'eligible' or (traced and a.progress == 'no_following_work'):
+                 if (a.proposed not in ('checkpoint', 'skip') or
+                         a.proposed == 'skip' and (not nominated or a.freight_disposable_arm != 'release-pin-unsafe')) and a.progress == 'eligible':
+@@ -388,7 +389,8 @@
+                        begin_ns=start, source_sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot)
+ 
+     def remove_call_dirs(self, rows, sequence, trace):
+-        """FREIGHT_REMOVE_CALL_DIR=1: after the decision, delete the guest call directories that are complete. The host copies stay."""
++        """FREIGHT_REMOVE_CALL_DIR=1: after the decision, delete the guest call directories that are complete. The host copies stay.
++        A failed removal is an event; the decision of the boundary does not change."""
+         from live_boundary import DIRECT_CALL, guest_exec
+         a = self.a
+         row = json.loads((a.output/f'freight-direct-{sequence}-{trace["nonce"]}.json').read_bytes())
+@@ -407,11 +409,14 @@
+         done = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_removed'}
+         deleted = []
+         for call, call_dir in sorted(targets.items()):
+-            if call_dir not in done:
+-                if guest_exec(self, 'rm', '-rf', call_dir).returncode != 0:
+-                    raise ValueError('guest call directory was not removed')
+-                self.event('freight_call_dir_removed', sequence=call, call_dir=call_dir)
+-                deleted.append(call_dir)
++            if call_dir in done:
++                continue
++            status = guest_exec(self, 'rm', '-rf', call_dir).returncode
++            if status != 0:
++                self.event('freight_call_dir_remove_failed', sequence=call, call_dir=call_dir, status=status)
++                continue
++            self.event('freight_call_dir_removed', sequence=call, call_dir=call_dir)
++            deleted.append(call_dir)
+         return deleted
+ 
+     def live_probe(self, phase):

@@ -1,0 +1,2 @@
+L="$SPOOL/call-$SEQ/d6"; mkdir -m 0700 "$L"
+ARGV=("$AENV" exec "$VM" runc exec zb-workload sh -c 'ls -land "$1"; ls -lan "$1"; head -c 16384 "$1/receipt"; echo; stat -c "%s %a %U:%G %n" "$1"/*; echo "permission-denied-count=$(head -c 4096 "$1/diagnostics" | grep -c "Permission denied")"' sh "$ROOT/call-$SEQ-$NONCE"); f1cli "$L" && crc=0 || crc=$?   # [change P6] 0 for a valid capture, 1 or more for the denial

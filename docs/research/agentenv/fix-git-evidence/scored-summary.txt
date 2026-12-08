@@ -1,0 +1,57 @@
+
+ 1-off arm_exit= 0
+receipt count 17 wire/audit matched 17 raw vs native baseline drift [11, 15] checkpoint restored grade 1 HEAD-only comparison True
+idle s 2.0703 cg mean/peak MiB and GiB s [246.3802, 246.5156, 0.4981] file/anon/repo_cache/PSS mean MiB [213.316, 19.183, 0.032, 2.055] coverage cg/repo 1.0 1.0
+wait s 3.3418 cg mean/peak MiB and GiB s [465.7881, 566.0391, 1.5201] file/anon/repo_cache/PSS mean MiB [391.413, 51.515, 104.523, 59.257] coverage cg/repo 1.0 1.0
+reply2_reply3 s 3.8595 cg mean/peak MiB and GiB s [462.9119, 566.0391, 1.7447] file/anon/repo_cache/PSS mean MiB [389.022, 50.889, 105.772, 54.589] coverage cg/repo 1.0 1.0
+writer {'elide_zero_pages': False, 'selected_bytes': 11063296, 'avoided_payload_bytes': 0, 'written_payload_bytes': 11063296, 'zero_mapping_count': 0, 'elapsed_us': 53549} RAM alloc/pack logical 11100160 2032
+first post-restore RPC {'arrival_to_first': 517.118397, 'arrival_to_end': 517.127814, 'dispatch_to_end': 44.659933, 'admission': 472.467881, 'dependency_wait': 0.0, 'bridge_tool': 43}
+sampler cpu ms 2162.46 samples 129 error sweeps 0
+
+ 2-on arm_exit= 0
+receipt count 17 wire/audit matched 17 raw vs native baseline drift [11, 15] checkpoint restored grade 1 HEAD-only comparison True
+idle s 2.0722 cg mean/peak MiB and GiB s [255.4663, 255.7344, 0.517] file/anon/repo_cache/PSS mean MiB [222.324, 19.35, 0.035, 2.055] coverage cg/repo 1.0 1.0
+wait s 3.3667 cg mean/peak MiB and GiB s [469.2529, 572.4219, 1.5428] file/anon/repo_cache/PSS mean MiB [396.685, 50.333, 103.311, 53.569] coverage cg/repo 1.0 1.0
+reply2_reply3 s 3.8728 cg mean/peak MiB and GiB s [464.9803, 572.4219, 1.7586] file/anon/repo_cache/PSS mean MiB [392.374, 49.899, 104.346, 49.605] coverage cg/repo 1.0 1.0
+writer {'elide_zero_pages': True, 'selected_bytes': 11182080, 'avoided_payload_bytes': 692224, 'written_payload_bytes': 10489856, 'zero_mapping_count': 65, 'elapsed_us': 68390} RAM alloc/pack logical 10530816 2144
+first post-restore RPC {'arrival_to_first': 505.081847, 'arrival_to_end': 505.088645, 'dispatch_to_end': 47.340614, 'admission': 457.748031, 'dependency_wait': 0.0, 'bridge_tool': 46}
+sampler cpu ms 2105.75 samples 129 error sweeps 0
+
+ 3-on arm_exit= 0
+receipt count 17 wire/audit matched 17 raw vs native baseline drift [15] checkpoint restored grade 1 HEAD-only comparison True
+idle s 2.0839 cg mean/peak MiB and GiB s [228.4878, 228.5768, 0.465] file/anon/repo_cache/PSS mean MiB [195.496, 19.295, 0.024, 2.059] coverage cg/repo 1.0 1.0
+wait s 3.329 cg mean/peak MiB and GiB s [448.4602, 535.5742, 1.4579] file/anon/repo_cache/PSS mean MiB [374.44, 50.953, 103.863, 57.356] coverage cg/repo 1.0 1.0
+reply2_reply3 s 3.8394 cg mean/peak MiB and GiB s [443.3288, 535.5742, 1.6622] file/anon/repo_cache/PSS mean MiB [370.172, 50.39, 105.147, 53.51] coverage cg/repo 1.0 1.0
+writer {'elide_zero_pages': True, 'selected_bytes': 11177984, 'avoided_payload_bytes': 704512, 'written_payload_bytes': 10473472, 'zero_mapping_count': 67, 'elapsed_us': 59968} RAM alloc/pack logical 10514432 2112
+first post-restore RPC {'arrival_to_first': 509.239914, 'arrival_to_end': 509.246511, 'dispatch_to_end': 43.898003, 'admission': 465.348508, 'dependency_wait': 0.0, 'bridge_tool': 42}
+sampler cpu ms 2120.54 samples 129 error sweeps 1
+
+ 4-off arm_exit= 0
+receipt count 17 wire/audit matched 17 raw vs native baseline drift [10, 11, 15] checkpoint restored grade 1 HEAD-only comparison True
+idle s 2.0752 cg mean/peak MiB and GiB s [228.7162, 228.8632, 0.4635] file/anon/repo_cache/PSS mean MiB [195.246, 19.425, 0.024, 2.059] coverage cg/repo 1.0 1.0
+wait s 3.3053 cg mean/peak MiB and GiB s [422.9274, 546.4336, 1.3651] file/anon/repo_cache/PSS mean MiB [352.98, 47.98, 103.995, 44.393] coverage cg/repo 1.0 1.0
+reply2_reply3 s 3.8571 cg mean/peak MiB and GiB s [421.6382, 546.4336, 1.5882] file/anon/repo_cache/PSS mean MiB [352.0, 47.713, 105.017, 42.568] coverage cg/repo 1.0 1.0
+writer {'elide_zero_pages': False, 'selected_bytes': 10780672, 'avoided_payload_bytes': 0, 'written_payload_bytes': 10780672, 'zero_mapping_count': 0, 'elapsed_us': 52765} RAM alloc/pack logical 10817536 2112
+first post-restore RPC {'arrival_to_first': 550.820689, 'arrival_to_end': 550.895054, 'dispatch_to_end': 52.045366, 'admission': 498.849688, 'dependency_wait': 0.0, 'bridge_tool': 51}
+sampler cpu ms 2113.36 samples 129 error sweeps 0
+
+ 5-off arm_exit= 0
+receipt count 17 wire/audit matched 17 raw vs native baseline drift [10, 11, 15] checkpoint restored grade 1 HEAD-only comparison True
+idle s 2.0771 cg mean/peak MiB and GiB s [228.696, 228.8594, 0.4639] file/anon/repo_cache/PSS mean MiB [195.672, 19.316, 0.017, 2.059] coverage cg/repo 1.0 1.0
+wait s 3.3915 cg mean/peak MiB and GiB s [442.2798, 548.5156, 1.4648] file/anon/repo_cache/PSS mean MiB [369.328, 50.847, 104.488, 57.069] coverage cg/repo 1.0 1.0
+reply2_reply3 s 3.914 cg mean/peak MiB and GiB s [439.3537, 548.5156, 1.6793] file/anon/repo_cache/PSS mean MiB [367.051, 50.311, 105.886, 53.213] coverage cg/repo 1.0 1.0
+writer {'elide_zero_pages': False, 'selected_bytes': 11214848, 'avoided_payload_bytes': 0, 'written_payload_bytes': 11214848, 'zero_mapping_count': 0, 'elapsed_us': 55877} RAM alloc/pack logical 11251712 2176
+first post-restore RPC {'arrival_to_first': 521.47578, 'arrival_to_end': 521.487923, 'dispatch_to_end': 55.537401, 'admission': 465.950522, 'dependency_wait': 0.0, 'bridge_tool': 54}
+sampler cpu ms 2160.48 samples 130 error sweeps 0
+
+ 6-on arm_exit= 0
+receipt count 17 wire/audit matched 17 raw vs native baseline drift [15] checkpoint restored grade 1 HEAD-only comparison True
+idle s 2.0837 cg mean/peak MiB and GiB s [229.1986, 229.3242, 0.4664] file/anon/repo_cache/PSS mean MiB [195.605, 19.599, 0.014, 2.055] coverage cg/repo 1.0 1.0
+wait s 3.3622 cg mean/peak MiB and GiB s [445.6305, 546.9805, 1.4632] file/anon/repo_cache/PSS mean MiB [372.515, 50.409, 104.597, 59.149] coverage cg/repo 1.0 1.0
+reply2_reply3 s 3.9271 cg mean/peak MiB and GiB s [442.235, 546.9805, 1.696] file/anon/repo_cache/PSS mean MiB [369.407, 49.917, 105.686, 54.501] coverage cg/repo 1.0 1.0
+writer {'elide_zero_pages': True, 'selected_bytes': 11059200, 'avoided_payload_bytes': 667648, 'written_payload_bytes': 10391552, 'zero_mapping_count': 65, 'elapsed_us': 68177} RAM alloc/pack logical 10432512 2144
+first post-restore RPC {'arrival_to_first': 564.690106, 'arrival_to_end': 564.700664, 'dispatch_to_end': 50.693841, 'admission': 514.006823, 'dependency_wait': 0.0, 'bridge_tool': 49}
+sampler cpu ms 2099.69 samples 129 error sweeps 0
+pair 1 matched_work= True raw_difference_sequences= [15] on minus off {'cg_wait_MiB': 3.46481, 'cg_wait_peak_MiB': 6.38281, 'cg_full_GiBs': 0.01382, 'cache_wait_MiB': -1.2122, 'pss_wait_MiB': -5.68786, 'first_post_restore_ms': -12.03655}
+pair 2 matched_work= False raw_difference_sequences= [10, 11, 15] on minus off {'cg_wait_MiB': 25.53277, 'cg_wait_peak_MiB': -10.85938, 'cg_full_GiBs': 0.07403, 'cache_wait_MiB': -0.1313, 'pss_wait_MiB': 12.96265, 'first_post_restore_ms': -41.58078}
+pair 3 matched_work= False raw_difference_sequences= [10, 11, 15] on minus off {'cg_wait_MiB': 3.35074, 'cg_wait_peak_MiB': -1.53516, 'cg_full_GiBs': 0.01667, 'cache_wait_MiB': 0.10806, 'pss_wait_MiB': 2.08011, 'first_post_restore_ms': 43.21433}

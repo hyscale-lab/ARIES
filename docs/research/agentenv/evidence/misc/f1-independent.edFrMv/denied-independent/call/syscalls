@@ -1,0 +1,2 @@
+47509 1796062963.223469 execve("/tmp/opencode/f1-independent.edFrMv/denied-independent/nonexec", [...], 0xffffd57f1e18 /* 41 vars */) = -1 EACCES (Permission denied)
+47509 1796062963.226803 +++ exited with 1 +++

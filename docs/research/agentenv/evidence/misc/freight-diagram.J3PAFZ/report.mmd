@@ -1,0 +1,7 @@
+flowchart LR
+    A["Pinned Freight replay"] --> B["Run tool and retain first reply"]
+    B --> C["Check progress and request deadline"]
+    C -->|Pause not permitted| D["Keep VM running"]
+    C -->|Pause permitted| E["OFF: no trace; ON: assess current trace"]
+    E --> F["Publish checkpoint and confirm VM exit"]
+    F --> G["Restore this arm's child before next tool"]

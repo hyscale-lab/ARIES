@@ -1,0 +1,117 @@
+{
+  "paired": {
+    "argv_sha256": "ee0f18d896c2d01191c870e830b40ae1fec2d59031c17822e745b30ec520e889",
+    "cwd": "one private directory for both arms",
+    "stock": {
+      "exit": 23,
+      "stdout": "4100420a",
+      "stderr": "7374726163653a20746f6f6c007374646572720a",
+      "marker_at_reply": null,
+      "marker": "78",
+      "marker_delay_after_reply_s": 4.015
+    },
+    "wrapped": {
+      "exit": 23,
+      "stdout": "4100420a",
+      "stderr": "7374726163653a20746f6f6c007374646572720a",
+      "marker_at_reply": "78",
+      "marker": "78",
+      "marker_delay_after_reply_s": 0.001
+    },
+    "wrapped_live_identity_matched_receipt": true,
+    "root_execve_entries_same_path": 2,
+    "root_terminal_row": 549,
+    "writer_open_row": 561,
+    "writer_pid_distinct_from_root": true,
+    "writer_write_row": 568,
+    "writer_terminal": "+++ exited with 7 +++",
+    "tracer_root_writer_absent_after_reply": true,
+    "verified": {
+      "exit": 23,
+      "drained": true,
+      "files": {
+        "syscalls": 53463,
+        "diagnostics": 0,
+        "receipt": 213
+      }
+    },
+    "diagnostics_bytes": 0,
+    "temporary_directory_removed": true
+  },
+  "denied": {
+    "executor_exit": 1,
+    "stdout_bytes": 0,
+    "stderr_bytes": 0,
+    "started_marker": false,
+    "nonexec_mode": "0o600",
+    "nonexec_path_chars": 39,
+    "tracer_argv0_chars": 105,
+    "environment_vars": 42,
+    "exec_record": "exec 0 0 0",
+    "terminal_record": "terminal 256 143 189",
+    "drain_record": "drain 1 0 0 189 131 0 0",
+    "refusals": {
+      "no_independent_status": "No independent normal exit",
+      "observed_exit_1": "Invalid receipt or incomplete capture"
+    },
+    "qualified": false,
+    "temporary_directory_removed": true
+  },
+  "watchdog": {
+    "normal_900_960": {
+      "exit": 23,
+      "elapsed_s": 0.01,
+      "stdout": "4100420a",
+      "stderr": "7374726163653a20746f6f6c007374646572720a",
+      "watchdog": "",
+      "caller_stderr": "",
+      "temporary_directory_removed": true
+    },
+    "tool_descriptors_900_960": {
+      "exit": 7,
+      "elapsed_s": 0.01,
+      "stdout": "303d2f6465762f6e756c6c0a313d2f746d702f6f70656e636f64652f667265696768742d6469726563742e654d4f54764f2f46312d6e61746976652d37343634303165662d76322d726572756e2d676c6d35342d776f726b2f7761746368646f672d6664732f7374646f75740a323d2f746d702f6f70656e636f64652f667265696768742d6469726563742e654d4f54764f2f46312d6e61746976652d37343634303165662d76322d726572756e2d676c6d35342d776f726b2f7761746368646f672d6664732f7374646572720a333d636c6f7365640a",
+      "stderr": "",
+      "watchdog": "",
+      "caller_stderr": "",
+      "temporary_directory_removed": true,
+      "descriptor_summary": {
+        "0": "/dev/null",
+        "1": "call spool stdout",
+        "2": "call spool stderr",
+        "3": "closed"
+      }
+    },
+    "inner_timeout_scaled": {
+      "exit": 124,
+      "elapsed_s": 2.01,
+      "stdout": "",
+      "stderr": "",
+      "watchdog": "timeout: sending signal TERM to command \u2018/bin/bash\u2019\n",
+      "caller_stderr": "",
+      "temporary_directory_removed": true
+    },
+    "outer_watchdog_scaled": {
+      "exit": 137,
+      "elapsed_s": 2.01,
+      "stdout": "",
+      "stderr": "",
+      "watchdog": "timeout: sending signal KILL to command \u2018timeout\u2019\n",
+      "caller_stderr": "/tmp/opencode/freight-direct.eMOTvO/F1-native-746401ef-v2-rerun-glm54-work/watchdog-outer.sh: line 12: 42113 Killed                  timeout --signal=KILL --verbose 2s timeout --foreground --signal=TERM --verbose 60s /bin/bash -c 'exec \"$@\" 2>&3 3>&-' f1-cli \"${ARGV[@]}\" < /dev/null > \"$OUT/stdout\" 3> \"$OUT/stderr\" 2> \"$OUT/watchdog\"",
+      "term_ignoring_mock_descendant_state_after_outer_watchdog": "absent",
+      "outer_kill_reached_host_command_scope": true,
+      "caller_stderr_has_bash_killed_notice": true,
+      "temporary_directory_removed": true
+    },
+    "clobber_refuses_reused_spool": {
+      "first_exit": 23,
+      "second_exit": 1,
+      "caller_stderr": "/tmp/opencode/freight-direct.eMOTvO/F1-native-746401ef-v2-rerun-glm54-work/watchdog-clobber.sh: line 8: /tmp/opencode/freight-direct.eMOTvO/F1-native-746401ef-v2-rerun-glm54-work/watchdog-clobber/stdout: cannot overwrite existing file",
+      "prior_outputs_unchanged": true,
+      "temporary_directory_removed": true
+    },
+    "guest_scope_note": "Guest workload tasks are not in the host process group. The outer KILL does not prove guest termination.",
+    "refusal_rule": "Any exit other than the independent tool status, or any watchdog notice, is a refusal. It is never a tool terminal result.",
+    "deadlines": "900 s and 960 s for the normal and descriptor cases; scaled 2 s/30 s and 60 s/2 s for the timeout cases. Not native timing."
+  }
+}

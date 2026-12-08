@@ -1,0 +1,75 @@
+To: lead, independent tester, independent reviewer
+Disposition: V2 PACKAGE FROZEN FOR NATIVE REVIEW. NATIVE EXECUTION ON HOLD.
+
+Kit: /tmp/opencode/freight-direct.eMOTvO/F1-native-746401ef-v2
+Combined SHA256SUMS digest:
+0a0b305a381f9c69798f3c5e52754568bbff65364470ef1a7be33c2a1570659c
+F1A source: 746401ef5be4efc7a8e84c9333d5e5dfde05102d
+F1A input manifest digest:
+9fbb56ae37b7bc9c17b2a8822a1823486f0354eb6829938ea5cfc23a1cefd8f6
+
+Use RUNBOOK.md for the exact seven-call sequence, ownership checks and
+watchdog commands. The kit contains the v2 tracer and verifier, static amd64
+fixture, original shell body, source pins and sanitized local denial receipt.
+All source pins and combined manifest entries matched. Both executable files
+are static ELF64 x86-64. Neither ran locally. The v1 package is unchanged.
+
+Local arm64
+- Independent tester and reviewer cleared F1A for local arm64 only.
+- Seven direct tests passed on the pinned build. They cover framing,
+  exact start and terminal evidence, loss, and cancellation/timeout refusal.
+- The paired Bash dry control kept identical argv and cwd. Both arms gave
+  exact 4-byte stdout, exact 20-byte stderr, normal exit 23 and marker x.
+  Stock replied before the marker; wrapped replied after it. The verified
+  capture joined initial exec, root terminal, the direct descendant write
+  after root exit, and descendant exit 7. It confirmed drain.
+- Denied exec returned 1 with empty streams and no marker or successful exec.
+  The rerun counted all 131 diagnostic bytes and all 192 syscall bytes.
+  Drain was set, validity was false, and neither file had a loss flag.
+  The verifier refused both absent independent status and observed exit 1.
+  denied-exec-local.json records exact sanitized fields, counts and digests.
+  This is an exec denial, not a ptrace-admission test.
+- The shared diagnostic cap control counted all 8,388,608 retained bytes
+  and set loss to 1. The cap did not authorize termination.
+- The unchanged watchdog command had earlier local mock checks for exact
+  normal reply pipes and separate inner/outer timeout notices. The kit
+  specifies a 900 s host CLI envelope and 960 s hard outer watchdog.
+  These values do not establish a provider-side deadline.
+
+Native gates still open
+1. Identify the previously authorized disposable x86 worker and verify exact
+   current installed CLI, provider, VMM, kernel, base VM platform and image,
+   envd, workload/feed images, runc, seed and original OCI policy. Require
+   current hashes and launch/effective bindings. Historical inputs are
+   comparison values, not evidence of the current installation.
+2. Establish that the pinned CLI uses the original raw Process/Start request:
+   no TTY, stdin=false, exact argv, separate binary streams, positive Start,
+   and a normal End with the exact exit code. Verify source and option
+   behavior and, if required, use the approved unwrapped binary preflight
+   in the runbook. Prior text smoke does not qualify. No executor patch.
+3. Obtain written independent tester/reviewer decisions and lead approval for
+   this combined digest and the exact installed runtime/transport manifest
+   before staging or launch. Verify the package again at any later stage.
+4. Prove ownership from the unique launch-response ID, provider detail,
+   attributed VMM socket and held peer lifetime, boot/generation, and the
+   bound workload/feed roles. A sole VM with the right template does not
+   establish ownership. Verify effective policy and unchanged permissions,
+   executable access and ptrace admission under the original policy.
+5. In the sole approved fixture, verify native transport bytes/status,
+   first tool exec, terminal, task lifetimes, descendant progress and
+   drain. Compare the bounded denial counts and prove no tool start.
+   Confirm legitimate work completed before removing owned residue.
+   Prove scoped task/observer absence, then owned VM exit, provider absence,
+   empty roster, unchanged catalog and closed service scope.
+
+If a new probe is necessary, seek approval for F1B — Native fixture receipt
+adapter before any code. Limit it to read-only lifetime/progress joins and
+bounded sanitized receipts for this fixture, plus a direct client for the
+existing endpoint only if needed. Use mock failure controls and an isolated
+worktree. Do not change the executor, tracer or replay runner under F1B.
+
+For any later native cancellation or timeout, notify the lead immediately
+with the arm, call or stage, and known outcome. Do this before cleanup or
+another action. The lead notifies the user. Abort the arm and keep partial
+evidence separate. The watchdog does not prove that the guest stopped.
+No worker access, staging, VM launch, checkpoint, skip, or I2 change.

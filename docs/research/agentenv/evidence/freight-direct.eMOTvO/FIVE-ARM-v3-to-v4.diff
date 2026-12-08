@@ -1,0 +1,192 @@
+--- /tmp/opencode/freight-direct.eMOTvO/FIVE-ARM-v3/pilot.py	2026-12-01 20:21:04.507346472 +0000
++++ /tmp/opencode/x3-five-arm-kit.oblwix/kit/pilot.py	2026-12-01 20:23:47.963532981 +0000
+@@ -23,7 +23,7 @@
+           'live-export': '6ed5815c711c58af745a4bd02d9937af6e6c0636061cd40a2f3bab0ca304510e'}
+ DROOT = '/workload/rootfs/opt/aries-freight-direct'   # inside the container: /opt/aries-freight-direct
+ LIVE = '/run/aries-freight-live'                        # the existing guest probes of the earlier kits
+-WRAPPER = 'f4f3cf4886880e9caff709ef6853f1099720acf3c53a93055ab2a7ceedcc74a1'   # kit trace-wrap, staged as the tracer of arm machinery
++WRAPPER = '15ee17c623c61e3ed341e313b0637a02ba14e03a9cd2deb47d32eed5ad118995'   # kit trace-wrap, staged as the tracer of arm machinery
+ # Five-arm set: arm -> (runner --freight-live-trace, FREIGHT_POLICY, FREIGHT_REMOVE_CALL_DIR); None is unset.
+ # The existing arms do not change: their name is the trace mode and the two variables are not touched.
+ FIVE = {'resident': ('off', 'resident', None), 'stock-all': ('off', 'no-deadline', None),
+@@ -60,11 +60,12 @@
+ assert sha(src/'metadata.json') == META and sha(kit/'runner') == 'a14157174c2346239eabf0b7fb8758c51ff6ac3f70101d16a1343ba3c8ffcfbc'
+ assert [sha(src/f) for f in ('trajectory', 'rollout')] == ['9608586b29c936f380fcf5fe0c794e9c3d50065b81ef3af58ad922414ff16cc5', '4d7eceddbb8536243ea37d17d60fb4feb0c69039f07cca1c608c97b157b82d84']
+ r = dict(arm=MODE, mode=MODE, catalog_before=records(), started_ns=time.monotonic_ns(), scope=str(scope), run=run)
++# The runner inherits the two variables. A stray value in the operator shell must never change an arm: remove both
++# for every arm, then set what the arm needs (nothing for the three existing arms).
++for name, value in (('FREIGHT_POLICY', POLICY), ('FREIGHT_REMOVE_CALL_DIR', REMOVE)):
++    os.environ.pop(name, None)
++    if value is not None: os.environ[name] = value
+ if ARM in FIVE:
+-    # The runner inherits the two variables. Unset is enforced, not assumed.
+-    for name, value in (('FREIGHT_POLICY', POLICY), ('FREIGHT_REMOVE_CALL_DIR', REMOVE)):
+-        os.environ.pop(name, None)
+-        if value is not None: os.environ[name] = value
+     r.update(arm=ARM, policy=POLICY, freight_env={n: os.environ[n] for n in ('FREIGHT_POLICY', 'FREIGHT_REMOVE_CALL_DIR') if n in os.environ})
+ def dump():
+     tmp = prep/'result.tmp'; tmp.write_text(json.dumps(r, indent=2)); tmp.replace(prep/'result.json')
+--- /tmp/opencode/freight-direct.eMOTvO/FIVE-ARM-v3/checkpoint.py	2026-12-01 20:21:04.502346435 +0000
++++ /tmp/opencode/x3-five-arm-kit.oblwix/kit/scripts/zb-trace/stock/checkpoint.py	2026-12-01 20:20:22.189025561 +0000
+@@ -321,8 +321,6 @@
+                     dispatch, = [r for r in rows if r['event'] == 'tool_dispatch' and r['sequence'] == sequence]
+                     trace = direct_boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace)
+                     trace_status = trace['status']
+-                    if os.environ.get('FREIGHT_REMOVE_CALL_DIR') == '1':
+-                        removed = self.remove_call_dirs(rows, sequence, trace)
+             elif a.progress == 'eligible' or (traced and a.progress == 'no_following_work'):
+                 if (a.proposed not in ('checkpoint', 'skip') or
+                         a.proposed == 'skip' and (not nominated or a.freight_disposable_arm != 'release-pin-unsafe')) and a.progress == 'eligible':
+@@ -390,28 +388,55 @@
+ 
+     def remove_call_dirs(self, rows, sequence, trace):
+         """FREIGHT_REMOVE_CALL_DIR=1: after the decision, delete the guest call directories that are complete. The host copies stay.
+-        A failed removal is an event; the decision of the boundary does not change."""
++        A directory stays as evidence when its export failed (freight_call_dir_remove_skipped). A removal that fails or raises
++        is an event (freight_call_dir_remove_failed); the decision of the boundary does not change, and a later boundary tries again."""
+         from live_boundary import DIRECT_CALL, guest_exec
+         a = self.a
+-        row = json.loads((a.output/f'freight-direct-{sequence}-{trace["nonce"]}.json').read_bytes())
+-        # (a) The current call, only when its syscalls file reached the host.
+-        targets = {sequence: row['call_dir']} if 'bytes' in row.get('syscalls_export', {}) else {}
++
++        def exported(call, nonce):
++            """None: no export was attempted. False: the export failed. True: the syscalls file reached the host."""
++            path = a.output/f'freight-direct-{call}-{nonce}.json'
++            if not path.exists():
++                return None
++            export = json.loads(path.read_bytes()).get('syscalls_export', {})
++            return None if not export else 'bytes' in export
++
++        # (a) The current call, only when its syscalls file reached the host. A failed export keeps the directory as evidence.
++        current_dir = DIRECT_CALL.format(sequence=sequence, nonce=trace['nonce'])
++        current = exported(sequence, trace['nonce'])
++        targets = {sequence: current_dir} if current else {}
++        if current is False:
++            self.event('freight_call_dir_remove_skipped', sequence=sequence, call_dir=current_dir, reason='export_failed')
+         # (b) An earlier bound call with a recorded normal completion: the first reply or the passive completion.
++        # The directory of a call whose export failed stays as evidence. A call without an export attempt (it was still
++        # running at its boundary) is deleted here, as D4 says.
+         life = [json.loads(line) for line in self.events.read_text().splitlines()]
++        done = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_removed'}
++        skipped = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_remove_skipped'}
+         for r in life:
+             if r['event'] != 'freight_trace_bound':
+                 continue
+             earlier = FREIGHT_STEPS.index(r['step']) + 1
+-            if earlier < sequence and any(x['event'] in ('tool_reply', 'passive_process_completion')
+-                                          and x.get('sequence') == earlier and type(x.get('exit_code')) is int
+-                                          and x['exit_code'] >= 0 for x in rows):
+-                targets.setdefault(earlier, DIRECT_CALL.format(sequence=earlier, nonce=r['nonce']))
+-        done = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_removed'}
++            if earlier >= sequence or not any(x['event'] in ('tool_reply', 'passive_process_completion')
++                                              and x.get('sequence') == earlier and type(x.get('exit_code')) is int
++                                              and x['exit_code'] >= 0 for x in rows):
++                continue
++            call_dir = DIRECT_CALL.format(sequence=earlier, nonce=r['nonce'])
++            if exported(earlier, r['nonce']) is False:
++                if call_dir not in skipped:
++                    self.event('freight_call_dir_remove_skipped', sequence=earlier, call_dir=call_dir, reason='export_failed')
++                continue
++            targets.setdefault(earlier, call_dir)
+         deleted = []
+         for call, call_dir in sorted(targets.items()):
+             if call_dir in done:
+                 continue
+-            status = guest_exec(self, 'rm', '-rf', call_dir).returncode
++            try:
++                status = guest_exec(self, 'rm', '-rf', call_dir).returncode
++            except (subprocess.SubprocessError, OSError, ValueError) as error:
++                # Arm 5 stops nowhere where arm 4 continues: the guest command failed, the replay does not.
++                self.event('freight_call_dir_remove_failed', sequence=call, call_dir=call_dir, error=type(error).__name__)
++                continue
+             if status != 0:
+                 self.event('freight_call_dir_remove_failed', sequence=call, call_dir=call_dir, status=status)
+                 continue
+@@ -971,8 +996,10 @@
+         p.error('invalid current trace call binding')
+     # Five-arm set: FREIGHT_POLICY selects the helper policy; FREIGHT_REMOVE_CALL_DIR is for the direct modes only.
+     policy, remove = os.environ.get('FREIGHT_POLICY') or None, os.environ.get('FREIGHT_REMOVE_CALL_DIR') or None
+-    if policy not in (None, 'resident', 'no-deadline') or remove not in (None, '1') or remove and a.freight_live_trace not in DIRECT_MODES:
+-        p.error('invalid FREIGHT_POLICY or FREIGHT_REMOVE_CALL_DIR for this mode')
++    if policy not in (None, 'resident', 'no-deadline') or remove not in (None, '1'):
++        p.error('invalid FREIGHT_POLICY or FREIGHT_REMOVE_CALL_DIR')
++    if remove and (a.freight_live_trace not in DIRECT_MODES or policy == 'resident'):
++        p.error('FREIGHT_REMOVE_CALL_DIR=1 requires a direct mode and no resident policy')
+     if policy == 'resident' and a.phase not in ('trace-probe', 'trace-before', 'consider', 'audit'):
+         p.error('the resident policy refuses a mutating phase')  # before Pilot(): no file, guest or provider access
+     with provider_lock(a):
+--- /tmp/opencode/freight-direct.eMOTvO/FIVE-ARM-v3/trace-wrap	2026-12-01 20:21:04.509346487 +0000
++++ /tmp/opencode/x3-five-arm-kit.oblwix/kit/trace-wrap	2026-12-01 20:20:46.080207513 +0000
+@@ -2,8 +2,8 @@
+ """Pass-through tracer for arm machinery: the tracing machinery runs and no syscall is recorded.
+ 
+ Argv contract of the kit tracer: --freight-evidence CALL_DIR NONCE SEQ GEN -- /TOOL [ARGS...].
+-The tool runs as a direct child with the same cwd, environment and standard streams. The wrapper
+-waits, then writes an empty syscalls file, an empty diagnostics file and a receipt in the F1A
++The tool runs as a direct child with the same cwd, environment, standard streams and signal dispositions.
++The wrapper waits, then writes an empty syscalls file, an empty diagnostics file and a receipt in the F1A
+ framing with the real pids, start ticks and boot id. It exits with the tool's status, or with 128
+ plus the signal number. TERM and INT go to the tool; the wrapper keeps waiting. Any other argv,
+ an existing call directory or a closed standard descriptor: exit 125, as the kit tracer.
+@@ -12,6 +12,8 @@
+ import signal
+ import sys
+ 
++SIGNALS = {signal.SIGTERM, signal.SIGINT}
++
+ 
+ def ticks(pid):
+     """Field 22 of the stat line: the start time of the task in clock ticks."""
+@@ -48,10 +50,13 @@
+     return 1
+ 
+ 
+-def run_tool(diagnostics, tool, args):
+-    """The child: same cwd, environment and standard streams. Python ignores SIGPIPE; the kit tracer does not."""
++def run_tool(diagnostics, tool, args, original):
++    """The child: same cwd, environment, standard streams and signal dispositions. Python ignores SIGPIPE; the kit tracer does not."""
+     try:
++        for signum, disposition in original.items():
++            signal.signal(signum, disposition)
+         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
++        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+         os.execv(tool, args)
+     except OSError as error:
+         os._exit(report(diagnostics, f'exec {tool}: {error.strerror}'))
+@@ -81,19 +86,26 @@
+         tracer = ticks(os.getpid())
+         if len(boot) != 37 or not boot.endswith(b'\n') or not tracer:
+             raise ValueError('invalid boot id or missing tracer start ticks')
+-        pid = os.fork()
+-        if pid == 0:
+-            run_tool(diagnostics, argv[6], argv[6:])
++        original = {signum: signal.getsignal(signum) for signum in SIGNALS}   # what the tool must inherit
++        pid = None
+ 
+         def forward(signum, _frame):
+-            try:
+-                os.kill(pid, signum)
+-            except OSError:
+-                pass
+-
+-        root = ticks(pid)
++            if pid:   # the tool runs: the signal goes to it and the wrapper keeps waiting
++                try:
++                    os.kill(pid, signum)
++                except OSError:
++                    pass
++
++        # The handlers exist before the fork, and both signals stay blocked across it: a signal in the window
++        # is pending until the pid of the tool is known. It cannot kill the wrapper and orphan the tool.
++        signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+         signal.signal(signal.SIGTERM, forward)
+         signal.signal(signal.SIGINT, forward)
++        pid = os.fork()
++        if pid == 0:
++            run_tool(diagnostics, argv[6], argv[6:], original)
++        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
++        root = ticks(pid)
+         _, status = os.waitpid(pid, 0)
+         os.close(diagnostics)
+         receipt = (f'F1A1 {nonce} {sequence} {generation} {boot[:36].decode()}\n'

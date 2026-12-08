@@ -1,0 +1,124 @@
+#!/usr/bin/python3 -ISB
+"""Pass-through tracer for arm machinery: the tracing machinery runs and no syscall is recorded.
+
+Argv contract of the kit tracer: --freight-evidence CALL_DIR NONCE SEQ GEN -- /TOOL [ARGS...].
+The tool runs as a direct child with the same cwd, environment, standard streams and signal dispositions.
+The wrapper waits, then writes an empty syscalls file, an empty diagnostics file and a receipt in the F1A
+framing with the real pids, start ticks and boot id. It exits with the tool's status, or with 128
+plus the signal number. TERM and INT go to the tool; the wrapper keeps waiting. Any other argv,
+an existing call directory or a closed standard descriptor: exit 125, as the kit tracer.
+"""
+import os
+import signal
+import sys
+
+SIGNALS = {signal.SIGTERM, signal.SIGINT}
+
+
+def ticks(pid):
+    """Field 22 of the stat line: the start time of the task in clock ticks."""
+    with open(f'/proc/{pid}/stat', 'rb') as stream:
+        fields = stream.read().rpartition(b')')[2].split()
+    return int(fields[19])
+
+
+def decimal(text):
+    """The rule of the kit tracer: 1 to 18 ASCII digits, no leading zero unless the value is 0."""
+    return 1 <= len(text) <= 18 and text.isascii() and text.isdigit() and (text == '0' or text[0] != '0')
+
+
+def evidence(directory, name):
+    """Create one evidence file in the call directory, as the kit tracer does."""
+    return os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=directory)
+
+
+def closed(descriptor):
+    try:
+        os.fstat(descriptor)
+    except OSError:
+        return True
+    return False
+
+
+def report(diagnostics, text):
+    """Report through the diagnostics file, never through the stderr of the tool."""
+    if diagnostics is not None:
+        try:
+            os.write(diagnostics, f'trace-wrap: {text}\n'.encode())
+        except OSError:
+            pass
+    return 1
+
+
+def run_tool(diagnostics, tool, args, original):
+    """The child: same cwd, environment, standard streams and signal dispositions. Python ignores SIGPIPE; the kit tracer does not."""
+    try:
+        for signum, disposition in original.items():
+            signal.signal(signum, disposition)
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+        os.execv(tool, args)
+    except OSError as error:
+        os._exit(report(diagnostics, f'exec {tool}: {error.strerror}'))
+    os._exit(1)
+
+
+def main():
+    argv = sys.argv[1:]
+    nonce = argv[2] if len(argv) > 2 else ''
+    if (len(argv) < 7 or argv[0] != '--freight-evidence' or argv[5] != '--' or not argv[6].startswith('/')
+            or len(nonce) != 64 or any(c not in '0123456789abcdef' for c in nonce)
+            or not all(decimal(a) for a in argv[3:5])
+            or os.getuid() != os.geteuid() or os.getgid() != os.getegid()
+            or any(closed(fd) for fd in (0, 1, 2))):
+        return 125
+    call_dir, nonce, sequence, generation = argv[1:5]
+    try:
+        os.mkdir(call_dir, 0o700)
+        directory = os.open(call_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        diagnostics = evidence(directory, 'diagnostics')
+    except OSError:
+        return 125
+    try:
+        os.close(evidence(directory, 'syscalls'))  # stays empty: no syscall is recorded
+        with open('/proc/sys/kernel/random/boot_id', 'rb') as stream:
+            boot = stream.read(37)
+        tracer = ticks(os.getpid())
+        if len(boot) != 37 or not boot.endswith(b'\n') or not tracer:
+            raise ValueError('invalid boot id or missing tracer start ticks')
+        original = {signum: signal.getsignal(signum) for signum in SIGNALS}   # what the tool must inherit
+        pid = None
+
+        def forward(signum, _frame):
+            if pid:   # the tool runs: the signal goes to it and the wrapper keeps waiting
+                try:
+                    os.kill(pid, signum)
+                except OSError:
+                    pass
+
+        # The handlers exist before the fork, and both signals stay blocked across it: a signal in the window
+        # is pending until the pid of the tool is known. It cannot kill the wrapper and orphan the tool.
+        signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+        signal.signal(signal.SIGTERM, forward)
+        signal.signal(signal.SIGINT, forward)
+        pid = os.fork()
+        if pid == 0:
+            run_tool(diagnostics, argv[6], argv[6:], original)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+        root = ticks(pid)
+        _, status = os.waitpid(pid, 0)
+        os.close(diagnostics)
+        receipt = (f'F1A1 {nonce} {sequence} {generation} {boot[:36].decode()}\n'
+                   f'fork {os.getpid()} {tracer} {pid} {root}\n'
+                   'exec 0 0 0\nterminal -1 0 0\ndrain 0 0 0 0 0 0 0\n')
+        descriptor = evidence(directory, 'receipt')
+        os.write(descriptor, receipt.encode())
+        os.close(descriptor)
+        os.close(directory)
+    except (OSError, ValueError, IndexError) as error:
+        return report(diagnostics, error)
+    return 128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

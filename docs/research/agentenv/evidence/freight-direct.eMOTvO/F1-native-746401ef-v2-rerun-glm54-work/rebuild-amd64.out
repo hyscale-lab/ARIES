@@ -1,0 +1,8 @@
+patching file src/error_prints.c
+patching file src/error_prints.h
+patching file src/strace.c
+patching file src/freight_evidence.h
+d8debd7edd4ddbb4d1e7719f261c31865b1df31d9800872721cc845b759faccf  src/strace
+13a4b414f40c6e0a5355852fd04e62182fa8f302cc8a764bb25a4b0c7239da86  fixture
+REBUILD_DONE
+exit=0

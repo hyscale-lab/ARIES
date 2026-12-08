@@ -1,0 +1,22 @@
+{
+  "off": {
+    "session_s": 758.048143474,
+    "requests": 15,
+    "point_count": 59,
+    "publication_count": 13,
+    "differential_snapshot_bytes": 1093527997,
+    "host_export_ns": null,
+    "export_count": 0,
+    "median_request_to_first_reply_ns": 3753171266
+  },
+  "on": {
+    "session_s": 787.068957639,
+    "requests": 15,
+    "point_count": 57,
+    "publication_count": 12,
+    "differential_snapshot_bytes": 1549825356,
+    "host_export_ns": 1694354664,
+    "export_count": 13,
+    "median_request_to_first_reply_ns": 5657181562
+  }
+}

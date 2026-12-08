@@ -1,0 +1,192 @@
+--- /tmp/opencode/x2-off-kit.aiuGtx/kit/pilot.py	2026-12-01 13:15:27.119505259 +0000
++++ /tmp/opencode/x3-five-arm-kit.oblwix/kit/pilot.py	2026-12-01 19:46:01.313926247 +0000
+@@ -3,7 +3,7 @@
+ 
+ Runs as root inside the namespaces of the F1 scope (the way the earlier kits ran
+ inside their service). Model: optimistic-real-freight-pair-v2/pilot.py.
+-Usage: pilot.py KIT SCOPE RUN [off|direct-shadow|direct-execute]
++Usage: pilot.py KIT SCOPE RUN [off|direct-shadow|direct-execute|resident|stock-all|machinery|direct-execute-clean]
+ """
+ import ast, hashlib, json, os, pwd, subprocess as sp, sys, time
+ from pathlib import Path as P
+@@ -11,7 +11,7 @@
+ 
+ os.umask(0o077)
+ kit, scope, run = P(sys.argv[1]).resolve(), P(sys.argv[2]), sys.argv[3]
+-MODE = sys.argv[4] if len(sys.argv) > 4 else 'direct-shadow'; assert MODE in ('off', 'direct-shadow', 'direct-execute')
++MODE = sys.argv[4] if len(sys.argv) > 4 else 'direct-shadow'; assert MODE in ('off', 'direct-shadow', 'direct-execute', 'resident', 'stock-all', 'machinery', 'direct-execute-clean')
+ base = P('/local/zb-study3-stock'); src = base/'freight-dispatch-shift'
+ snap = '01a22655-3ec1-79b1-bdff-6e8f54771b9b'
+ ARTIFACT = 'c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363  /workspace/dispatch'
+@@ -23,6 +23,29 @@
+           'live-export': '6ed5815c711c58af745a4bd02d9937af6e6c0636061cd40a2f3bab0ca304510e'}
+ DROOT = '/workload/rootfs/opt/aries-freight-direct'   # inside the container: /opt/aries-freight-direct
+ LIVE = '/run/aries-freight-live'                        # the existing guest probes of the earlier kits
++WRAPPER = 'f4f3cf4886880e9caff709ef6853f1099720acf3c53a93055ab2a7ceedcc74a1'   # kit trace-wrap, staged as the tracer of arm machinery
++# Five-arm set: arm -> (runner --freight-live-trace, FREIGHT_POLICY, FREIGHT_REMOVE_CALL_DIR); None is unset.
++# The existing arms do not change: their name is the trace mode and the two variables are not touched.
++FIVE = {'resident': ('off', 'resident', None), 'stock-all': ('off', 'no-deadline', None),
++        'machinery': ('direct-execute', 'resident', None), 'direct-execute-clean': ('direct-execute', None, '1')}
++ARM = MODE; MODE, POLICY, REMOVE = FIVE.get(MODE, (MODE, None, None))
++# The wrapper's startup cost in the guest: 20 runs around a no-op tool, then 20 runs of the bare tool.
++STARTUP = r'''import json, shutil, statistics, subprocess, time
++root, tracer = '/opt/aries-freight-direct/startup-%d', '/opt/aries-freight-direct/strace'
++def elapsed(cmd):
++    begin = time.monotonic_ns()
++    done = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    return time.monotonic_ns() - begin, done.returncode
++def series(wrapped):
++    rows, codes = [], []
++    for n in range(20):
++        call = root % n
++        cmd = [tracer, '--freight-evidence', call, '0' * 64, '0', '0', '--', '/bin/true'] if wrapped else ['/bin/true']
++        ns, code = elapsed(cmd); rows.append(ns); codes.append(code)
++        if wrapped:
++            shutil.rmtree(call, ignore_errors=True)
++    return dict(ns=rows, exit_codes=codes, median_ns=statistics.median(rows))
++print(json.dumps(dict(wrapped=series(True), bare=series(False))))'''
+ 
+ prep = kit/'prepared'; assert not prep.exists(); prep.mkdir(mode=0o700); out = prep/'out'
+ cli = str(base/'cli-bundle/aenv'); env = dict(os.environ, XDG_CONFIG_HOME=str(scope/'xdg'))
+@@ -37,6 +60,12 @@
+ assert sha(src/'metadata.json') == META and sha(kit/'runner') == 'a14157174c2346239eabf0b7fb8758c51ff6ac3f70101d16a1343ba3c8ffcfbc'
+ assert [sha(src/f) for f in ('trajectory', 'rollout')] == ['9608586b29c936f380fcf5fe0c794e9c3d50065b81ef3af58ad922414ff16cc5', '4d7eceddbb8536243ea37d17d60fb4feb0c69039f07cca1c608c97b157b82d84']
+ r = dict(arm=MODE, mode=MODE, catalog_before=records(), started_ns=time.monotonic_ns(), scope=str(scope), run=run)
++if ARM in FIVE:
++    # The runner inherits the two variables. Unset is enforced, not assumed.
++    for name, value in (('FREIGHT_POLICY', POLICY), ('FREIGHT_REMOVE_CALL_DIR', REMOVE)):
++        os.environ.pop(name, None)
++        if value is not None: os.environ[name] = value
++    r.update(arm=ARM, policy=POLICY, freight_env={n: os.environ[n] for n in ('FREIGHT_POLICY', 'FREIGHT_REMOVE_CALL_DIR') if n in os.environ})
+ def dump():
+     tmp = prep/'result.tmp'; tmp.write_text(json.dumps(r, indent=2)); tmp.replace(prep/'result.json')
+ dump(); vm = None; issued = False; stage = 'initial-start'; failed = False
+@@ -59,6 +88,18 @@
+     if MODE == 'off':
+         # run-pilot.py copies this document for every non-direct mode, and off never reads it (the only reader is live_boundary.py:208, inside identity(), which only Pilot.audit calls, in the optimistic modes).
+         (prep/'freight-live-pins.json').write_text(json.dumps({'live-export': POINTS['live-export'], 'strace': TRACER}))
++    elif ARM == 'machinery':
++        # The pass-through wrapper takes the tracer path; verify.py is the kit file. No ptrace runs in this arm.
++        call('exec', vm, 'sh', '-ec', f'test -d /workload/rootfs/opt && test ! -e {DROOT} && mkdir -m 700 {DROOT}')
++        for name, mode, h, source in (('strace', '500', WRAPPER, 'trace-wrap'), ('verify.py', '400', VERIFIER, 'verify.py')):
++            call('upload', vm, kit/source, DROOT + '/' + name); call('exec', vm, 'chmod', mode, DROOT + '/' + name)
++            assert call('exec', vm, 'sha256sum', DROOT + '/' + name).decode().split()[0] == h
++        # C1b pattern: owner equal to the workload UID, so the tracer can create call directories.
++        staged = call('exec', vm, 'runc', 'exec', '--user', '0:0', 'zb-workload', 'sh', '-ec',
++                      f'[ "$(id -u)" = 0 ] && [ ! -L /opt/aries-freight-direct ] && chown 0:0 /opt/aries-freight-direct /opt/aries-freight-direct/strace /opt/aries-freight-direct/verify.py && chmod 700 /opt/aries-freight-direct && ls -lan /opt/aries-freight-direct && test -w /opt/aries-freight-direct')
++        # D14: the wrapper's startup cost, measured in the guest as the same user that runs the tracer.
++        measured = call('exec', vm, 'runc', 'exec', 'zb-workload', '/usr/bin/python3', '-I', '-B', '-c', STARTUP)
++        (prep/'direct-staging.txt').write_bytes(staged + b'wrapper-startup ' + measured); r['direct_staged_ns'] = time.monotonic_ns(); dump()
+     else:
+         call('exec', vm, 'sh', '-ec', f'test -d /workload/rootfs/opt && test ! -e {DROOT} && mkdir -m 700 {DROOT}')
+         for name, mode, h in (('strace', '500', TRACER), ('verify.py', '400', VERIFIER)):
+--- /tmp/opencode/x2-off-kit.aiuGtx/kit/scripts/zb-trace/stock/checkpoint.py	2026-12-01 11:37:28.772188951 +0000
++++ /tmp/opencode/x3-five-arm-kit.oblwix/kit/scripts/zb-trace/stock/checkpoint.py	2026-12-01 20:03:11.093789459 +0000
+@@ -290,6 +290,7 @@
+     def consider(self, *, sentinel=None):
+         a = self.a
+         live_trace = getattr(a, 'freight_live_trace', None)
++        policy = os.environ.get('FREIGHT_POLICY')  # five-arm set: 'resident' or 'no-deadline'; unset changes nothing
+         optimistic = live_trace in OPTIMISTIC_MODES
+         traced = live_trace == 'on' or optimistic
+         start = now()
+@@ -299,6 +300,7 @@
+         action, current, reason = 'live', None, a.progress
+         trace_status = 'off' if live_trace == 'off' else None
+         trace = {}
++        removed = None  # FREIGHT_REMOVE_CALL_DIR=1: the guest call directories deleted after this decision
+         ok = False
+         try:
+             rows = [json.loads(line) for line in (a.output/'events.jsonl').read_text().splitlines()]
+@@ -310,7 +312,18 @@
+             if live_trace:
+                 self.live_probe('first-reply')
+                 self.host_cut('first-reply')
+-            if a.progress == 'eligible' or (traced and a.progress == 'no_following_work'):
++            if policy == 'resident':
++                # The observation work before any transition, then live: no pre-publish probe, no pause census.
++                # A first reply that still runs keeps the reason of the control kit, in every mode, so reports can tell the two apart.
++                reason = 'first_reply_running' if replies[-1]['exit_code'] < 0 else 'resident_policy'
++                if live_trace in DIRECT_MODES and replies[-1]['exit_code'] >= 0:
++                    from live_boundary import direct_boundary
++                    dispatch, = [r for r in rows if r['event'] == 'tool_dispatch' and r['sequence'] == sequence]
++                    trace = direct_boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace)
++                    trace_status = trace['status']
++                    if os.environ.get('FREIGHT_REMOVE_CALL_DIR') == '1':
++                        removed = self.remove_call_dirs(rows, sequence, trace)
++            elif a.progress == 'eligible' or (traced and a.progress == 'no_following_work'):
+                 if (a.proposed not in ('checkpoint', 'skip') or
+                         a.proposed == 'skip' and (not nominated or a.freight_disposable_arm != 'release-pin-unsafe')) and a.progress == 'eligible':
+                     raise ValueError('invalid Freight boundary action')
+@@ -329,6 +342,8 @@
+                             trace = boundary(self, bind, dispatch, replies[-1], carried=a.carried_trace,
+                                              optimistic=optimistic, sentinel=sentinel)
+                         trace_status = trace['status']
++                        if live_trace in DIRECT_MODES and os.environ.get('FREIGHT_REMOVE_CALL_DIR') == '1':
++                            removed = self.remove_call_dirs(rows, sequence, trace)
+                         current = self.census()
+                         allowed = progress_allows_pause(current, expected)
+                     if live_trace and allowed and a.progress == 'eligible':
+@@ -336,7 +351,7 @@
+                         if os.environ.get('FREIGHT_LIVE_PROBE'):
+                             current = self.census()
+                             allowed = progress_allows_pause(current, expected)
+-                    if live_trace and live_trace not in DIRECT_MODES and a.next_request_ns and now() >= a.next_request_ns:
++                    if live_trace and live_trace not in DIRECT_MODES and a.next_request_ns and now() >= a.next_request_ns and policy != 'no-deadline':
+                         reason = 'next_request_already_due'
+                     elif allowed and a.progress == 'eligible':
+                         action = a.proposed
+@@ -370,8 +385,40 @@
+                         trace_status=trace_status if trace_status or not traced else 'not_acquired',
+                         **(dict(mode=live_trace, next_request_ns=a.next_request_ns, trace_nonce=trace.get('nonce'))
+                            if optimistic else {}),
++                        **(dict(call_dirs_removed=removed) if removed is not None else {}),
+                        begin_ns=start, source_sandbox_id=a.sandbox, parent_snapshot_id=a.snapshot)
+ 
++    def remove_call_dirs(self, rows, sequence, trace):
++        """FREIGHT_REMOVE_CALL_DIR=1: after the decision, delete the guest call directories that are complete. The host copies stay.
++        A failed removal is an event; the decision of the boundary does not change."""
++        from live_boundary import DIRECT_CALL, guest_exec
++        a = self.a
++        row = json.loads((a.output/f'freight-direct-{sequence}-{trace["nonce"]}.json').read_bytes())
++        # (a) The current call, only when its syscalls file reached the host.
++        targets = {sequence: row['call_dir']} if 'bytes' in row.get('syscalls_export', {}) else {}
++        # (b) An earlier bound call with a recorded normal completion: the first reply or the passive completion.
++        life = [json.loads(line) for line in self.events.read_text().splitlines()]
++        for r in life:
++            if r['event'] != 'freight_trace_bound':
++                continue
++            earlier = FREIGHT_STEPS.index(r['step']) + 1
++            if earlier < sequence and any(x['event'] in ('tool_reply', 'passive_process_completion')
++                                          and x.get('sequence') == earlier and type(x.get('exit_code')) is int
++                                          and x['exit_code'] >= 0 for x in rows):
++                targets.setdefault(earlier, DIRECT_CALL.format(sequence=earlier, nonce=r['nonce']))
++        done = {r['call_dir'] for r in life if r['event'] == 'freight_call_dir_removed'}
++        deleted = []
++        for call, call_dir in sorted(targets.items()):
++            if call_dir in done:
++                continue
++            status = guest_exec(self, 'rm', '-rf', call_dir).returncode
++            if status != 0:
++                self.event('freight_call_dir_remove_failed', sequence=call, call_dir=call_dir, status=status)
++                continue
++            self.event('freight_call_dir_removed', sequence=call, call_dir=call_dir)
++            deleted.append(call_dir)
++        return deleted
++
+     def live_probe(self, phase):
+         if self.a.freight_live_trace and os.environ.get('FREIGHT_LIVE_PROBE'):
+             if os.environ.get('POINT_BINDINGS'):
+@@ -922,6 +969,12 @@
+             or not re.fullmatch(r'[0-9a-f]{64}', a.trace_argv_sha256 or '')
+             or a.freight_live_trace in DIRECT_MODES and not re.fullmatch(r'/[a-zA-Z0-9_./+-]+', a.trace_tool or '')):
+         p.error('invalid current trace call binding')
++    # Five-arm set: FREIGHT_POLICY selects the helper policy; FREIGHT_REMOVE_CALL_DIR is for the direct modes only.
++    policy, remove = os.environ.get('FREIGHT_POLICY') or None, os.environ.get('FREIGHT_REMOVE_CALL_DIR') or None
++    if policy not in (None, 'resident', 'no-deadline') or remove not in (None, '1') or remove and a.freight_live_trace not in DIRECT_MODES:
++        p.error('invalid FREIGHT_POLICY or FREIGHT_REMOVE_CALL_DIR for this mode')
++    if policy == 'resident' and a.phase not in ('trace-probe', 'trace-before', 'consider', 'audit'):
++        p.error('the resident policy refuses a mutating phase')  # before Pilot(): no file, guest or provider access
+     with provider_lock(a):
+         pilot = Pilot(a)
+         action = {'checkpoint': pilot.checkpoint, 'restore': pilot.restore, 'inspection': pilot.restore,

@@ -1,0 +1,54 @@
+Verdict: accept the six recorded outcomes and the operator's conditional comparison. No demonstrated host-memory benefit.
+Do not describe these results as three matched-work pairs, exact source replay, or a causal latency or footprint effect.
+I checked the shared artifacts locally, without worker access. All six evidence-manifest hashes passed.
+The arm order, source schedule hash, sampler hash, shared parent identity and manifest match the preregistration.
+The launch script pins the server, adapter invocation, source, runtime/parent pins and mode; actual per-arm binary/config logs remain private.
+
+Denominators:
+- 6/6 planned attempts completed once in OFF/ON, ON/OFF, OFF/ON order: 3 OFF and 3 ON. No replacements.
+- 6/6 restored generation 2, had full final wait, no quarantine, bridge revocation and verifier eligibility.
+  6/6 fresh grades were reward 1, each 2/2 tests (12 passes over repeated instances of two tests, not 12 distinct tests).
+  All six final trees and tracked-file digests matched. HEAD comparisons preserve six distinct objects and raw call-15 differences.
+- 102/102 unique source-sequence rows (17 per arm) had matching caller, actual and bridge audit hashes; all 102 timing rows present.
+  84/102 raw replies matched Docker; by arm: 14,14,15,13,13,15. 90/102 matched the native dependency qualification baseline.
+  Across paired arms, 44/51 raw call comparisons matched: 16/17, 14/17, 14/17. No pair was raw-identical at all 17 calls.
+  The preregistered Git exception makes only pair 1 eligible for the conditional within-pair comparison: 1/3, not 3/3.
+  Calls 10/11 both saw the source read states in 2/6 arms, both ON, in different pairs. Thus 0/3 pairs were both matched
+  across arms and source-consistent on all intermediate reads. None of these counts changes the six task grades.
+
+Why POST at 13 does not fix calls 10/11:
+The enforced edge is write 12 acknowledgement before dispatch 13. Every arm met it and confirmed the full raw POST response.
+Source reads 10 and 11 completed 6.174 ms and 1.474 ms before write 12 started. In all six native arms both read RPC
+intervals overlapped the write RPC interval. The preserved external clock does not impose a read-before-rename constraint.
+Call 10 returned PRE (955 bytes) or POST (332); call 11 returned three bytes, with different prefix content hashes despite the
+same length and truncation flag. Pair 1 returned PRE/POST in both arms. Pairs 2 and 3 returned PRE/PRE on ON and POST/POST on OFF.
+These are observed content states, consistent with different opens around the replacement. They do not establish guest syscall order
+or checkpoint corruption. Call 15 raw drift is retained separately from the qualified HEAD metadata comparison.
+The pair-eligibility classification uses calls later than the measured wait; it is a workload-fidelity condition, not randomization.
+Keep all six arm measurements and both discordant pairs visible. Do not retroactively pool or replace them.
+
+Metrics and subtraction:
+I recomputed clipped trapezoidal means, sampled peaks and integrals from raw sample midpoints; checked the Unix/monotonic
+window boundaries, all 102 latency rows and all 51 paired per-call latency vectors. Six runs contained 775 sweeps and
+199 repo samples. The primary charge and repo cache had 100% interpolated time coverage in all six wait/full windows.
+That is not continuous observation. A single erroneous PID sweep left PSS unavailable there; interpolation is not a zero.
+Wait duration is observed reply 2 to scheduled request 3 (3.305–3.392 s), not a constant wall duration. Integrated GiB s
+uses reply 2 through reply 3, not the shorter wait. Use actual duration and covered time; do not treat calls or sweeps as replicas.
+Raw ON-minus-OFF wait mean MiB: +3.465, +25.533, +3.351. Idle mean differences: +9.086, -0.228, +0.503.
+Subtracting each arm's idle mean yields descriptive delta-of-deltas -5.621, +25.761, +2.848 MiB. Pair 1 changes sign.
+The two-second idle window is not the workload's counterfactual. Persistent baseline, additive charge and common cache evolution
+are unproved; advisory cache eviction is not matched residency. Do not substitute that adjusted figure for the preregistered primary.
+If showing an idle-adjusted integral, subtract each arm's own idle GiB times its own covered seconds, not MiB from GiB s. Label sensitivity only.
+Raw end-to-end charge deltas: +0.01382, +0.07403, +0.01667 GiB s; first post-restore request-to-first RPC payload:
+-12.037, -41.581, +43.214 ms. For the single matched pair: wait 465.788 OFF vs 469.253 ON MiB and sampled peak +6.383 MiB.
+This does not prove harm or benefit. Do not add VMM PSS, repository mincore or cgroup file cache to memory.current.
+Do not call a client RPC payload a model return, nor infer population tails or benchmark throughput.
+
+Payload denominator is selected bytes in EACH ON capture: 692224/11182080, 704512/11177984, 667648/11059200
+(169,172,163 zero pages; 6.190%,6.303%,6.037%). Raw aggregate accounting only: 2064384/33419264 = 6.177%.
+These are not percentages of fixture RAM, physical I/O, total checkpoint size or host footprint. OFF/ON selected sets differ.
+All six child packs allocated 4096 bytes. Raw avoided bytes and smaller new child-layer allocations are supported;
+neither quantifies resident savings. Serial treatment versus concurrent control is part of the measured implementation.
+
+Reproduce: from memory-baseline, run python3 ../tester-audit-bm52.py. Output: tester-audit-bm52.log in the team directory.
+This verifies the sanitized hashes/metadata; it does not independently rehash the private guest HEAD bodies or raw prefix bytes.

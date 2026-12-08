@@ -1,0 +1,3 @@
+OUT="$SPOOL/c3"; mkdir -m 0700 "$OUT"
+ARGV=("$AENV" exec "$VM" runc exec --cwd /workspace zb-workload sh -c 'for f in /bin/bash /bin/sleep /proc/self/status /usr/bin/python3 '"$ROOT"'/strace '"$ROOT"'/fixture '"$ROOT"'/verify.py '"$ROOT"'/join.py; do [ -e "$f" ] && echo "ok $f" || echo "MISSING $f"; done; [ -x /bin/bash ] && [ -x /bin/sleep ] && [ -x /usr/bin/python3 ] && echo exec-bit-ok; /usr/bin/python3 --version; ls -l /proc/self/fd/0 /proc/self/fd/1 /proc/self/fd/2; [ ! -t 0 ] && [ ! -t 1 ] && echo no-tty; pwd; test -w '"$ROOT"' && test -w '"$ROOT"'/late-out && echo writable; env | sort | sha256sum; env | grep -c "^DISPATCH_EVENT_API_URL="')
+f1cli "$OUT" && crc=0 || crc=$?

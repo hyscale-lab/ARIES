@@ -1,0 +1,143 @@
+## A. kit identity
+A1 sha256sum --strict --quiet -c sha256sums (new kit): PASS
+A2 diff -rq control vs new:
+Files /tmp/opencode/x2-off-kit.aiuGtx/kit/pilot.py and /tmp/opencode/x3-five-arm-kit.oblwix/kit/pilot.py differ
+Files /tmp/opencode/x2-off-kit.aiuGtx/kit/scripts/zb-trace/stock/checkpoint.py and /tmp/opencode/x3-five-arm-kit.oblwix/kit/scripts/zb-trace/stock/checkpoint.py differ
+Files /tmp/opencode/x2-off-kit.aiuGtx/kit/sha256sums and /tmp/opencode/x3-five-arm-kit.oblwix/kit/sha256sums differ
+Only in /tmp/opencode/x3-five-arm-kit.oblwix/kit: trace-wrap
+A2 exit=1
+A3 digests:
+dcd86a2240185754e236a18bb5457bd3c9e93eb6f00bad4b8e95672850687168  sha256sums
+56556573945d3100ceab34a118a2a15f566e5b885b8fd1c4ce628b9769dbc448  pilot.py
+e59eadc3fad47fdb75005fcb994d943b2f10aa474d51887195c6caa02ce3b0a7  scripts/zb-trace/stock/checkpoint.py
+f4f3cf4886880e9caff709ef6853f1099720acf3c53a93055ab2a7ceedcc74a1  trace-wrap
+a14157174c2346239eabf0b7fb8758c51ff6ac3f70101d16a1343ba3c8ffcfbc  runner
+8baf871adfe77e089e352b20242caa8a7e52f4484aacedb08a9cc33e9ec6a695  scripts/zb-trace/stock/run-pilot.py
+e41425d9646be9d4fd0199b24f02ddd20f478ec7811a6559e7461ec6885a070e  pair_cleanup.py
+9ebfa528c6f82467cd7e6d3e121005f53fe58d784e6aad83de899cc29f49659a  guest-point
+6ed5815c711c58af745a4bd02d9937af6e6c0636061cd40a2f3bab0ca304510e  live-export
+d8debd7edd4ddbb4d1e7719f261c31865b1df31d9800872721cc845b759faccf  strace
+c7c7eb0638cdf8d6caa1fb7977349e761513a0d5aec426529fdeb95420381bc9  verify.py
+18d4bb0062d5582b885fbdba57e6527625497ab4959f61d4aa1386e993593a8a  scripts/zb-trace/stock/callback.py
+34d3c4ecaa107406c9d483e8868495c8fc537a19fcc1bed55450e5d9e802f253  scripts/zb-trace/stock/probe_adapter.py
+4dde05b2db680192ede90739451aa602c711c9d003a6fcdd4af3678ac7b38fca  scripts/zb-trace/stock/check_point.py
+d101720b21028afbc9169f20a7928dd7396710ca397db26d619a3716803c5e12  scripts/zb-trace/stock/host_cut.py
+62a6cbb025839f95465c89646dc86fbbaada865f611676a51e25f0014e8e5d16  scripts/zb-trace/stock/host_sample.py
+7d15420924ca61f8e448427d5deb29572708adc907b3223e24b0f2ceea2bb025  scripts/zb-trace/stock/live_boundary.py
+A4 frozen kits after the change:
+control sha256sum -c PASS
+X2 sha256sum -c PASS
+X1 sha256sum -c PASS
+A5 files of the frozen kits changed after 19:50 today: 0
+## B. with the two variables unset (scratch copy of the new kit)
+variables: unset
+B1 python3 -B -m unittest -v test_checkpoint test_freight_release:
+test_differential_counts_each_new_managed_blob_once_across_all_drives (test_checkpoint.StockCheckpointTest.test_differential_counts_each_new_managed_blob_once_across_all_drives) ... ok
+test_pack_attribution_preserves_gpa_hole_and_missing_census_denominator (test_checkpoint.StockCheckpointTest.test_pack_attribution_preserves_gpa_hole_and_missing_census_denominator) ... ok
+test_recording_socket_and_one_exclusive_prefetch (test_checkpoint.StockCheckpointTest.test_recording_socket_and_one_exclusive_prefetch) ... ok
+test_both_arms_leave_source_unchanged_and_start_only_host_sampling (test_freight_release.FreightReleaseTest.test_both_arms_leave_source_unchanged_and_start_only_host_sampling) ... ok
+test_live_boundary_refuses_active_descendant_or_separate_network_namespace (test_freight_release.FreightReleaseTest.test_live_boundary_refuses_active_descendant_or_separate_network_namespace) ... cat: /tmp/tmpy3bdnxxc/proc/636/net/tcp: No such file or directory
+test_optimistic_fixture_excludes_helper_through_release_and_fresh_restore (test_freight_release.FreightReleaseTest.test_optimistic_fixture_excludes_helper_through_release_and_fresh_restore) ... ok
+test_optimistic_provider_selection_matches_in_both_arms (test_freight_release.FreightReleaseTest.test_optimistic_provider_selection_matches_in_both_arms) ... ok
+test_prefix_audit_requires_the_arm_lineage_and_no_fourth_dispatch (test_freight_release.FreightReleaseTest.test_prefix_audit_requires_the_arm_lineage_and_no_fourth_dispatch) ... ok
+test_prefix_cli_accepts_both_arms_and_refuses_missing_arm (test_freight_release.FreightReleaseTest.test_prefix_cli_accepts_both_arms_and_refuses_missing_arm) ... ok
+test_progress_guard_does_not_treat_an_active_or_unknown_feed_as_idle (test_freight_release.FreightReleaseTest.test_progress_guard_does_not_treat_an_active_or_unknown_feed_as_idle) ... ok
+test_repeated_optimistic_skip_restores_only_own_child (test_freight_release.FreightReleaseTest.test_repeated_optimistic_skip_restores_only_own_child) ... ok
+test_skip_deletes_only_bound_vm_and_preserves_existing_publications (test_freight_release.FreightReleaseTest.test_skip_deletes_only_bound_vm_and_preserves_existing_publications) ... ok
+Ran 12 tests in 2.175s
+OK
+B2 check_x2.py -v (subtests counted by a result class):
+Ran 1 test in 0.078s
+
+OK
+subtests entered 20, failures 0, errors 0, tests 1
+B3 X2-untraced-control-off-policy-check.py -v:
+Ran 1 test in 0.023s
+
+OK
+subtests entered 6, failures 0, errors 0, tests 1
+B4 plain -v of the two scripts:
+Ran 1 test in 0.082s
+
+OK
+Ran 1 test in 0.015s
+
+OK
+## C. focused checks
+C1 FIVE-ARM-check.py -v:
+test_checkpoint_diff_has_only_the_described_hunks (ArmMappingTest.test_checkpoint_diff_has_only_the_described_hunks) ... ok
+test_clean_arm_shares_the_direct_execute_path (ArmMappingTest.test_clean_arm_shares_the_direct_execute_path) ... ok
+test_direct_execute_statements_are_identical_to_the_control_kit (ArmMappingTest.test_direct_execute_statements_are_identical_to_the_control_kit) ... ok
+test_each_arm_gives_the_table_tuple (ArmMappingTest.test_each_arm_gives_the_table_tuple) ... ok
+test_existing_arms_are_identical_to_the_control_kit (ArmMappingTest.test_existing_arms_are_identical_to_the_control_kit) ... ok
+test_machinery_stages_the_wrapper_and_measures_its_startup (ArmMappingTest.test_machinery_stages_the_wrapper_and_measures_its_startup) ... ok
+test_bad_values_are_refused_before_pilot (NoDeadlineTest.test_bad_values_are_refused_before_pilot) ... ok
+test_deadline_stays_in_the_helper_arguments (NoDeadlineTest.test_deadline_stays_in_the_helper_arguments) ... ok
+test_elapsed_deadline_does_not_veto (NoDeadlineTest.test_elapsed_deadline_does_not_veto) ... ok
+test_removal_rules (RemoveCallDirTest.test_removal_rules) ... ok
+test_unset_runs_no_removal_code (RemoveCallDirTest.test_unset_runs_no_removal_code) ... ok
+test_export_and_verifier_run_as_in_direct_boundary (ResidentDirectTest.test_export_and_verifier_run_as_in_direct_boundary) ... ok
+test_running_first_reply_skips_the_boundary (ResidentDirectTest.test_running_first_reply_skips_the_boundary) ... ok
+test_audit_is_read_only_with_zero_publications (ResidentOffTest.test_audit_is_read_only_with_zero_publications) ... ok
+test_consider_is_live_with_the_first_reply_probe_and_cut (ResidentOffTest.test_consider_is_live_with_the_first_reply_probe_and_cut) ... ok
+test_mutating_phases_are_refused_before_pilot_construction (ResidentOffTest.test_mutating_phases_are_refused_before_pilot_construction) ... ok
+test_startup_script_runs_20_plus_20_times_and_cleans_up (StartupScriptTest.test_startup_script_runs_20_plus_20_times_and_cleans_up) ... ok
+test_bad_argv_is_refused (WrapperTest.test_bad_argv_is_refused) ... ok
+test_exec_failure_is_reported_through_diagnostics (WrapperTest.test_exec_failure_is_reported_through_diagnostics) ... ok
+test_passthrough_arguments_environment_cwd_streams_and_status (WrapperTest.test_passthrough_arguments_environment_cwd_streams_and_status) ... ok
+test_receipt_framing_with_real_pids_ticks_and_boot (WrapperTest.test_receipt_framing_with_real_pids_ticks_and_boot) ... ok
+test_signaled_tool_and_forwarded_signals (WrapperTest.test_signaled_tool_and_forwarded_signals) ... ok
+test_umask_and_interpreter_flags (WrapperTest.test_umask_and_interpreter_flags) ... ok
+Ran 23 tests in 11.512s
+OK
+C2 subtest count:
+subtests entered 93, failures 0, errors 0, tests 23
+C3 subtest count, second and third run:
+subtests entered 93, failures 0, errors 0, tests 23
+subtests entered 93, failures 0, errors 0, tests 23
+## D. scratch pilot runs (mode gate)
+D resident               rc=1 line 53, in call | FileNotFoundError: [Errno 2] No such file or directory: '/local/zb-study3-stock/cli-bundle/aenv' | prepared/ exists: yes | AssertionError: 0
+D stock-all              rc=1 line 53, in call | FileNotFoundError: [Errno 2] No such file or directory: '/local/zb-study3-stock/cli-bundle/aenv' | prepared/ exists: yes | AssertionError: 0
+D machinery              rc=1 line 53, in call | FileNotFoundError: [Errno 2] No such file or directory: '/local/zb-study3-stock/cli-bundle/aenv' | prepared/ exists: yes | AssertionError: 0
+D direct-execute         rc=1 line 53, in call | FileNotFoundError: [Errno 2] No such file or directory: '/local/zb-study3-stock/cli-bundle/aenv' | prepared/ exists: yes | AssertionError: 0
+D direct-execute-clean   rc=1 line 53, in call | FileNotFoundError: [Errno 2] No such file or directory: '/local/zb-study3-stock/cli-bundle/aenv' | prepared/ exists: yes | AssertionError: 0
+D off                    rc=1 line 53, in call | FileNotFoundError: [Errno 2] No such file or directory: '/local/zb-study3-stock/cli-bundle/aenv' | prepared/ exists: yes | AssertionError: 0
+D direct-shadow          rc=1 line 53, in call | FileNotFoundError: [Errno 2] No such file or directory: '/local/zb-study3-stock/cli-bundle/aenv' | prepared/ exists: yes | AssertionError: 0
+D bogus                  rc=1 line 14, in <module> | AssertionError | prepared/ exists: no
+D Resident               rc=1 line 14, in <module> | AssertionError | prepared/ exists: no
+D (no arm)               rc=1 line 53, in call | FileNotFoundError: [Errno 2] No such file or directory: '/local/zb-study3-stock/cli-bundle/aenv'
+D control resident       rc=1 line 14, in <module> | AssertionError | prepared/ exists: no
+D residue: 0 __pycache__ dirs; prepared dirs in kits: 0
+## E. work directory digests
+a62b49417dfe6217c2519d1d5ef58edd14144e3b26bce388a0f7d61ba867830d  five-arm.patch
+f4f3cf4886880e9caff709ef6853f1099720acf3c53a93055ab2a7ceedcc74a1  trace-wrap
+56556573945d3100ceab34a118a2a15f566e5b885b8fd1c4ce628b9769dbc448  five-arm-pilot.py
+e59eadc3fad47fdb75005fcb994d943b2f10aa474d51887195c6caa02ce3b0a7  five-arm-checkpoint.py
+356e47a50bd05ccceac2067303583068430e846fae587c64b85000123ff9b9bd  FIVE-ARM-check.py
+7dadef48c4c55f306a9a57fe3a96210a7167a731072f125fe58a574f6945d7a0  FIVE-ARM-sh-probe.sh
+3699783863d763dd42aad36e586ece4d3e97a152be82f5d49ba28e0915582cd2  FIVE-ARM-sh-probe.out
+f359030f16ec963ce15421d06c6154e7d55f6608e6caac07a8beecdac9384be8  FIVE-ARM-subcount.py
+work copies identical to the kit files
+## F. negative controls (mutated scratch copies of the new kit; the named checks must fail)
+F no-resident-branch                   FAILED (failures=20)
+F resident-skips-boundary              FAILED (failures=1)
+F deadline-veto-always                 FAILED (failures=2)
+F removal-always-on                    FAILED (failures=3)
+F remove-without-export-check          FAILED (failures=1)
+F running-call-deleted                 FAILED (failures=1)
+F no-main-resident-guard               FAILED (failures=8)
+F no-value-validation                  FAILED (failures=5)
+F machinery-trace-off                  FAILED (failures=1)
+F direct-branch-digest-changed         FAILED (failures=5, errors=3)
+F clean-arm-variable-dropped           FAILED (failures=1)
+F wrapper-drain-flag                   FAILED (failures=1)
+F wrapper-no-forwarding                FAILED (failures=4)
+F wrapper-exits-early-on-term          FAILED (failures=2)
+F wrapper-no-wait                      FAILED (failures=2)
+F wrapper-sigpipe-ignored              FAILED (failures=1)
+F wrapper-existing-dir-accepted        FAILED (failures=1)
+F rm-failure-stops-the-replay          FAILED (errors=1)
+F rm-failure-not-recorded              FAILED (failures=1)
+F running-reply-keeps-policy-reason    FAILED (failures=1)
+F running-reply-reason-for-off-too     FAILED (failures=1)
+F unmodified kit, all checks: OK

@@ -1,0 +1,28 @@
+# Lead note: subagent model assignment
+
+Standing user instruction for this session. Apply it to every new subagent and to every rerun.
+
+| Role | Model reference | Effort |
+| --- | --- | --- |
+| Reviewer | `zai-coding-plan/glm-5.4#high` | high |
+| Researcher | `zai-coding-plan/glm-5.4#high` | high |
+| Developer | `zai-coding-plan/glm-5.4` | default |
+| Operator (packaging, SSH) | `zai-coding-plan/glm-5.4` | default |
+| Tester | `openai/gpt-6-luna` | default |
+
+Update, 2026-12-01, after the GLM usage limit reset: every newly started
+subagent uses GLM, whatever its role, **except the tester, which stays on
+`openai/gpt-6-luna`**. This replaces the one-time GPT Sol and GPT Astra
+substitutions for the other roles. Agents that already run keep their current
+model to the end of their run.
+
+Rules:
+
+- Pass the model reference explicitly on each `subagent` call. Do not rely on inheritance from the parent session.
+- The user named only reviewers, researchers, developers and testers. The operator line is the lead's default, because the operator does packaging work that is close to development. Ask the user if the operator must use a different effort.
+- Invoke `fable-safe-prompt` before each new agent, as the global instructions require.
+- Start each rerun in a fresh child session with complete context, unless the user asks to continue an existing session.
+
+History:
+
+- `ses_dd261fa3affeJWEJmtdU9JA8Kt`: operator, F1 v2 kit freeze rerun, `zai-coding-plan/glm-5.4`, default effort. Started before this note.

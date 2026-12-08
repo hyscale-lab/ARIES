@@ -1,0 +1,577 @@
+[
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 4,
+    "snapshot_id": "01a22945-9313-7cd2-86b8-498e07a4e060",
+    "parent_snapshot_id": "01a22655-3ec1-79b1-bdff-6e8f54771b9b",
+    "differential_snapshot_bytes": 378766449,
+    "differential_layer_bytes": 378724352,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22945-9313-7cd2-86b8-498e07a4e060",
+      "restore_step": 5,
+      "restore_phase": "restore",
+      "requested_bytes": 135290880,
+      "read_bytes": 135290880,
+      "manifest_sha256": "599f6e8d1aeb82e1df6bcfa4323b9cf86e6b0d3e1fb37c998be4881b34c79dfc"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 6,
+    "snapshot_id": "01a22945-c2db-7931-b994-644f1b56b85a",
+    "parent_snapshot_id": "01a22945-9313-7cd2-86b8-498e07a4e060",
+    "differential_snapshot_bytes": 37844081,
+    "differential_layer_bytes": 37801984,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22945-c2db-7931-b994-644f1b56b85a",
+      "restore_step": 7,
+      "restore_phase": "restore",
+      "requested_bytes": 127246336,
+      "read_bytes": 127246336,
+      "manifest_sha256": "5f57eafadd30ec926e3a2048fddcc52be8722890be735a80e09c3c857ecf1a9c"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 7,
+    "snapshot_id": "01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "parent_snapshot_id": "01a22945-c2db-7931-b994-644f1b56b85a",
+    "differential_snapshot_bytes": 28509297,
+    "differential_layer_bytes": 28467200,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22945-e08f-7200-b93b-9aa35ac74c58",
+      "restore_step": 8,
+      "restore_phase": "restore",
+      "requested_bytes": 152166400,
+      "read_bytes": 152166400,
+      "manifest_sha256": "17d5b0ae6fb9db4487b510f956591e68ae753eb7a574ce0f50dc8ce7bbb078f7"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 8,
+    "snapshot_id": "01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "parent_snapshot_id": "01a22945-e08f-7200-b93b-9aa35ac74c58",
+    "differential_snapshot_bytes": 30164081,
+    "differential_layer_bytes": 30121984,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22945-fe23-7d10-9150-f3d6f6f37b66",
+      "restore_step": 9,
+      "restore_phase": "restore",
+      "requested_bytes": 132960256,
+      "read_bytes": 132960256,
+      "manifest_sha256": "1f12bd0e1a886d9886c38c9c2019bae3b3df3c63d185b6c05d2711eea3dfbae5"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 9,
+    "snapshot_id": "01a22946-1db2-77c2-852b-db5904469bf9",
+    "parent_snapshot_id": "01a22945-fe23-7d10-9150-f3d6f6f37b66",
+    "differential_snapshot_bytes": 37201009,
+    "differential_layer_bytes": 37158912,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22946-1db2-77c2-852b-db5904469bf9",
+      "restore_step": 11,
+      "restore_phase": "restore",
+      "requested_bytes": 129728512,
+      "read_bytes": 129728512,
+      "manifest_sha256": "06e09d96e600888b6d70d7fcdc6f3ff8cd312fd0e875f160e8e07be88a5507c3"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 11,
+    "snapshot_id": "01a22947-408b-7482-b2b3-1a799fa2add6",
+    "parent_snapshot_id": "01a22946-1db2-77c2-852b-db5904469bf9",
+    "differential_snapshot_bytes": 28468337,
+    "differential_layer_bytes": 28426240,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22947-408b-7482-b2b3-1a799fa2add6",
+      "restore_step": 12,
+      "restore_phase": "restore",
+      "requested_bytes": 132755456,
+      "read_bytes": 132755456,
+      "manifest_sha256": "b6e115134befe8ce100ef6e004989907f586b3f22631e9ee9dfc648bd24701c3"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 12,
+    "snapshot_id": "01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "parent_snapshot_id": "01a22947-408b-7482-b2b3-1a799fa2add6",
+    "differential_snapshot_bytes": 99624049,
+    "differential_layer_bytes": 99581952,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22947-8148-7be3-bf73-928f1fba3fe1",
+      "restore_step": 13,
+      "restore_phase": "restore",
+      "requested_bytes": 139378688,
+      "read_bytes": 139378688,
+      "manifest_sha256": "af813157571b06940cf0e236697639a9dbde2c5a71afbad523af718a782b7d37"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 13,
+    "snapshot_id": "01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "parent_snapshot_id": "01a22947-8148-7be3-bf73-928f1fba3fe1",
+    "differential_snapshot_bytes": 31302769,
+    "differential_layer_bytes": 31260672,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22947-b461-7d33-b4a8-3e8213b4c956",
+      "restore_step": 14,
+      "restore_phase": "restore",
+      "requested_bytes": 130854912,
+      "read_bytes": 130854912,
+      "manifest_sha256": "63518619e747049934cdd81c37a3d3cb22f3be448361598daaf1718bf7dd1de7"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 14,
+    "snapshot_id": "01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "parent_snapshot_id": "01a22947-b461-7d33-b4a8-3e8213b4c956",
+    "differential_snapshot_bytes": 63915121,
+    "differential_layer_bytes": 63873024,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+      "restore_step": 16,
+      "restore_phase": "restore",
+      "requested_bytes": 146485248,
+      "read_bytes": 146485248,
+      "manifest_sha256": "a42a8408829b6f3c184039aca78db07079a8af2b3eb39230c6b62d32bd4f6dc7"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 16,
+    "snapshot_id": "01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "parent_snapshot_id": "01a2294b-b545-71e3-a0a1-5b5301cb93f2",
+    "differential_snapshot_bytes": 70108273,
+    "differential_layer_bytes": 70066176,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+      "restore_step": 17,
+      "restore_phase": "restore",
+      "requested_bytes": 146939904,
+      "read_bytes": 146939904,
+      "manifest_sha256": "3ff5ab29d4a563a8c853b0d0fa4677c15d148496ba3284d2d1c25f6737f03217"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 18,
+    "snapshot_id": "01a2294f-054c-7210-addb-8aac99156a7b",
+    "parent_snapshot_id": "01a2294d-2ac6-7451-97ae-75aa8c7fcce2",
+    "differential_snapshot_bytes": 160048241,
+    "differential_layer_bytes": 160006144,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a2294f-054c-7210-addb-8aac99156a7b",
+      "restore_step": 19,
+      "restore_phase": "restore",
+      "requested_bytes": 138178560,
+      "read_bytes": 138178560,
+      "manifest_sha256": "26992a9ce212817888c6a2bf74d5c9006afeec8a4642beec2d35707682408180"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 19,
+    "snapshot_id": "01a22950-2695-71e3-b103-37c425d26de3",
+    "parent_snapshot_id": "01a2294f-054c-7210-addb-8aac99156a7b",
+    "differential_snapshot_bytes": 71574641,
+    "differential_layer_bytes": 71532544,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22950-2695-71e3-b103-37c425d26de3",
+      "restore_step": 20,
+      "restore_phase": "restore",
+      "requested_bytes": 164605952,
+      "read_bytes": 164605952,
+      "manifest_sha256": "e7c0769df2bea2b6e4f33513c1f69776bc600407f7567569ddc2ef7ee856ddb4"
+    }
+  },
+  {
+    "arm": "off",
+    "kind": "snapshot",
+    "step": 20,
+    "snapshot_id": "01a22950-d0cf-70c1-b4b4-75d60dd04804",
+    "parent_snapshot_id": "01a22950-2695-71e3-b103-37c425d26de3",
+    "differential_snapshot_bytes": 56001649,
+    "differential_layer_bytes": 55959552,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "off",
+      "kind": "prefetch",
+      "snapshot_id": "01a22950-d0cf-70c1-b4b4-75d60dd04804",
+      "restore_step": 0,
+      "restore_phase": "inspection",
+      "requested_bytes": 163737600,
+      "read_bytes": 163737600,
+      "manifest_sha256": "85cccea25f1c72526304780418573f8912e9d5e17b0cfbdf35ea84e8a1732c19"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 4,
+    "snapshot_id": "01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+    "parent_snapshot_id": "01a22655-3ec1-79b1-bdff-6e8f54771b9b",
+    "differential_snapshot_bytes": 408654961,
+    "differential_layer_bytes": 408612864,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+      "restore_step": 5,
+      "restore_phase": "restore",
+      "requested_bytes": 128258048,
+      "read_bytes": 128258048,
+      "manifest_sha256": "c4ecac7b8c60497e8e2430f93ac43604f2e928ca835d1a69b81b91f768005047"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 6,
+    "snapshot_id": "01a22957-a7dd-70e2-a040-06e0062e152d",
+    "parent_snapshot_id": "01a22957-6a5c-7d61-9f8b-8cb79ef395c1",
+    "differential_snapshot_bytes": 71718001,
+    "differential_layer_bytes": 71675904,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22957-a7dd-70e2-a040-06e0062e152d",
+      "restore_step": 7,
+      "restore_phase": "restore",
+      "requested_bytes": 128532480,
+      "read_bytes": 128532480,
+      "manifest_sha256": "188aee2dd2f6ac061a9cf565bf8b82e0e02144b20348c0ef2eb26b20f3f97b65"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 7,
+    "snapshot_id": "01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "parent_snapshot_id": "01a22957-a7dd-70e2-a040-06e0062e152d",
+    "differential_snapshot_bytes": 61138033,
+    "differential_layer_bytes": 61095936,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22957-ccee-7b43-a3bd-98245d2f3d58",
+      "restore_step": 8,
+      "restore_phase": "restore",
+      "requested_bytes": 130658304,
+      "read_bytes": 130658304,
+      "manifest_sha256": "ebeb4e9877d4fe572900460aac377080aa74e27382643eaa2807322b457f634c"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 8,
+    "snapshot_id": "01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "parent_snapshot_id": "01a22957-ccee-7b43-a3bd-98245d2f3d58",
+    "differential_snapshot_bytes": 65791089,
+    "differential_layer_bytes": 65748992,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22957-f1aa-7d92-86e0-dc334b71aad9",
+      "restore_step": 9,
+      "restore_phase": "restore",
+      "requested_bytes": 156364800,
+      "read_bytes": 156364800,
+      "manifest_sha256": "e58e09a885df65c76a8c515f65b648b74b11f1aeccc6a28a590da864a65a6da5"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 9,
+    "snapshot_id": "01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "parent_snapshot_id": "01a22957-f1aa-7d92-86e0-dc334b71aad9",
+    "differential_snapshot_bytes": 66180209,
+    "differential_layer_bytes": 66138112,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22958-1774-7041-a30d-bbe47a3ca80c",
+      "restore_step": 11,
+      "restore_phase": "restore",
+      "requested_bytes": 131731456,
+      "read_bytes": 131731456,
+      "manifest_sha256": "a1502be4fbefeaed65284a41047dcb5b45c058843c76bcdf868d448576427cc9"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 11,
+    "snapshot_id": "01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "parent_snapshot_id": "01a22958-1774-7041-a30d-bbe47a3ca80c",
+    "differential_snapshot_bytes": 63972465,
+    "differential_layer_bytes": 63930368,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+      "restore_step": 12,
+      "restore_phase": "restore",
+      "requested_bytes": 171892736,
+      "read_bytes": 171892736,
+      "manifest_sha256": "3e2ab17bf13c975537e76e0f6023d9ce39c2db309dd34a952958ddb04ab8c60a"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 13,
+    "snapshot_id": "01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "parent_snapshot_id": "01a22959-3eea-7290-83b9-4b9bf5f00b3a",
+    "differential_snapshot_bytes": 167519345,
+    "differential_layer_bytes": 167477248,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+      "restore_step": 14,
+      "restore_phase": "restore",
+      "requested_bytes": 172048384,
+      "read_bytes": 172048384,
+      "manifest_sha256": "ff422c038c926cf949b74618d53d49e13b9c1a03f2cf44546fedd882be6685d7"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 14,
+    "snapshot_id": "01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "parent_snapshot_id": "01a22959-bf3b-7783-b7fe-4b4f2b377d7c",
+    "differential_snapshot_bytes": 99611761,
+    "differential_layer_bytes": 99569664,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+      "restore_step": 16,
+      "restore_phase": "restore",
+      "requested_bytes": 136921088,
+      "read_bytes": 136921088,
+      "manifest_sha256": "c0961dc874d83681fc9093ca4eeab4d6d80a4017e173e0e08d86a7cb876f10b3"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 16,
+    "snapshot_id": "01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "parent_snapshot_id": "01a2295d-c3c7-7b50-bb09-d217be3b22fb",
+    "differential_snapshot_bytes": 115676273,
+    "differential_layer_bytes": 115634176,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+      "restore_step": 17,
+      "restore_phase": "restore",
+      "requested_bytes": 146923520,
+      "read_bytes": 146923520,
+      "manifest_sha256": "985cb9384693cd0fa68247082ed34568fe5223ad62288bdb0b43ca72111e4d9f"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 18,
+    "snapshot_id": "01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "parent_snapshot_id": "01a2295f-4b06-7103-b6a7-c0483fe76e7e",
+    "differential_snapshot_bytes": 206533745,
+    "differential_layer_bytes": 206491648,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22961-38d1-7fe2-934f-e6b7cd9976de",
+      "restore_step": 19,
+      "restore_phase": "restore",
+      "requested_bytes": 146706432,
+      "read_bytes": 146706432,
+      "manifest_sha256": "39c9f855c1f15d0f973f0106d12bdcca7d8d44fbfcd2bf40f09e1dbf30a5eaa3"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 19,
+    "snapshot_id": "01a22962-6971-7b13-b624-5860455a9e3a",
+    "parent_snapshot_id": "01a22961-38d1-7fe2-934f-e6b7cd9976de",
+    "differential_snapshot_bytes": 128730225,
+    "differential_layer_bytes": 128688128,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22962-6971-7b13-b624-5860455a9e3a",
+      "restore_step": 20,
+      "restore_phase": "restore",
+      "requested_bytes": 151846912,
+      "read_bytes": 151846912,
+      "manifest_sha256": "41b8e16692dbcafb4c52c43e7e42159bcff521c1da2d5dd606c7d4adc94d2426"
+    }
+  },
+  {
+    "arm": "on",
+    "kind": "snapshot",
+    "step": 20,
+    "snapshot_id": "01a22963-1791-7073-9034-5fb86ac05676",
+    "parent_snapshot_id": "01a22962-6971-7b13-b624-5860455a9e3a",
+    "differential_snapshot_bytes": 94299249,
+    "differential_layer_bytes": 94257152,
+    "snapshot_artifacts": {
+      "vm_state.bin": 41544,
+      "firecracker-manifest.json": 553
+    },
+    "prefetch": {
+      "arm": "on",
+      "kind": "prefetch",
+      "snapshot_id": "01a22963-1791-7073-9034-5fb86ac05676",
+      "restore_step": 0,
+      "restore_phase": "inspection",
+      "requested_bytes": 147755008,
+      "read_bytes": 147755008,
+      "manifest_sha256": "3419c98880eb0a58bae71f3d70bd17e82df98a9a1df34e66ee540b5403830e13"
+    }
+  }
+]

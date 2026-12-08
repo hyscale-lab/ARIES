@@ -1,0 +1,68 @@
+{
+  "sham": {
+    "qualified": true,
+    "vm": "01a22684-9c0d-77d0-ad6f-0b9604056eb1",
+    "denominator": 15,
+    "dispatched": 15,
+    "replies": 15,
+    "first_status_matches": 14,
+    "passive": [
+      {
+        "sequence": 12,
+        "exit": 0,
+        "status": "guest_stream_returned",
+        "after_reply_ns": 1652141920
+      }
+    ],
+    "waits": 61,
+    "elapsed_ns": 741050642329,
+    "actual_wait_ns": 716082272989,
+    "dispatch_to_first_reply_union_ns": [
+      17236446529
+    ],
+    "artifact": "c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363  /workspace/dispatch",
+    "oracle_match": true,
+    "cleanup_empty": true,
+    "sample_counts": {
+      "host.jsonl": 743,
+      "guest.jsonl": 743
+    },
+    "cost": null
+  },
+  "shadow": {
+    "qualified": true,
+    "vm": "01a22690-416f-7052-bb47-4574b0718ac5",
+    "denominator": 15,
+    "dispatched": 15,
+    "replies": 15,
+    "first_status_matches": 14,
+    "passive": [
+      {
+        "sequence": 12,
+        "exit": 0,
+        "status": "guest_stream_returned",
+        "after_reply_ns": 2371773193
+      }
+    ],
+    "waits": 61,
+    "elapsed_ns": 765840420313,
+    "actual_wait_ns": 721789596053,
+    "dispatch_to_first_reply_union_ns": [
+      35182377229
+    ],
+    "artifact": "c9b3af973c3ae78b1f16e9a84066676136d6c62a6d1206ee260cabded38f6363  /workspace/dispatch",
+    "oracle_match": true,
+    "cleanup_empty": true,
+    "sample_counts": {
+      "host.jsonl": 767,
+      "guest.jsonl": 768
+    },
+    "cost": {
+      "cpu_us": 14943289,
+      "supervisor_cpu_us": 92246,
+      "syscall_bytes": 26201190,
+      "diagnostic_bytes": 11666
+    }
+  },
+  "observed_elapsed_difference_ns": 24789777984
+}
