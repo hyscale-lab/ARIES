@@ -54,7 +54,9 @@ const correlationMethod = "The pinned Gateway passes no Task ID to its ACP backe
 
 // CorrelateTasks matches backend turns to the Tasks whose run window contains
 // each turn's start; when windows overlap, the most recently started Task
-// wins. Turns outside every window are returned as unmatched.
+// wins. A turn that starts in no window goes to the nearest window within
+// matchSlack, so clock skew never outranks an exact match. Turns farther from
+// every window are returned as unmatched.
 func CorrelateTasks(tasks []frontendgateway.TaskSnapshot, turns []BackendTurn) TaskCorrelation {
 	result := TaskCorrelation{SchemaVersion: 1, Method: correlationMethod, Tasks: []TaskTurns{}}
 	type window struct {
@@ -82,12 +84,20 @@ func CorrelateTasks(tasks []frontendgateway.TaskSnapshot, turns []BackendTurn) T
 	for _, turn := range sorted {
 		best := -1
 		var bestStart time.Time
+		var bestGap time.Duration
 		for _, w := range windows {
-			if turn.Start.Before(w.start.Add(-matchSlack)) || (!w.end.IsZero() && turn.Start.After(w.end.Add(matchSlack))) {
+			var gap time.Duration
+			switch {
+			case turn.Start.Before(w.start):
+				gap = w.start.Sub(turn.Start)
+			case !w.end.IsZero() && turn.Start.After(w.end):
+				gap = turn.Start.Sub(w.end)
+			}
+			if gap > matchSlack {
 				continue
 			}
-			if best < 0 || w.start.After(bestStart) {
-				best, bestStart = w.index, w.start
+			if best < 0 || gap < bestGap || (gap == bestGap && w.start.After(bestStart)) {
+				best, bestStart, bestGap = w.index, w.start, gap
 			}
 		}
 		if best < 0 {

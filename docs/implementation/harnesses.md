@@ -343,8 +343,9 @@ ACP sessions share `HERMES_HOME/state.db` with gateway sessions, so the session
 export and OTel spans work unchanged. ACP session IDs are chosen by Hermes;
 the Gateway keeps one persistent coordinator session per runtime, which is per
 task in ARIES. The Gateway sends no Task ID over ACP, so `Run` matches each
-`acp.request` span to the Gateway Task whose run window contains its start and
-writes the result to `frontend-tasks.json`; the Gateway's own log is in
+`acp.request` span to the Gateway Task whose run window contains its start
+(failing that, the nearest window within one second of clock skew) and writes
+the result to `frontend-tasks.json`; the Gateway's own log is in
 `container.log`.
 
 ## Codex
