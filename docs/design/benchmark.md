@@ -76,7 +76,8 @@ it as untrusted candidate output: it bounds and copies the files, never executes
 them, and applies its own methodology, such as a fixed response window. Because
 evaluation is independent of harness success, the response may be partial or
 nil after a failed run; the benchmark scores what was recorded, as its original
-method treats silence.
+method treats silence. [Spoken tasks and the voice frontend](voice.md) describes
+the harness side: where the recorder runs and what its timeline means.
 
 Verifier tests and solutions remain private until both isolation gates succeed.
 Host-side judges retain reference reports and rubrics on the host throughout;
