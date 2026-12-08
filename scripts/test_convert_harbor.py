@@ -747,6 +747,24 @@ class ConvertATIFTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
         self.assertEqual(list(self.parent.glob(".harbor-*")), [])
 
+    def write_rejection_run(self, label, steps, valid_step, *, agent_version=FOREGROUND_PAIR_AGENT_VERSION):
+        root = self.parent / label
+        valid = write_atif_trial(root, [valid_step], name="a-valid", agent_name=CODEX_AGENT,
+                                 agent_version=agent_version)
+        blocked = write_atif_trial(root, steps, name="z-blocked", agent_name=CODEX_AGENT,
+                                   agent_version=agent_version)
+        write_atif_run_result(root, valid, blocked)
+        return blocked
+
+    def assert_exact_call_rejection(self, converted, source, trial, call_id, reason):
+        self.assert_no_publication(converted)
+        self.assertEqual(converted.stderr, f"{source.name!r}: trial {trial.name!r}: call {call_id}: {reason}\n")
+
+    def rejection_inputs(self, trial):
+        for mode, source in (("--harbor-trial", trial), ("--harbor-run", trial.parent)):
+            for options in ((), ("--drop-response-check",)):
+                yield mode, source, options
+
     def assert_rejects_standalone_step(self, step, name, *reasons):
         trial = write_atif_trial(self.parent, [step], name=name)
         for options in ((), ("--drop-response-check",)):
@@ -770,22 +788,17 @@ class ConvertATIFTest(unittest.TestCase):
             ("empty-display", dict(binding="im", output="")),
         ):
             with self.subTest(layout=label):
-                root = self.parent / label
                 step = atif_shell_image_step(call_id, **layout)
-                trial = write_atif_image_trial(root, [step], name="z-blocked")
-                valid = write_atif_image_trial(root, [atif_image_step("valid", image_source(IMAGE_PATH))],
-                                               name="a-valid")
-                write_atif_run_result(root, valid, trial)
-                blocker = f"trial {trial.name!r}: call {call_id}: {reason}\n"
+                trial = self.write_rejection_run(label, [step], atif_image_step("valid", image_source(IMAGE_PATH)),
+                                                 agent_version=IMAGE_AGENT_VERSION)
                 for mode, source, options in (
                     ("--harbor-trial", trial, ()),
                     ("--harbor-trial", trial, ("--drop-response-check",)),
-                    ("--harbor-run", root, ("--drop-response-check",)),
+                    ("--harbor-run", trial.parent, ("--drop-response-check",)),
                 ):
                     with self.subTest(mode=mode, options=options):
                         converted = self.invoke(mode, source, *options)
-                        self.assert_no_publication(converted)
-                        self.assertEqual(converted.stderr, f"{source.name!r}: {blocker}")
+                        self.assert_exact_call_rejection(converted, source, trial, call_id, reason)
 
         for label, change in (
             ("binding", lambda s, r, d: s["tool_calls"][0]["arguments"].update(
@@ -859,18 +872,15 @@ class ConvertATIFTest(unittest.TestCase):
             ("raw-text", text, "\udfff", "unsupported wrapper wait"),
             ("escaped-text", text, r"\u200b", "unsupported wrapper containing a shell and an image read"),
         ):
-            root = self.parent / label
             step = atif_shell_image_step(call_id, output=text)
             result = step["observation"]["results"][0]
             result["content"] = result["content"].replace(value, value + suffix)
-            trial = write_atif_image_trial(root, [step], name="z-blocked")
-            valid = write_atif_image_trial(root, [atif_image_step("valid", image_source(IMAGE_PATH))], name="a-valid")
-            write_atif_run_result(root, valid, trial)
-            for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
+            trial = self.write_rejection_run(label, [step], atif_image_step("valid", image_source(IMAGE_PATH)),
+                                             agent_version=IMAGE_AGENT_VERSION)
+            for mode, source in (("--harbor-trial", trial), ("--harbor-run", trial.parent)):
                 with self.subTest(label=label, mode=mode):
                     converted = self.invoke(mode, source, "--drop-response-check")
-                    self.assert_no_publication(converted)
-                    self.assertEqual(converted.stderr, f"{source.name!r}: trial {trial.name!r}: call {call_id}: {reason}\n")
+                    self.assert_exact_call_rejection(converted, source, trial, call_id, reason)
 
     def standalone_cli_inputs(self, name, steps):
         root = self.parent / name
@@ -1341,27 +1351,37 @@ class ConvertATIFTest(unittest.TestCase):
                         self.assert_no_publication(converted, "invalid image read completion envelope")
 
     def test_codex_prelude_preserves_export_and_call_order(self):
-        first, later = "first-exec", "later-exec"
+        first, later = "plain", "next"
         calls = [
             atif_terminal_step(first, WRAPPER_NO_WAIT, ""),
-            dict(atif_terminal_step(later, WRAPPER_NO_WAIT, ""), timestamp=LATER, step_id=FIRST_STEP_ID + 1),
+            dict(atif_terminal_step(later, WRAPPER_NO_WAIT, "historical text"),
+                 timestamp=LATER, step_id=FIRST_STEP_ID + 1),
         ]
-        exports = []
-        for label, prefix in (("without-prelude", []), ("with-prelude", codex_prelude())):
-            trial = write_atif_trial(self.parent / label, prefix + calls, agent_name=CODEX_AGENT)
-            source = trial / "agent" / "trajectory.json"
-            original = source.read_bytes()
-            self.output = self.parent / f"source-{label}"
-            converted = self.invoke("--harbor-trial", trial, "--drop-response-check")
-            self.assertEqual(converted.returncode, 0, converted.stderr)
-            self.assertEqual(source.read_bytes(), original)
-            exports.append({path.relative_to(self.output): path.read_bytes()
-                            for path in self.output.rglob("*") if path.is_file()})
-        self.assertEqual(*exports)
-        log = exports[0][Path(TRIAL, "bridge", "tool-calls.jsonl")]
-        records = [json.loads(line) for line in log.splitlines()]
-        self.assertEqual([(record["tool_call_id"], record["step_target_at"]) for record in records],
-                         [(first, START), (later, LATER)])
+        for mode in ("--harbor-trial", "--harbor-run"):
+            with self.subTest(mode=mode):
+                exports = []
+                for label, prefix in (("without-prelude", []), ("with-prelude", codex_prelude())):
+                    job = self.parent / mode / label
+                    trial = write_atif_trial(job, prefix + calls, agent_name=CODEX_AGENT)
+                    result_path = trial / "result.json"
+                    result = json.loads(result_path.read_bytes())
+                    del result["verifier_result"]
+                    write_json(result_path, result)
+                    write_atif_run_result(job, trial)
+                    trajectory = trial / "agent" / "trajectory.json"
+                    original = trajectory.read_bytes()
+                    self.output = job.with_name(f"source-{label}")
+                    source = trial if mode == "--harbor-trial" else job
+                    converted = self.invoke(mode, source, "--drop-response-check")
+                    self.assertEqual(converted.returncode, 0, converted.stderr)
+                    self.assertEqual(trajectory.read_bytes(), original)
+                    exports.append({path.relative_to(self.output): path.read_bytes()
+                                    for path in self.output.rglob("*") if path.is_file()})
+                self.assertEqual(*exports)
+                log = exports[0][Path(TRIAL, "bridge", "tool-calls.jsonl")]
+                records = [json.loads(line) for line in log.splitlines()]
+                self.assertEqual([(record["tool_call_id"], record["step_target_at"]) for record in records],
+                                 [(first, START), (later, LATER)])
 
     def test_codex_prelude_keeps_phase_checks_and_atomic_publication(self):
         root = self.parent / "harbor-job"
@@ -3057,19 +3077,16 @@ class ConvertATIFTest(unittest.TestCase):
         script = wrapper.format(json.dumps(patch))
         reason = "unsupported Add File wrapper layout"
         old_reason = "unsupported Update File patch"
-        root = self.parent / "add-run"
-        blocked = write_atif_image_trial(root, [atif_alternate_update_step(call_id, script)], name="z-blocked")
-        valid = write_atif_image_trial(root, [atif_update_step("canonical-add", patch)], name="a-valid")
-        write_atif_run_result(root, valid, blocked)
+        blocked = self.write_rejection_run("add-run", [atif_alternate_update_step(call_id, script)],
+                                           atif_update_step("canonical-add", patch), agent_version=IMAGE_AGENT_VERSION)
         for mode, source, options in (
             ("--harbor-trial", blocked, ()),
             ("--harbor-trial", blocked, ("--drop-response-check",)),
-            ("--harbor-run", root, ("--drop-response-check",)),
+            ("--harbor-run", blocked.parent, ("--drop-response-check",)),
         ):
             with self.subTest(mode=mode, options=options):
                 converted = self.invoke(mode, source, *options)
-                self.assert_no_publication(converted)
-                self.assertEqual(converted.stderr, f"{source.name!r}: trial {blocked.name!r}: call {call_id}: {reason}\n")
+                self.assert_exact_call_rejection(converted, source, blocked, call_id, reason)
 
         for label, source, content in (
             ("inline", UPDATE_WRAPPERS["inline"].format(json.dumps(patch)), PLAN_RESULT),
@@ -4332,17 +4349,12 @@ class ConvertATIFTest(unittest.TestCase):
         ):
             for mode in ("--harbor-trial", "--harbor-run"):
                 with self.subTest(route=route, mode=mode):
-                    root = self.parent / f"{route}-{mode}"
                     blocked = atif_running_outer_step(call_id, script, content)
                     outer = atif_running_outer_step("outer-wait", script, content)
                     outer["tool_calls"][0].update(function_name="wait", arguments={"cell_id": PAIR_SESSION})
-                    trial = write_atif_trial(root, [blocked, outer], name="z-blocked", agent_name=CODEX_AGENT,
-                                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-                    valid = write_atif_trial(root, [atif_terminal_step("valid", LOCAL_SHELL, "")],
-                                             name="a-valid", agent_name=CODEX_AGENT,
-                                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-                    write_atif_run_result(root, valid, trial)
-                    source = trial if mode == "--harbor-trial" else root
+                    trial = self.write_rejection_run(f"{route}-{mode}", [blocked, outer],
+                                                     atif_terminal_step("valid", LOCAL_SHELL, ""))
+                    source = trial if mode == "--harbor-trial" else trial.parent
                     options = ("--drop-response-check",)
                     self.assert_no_publication(self.invoke(mode, source, *options),
                                                f"call {call_id}: {RUNNING_OUTER_REASON}")
@@ -4351,11 +4363,7 @@ class ConvertATIFTest(unittest.TestCase):
 
     def assert_receipt_rejects_both_modes(self, label, steps, reason, *, absent=(), change_source=None,
                                          change_harbor=None):
-        root = self.parent / label
-        valid = write_atif_trial(root, [atif_plan_step("valid-plan", PLAN_INPUT)], name="a-valid",
-                                 agent_name=CODEX_AGENT, agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-        blocked = write_atif_trial(root, steps, name="z-blocked", agent_name=CODEX_AGENT,
-                                   agent_version=FOREGROUND_PAIR_AGENT_VERSION)
+        blocked = self.write_rejection_run(label, steps, atif_plan_step("valid-plan", PLAN_INPUT))
         if change_source is not None:
             trajectory = blocked / "agent/trajectory.json"
             document = json.loads(trajectory.read_bytes())
@@ -4366,14 +4374,12 @@ class ConvertATIFTest(unittest.TestCase):
             result = json.loads(result_path.read_bytes())
             change_harbor(result["agent_info"])
             write_json(result_path, result)
-        write_atif_run_result(root, valid, blocked)
-        for mode, source in (("--harbor-trial", blocked), ("--harbor-run", root)):
-            for options in ((), ("--drop-response-check",)):
-                with self.subTest(label=label, mode=mode, options=options):
-                    converted = self.invoke(mode, source, *options)
-                    self.assert_no_publication(converted, reason)
-                    for rejected_reason in absent:
-                        self.assertNotIn(rejected_reason, converted.stderr)
+        for mode, source, options in self.rejection_inputs(blocked):
+            with self.subTest(label=label, mode=mode, options=options):
+                converted = self.invoke(mode, source, *options)
+                self.assert_no_publication(converted, reason)
+                for rejected_reason in absent:
+                    self.assertNotIn(rejected_reason, converted.stderr)
 
     def test_completed_mixed_plan_patch_diagnostic(self):
         call_id = "mixed-patch"
@@ -5239,35 +5245,19 @@ class ConvertATIFTest(unittest.TestCase):
         call_id = "parallel-shell"
         for label, single in (("bare", TERMINAL_SOURCE), ("quoted", TERMINAL_QUOTED_SOURCE)):
             with self.subTest(layout=label):
-                root = self.parent / label
                 blocked = atif_terminal_step(call_id, parallel_shell_source(single), "", OUTPUT)
-                trial = write_atif_trial(root, [blocked], name="z-blocked", agent_name=CODEX_AGENT,
-                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-                valid = write_atif_trial(root, [atif_terminal_step("valid", PLAN_INPUT, "{}")],
-                                         name="a-valid", agent_name=CODEX_AGENT,
-                                         agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-                write_atif_run_result(root, valid, trial)
-                for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
-                    for options in ((), ("--drop-response-check",)):
-                        with self.subTest(mode=mode, options=options):
-                            result = self.invoke(mode, source, *options)
-                            self.assert_no_publication(result, f"call {call_id}: {PARALLEL_REASON}")
+                trial = self.write_rejection_run(label, [blocked], atif_terminal_step("valid", PLAN_INPUT, "{}"))
+                for mode, source, options in self.rejection_inputs(trial):
+                    with self.subTest(mode=mode, options=options):
+                        result = self.invoke(mode, source, *options)
+                        self.assert_no_publication(result, f"call {call_id}: {PARALLEL_REASON}")
 
     def assert_fixed_map_rejection(self, label, steps, call_id, reason):
-        root = self.parent / label
-        trial = write_atif_trial(root, steps, name="z-blocked", agent_name=CODEX_AGENT,
-                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-        valid = write_atif_trial(root, [atif_terminal_step("valid", PLAN_INPUT, "{}")],
-                                 name="a-valid", agent_name=CODEX_AGENT,
-                                 agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-        write_atif_run_result(root, valid, trial)
-        blocker = f"trial {trial.name!r}: call {call_id}: {reason}\n"
-        for mode, source in (("--harbor-trial", trial), ("--harbor-run", root)):
-            for options in ((), ("--drop-response-check",)):
-                with self.subTest(label=label, mode=mode, options=options):
-                    converted = self.invoke(mode, source, *options)
-                    self.assert_no_publication(converted)
-                    self.assertEqual(converted.stderr, f"{source.name!r}: {blocker}")
+        trial = self.write_rejection_run(label, steps, atif_terminal_step("valid", PLAN_INPUT, "{}"))
+        for mode, source, options in self.rejection_inputs(trial):
+            with self.subTest(label=label, mode=mode, options=options):
+                converted = self.invoke(mode, source, *options)
+                self.assert_exact_call_rejection(converted, source, trial, call_id, reason)
 
     def test_fixed_map_diagnostic_in_trial_and_run(self):
         for label, script, displays in fixed_map_sources():

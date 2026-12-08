@@ -1350,10 +1350,9 @@ func TestHarborEmptyOldEditReplay(t *testing.T) {
 		old       = "existing content that must be replaced\n"
 		firstLine = 1
 		oneCall   = 1
-		oneByte   = 1
 	)
 	for _, scenario := range []string{
-		"create", "overwrite", "directory target", "short count", "checked source", "checked profile",
+		"create", "overwrite", "directory target", "checked source", "checked profile",
 		"inconsistent body", "missing patch", "multiple hunks", "replace all", "later lines",
 		"old lines", "missing final LF", "unclean path", "wrong encoding", "bare write",
 	} {
@@ -1392,7 +1391,7 @@ func TestHarborEmptyOldEditReplay(t *testing.T) {
 			selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), source, []core.Task{replayTask},
 				replayBenchmark, replayRevisions, nil, scenario == "checked profile")
 			switch scenario {
-			case "create", "overwrite", "directory target", "short count":
+			case "create", "overwrite", "directory target":
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1422,14 +1421,6 @@ func TestHarborEmptyOldEditReplay(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
 			defer cancel()
-			if scenario == "short count" {
-				server := &replayServer{writeFile: harborTestWrite(t, target, body, int64(len(body)-oneByte), false, "")}
-				err := ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), plan)
-				if err == nil || !strings.Contains(err.Error(), "write length mismatch") {
-					t.Fatalf("short write error = %v", err)
-				}
-				return
-			}
 			files := fstest.MapFS{}
 			switch scenario {
 			case "overwrite":
@@ -2359,12 +2350,11 @@ elif sys.argv[2] == "wrapper":
     result = json.loads(path.read_bytes())
     del result["verifier_result"]
     path.write_text(json.dumps(result), encoding="utf-8")
-elif sys.argv[2] in ("foreground-plain", "foreground-plain-no-prelude"):
+elif sys.argv[2] == "foreground-plain":
     first = atif_terminal_step("plain", sys.argv[3], "")
     next_step = dict(atif_terminal_step("next", sys.argv[3], "historical text"),
                      timestamp=LATER, step_id=FIRST_STEP_ID + 1)
-    prefix = codex_prelude() if sys.argv[2] == "foreground-plain" else []
-    trial = write_atif_trial(job, prefix + [first, next_step], agent_name=CODEX_AGENT)
+    trial = write_atif_trial(job, codex_prelude() + [first, next_step], agent_name=CODEX_AGENT)
     path = trial / "result.json"
     result = json.loads(path.read_bytes())
     del result["verifier_result"]
@@ -2640,31 +2630,6 @@ text(r.output);
 							encoded, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
 							if err != nil {
 								t.Fatal(err)
-							}
-							if scenario == "foreground-plain" {
-								noPreludeJob, noPreludeSource := filepath.Join(dir, "no-prelude-job"), filepath.Join(dir, "no-prelude-source")
-								run("-B", "-c", fixture, noPreludeJob, "foreground-plain-no-prelude", noWait)
-								noPreludeInput := noPreludeJob
-								if mode == "--harbor-trial" {
-									noPreludeInput = filepath.Join(noPreludeJob, occurrence)
-								}
-								run("convert_harbor.py", mode, noPreludeInput, "--output-dir", noPreludeSource, "--drop-response-check")
-								withoutPrelude, err := PreflightReplaySourceWithResponseCheck(t.Context(), noPreludeSource,
-									[]core.Task{replayTask}, replayBenchmark, replayRevisions, nil, false)
-								if err != nil {
-									t.Fatal(err)
-								}
-								noPreludePlan, err := withoutPrelude.Load(t.Context(), onlyOccurrence)
-								if err != nil {
-									t.Fatal(err)
-								}
-								noPreludeEncoded, err := replay.EncodePlan(noPreludePlan, replay.MaxPlanBytes)
-								if err != nil {
-									t.Fatal(err)
-								}
-								if !bytes.Equal(encoded, noPreludeEncoded) {
-									t.Fatal("Codex message prelude changed the replay plan")
-								}
 							}
 							const boundedCLI = `import sys, convert_harbor as c; c.MAX_PLAN_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())`
 							for _, limit := range []int{len(encoded), len(encoded) - 1} {

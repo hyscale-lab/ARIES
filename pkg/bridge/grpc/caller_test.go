@@ -311,37 +311,6 @@ func TestReplayHarborExec(t *testing.T) {
 	}
 }
 
-func harborTestWrite(t *testing.T, path, body string, count int64, rpcError bool, privateRPC string) func(grpc.ClientStreamingServer[sandboxv1.WriteFileRequest, sandboxv1.WriteFileResponse]) error {
-	t.Helper()
-	return func(stream grpc.ClientStreamingServer[sandboxv1.WriteFileRequest, sandboxv1.WriteFileResponse]) error {
-		first, err := stream.Recv()
-		if err != nil {
-			return err
-		}
-		if header := first.GetHeader(); header.GetPath() != path || header.GetSize() != int64(len(body)) {
-			t.Error("WriteFile header differs from converted source")
-		}
-		var got []byte
-		for {
-			req, err := stream.Recv()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return err
-			}
-			got = append(got, req.GetChunk()...)
-		}
-		if string(got) != body {
-			t.Error("WriteFile body differs from converted source")
-		}
-		if rpcError {
-			return status.Error(codes.PermissionDenied, privateRPC)
-		}
-		return stream.SendAndClose(&sandboxv1.WriteFileResponse{BytesWritten: count})
-	}
-}
-
 func TestReplayHarborFinalizedOutput(t *testing.T) {
 	const sequence = 1
 	const output = "private-é\n"
@@ -512,7 +481,8 @@ func TestReplayHarborAddFramedBoundAndFinalizedAudit(t *testing.T) {
 
 func TestReplayUncheckedKeepsRPCAndWriteFailures(t *testing.T) {
 	const path = "/app/example.txt"
-	const body = "synthetic"
+	const body = "first  \n\ncafé\n"
+	const oneByte = 1
 	const privateDetail = "private detail"
 	for _, tc := range []struct {
 		name, operation, want string
@@ -539,14 +509,28 @@ func TestReplayUncheckedKeepsRPCAndWriteFailures(t *testing.T) {
 					return &sandboxv1.ExecResponse{Reason: tc.reason}, nil
 				},
 				writeFile: func(stream grpc.ClientStreamingServer[sandboxv1.WriteFileRequest, sandboxv1.WriteFileResponse]) error {
-					for {
-						if _, err := stream.Recv(); err != nil {
-							if err != io.EOF {
-								return err
-							}
-							return stream.SendAndClose(&sandboxv1.WriteFileResponse{})
-						}
+					first, err := stream.Recv()
+					if err != nil {
+						return err
 					}
+					if header := first.GetHeader(); header.GetPath() != path || header.GetSize() != int64(len(body)) {
+						t.Error("WriteFile header differs from replay request")
+					}
+					var got []byte
+					for {
+						req, err := stream.Recv()
+						if err == io.EOF {
+							break
+						}
+						if err != nil {
+							return err
+						}
+						got = append(got, req.GetChunk()...)
+					}
+					if string(got) != body {
+						t.Error("WriteFile body differs from replay request")
+					}
+					return stream.SendAndClose(&sandboxv1.WriteFileResponse{BytesWritten: int64(len(body) - oneByte)})
 				},
 			}
 			plan := replay.Plan{SkipResponseCheck: true,
