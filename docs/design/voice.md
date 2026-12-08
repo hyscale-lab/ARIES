@@ -148,7 +148,7 @@ loudspeaker client. It does not react to what it hears.
   listens.
 - **Output.** Frontend audio is placed on the same timeline at the later of its
   arrival and the end of earlier audio, as a playback queue would. An
-  interruption drops only the interrupted response's unplayed audio; a clear
+  interruption drops only the interrupted response's audio not yet played; a clear
   drops all of it. Audio still scheduled when the session ends was never heard
   and is cut. The recording starts at `StreamStart`, so a benchmark can measure
   response latency and the reply window directly on it.
