@@ -108,7 +108,9 @@ excluded from native task commands.
 ## Evidence and validation
 
 Private harness artifacts include `config.toml`, `environments.toml`,
-`trajectory.jsonl`, `stderr.log`, and `sessions/rollout-*.jsonl`. `trajectory.jsonl` is the `codex exec --json` event
+`trajectory.jsonl`, `stderr.log`, and `sessions/rollout-*.jsonl`; in
+voice-frontend mode, `gateway.log` (the Gateway's log) replaces
+`trajectory.jsonl` and `stderr.log`. `trajectory.jsonl` is the `codex exec --json` event
 stream. Each rollout is Codex's own session record: session metadata and
 instructions, turn context, events, and the response items exchanged with the
 model, including tool calls and their outputs as Codex recorded them. Rollouts are retained byte for byte except that the model key is

@@ -37,6 +37,7 @@ type fakeDeployment struct {
 	stderr        string
 	exit          int
 	rollouts      map[string]string
+	logs          []byte
 	downloadPath  string
 	createErr     error
 	uploadErr     error
@@ -108,7 +109,7 @@ func (f *fakeDeployment) ExecStream(context.Context, string, core.Command, io.Re
 	return core.CommandResult{ExitCode: -1}, errors.New("unused")
 }
 func (f *fakeDeployment) LogsStream(context.Context, string, io.Writer, io.Writer) error { return nil }
-func (f *fakeDeployment) Logs(context.Context, string, int) ([]byte, error)              { return nil, nil }
+func (f *fakeDeployment) Logs(context.Context, string, int) ([]byte, error)              { return f.logs, nil }
 func (f *fakeDeployment) Address(context.Context, string, int) (string, error) {
 	return "", errors.New("unused")
 }
