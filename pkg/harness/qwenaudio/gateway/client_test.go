@@ -528,16 +528,19 @@ func TestContextCancellation(t *testing.T) {
 	})
 	t.Run("command wait keeps session", func(t *testing.T) {
 		texts := make(chan map[string]any, 1)
+		received := make(chan struct{})
 		url := fakeGateway(t, func(conn *websocket.Conn, _ *http.Request) {
 			acceptHello(t, conn, allCapabilities)
 			readJSON(t, conn) // task.get is never answered
+			close(received)
 			texts <- readJSON(t, conn)
 			waitClosed(conn)
 		})
 		client, _ := dialTest(t, url, testHello())
 		ctx, cancel := context.WithCancel(context.Background())
 		go func() {
-			time.Sleep(50 * time.Millisecond)
+			// Cancel while GetTask waits for the reply, not before it sends.
+			<-received
 			cancel()
 		}()
 		if _, err := client.GetTask(ctx, "task_1"); !errors.Is(err, context.Canceled) {

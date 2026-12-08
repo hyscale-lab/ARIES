@@ -3,6 +3,7 @@ package qwenaudio
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/hyscale-lab/aries/pkg/core"
@@ -23,6 +24,24 @@ func TestRedactJSONKeepsTheDocumentValid(t *testing.T) {
 	}
 	if _, ok := decoded["[REDACTED]"]; !ok {
 		t.Fatalf("object key not redacted: %s", out)
+	}
+}
+
+func TestRedactJSONKeepsEveryValueWhenRedactedKeysCollide(t *testing.T) {
+	redact := func(value []byte) []byte { return bytes.ReplaceAll(value, []byte("secret-123"), []byte("[REDACTED]")) }
+	for range 20 { // map order must not decide which value survives
+		out, err := redactJSON([]byte(`{"secret-123":1,"[REDACTED]":2,"x-secret-123":3,"x-[REDACTED]":4}`), redact, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(out, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"[REDACTED]": float64(2), "[REDACTED]#2": float64(1), "x-[REDACTED]": float64(4), "x-[REDACTED]#2": float64(3)}
+		if !reflect.DeepEqual(decoded, want) || bytes.Contains(out, []byte("secret-123")) {
+			t.Fatalf("redacted %s, want %v", out, want)
+		}
 	}
 }
 

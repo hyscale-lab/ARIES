@@ -113,11 +113,10 @@ until node -e '` + gatewayReadyProbe + `' ` + upstreamGatewayPort + `; do
 done
 `
 	}
-	// Environment rejects quotes and line breaks, so single quotes keep each
-	// value literal.
+	// Environment rejects line breaks; ShellQuote keeps each value literal.
 	for _, entry := range environment {
 		name, value, _ := strings.Cut(entry, "=")
-		script += "export " + name + "='" + value + "'\n"
+		script += "export " + name + "=" + qwenaudio.ShellQuote(value) + "\n"
 	}
 	return append([]byte(script), tail...), nil
 }

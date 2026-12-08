@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -233,6 +234,8 @@ func Dial(ctx context.Context, rawURL string, token []byte, hello Hello) (*Clien
 		return fail(err)
 	}
 	client.ready = ready
+	// The caller's copy must not alias the capabilities require checks.
+	ready.Capabilities = slices.Clone(ready.Capabilities)
 	return client, ready, nil
 }
 
@@ -699,9 +702,18 @@ func (c *Client) send(ctx context.Context, message any) error {
 		return c.closedErr()
 	default:
 	}
-	stop := context.AfterFunc(ctx, func() { _ = c.conn.Close() })
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.conn.Close()
+		close(closed)
+	})
 	err = c.conn.WriteMessage(websocket.TextMessage, data)
-	stop()
+	if !stop() {
+		// Cancellation is closing the socket: finish that before the next
+		// write takes the slot, and report the write as cancelled.
+		<-closed
+		return ctx.Err()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

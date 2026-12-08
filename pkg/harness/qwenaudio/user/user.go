@@ -42,7 +42,7 @@ const (
 	EndSettled       = "settled"        // input done, nothing playing, every Task settled, then quiet
 	EndListenElapsed = "listen_elapsed" // ListenAfter passed after the input ended
 	EndCanceled      = "canceled"       // the caller's context ended (agent timeout or stop)
-	EndSessionError  = "session_error"  // the Gateway closed or failed
+	EndSessionError  = "session_error"  // the Gateway closed or failed, or its output could not be recorded
 )
 
 // Session is the part of the Gateway client the user drives.
@@ -215,14 +215,34 @@ func Run(ctx context.Context, session Session, input Input, options Options, sin
 	u.speaker = speaker{session: u, responses: map[string]*responseState{}}
 	err := u.run(input)
 	result.Ended = options.Now()
+	if err != nil {
+		// Paths that fail on the frontend's output (an unusable audio
+		// delta) record the end here.
+		if result.EndReason == "" {
+			result.EndReason = EndSessionError
+		}
+		if !result.StreamStart.IsZero() && result.InputEnd.IsZero() {
+			result.InputEnd = result.Ended
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(u.tasks)) {
 		result.Tasks = append(result.Tasks, u.tasks[id])
 	}
 	// Audio scheduled after the session ended was never heard.
 	u.speaker.truncate(result.Ended)
 	result.Recording = u.speaker.recording
+	// The first audio heard is the first segment left after every clear and
+	// the final truncation, not the first delta received.
+	firstSample := -1
 	for _, g := range u.speaker.segments {
+		if len(g.pcm) > 0 && (firstSample < 0 || g.start < firstSample) {
+			firstSample = g.start
+		}
 		result.HeardSamples += len(g.pcm) / 2
+	}
+	if firstSample >= 0 {
+		first := u.speaker.at(firstSample)
+		result.FirstOutputAudio = &first
 	}
 	result.OutputSampleRate = u.speaker.rate
 	if err != nil {
@@ -441,9 +461,10 @@ func (u *user) listen(sent <-chan error) error {
 				}
 				return err
 			}
-			if !u.inputDone || handled {
+			if !u.inputDone {
 				continue
 			}
+			// The limit holds even while the frontend keeps sending.
 			if now.Sub(u.result.InputEnd) >= u.options.ListenAfter {
 				// The time limit holds, but events already received are recorded.
 				if _, err := u.drain(); err != nil {
@@ -451,6 +472,9 @@ func (u *user) listen(sent <-chan error) error {
 				}
 				u.result.EndReason = EndListenElapsed
 				return nil
+			}
+			if handled {
+				continue
 			}
 			if u.settled(now) {
 				// An event that arrived while settling was being decided still
@@ -467,11 +491,12 @@ func (u *user) listen(sent <-chan error) error {
 	}
 }
 
-// drain handles the events already queued, without waiting, and reports
-// whether there were any.
+// drain handles the events queued when it is called, without waiting, and
+// reports whether there were any. Events queued meanwhile wait for the next
+// drain, so a busy frontend cannot hold off the caller's checks.
 func (u *user) drain() (bool, error) {
 	handled := false
-	for len(u.session.Events()) > 0 {
+	for pending := len(u.session.Events()); pending > 0; pending-- {
 		event, ok := <-u.session.Events()
 		if !ok {
 			break
@@ -531,7 +556,11 @@ func (u *user) handle(event gateway.Event) error {
 	if at.IsZero() {
 		at = u.options.Now()
 	}
-	u.lastActivity = at
+	// An event handled late keeps its receive time but does not move the
+	// quiet period back.
+	if at.After(u.lastActivity) {
+		u.lastActivity = at
+	}
 	switch event.Type {
 	case gateway.EventAudioDelta:
 		delta, err := event.AudioDelta()
@@ -721,10 +750,6 @@ func (s *speaker) play(delta gateway.AudioDelta, at time.Time) error {
 	s.playhead = end
 	s.segments = append(s.segments, segment{response: delta.ResponseID, arrival: max(arrival, 0), start: start, pcm: pcm})
 	state.endAt = s.at(end)
-	if u.result.FirstOutputAudio == nil {
-		first := s.at(start)
-		u.result.FirstOutputAudio = &first
-	}
 	if state.startAt.IsZero() {
 		// playback.started goes out when this audio becomes audible (tick).
 		state.startAt = s.at(start)
