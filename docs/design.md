@@ -86,7 +86,10 @@ resource ownership, and isolation, not merely satisfy Go method signatures:
 The [model runtime](design/runtime.md) is a surrounding platform service. It may
 be external or managed by ARIES for the duration of a run, but it is
 not a fifth Runner role. Recording and command-level scheduling likewise
-surround the four-role task composition rather than expanding it.
+surround the four-role task composition rather than expanding it. Spoken tasks
+and the realtime voice frontend also keep the four roles: the benchmark may
+supply audio and score a recorded spoken response, and the frontend runs inside
+the harness; see [spoken tasks and the voice frontend](design/voice.md).
 
 ## Deployment independence
 
@@ -287,6 +290,7 @@ flowchart TB
 - [Tool sandbox](design/sandbox.md)
 - [Tool bridge](design/bridge.md)
 - [Deployment and task environment](design/deployment.md)
+- [Spoken tasks and the voice frontend](design/voice.md)
 - [Concrete implementation details](implementation/README.md)
 - [Model runtime platform service](design/runtime.md)
 - [Supported implementations](supported.md)

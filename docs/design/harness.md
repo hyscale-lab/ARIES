@@ -71,6 +71,8 @@ through `harness.RejectAudio`, and admission then allows an empty text
 instruction. Such a mode returns the agent's recorded speech in
 `HarnessResult.Response` even when the run fails, so the benchmark can score
 what was said; see [spoken tasks and responses](benchmark.md#spoken-tasks-and-responses).
+How the voice-frontend mode places its Gateway, backend agent and simulated
+user is in [spoken tasks and the voice frontend](voice.md).
 
 Native managers retain configuration rendering, protocol readiness, request and
 cancellation behavior, voice handling, and result interpretation. Shared search

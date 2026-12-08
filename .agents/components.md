@@ -43,7 +43,8 @@ and [lifecycle](architecture.md#task-lifecycle).
 - Only a mode that plays audio accepts `Task.Audio`; other modes refuse it at
   `Start`. `HarnessResult.Response` is recorded outside agent reach and is
   untrusted candidate output; only a benchmark implementing `ResponseEvaluator`
-  receives it, in `EvaluateResponse`, after both isolation gates.
+  receives it, in `EvaluateResponse`, after both isolation gates. Use
+  [voice design](../docs/design/voice.md) when changing spoken tasks or voice-frontend.
 - Preserve benchmark pins, candidate sanitization, verifier privacy, required checks,
   and score meaning. Follow upstream evaluation, including fresh-sandbox methods
   where required; see [benchmark contracts](../docs/design/benchmark.md).

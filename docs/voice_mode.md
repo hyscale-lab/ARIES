@@ -117,7 +117,9 @@ Hermes, OpenClaw, and Codex support this mode, paired with their usual bridge. U
 
 This mode measures a realtime voice frontend that keeps talking to the user and
 delegates work to a backend agent, the design of
-[qwen-audio-agent](https://github.com/QwenAudio/qwen-audio-agent). Its Gateway
+[qwen-audio-agent](https://github.com/QwenAudio/qwen-audio-agent). Its place in
+the ARIES architecture is described in
+[spoken tasks and the voice frontend](design/voice.md). Its Gateway
 runs in the harness runtime with the pinned release and reaches the harness's
 agent as its ACP backend. The agent keeps the configuration ARIES renders for
 the text route, so its tool calls still reach the sandbox through the harness's
