@@ -445,10 +445,21 @@ func (u *user) listen(sent <-chan error) error {
 				continue
 			}
 			if now.Sub(u.result.InputEnd) >= u.options.ListenAfter {
+				// The time limit holds, but events already received are recorded.
+				if _, err := u.drain(); err != nil {
+					return err
+				}
 				u.result.EndReason = EndListenElapsed
 				return nil
 			}
 			if u.settled(now) {
+				// An event that arrived while settling was being decided still
+				// belongs to the session and may restart the quiet period.
+				if handled, err := u.drain(); err != nil {
+					return err
+				} else if handled {
+					continue
+				}
 				u.result.EndReason = EndSettled
 				return nil
 			}
