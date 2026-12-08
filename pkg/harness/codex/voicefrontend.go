@@ -151,6 +151,15 @@ func (manager *Manager) runVoiceFrontend(ctx context.Context, active *harness.Oc
 	})
 	cancel()
 	errs := outcome.Errs
+	// The Gateway is the runtime's main process; its log has the Gateway's
+	// own timeline (Task lifecycle, realtime responses, tool calls).
+	logCtx, cancelLogs := context.WithTimeout(context.WithoutCancel(ctx), manager.runtime.Options.CleanupTimeout)
+	if logs, err := manager.runtime.Options.Deployment.Logs(logCtx, active.ID, maxOutputBytes); err != nil {
+		errs = append(errs, fmt.Errorf("collect Codex voice-frontend Gateway log: %w", err))
+	} else if err := active.Artifacts.Write("gateway.log", privatefiles.FilterLogs(logs, maxOutputBytes, active.Credentials.Secrets()...)); err != nil {
+		errs = append(errs, fmt.Errorf("retain Codex voice-frontend Gateway log: %w", err))
+	}
+	cancelLogs()
 	// Codex's App Server writes the same native rollouts as `codex exec`
 	// under CODEX_HOME; they are the backend's evidence. Codex runs only for
 	// a Task: never in frontend-direct, and not when the frontend answered

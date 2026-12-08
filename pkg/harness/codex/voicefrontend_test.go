@@ -209,6 +209,7 @@ func TestVoiceFrontendRunsCodexBehindTheGatewayAndReturnsTheRecordedResponse(t *
 		}
 	}
 
+	fake.logs = []byte("INFO gateway task.completed {\"taskId\":\"task_1\"}\nkey test-model-secret\n")
 	result, err := manager.Run(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -234,6 +235,10 @@ func TestVoiceFrontendRunsCodexBehindTheGatewayAndReturnsTheRecordedResponse(t *
 	}
 	if _, err := os.Stat(filepath.Join(harnessDir, "sessions", filepath.Base(testRollout))); err != nil {
 		t.Fatalf("rollout not retained: %v", err)
+	}
+	// The Gateway's own log is kept, with secrets filtered out.
+	if gatewayLog, err := os.ReadFile(filepath.Join(harnessDir, "gateway.log")); err != nil || !bytes.Contains(gatewayLog, []byte("task.completed")) || bytes.Contains(gatewayLog, []byte("test-model-secret")) {
+		t.Fatalf("Gateway log: %q, %v", gatewayLog, err)
 	}
 	if err := manager.Stop(context.Background()); err != nil {
 		t.Fatal(err)
