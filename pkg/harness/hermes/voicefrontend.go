@@ -3,10 +3,13 @@ package hermes
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -222,6 +225,14 @@ func (manager *Manager) runVoiceFrontend(ctx context.Context, active *session, i
 		errs = append(errs, err)
 	}
 	artifactCancel()
+	// Link each Gateway Task to the ACP requests Hermes served for it, using
+	// the OTel spans just retained.
+	spans, _ := os.ReadFile(filepath.Join(active.ArtifactDir, "telemetry", "otel-spans.jsonl"))
+	if path, err := qwenaudio.WriteTaskCorrelation(active.ArtifactDir, qwenaudio.CorrelateTasks(result.Tasks, acpTurns(spans)), active.Credentials.Redact); err != nil {
+		errs = append(errs, err)
+	} else {
+		active.Artifacts.Add(path)
+	}
 	if len(errs) != 0 {
 		err := active.Credentials.RedactErr(errors.Join(errs...))
 		failed := active.FailedResult(started, err)
@@ -232,4 +243,41 @@ func (manager *Manager) runVoiceFrontend(ctx context.Context, active *session, i
 		Status: core.StatusSucceeded, FinalResponse: string(outcome.FinalText), Duration: time.Since(started),
 		LogPaths: active.Artifacts.Paths(), Response: outcome.Response,
 	}, nil
+}
+
+// acpTurns reads the ACP requests (acp.request spans) from Hermes's retained
+// OTel spans. Each request's Hermes session ID comes from the spans that
+// share its trace, which carry session.id.
+func acpTurns(spans []byte) []qwenaudio.BackendTurn {
+	type span struct {
+		Name       string         `json:"name"`
+		TraceID    string         `json:"trace_id"`
+		SpanID     string         `json:"span_id"`
+		Start      int64          `json:"start_time_unix_nano"`
+		End        int64          `json:"end_time_unix_nano"`
+		Attributes map[string]any `json:"attributes"`
+	}
+	var requests []span
+	sessions := map[string]string{}
+	for _, line := range bytes.Split(spans, []byte("\n")) {
+		var value span
+		if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &value) != nil {
+			continue
+		}
+		if id, ok := value.Attributes["session.id"].(string); ok && id != "" && value.TraceID != "" {
+			sessions[value.TraceID] = id
+		}
+		if value.Name == "acp.request" {
+			requests = append(requests, value)
+		}
+	}
+	turns := make([]qwenaudio.BackendTurn, 0, len(requests))
+	for _, request := range requests {
+		method, _ := request.Attributes["method"].(string)
+		turns = append(turns, qwenaudio.BackendTurn{
+			Method: method, Start: time.Unix(0, request.Start).UTC(), End: time.Unix(0, request.End).UTC(),
+			SessionID: sessions[request.TraceID], TraceID: request.TraceID, SpanID: request.SpanID,
+		})
+	}
+	return turns
 }
