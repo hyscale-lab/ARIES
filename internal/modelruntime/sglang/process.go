@@ -26,8 +26,11 @@ const (
 )
 
 type Options struct {
-	Executable    string
-	ConfigPath    string
+	Executable string
+	ConfigPath string
+	// RunID names the run in the server's markers, by which `aries cleanup`
+	// finds a server that the run left.
+	RunID         string
 	OutputDir     string
 	BaseURL       string
 	CredentialEnv string
@@ -118,6 +121,9 @@ type Runtime struct {
 }
 
 func New(options Options) (*Runtime, error) {
+	if options.RunID == "" || strings.ContainsRune(options.RunID, 0) {
+		return nil, errors.New("managed SGLang needs the run's ID to mark its server")
+	}
 	executable, err := exec.LookPath(options.Executable)
 	if err != nil {
 		return nil, fmt.Errorf("locate managed SGLang executable: %w", err)
@@ -138,7 +144,7 @@ func New(options Options) (*Runtime, error) {
 		return nil, err
 	}
 	return &Runtime{
-		options:       Options{Executable: executable, ConfigPath: configPath, OutputDir: outputDir, BaseURL: healthURL, CredentialEnv: options.CredentialEnv, GPUIndices: append([]int(nil), options.GPUIndices...)},
+		options:       Options{Executable: executable, ConfigPath: configPath, RunID: options.RunID, OutputDir: outputDir, BaseURL: healthURL, CredentialEnv: options.CredentialEnv, GPUIndices: append([]int(nil), options.GPUIndices...)},
 		client:        &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		healthTimeout: healthAttemptMax,
 		waitCommand:   func(command *exec.Cmd) error { return command.Wait() },
@@ -180,7 +186,9 @@ func (r *Runtime) Start(ctx context.Context) error {
 		return fmt.Errorf("create managed SGLang stderr log: %w", err)
 	}
 	command := exec.Command(r.options.Executable, "-m", "sglang.launch_server", "--config", r.options.ConfigPath)
-	command.Env = childEnvironment(os.Environ(), r.options.CredentialEnv, filepath.Dir(r.options.Executable), r.options.GPUIndices)
+	// The group outlives ARIES if it is killed; its markers let `aries cleanup`
+	// find it.
+	command.Env = append(childEnvironment(os.Environ(), r.options.CredentialEnv, filepath.Dir(r.options.Executable), r.options.GPUIndices), markerEnvironment(r.options.RunID)...)
 	command.Stdout, command.Stderr = stdout, stderr
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := command.Start(); err != nil {
@@ -450,6 +458,10 @@ func childEnvironment(environ []string, credentialEnv, executableDir string, gpu
 			continue
 		}
 		if found && name == "CUDA_VISIBLE_DEVICES" && len(gpuIndices) != 0 {
+			continue
+		}
+		// The server's own markers replace any that ARIES inherited.
+		if found && (name == managedEnv || name == runEnv) {
 			continue
 		}
 		filtered = append(filtered, entry)

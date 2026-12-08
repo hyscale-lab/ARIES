@@ -42,6 +42,7 @@ type ProcessRuntime struct {
 	processStart func(pid int) (uint64, bool, error)
 	signalGroup  func(pgid int, signal syscall.Signal) error
 	start        func(path string, args []string, dir string, environment []string, stdout, stderr *os.File) (int, error)
+	find         func(command []string, dir string) (int, uint64, error)
 
 	mu       sync.Mutex
 	runtimes map[string]*processRecord
@@ -50,6 +51,7 @@ type ProcessRuntime struct {
 type processRecord struct {
 	request deployment.Request
 	program string
+	command []string
 	pid     int
 	started uint64
 }
@@ -75,6 +77,7 @@ func NewProcessRuntime(stateDir string, executables map[string]string) (*Process
 		stateDir: stateDir, executables: executables, processStart: procStart,
 		signalGroup: func(pgid int, signal syscall.Signal) error { return syscall.Kill(-pgid, signal) },
 		start:       startProcess,
+		find:        findProcess,
 		runtimes:    make(map[string]*processRecord),
 	}, nil
 }
@@ -119,7 +122,7 @@ func (p *ProcessRuntime) Create(_ context.Context, request deployment.Request) (
 	if err := os.Mkdir(request.Workdir, 0o700); err != nil {
 		return "", fmt.Errorf("reserve process runtime workdir: %w", err)
 	}
-	current := &processRecord{request: request, program: program}
+	current := &processRecord{request: request, program: program, command: append([]string{program}, request.Args...)}
 	if err := p.saveRecord(current); err != nil {
 		return "", errors.Join(fmt.Errorf("record process runtime: %w", err), os.RemoveAll(request.Workdir))
 	}
@@ -181,7 +184,7 @@ func (p *ProcessRuntime) readRecord(id string) (*processRecord, error) {
 		if !cleanAbsolutePath(file.Workdir) || processRecordPath(file.Workdir) != path {
 			return nil, fmt.Errorf("process runtime record %s names another workdir", entry.Name())
 		}
-		return &processRecord{request: deployment.Request{Name: file.Name, Labels: file.Labels, Workdir: file.Workdir}, pid: file.PID, started: file.Start}, nil
+		return &processRecord{request: deployment.Request{Name: file.Name, Labels: file.Labels, Workdir: file.Workdir}, command: file.Command, pid: file.PID, started: file.Start}, nil
 	}
 	return nil, missing
 }
@@ -190,7 +193,7 @@ func (p *ProcessRuntime) readRecord(id string) (*processRecord, error) {
 // resource source finds the process.
 func (p *ProcessRuntime) saveRecord(current *processRecord) error {
 	p.mu.Lock()
-	file := processFile{Name: current.request.Name, Labels: current.request.Labels, Workdir: current.request.Workdir, PID: current.pid, Start: current.started}
+	file := processFile{Name: current.request.Name, Labels: current.request.Labels, Workdir: current.request.Workdir, PID: current.pid, Start: current.started, Command: current.command}
 	p.mu.Unlock()
 	raw, err := json.Marshal(file)
 	if err != nil {
@@ -362,6 +365,208 @@ func (p *ProcessRuntime) Start(_ context.Context, id string) error {
 	return nil
 }
 
+// identify gives a record with no PID the process it left running. Start saves
+// the PID once the process is up, so a Runner killed in between leaves a record
+// that names no process while the process itself keeps going; ending such a
+// record without looking would remove its files and report a removal ARIES
+// cannot confirm. A record written before ARIES kept the command cannot name
+// what it started: if nothing holds its workdir the process is gone, and if
+// something does, this refuses rather than report a removal. A record that
+// names a process, and one whose process has gone, are left as they are.
+func (p *ProcessRuntime) identify(current *processRecord) error {
+	p.mu.Lock()
+	pid, command, workdir := current.pid, current.command, current.request.Workdir
+	p.mu.Unlock()
+	if pid > 0 || workdir == "" {
+		return nil
+	}
+	found, started, err := p.find(command, workdir)
+	if errors.Is(err, errUnnamed) {
+		return fmt.Errorf("process %d still has the process runtime workdir %s open, and its record, written before ARIES kept the command, cannot tell whether that is the process it started; check it, end it, then run this again", found, workdir)
+	}
+	if err != nil || found <= 0 {
+		return err
+	}
+	p.mu.Lock()
+	current.pid, current.started = found, started
+	p.mu.Unlock()
+	return nil
+}
+
+// errUnnamed answers for a process holding a runtime's workdir that the
+// runtime's record, written before ARIES kept the command, cannot name.
+var errUnnamed = errors.New("process runtime record cannot name what holds its workdir")
+
+// findProcess returns the live process running this command in this working
+// directory, in a process group of its own, as the runtime starts it. The
+// command filters first, since /proc shows it for every process; the working
+// directory then tells one run's process from another's, because a run does
+// not share it while every bridge runs the same command. /proc gives the
+// directory resolved, so a state directory reached through a symbolic link is
+// resolved before the two are compared. Nothing holding the directory means
+// the process is gone. What this cannot settle is an error rather than an
+// absence: a process of this user whose directory cannot be read, one holding
+// the directory for a record that carries no command, and one running the
+// command there without leading a process group of its own, which is not how
+// the runtime starts it and whose group must not be signalled.
+func findProcess(command []string, workdir string) (int, uint64, error) {
+	resolved := workdir
+	if target, err := filepath.EvalSymlinks(workdir); err == nil {
+		resolved = target
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return 0, 0, fmt.Errorf("resolve the process runtime workdir %s: %w", workdir, err)
+	}
+	user := os.Getuid()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0, 0, fmt.Errorf("list processes: %w", err)
+	}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if len(command) != 0 {
+			running, err := procCommand(pid)
+			if err != nil {
+				if ended(err) {
+					continue
+				}
+				return 0, 0, fmt.Errorf("read the command of process %d: %w", pid, err)
+			}
+			if !slices.Equal(running, command) {
+				continue
+			}
+		}
+		owner, alive, err := procUser(pid)
+		if err != nil {
+			return 0, 0, fmt.Errorf("read the user of process %d: %w", pid, err)
+		}
+		if !alive || owner != user {
+			continue
+		}
+		dir, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
+		if err != nil {
+			if ended(err) {
+				continue
+			}
+			// Linux hides this from anyone who may not trace the process,
+			// its own user included. A process already running the recorded
+			// command may be the one this record names, so not reading its
+			// directory settles nothing and the search stops. With no command
+			// recorded nothing points at this process, and what Linux
+			// protects this way, a service the host hardened, a login
+			// session's own process, a program that runs as another user, is
+			// not a process this runtime started, which it starts as the
+			// plain process of the user running ARIES.
+			if len(command) == 0 {
+				continue
+			}
+			return 0, 0, fmt.Errorf("process %d runs the process runtime's command and ARIES may not read its working directory: %w", pid, err)
+		}
+		if dir != workdir && dir != resolved {
+			continue
+		}
+		if len(command) == 0 {
+			return pid, 0, errUnnamed
+		}
+		group, alive, err := procGroup(pid)
+		if err != nil {
+			return 0, 0, fmt.Errorf("read the process group of process %d: %w", pid, err)
+		}
+		if !alive {
+			continue
+		}
+		if group != pid {
+			return 0, 0, fmt.Errorf("process %d runs the process runtime's command in %s and leads no process group of its own, which is not how the runtime starts it; check it, end it, then run this again", pid, workdir)
+		}
+		started, alive, err := procStart(pid)
+		if err != nil {
+			return 0, 0, fmt.Errorf("read the start time of process %d: %w", pid, err)
+		}
+		if !alive {
+			continue
+		}
+		return pid, started, nil
+	}
+	return 0, 0, nil
+}
+
+// ended reports whether /proc refused an entry because the process is gone.
+func ended(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
+}
+
+// procUser reads the real user of a process. Linux shows it for every process,
+// including one that may not be traced, whose other entries it hides.
+func procUser(pid int) (int, bool, error) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if ended(err) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		users, found := strings.CutPrefix(line, "Uid:")
+		if !found {
+			continue
+		}
+		fields := strings.Fields(users)
+		if len(fields) == 0 {
+			break
+		}
+		owner, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return 0, false, fmt.Errorf("parse process user: %w", err)
+		}
+		return owner, true, nil
+	}
+	return 0, false, errors.New("unexpected /proc status format")
+}
+
+// procCommand reads the command a process runs, which /proc gives as its
+// NUL-separated arguments with one NUL at the end. Only that last separator
+// is dropped, so an argument that is empty, which Create accepts, survives.
+// A kernel thread has no command at all.
+func procCommand(pid int) ([]string, error) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil {
+		return nil, err
+	}
+	raw = bytes.TrimSuffix(raw, []byte{0})
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	fields := bytes.Split(raw, []byte{0})
+	command := make([]string, 0, len(fields))
+	for _, field := range fields {
+		command = append(command, string(field))
+	}
+	return command, nil
+}
+
+// procGroup reads a process's process group from /proc. A zombie has exited.
+func procGroup(pid int) (int, bool, error) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	fields, alive, err := procStatFields(raw)
+	if err != nil || !alive {
+		return 0, false, err
+	}
+	// fields[0] is the state (field 3); the process group is field 5.
+	group, err := strconv.Atoi(fields[2])
+	if err != nil {
+		return 0, false, fmt.Errorf("parse process group: %w", err)
+	}
+	return group, true, nil
+}
+
 func processRecordPath(workdir string) string {
 	return filepath.Join(filepath.Dir(workdir), filepath.Base(workdir)+processRecordSuffix)
 }
@@ -497,6 +702,9 @@ func (p *ProcessRuntime) Stop(_ context.Context, id string) error {
 // a process the program started can outlive the program. A group that is
 // already gone is left alone.
 func (p *ProcessRuntime) end(current *processRecord) error {
+	if err := p.identify(current); err != nil {
+		return err
+	}
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		if alive, err := p.groupAlive(current); err != nil || !alive {
 			return err

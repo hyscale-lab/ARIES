@@ -61,7 +61,12 @@ func (f *fakeApptainer) answer(args []string, stdout, stderr io.Writer) error {
 		listing := struct {
 			Instances []instanceInfo `json:"instances"`
 		}{Instances: []instanceInfo{}}
-		if instance, ok := f.instances[args[len(args)-1]]; ok {
+		if args[len(args)-1] == "--json" {
+			for _, instance := range f.instances {
+				listing.Instances = append(listing.Instances, instance)
+			}
+			slices.SortFunc(listing.Instances, func(a, b instanceInfo) int { return strings.Compare(a.Name, b.Name) })
+		} else if instance, ok := f.instances[args[len(args)-1]]; ok {
 			listing.Instances = append(listing.Instances, instance)
 		}
 		return json.NewEncoder(stdout).Encode(listing)
