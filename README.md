@@ -158,7 +158,8 @@ files after cloning with `git lfs pull`.
 ## Research and roadmap
 
 ARIES accompanies the paper [*Rethinking AI Cloud Infrastructure for Agentic
-Serving Systems with the Aries Experimentation Framework*](https://arxiv.org/abs/2607.29069).
+Serving Systems with the Aries Experimentation Framework*](https://doi.org/10.1145/3828161.3857887),
+published in the *SoCC'26*.
 The paper uses ARIES alongside anonymized production traces to study agent
 serving beyond token-centric metrics, including harness and tool critical-path
 costs, context-capacity trade-offs, bursty sandbox resources, and sandbox attack
@@ -192,14 +193,15 @@ the issue tracker so the discussion remains available to the community.
 ## Citation
 
 ```bibtex
-@misc{kondrashov2026rethinkingaicloudinfrastructure,
-title={Rethinking AI Cloud Infrastructure for Agentic Serving Systems with the Aries Experimentation Framework},
-author={Leonid Kondrashov and Hongrui Liu and JooYoung Park and Boxi Zhou and Zonghao Liu and Chengzhi Lu and Riccardo Mancini and Esha Choukse and Haris Javaid and German Sviridov and Tao Peng and Chen Zhao and Anastasia Avdeeva and Aleksei Gusev and Marios Kogias and Luo Mai and Dmitrii Ustiugov},
-year={2026},
-eprint={2607.29069},
-archivePrefix={arXiv},
-primaryClass={cs.DC},
-url={https://arxiv.org/abs/2607.29069},
+@inproceedings{park2026rethinkingaicloudinfrastructure,
+  title={Rethinking {AI} Cloud Infrastructure for Agentic Serving Systems with the {Aries} Experimentation Framework},
+  author={JooYoung Park and Leonid Kondrashov and Boxi Zhou and Hongrui Liu and Zonghao Liu and Chengzhi Lu and Riccardo Mancini and Esha Choukse and Haris Javaid and German Sviridov and Tao Peng and Chen Zhao and Marios Kogias and Luo Mai and Anastasia Avdeeva and Aleksei Gusev and Dmitrii Ustiugov},
+  booktitle={Proceedings of the 2026 ACM Symposium on Cloud Computing Volume 2},
+  year={2026},
+  pages={526--533},
+  publisher={ACM},
+  doi={10.1145/3828161.3857887},
+  url={https://doi.org/10.1145/3828161.3857887},
 }
 ```
 
