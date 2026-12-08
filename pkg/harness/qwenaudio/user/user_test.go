@@ -480,18 +480,62 @@ func TestRunInterruptingOneResponseKeepsTheOthersAudio(t *testing.T) {
 	}
 }
 
-func TestRunDrainsQueuedEventsBeforeSettling(t *testing.T) {
-	fake := newFake(16000)
-	u := &user{ctx: context.Background(), session: fake, options: withDefaults(fastOptions()), result: &Result{},
-		tasks: map[string]gateway.TaskSnapshot{}, notifyPending: map[string]bool{}, frontendCalls: map[string]bool{}}
-	u.speaker = speaker{session: u, responses: map[string]*responseState{}}
-	fake.push(gateway.EventTranscriptFinal, map[string]any{"role": "assistant", "content": "late words"})
-	handled, err := u.drain()
-	if err != nil || !handled || len(u.result.AgentTranscripts) != 1 {
-		t.Fatalf("handled %v, err %v, transcripts %#v", handled, err, u.result.AgentTranscripts)
+// injectingClock is a frozen clock that, once armed, queues one event on its
+// first reading: inside listen that reading falls after the tick's initial
+// drain and before the settle decision.
+type injectingClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	armed  bool
+	inject func()
+}
+
+func (c *injectingClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.armed {
+		c.armed = false
+		c.inject()
 	}
-	if handled, _ := u.drain(); handled {
-		t.Fatal("an empty queue reported events")
+	return c.now
+}
+
+func (c *injectingClock) arm(now time.Time) {
+	c.mu.Lock()
+	c.now, c.armed = now, true
+	c.mu.Unlock()
+}
+
+func TestRunRecordsAnEventQueuedWhileSettlingIsDecided(t *testing.T) {
+	fake := newFake(16000)
+	start := time.Now()
+	clock := &injectingClock{now: start, inject: func() {
+		fake.push(gateway.EventTranscriptFinal, map[string]any{"role": "assistant", "content": "late words"})
+	}}
+	options := fastOptions()
+	options.Now = clock.Now
+	options.ListenAfter = 2 * time.Hour
+	go func() {
+		// After the input has been sent and its result taken, jump past the
+		// quiet period with the transcript arriving at the decision.
+		for {
+			fake.mu.Lock()
+			sent := len(fake.appended)
+			fake.mu.Unlock()
+			if sent >= 2 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(100 * time.Millisecond)
+		clock.arm(start.Add(time.Hour))
+	}()
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+	if err != nil || result.EndReason != EndSettled {
+		t.Fatalf("end %q, err %v", result.EndReason, err)
+	}
+	if len(result.AgentTranscripts) != 1 || result.AgentTranscripts[0].Text != "late words" {
+		t.Fatalf("the transcript queued at the settle decision was dropped: %#v", result.AgentTranscripts)
 	}
 }
 
