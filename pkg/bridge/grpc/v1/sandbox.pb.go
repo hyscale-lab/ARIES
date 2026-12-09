@@ -86,6 +86,59 @@ func (Reason) EnumDescriptor() ([]byte, []int) {
 	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{0}
 }
 
+type OutputSource int32
+
+const (
+	OutputSource_OUTPUT_SOURCE_UNSPECIFIED OutputSource = 0
+	OutputSource_OUTPUT_SOURCE_STDOUT      OutputSource = 1
+	OutputSource_OUTPUT_SOURCE_STDERR      OutputSource = 2
+	// A PTY combines stdout and stderr into one terminal stream.
+	OutputSource_OUTPUT_SOURCE_TERMINAL OutputSource = 3
+)
+
+// Enum value maps for OutputSource.
+var (
+	OutputSource_name = map[int32]string{
+		0: "OUTPUT_SOURCE_UNSPECIFIED",
+		1: "OUTPUT_SOURCE_STDOUT",
+		2: "OUTPUT_SOURCE_STDERR",
+		3: "OUTPUT_SOURCE_TERMINAL",
+	}
+	OutputSource_value = map[string]int32{
+		"OUTPUT_SOURCE_UNSPECIFIED": 0,
+		"OUTPUT_SOURCE_STDOUT":      1,
+		"OUTPUT_SOURCE_STDERR":      2,
+		"OUTPUT_SOURCE_TERMINAL":    3,
+	}
+)
+
+func (x OutputSource) Enum() *OutputSource {
+	p := new(OutputSource)
+	*p = x
+	return p
+}
+
+func (x OutputSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (OutputSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_enumTypes[1].Descriptor()
+}
+
+func (OutputSource) Type() protoreflect.EnumType {
+	return &file_pkg_bridge_grpc_v1_sandbox_proto_enumTypes[1]
+}
+
+func (x OutputSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use OutputSource.Descriptor instead.
+func (OutputSource) EnumDescriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{1}
+}
+
 type FileType int32
 
 const (
@@ -123,11 +176,11 @@ func (x FileType) String() string {
 }
 
 func (FileType) Descriptor() protoreflect.EnumDescriptor {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_enumTypes[1].Descriptor()
+	return file_pkg_bridge_grpc_v1_sandbox_proto_enumTypes[2].Descriptor()
 }
 
 func (FileType) Type() protoreflect.EnumType {
-	return &file_pkg_bridge_grpc_v1_sandbox_proto_enumTypes[1]
+	return &file_pkg_bridge_grpc_v1_sandbox_proto_enumTypes[2]
 }
 
 func (x FileType) Number() protoreflect.EnumNumber {
@@ -136,7 +189,7 @@ func (x FileType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileType.Descriptor instead.
 func (FileType) EnumDescriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{1}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{2}
 }
 
 // ExecRequest carries only what crosses the wire today. The bridge sets the
@@ -288,6 +341,556 @@ func (x *ExecResponse) GetTruncated() bool {
 	return false
 }
 
+// Start must be the first input. The caller can send more input after launch.
+type ExecInput struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*ExecInput_Start
+	//	*ExecInput_Stdin
+	//	*ExecInput_CloseStdin
+	//	*ExecInput_Interrupt
+	Part          isExecInput_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExecInput) Reset() {
+	*x = ExecInput{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecInput) ProtoMessage() {}
+
+func (x *ExecInput) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecInput.ProtoReflect.Descriptor instead.
+func (*ExecInput) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ExecInput) GetPart() isExecInput_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *ExecInput) GetStart() *Start {
+	if x != nil {
+		if x, ok := x.Part.(*ExecInput_Start); ok {
+			return x.Start
+		}
+	}
+	return nil
+}
+
+func (x *ExecInput) GetStdin() *Stdin {
+	if x != nil {
+		if x, ok := x.Part.(*ExecInput_Stdin); ok {
+			return x.Stdin
+		}
+	}
+	return nil
+}
+
+func (x *ExecInput) GetCloseStdin() *CloseStdin {
+	if x != nil {
+		if x, ok := x.Part.(*ExecInput_CloseStdin); ok {
+			return x.CloseStdin
+		}
+	}
+	return nil
+}
+
+func (x *ExecInput) GetInterrupt() *Interrupt {
+	if x != nil {
+		if x, ok := x.Part.(*ExecInput_Interrupt); ok {
+			return x.Interrupt
+		}
+	}
+	return nil
+}
+
+type isExecInput_Part interface {
+	isExecInput_Part()
+}
+
+type ExecInput_Start struct {
+	Start *Start `protobuf:"bytes,1,opt,name=start,proto3,oneof"`
+}
+
+type ExecInput_Stdin struct {
+	Stdin *Stdin `protobuf:"bytes,2,opt,name=stdin,proto3,oneof"`
+}
+
+type ExecInput_CloseStdin struct {
+	CloseStdin *CloseStdin `protobuf:"bytes,3,opt,name=close_stdin,json=closeStdin,proto3,oneof"`
+}
+
+type ExecInput_Interrupt struct {
+	Interrupt *Interrupt `protobuf:"bytes,4,opt,name=interrupt,proto3,oneof"`
+}
+
+func (*ExecInput_Start) isExecInput_Part() {}
+
+func (*ExecInput_Stdin) isExecInput_Part() {}
+
+func (*ExecInput_CloseStdin) isExecInput_Part() {}
+
+func (*ExecInput_Interrupt) isExecInput_Part() {}
+
+type Start struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Script       string                 `protobuf:"bytes,1,opt,name=script,proto3" json:"script,omitempty"`
+	InitialStdin []byte                 `protobuf:"bytes,2,opt,name=initial_stdin,json=initialStdin,proto3" json:"initial_stdin,omitempty"`
+	Login        bool                   `protobuf:"varint,3,opt,name=login,proto3" json:"login,omitempty"`
+	// By default, commands use separate pipes for stdin, stdout, and stderr.
+	Pty           bool `protobuf:"varint,4,opt,name=pty,proto3" json:"pty,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Start) Reset() {
+	*x = Start{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Start) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Start) ProtoMessage() {}
+
+func (x *Start) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Start.ProtoReflect.Descriptor instead.
+func (*Start) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Start) GetScript() string {
+	if x != nil {
+		return x.Script
+	}
+	return ""
+}
+
+func (x *Start) GetInitialStdin() []byte {
+	if x != nil {
+		return x.InitialStdin
+	}
+	return nil
+}
+
+func (x *Start) GetLogin() bool {
+	if x != nil {
+		return x.Login
+	}
+	return false
+}
+
+func (x *Start) GetPty() bool {
+	if x != nil {
+		return x.Pty
+	}
+	return false
+}
+
+type Stdin struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Stdin) Reset() {
+	*x = Stdin{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Stdin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Stdin) ProtoMessage() {}
+
+func (x *Stdin) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Stdin.ProtoReflect.Descriptor instead.
+func (*Stdin) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Stdin) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+// CloseStdin delivers pipe EOF. The caller can still send Interrupt.
+type CloseStdin struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CloseStdin) Reset() {
+	*x = CloseStdin{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloseStdin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloseStdin) ProtoMessage() {}
+
+func (x *CloseStdin) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloseStdin.ProtoReflect.Descriptor instead.
+func (*CloseStdin) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{5}
+}
+
+// Interrupt targets this command and leaves the RPC open.
+type Interrupt struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Interrupt) Reset() {
+	*x = Interrupt{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Interrupt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Interrupt) ProtoMessage() {}
+
+func (x *Interrupt) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Interrupt.ProtoReflect.Descriptor instead.
+func (*Interrupt) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{6}
+}
+
+type ExecEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*ExecEvent_Started
+	//	*ExecEvent_Output
+	//	*ExecEvent_Finished
+	Part          isExecEvent_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExecEvent) Reset() {
+	*x = ExecEvent{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecEvent) ProtoMessage() {}
+
+func (x *ExecEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecEvent.ProtoReflect.Descriptor instead.
+func (*ExecEvent) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ExecEvent) GetPart() isExecEvent_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *ExecEvent) GetStarted() *Started {
+	if x != nil {
+		if x, ok := x.Part.(*ExecEvent_Started); ok {
+			return x.Started
+		}
+	}
+	return nil
+}
+
+func (x *ExecEvent) GetOutput() *Output {
+	if x != nil {
+		if x, ok := x.Part.(*ExecEvent_Output); ok {
+			return x.Output
+		}
+	}
+	return nil
+}
+
+func (x *ExecEvent) GetFinished() *Finished {
+	if x != nil {
+		if x, ok := x.Part.(*ExecEvent_Finished); ok {
+			return x.Finished
+		}
+	}
+	return nil
+}
+
+type isExecEvent_Part interface {
+	isExecEvent_Part()
+}
+
+type ExecEvent_Started struct {
+	Started *Started `protobuf:"bytes,1,opt,name=started,proto3,oneof"`
+}
+
+type ExecEvent_Output struct {
+	Output *Output `protobuf:"bytes,2,opt,name=output,proto3,oneof"`
+}
+
+type ExecEvent_Finished struct {
+	Finished *Finished `protobuf:"bytes,3,opt,name=finished,proto3,oneof"`
+}
+
+func (*ExecEvent_Started) isExecEvent_Part() {}
+
+func (*ExecEvent_Output) isExecEvent_Part() {}
+
+func (*ExecEvent_Finished) isExecEvent_Part() {}
+
+// Started confirms that the backend launched the command.
+type Started struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Started) Reset() {
+	*x = Started{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Started) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Started) ProtoMessage() {}
+
+func (x *Started) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Started.ProtoReflect.Descriptor instead.
+func (*Started) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{8}
+}
+
+type Output struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        OutputSource           `protobuf:"varint,1,opt,name=source,proto3,enum=aries.sandbox.v1.OutputSource" json:"source,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Output) Reset() {
+	*x = Output{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Output) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Output) ProtoMessage() {}
+
+func (x *Output) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Output.ProtoReflect.Descriptor instead.
+func (*Output) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Output) GetSource() OutputSource {
+	if x != nil {
+		return x.Source
+	}
+	return OutputSource_OUTPUT_SOURCE_UNSPECIFIED
+}
+
+func (x *Output) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+// Finished follows the last output and reports the observed command result.
+type Finished struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ExitCode      int32                  `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	Reason        Reason                 `protobuf:"varint,2,opt,name=reason,proto3,enum=aries.sandbox.v1.Reason" json:"reason,omitempty"`
+	Truncated     bool                   `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Finished) Reset() {
+	*x = Finished{}
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Finished) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Finished) ProtoMessage() {}
+
+func (x *Finished) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Finished.ProtoReflect.Descriptor instead.
+func (*Finished) Descriptor() ([]byte, []int) {
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *Finished) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+func (x *Finished) GetReason() Reason {
+	if x != nil {
+		return x.Reason
+	}
+	return Reason_REASON_UNSPECIFIED
+}
+
+func (x *Finished) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
 type StatRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// path is absolute. A relative path is INVALID_ARGUMENT.
@@ -298,7 +901,7 @@ type StatRequest struct {
 
 func (x *StatRequest) Reset() {
 	*x = StatRequest{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[2]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -310,7 +913,7 @@ func (x *StatRequest) String() string {
 func (*StatRequest) ProtoMessage() {}
 
 func (x *StatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[2]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -323,7 +926,7 @@ func (x *StatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatRequest.ProtoReflect.Descriptor instead.
 func (*StatRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{2}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *StatRequest) GetPath() string {
@@ -351,7 +954,7 @@ type StatResponse struct {
 
 func (x *StatResponse) Reset() {
 	*x = StatResponse{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[3]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -363,7 +966,7 @@ func (x *StatResponse) String() string {
 func (*StatResponse) ProtoMessage() {}
 
 func (x *StatResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[3]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -376,7 +979,7 @@ func (x *StatResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatResponse.ProtoReflect.Descriptor instead.
 func (*StatResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{3}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StatResponse) GetExists() bool {
@@ -421,7 +1024,7 @@ type ReadFileRequest struct {
 
 func (x *ReadFileRequest) Reset() {
 	*x = ReadFileRequest{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[4]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -433,7 +1036,7 @@ func (x *ReadFileRequest) String() string {
 func (*ReadFileRequest) ProtoMessage() {}
 
 func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[4]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -446,7 +1049,7 @@ func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileRequest.ProtoReflect.Descriptor instead.
 func (*ReadFileRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{4}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ReadFileRequest) GetPath() string {
@@ -479,7 +1082,7 @@ type ReadFileResponse struct {
 
 func (x *ReadFileResponse) Reset() {
 	*x = ReadFileResponse{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[5]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -491,7 +1094,7 @@ func (x *ReadFileResponse) String() string {
 func (*ReadFileResponse) ProtoMessage() {}
 
 func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[5]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -504,7 +1107,7 @@ func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileResponse.ProtoReflect.Descriptor instead.
 func (*ReadFileResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{5}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ReadFileResponse) GetPart() isReadFileResponse_Part {
@@ -560,7 +1163,7 @@ type ReadFileHeader struct {
 
 func (x *ReadFileHeader) Reset() {
 	*x = ReadFileHeader{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[6]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -572,7 +1175,7 @@ func (x *ReadFileHeader) String() string {
 func (*ReadFileHeader) ProtoMessage() {}
 
 func (x *ReadFileHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[6]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -585,7 +1188,7 @@ func (x *ReadFileHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileHeader.ProtoReflect.Descriptor instead.
 func (*ReadFileHeader) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{6}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ReadFileHeader) GetSize() int64 {
@@ -621,7 +1224,7 @@ type ReadLinesRequest struct {
 
 func (x *ReadLinesRequest) Reset() {
 	*x = ReadLinesRequest{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[7]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -633,7 +1236,7 @@ func (x *ReadLinesRequest) String() string {
 func (*ReadLinesRequest) ProtoMessage() {}
 
 func (x *ReadLinesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[7]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -646,7 +1249,7 @@ func (x *ReadLinesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadLinesRequest.ProtoReflect.Descriptor instead.
 func (*ReadLinesRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{7}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ReadLinesRequest) GetPath() string {
@@ -694,7 +1297,7 @@ type ReadLinesResponse struct {
 
 func (x *ReadLinesResponse) Reset() {
 	*x = ReadLinesResponse{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[8]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -706,7 +1309,7 @@ func (x *ReadLinesResponse) String() string {
 func (*ReadLinesResponse) ProtoMessage() {}
 
 func (x *ReadLinesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[8]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -719,7 +1322,7 @@ func (x *ReadLinesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadLinesResponse.ProtoReflect.Descriptor instead.
 func (*ReadLinesResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{8}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ReadLinesResponse) GetPart() isReadLinesResponse_Part {
@@ -781,7 +1384,7 @@ type ReadLinesSummary struct {
 
 func (x *ReadLinesSummary) Reset() {
 	*x = ReadLinesSummary{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[9]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -793,7 +1396,7 @@ func (x *ReadLinesSummary) String() string {
 func (*ReadLinesSummary) ProtoMessage() {}
 
 func (x *ReadLinesSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[9]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -806,7 +1409,7 @@ func (x *ReadLinesSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadLinesSummary.ProtoReflect.Descriptor instead.
 func (*ReadLinesSummary) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{9}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ReadLinesSummary) GetTotalLines() int64 {
@@ -854,7 +1457,7 @@ type WriteFileRequest struct {
 
 func (x *WriteFileRequest) Reset() {
 	*x = WriteFileRequest{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[10]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -866,7 +1469,7 @@ func (x *WriteFileRequest) String() string {
 func (*WriteFileRequest) ProtoMessage() {}
 
 func (x *WriteFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[10]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -879,7 +1482,7 @@ func (x *WriteFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileRequest.ProtoReflect.Descriptor instead.
 func (*WriteFileRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{10}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *WriteFileRequest) GetPart() isWriteFileRequest_Part {
@@ -937,7 +1540,7 @@ type WriteFileHeader struct {
 
 func (x *WriteFileHeader) Reset() {
 	*x = WriteFileHeader{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[11]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -949,7 +1552,7 @@ func (x *WriteFileHeader) String() string {
 func (*WriteFileHeader) ProtoMessage() {}
 
 func (x *WriteFileHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[11]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -962,7 +1565,7 @@ func (x *WriteFileHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileHeader.ProtoReflect.Descriptor instead.
 func (*WriteFileHeader) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{11}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *WriteFileHeader) GetPath() string {
@@ -994,7 +1597,7 @@ type WriteFileResponse struct {
 
 func (x *WriteFileResponse) Reset() {
 	*x = WriteFileResponse{}
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[12]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1006,7 +1609,7 @@ func (x *WriteFileResponse) String() string {
 func (*WriteFileResponse) ProtoMessage() {}
 
 func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[12]
+	mi := &file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1019,7 +1622,7 @@ func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileResponse.ProtoReflect.Descriptor instead.
 func (*WriteFileResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{12}
+	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *WriteFileResponse) GetBytesWritten() int64 {
@@ -1050,7 +1653,37 @@ const file_pkg_bridge_grpc_v1_sandbox_proto_rawDesc = "" +
 	"\x06reason\x18\x02 \x01(\x0e2\x18.aries.sandbox.v1.ReasonR\x06reason\x12\x16\n" +
 	"\x06stdout\x18\x03 \x01(\fR\x06stdout\x12\x16\n" +
 	"\x06stderr\x18\x04 \x01(\fR\x06stderr\x12\x1c\n" +
-	"\ttruncated\x18\x05 \x01(\bR\ttruncated\"!\n" +
+	"\ttruncated\x18\x05 \x01(\bR\ttruncated\"\xf3\x01\n" +
+	"\tExecInput\x12/\n" +
+	"\x05start\x18\x01 \x01(\v2\x17.aries.sandbox.v1.StartH\x00R\x05start\x12/\n" +
+	"\x05stdin\x18\x02 \x01(\v2\x17.aries.sandbox.v1.StdinH\x00R\x05stdin\x12?\n" +
+	"\vclose_stdin\x18\x03 \x01(\v2\x1c.aries.sandbox.v1.CloseStdinH\x00R\n" +
+	"closeStdin\x12;\n" +
+	"\tinterrupt\x18\x04 \x01(\v2\x1b.aries.sandbox.v1.InterruptH\x00R\tinterruptB\x06\n" +
+	"\x04part\"l\n" +
+	"\x05Start\x12\x16\n" +
+	"\x06script\x18\x01 \x01(\tR\x06script\x12#\n" +
+	"\rinitial_stdin\x18\x02 \x01(\fR\finitialStdin\x12\x14\n" +
+	"\x05login\x18\x03 \x01(\bR\x05login\x12\x10\n" +
+	"\x03pty\x18\x04 \x01(\bR\x03pty\"\x1b\n" +
+	"\x05Stdin\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"\f\n" +
+	"\n" +
+	"CloseStdin\"\v\n" +
+	"\tInterrupt\"\xb8\x01\n" +
+	"\tExecEvent\x125\n" +
+	"\astarted\x18\x01 \x01(\v2\x19.aries.sandbox.v1.StartedH\x00R\astarted\x122\n" +
+	"\x06output\x18\x02 \x01(\v2\x18.aries.sandbox.v1.OutputH\x00R\x06output\x128\n" +
+	"\bfinished\x18\x03 \x01(\v2\x1a.aries.sandbox.v1.FinishedH\x00R\bfinishedB\x06\n" +
+	"\x04part\"\t\n" +
+	"\aStarted\"T\n" +
+	"\x06Output\x126\n" +
+	"\x06source\x18\x01 \x01(\x0e2\x1e.aries.sandbox.v1.OutputSourceR\x06source\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"w\n" +
+	"\bFinished\x12\x1b\n" +
+	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x120\n" +
+	"\x06reason\x18\x02 \x01(\x0e2\x18.aries.sandbox.v1.ReasonR\x06reason\x12\x1c\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\"!\n" +
 	"\vStatRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\"~\n" +
 	"\fStatResponse\x12\x16\n" +
@@ -1100,7 +1733,12 @@ const file_pkg_bridge_grpc_v1_sandbox_proto_rawDesc = "" +
 	"\x0fREASON_CANCELED\x10\x02\x12\x14\n" +
 	"\x10REASON_TIMED_OUT\x10\x03\x12 \n" +
 	"\x1cREASON_OUTPUT_LIMIT_EXCEEDED\x10\x04\x12\x18\n" +
-	"\x14REASON_SANDBOX_ERROR\x10\x05*j\n" +
+	"\x14REASON_SANDBOX_ERROR\x10\x05*}\n" +
+	"\fOutputSource\x12\x1d\n" +
+	"\x19OUTPUT_SOURCE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14OUTPUT_SOURCE_STDOUT\x10\x01\x12\x18\n" +
+	"\x14OUTPUT_SOURCE_STDERR\x10\x02\x12\x1a\n" +
+	"\x16OUTPUT_SOURCE_TERMINAL\x10\x03*j\n" +
 	"\bFileType\x12\x19\n" +
 	"\x15FILE_TYPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11FILE_TYPE_REGULAR\x10\x01\x12\x17\n" +
@@ -1125,46 +1763,65 @@ func file_pkg_bridge_grpc_v1_sandbox_proto_rawDescGZIP() []byte {
 	return file_pkg_bridge_grpc_v1_sandbox_proto_rawDescData
 }
 
-var file_pkg_bridge_grpc_v1_sandbox_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_pkg_bridge_grpc_v1_sandbox_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_pkg_bridge_grpc_v1_sandbox_proto_goTypes = []any{
 	(Reason)(0),               // 0: aries.sandbox.v1.Reason
-	(FileType)(0),             // 1: aries.sandbox.v1.FileType
-	(*ExecRequest)(nil),       // 2: aries.sandbox.v1.ExecRequest
-	(*ExecResponse)(nil),      // 3: aries.sandbox.v1.ExecResponse
-	(*StatRequest)(nil),       // 4: aries.sandbox.v1.StatRequest
-	(*StatResponse)(nil),      // 5: aries.sandbox.v1.StatResponse
-	(*ReadFileRequest)(nil),   // 6: aries.sandbox.v1.ReadFileRequest
-	(*ReadFileResponse)(nil),  // 7: aries.sandbox.v1.ReadFileResponse
-	(*ReadFileHeader)(nil),    // 8: aries.sandbox.v1.ReadFileHeader
-	(*ReadLinesRequest)(nil),  // 9: aries.sandbox.v1.ReadLinesRequest
-	(*ReadLinesResponse)(nil), // 10: aries.sandbox.v1.ReadLinesResponse
-	(*ReadLinesSummary)(nil),  // 11: aries.sandbox.v1.ReadLinesSummary
-	(*WriteFileRequest)(nil),  // 12: aries.sandbox.v1.WriteFileRequest
-	(*WriteFileHeader)(nil),   // 13: aries.sandbox.v1.WriteFileHeader
-	(*WriteFileResponse)(nil), // 14: aries.sandbox.v1.WriteFileResponse
+	(OutputSource)(0),         // 1: aries.sandbox.v1.OutputSource
+	(FileType)(0),             // 2: aries.sandbox.v1.FileType
+	(*ExecRequest)(nil),       // 3: aries.sandbox.v1.ExecRequest
+	(*ExecResponse)(nil),      // 4: aries.sandbox.v1.ExecResponse
+	(*ExecInput)(nil),         // 5: aries.sandbox.v1.ExecInput
+	(*Start)(nil),             // 6: aries.sandbox.v1.Start
+	(*Stdin)(nil),             // 7: aries.sandbox.v1.Stdin
+	(*CloseStdin)(nil),        // 8: aries.sandbox.v1.CloseStdin
+	(*Interrupt)(nil),         // 9: aries.sandbox.v1.Interrupt
+	(*ExecEvent)(nil),         // 10: aries.sandbox.v1.ExecEvent
+	(*Started)(nil),           // 11: aries.sandbox.v1.Started
+	(*Output)(nil),            // 12: aries.sandbox.v1.Output
+	(*Finished)(nil),          // 13: aries.sandbox.v1.Finished
+	(*StatRequest)(nil),       // 14: aries.sandbox.v1.StatRequest
+	(*StatResponse)(nil),      // 15: aries.sandbox.v1.StatResponse
+	(*ReadFileRequest)(nil),   // 16: aries.sandbox.v1.ReadFileRequest
+	(*ReadFileResponse)(nil),  // 17: aries.sandbox.v1.ReadFileResponse
+	(*ReadFileHeader)(nil),    // 18: aries.sandbox.v1.ReadFileHeader
+	(*ReadLinesRequest)(nil),  // 19: aries.sandbox.v1.ReadLinesRequest
+	(*ReadLinesResponse)(nil), // 20: aries.sandbox.v1.ReadLinesResponse
+	(*ReadLinesSummary)(nil),  // 21: aries.sandbox.v1.ReadLinesSummary
+	(*WriteFileRequest)(nil),  // 22: aries.sandbox.v1.WriteFileRequest
+	(*WriteFileHeader)(nil),   // 23: aries.sandbox.v1.WriteFileHeader
+	(*WriteFileResponse)(nil), // 24: aries.sandbox.v1.WriteFileResponse
 }
 var file_pkg_bridge_grpc_v1_sandbox_proto_depIdxs = []int32{
 	0,  // 0: aries.sandbox.v1.ExecResponse.reason:type_name -> aries.sandbox.v1.Reason
-	1,  // 1: aries.sandbox.v1.StatResponse.type:type_name -> aries.sandbox.v1.FileType
-	8,  // 2: aries.sandbox.v1.ReadFileResponse.header:type_name -> aries.sandbox.v1.ReadFileHeader
-	11, // 3: aries.sandbox.v1.ReadLinesResponse.summary:type_name -> aries.sandbox.v1.ReadLinesSummary
-	13, // 4: aries.sandbox.v1.WriteFileRequest.header:type_name -> aries.sandbox.v1.WriteFileHeader
-	2,  // 5: aries.sandbox.v1.Sandbox.Exec:input_type -> aries.sandbox.v1.ExecRequest
-	4,  // 6: aries.sandbox.v1.Sandbox.Stat:input_type -> aries.sandbox.v1.StatRequest
-	6,  // 7: aries.sandbox.v1.Sandbox.ReadFile:input_type -> aries.sandbox.v1.ReadFileRequest
-	9,  // 8: aries.sandbox.v1.Sandbox.ReadLines:input_type -> aries.sandbox.v1.ReadLinesRequest
-	12, // 9: aries.sandbox.v1.Sandbox.WriteFile:input_type -> aries.sandbox.v1.WriteFileRequest
-	3,  // 10: aries.sandbox.v1.Sandbox.Exec:output_type -> aries.sandbox.v1.ExecResponse
-	5,  // 11: aries.sandbox.v1.Sandbox.Stat:output_type -> aries.sandbox.v1.StatResponse
-	7,  // 12: aries.sandbox.v1.Sandbox.ReadFile:output_type -> aries.sandbox.v1.ReadFileResponse
-	10, // 13: aries.sandbox.v1.Sandbox.ReadLines:output_type -> aries.sandbox.v1.ReadLinesResponse
-	14, // 14: aries.sandbox.v1.Sandbox.WriteFile:output_type -> aries.sandbox.v1.WriteFileResponse
-	10, // [10:15] is the sub-list for method output_type
-	5,  // [5:10] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	6,  // 1: aries.sandbox.v1.ExecInput.start:type_name -> aries.sandbox.v1.Start
+	7,  // 2: aries.sandbox.v1.ExecInput.stdin:type_name -> aries.sandbox.v1.Stdin
+	8,  // 3: aries.sandbox.v1.ExecInput.close_stdin:type_name -> aries.sandbox.v1.CloseStdin
+	9,  // 4: aries.sandbox.v1.ExecInput.interrupt:type_name -> aries.sandbox.v1.Interrupt
+	11, // 5: aries.sandbox.v1.ExecEvent.started:type_name -> aries.sandbox.v1.Started
+	12, // 6: aries.sandbox.v1.ExecEvent.output:type_name -> aries.sandbox.v1.Output
+	13, // 7: aries.sandbox.v1.ExecEvent.finished:type_name -> aries.sandbox.v1.Finished
+	1,  // 8: aries.sandbox.v1.Output.source:type_name -> aries.sandbox.v1.OutputSource
+	0,  // 9: aries.sandbox.v1.Finished.reason:type_name -> aries.sandbox.v1.Reason
+	2,  // 10: aries.sandbox.v1.StatResponse.type:type_name -> aries.sandbox.v1.FileType
+	18, // 11: aries.sandbox.v1.ReadFileResponse.header:type_name -> aries.sandbox.v1.ReadFileHeader
+	21, // 12: aries.sandbox.v1.ReadLinesResponse.summary:type_name -> aries.sandbox.v1.ReadLinesSummary
+	23, // 13: aries.sandbox.v1.WriteFileRequest.header:type_name -> aries.sandbox.v1.WriteFileHeader
+	3,  // 14: aries.sandbox.v1.Sandbox.Exec:input_type -> aries.sandbox.v1.ExecRequest
+	14, // 15: aries.sandbox.v1.Sandbox.Stat:input_type -> aries.sandbox.v1.StatRequest
+	16, // 16: aries.sandbox.v1.Sandbox.ReadFile:input_type -> aries.sandbox.v1.ReadFileRequest
+	19, // 17: aries.sandbox.v1.Sandbox.ReadLines:input_type -> aries.sandbox.v1.ReadLinesRequest
+	22, // 18: aries.sandbox.v1.Sandbox.WriteFile:input_type -> aries.sandbox.v1.WriteFileRequest
+	4,  // 19: aries.sandbox.v1.Sandbox.Exec:output_type -> aries.sandbox.v1.ExecResponse
+	15, // 20: aries.sandbox.v1.Sandbox.Stat:output_type -> aries.sandbox.v1.StatResponse
+	17, // 21: aries.sandbox.v1.Sandbox.ReadFile:output_type -> aries.sandbox.v1.ReadFileResponse
+	20, // 22: aries.sandbox.v1.Sandbox.ReadLines:output_type -> aries.sandbox.v1.ReadLinesResponse
+	24, // 23: aries.sandbox.v1.Sandbox.WriteFile:output_type -> aries.sandbox.v1.WriteFileResponse
+	19, // [19:24] is the sub-list for method output_type
+	14, // [14:19] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_pkg_bridge_grpc_v1_sandbox_proto_init() }
@@ -1172,15 +1829,26 @@ func file_pkg_bridge_grpc_v1_sandbox_proto_init() {
 	if File_pkg_bridge_grpc_v1_sandbox_proto != nil {
 		return
 	}
-	file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[5].OneofWrappers = []any{
+	file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[2].OneofWrappers = []any{
+		(*ExecInput_Start)(nil),
+		(*ExecInput_Stdin)(nil),
+		(*ExecInput_CloseStdin)(nil),
+		(*ExecInput_Interrupt)(nil),
+	}
+	file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[7].OneofWrappers = []any{
+		(*ExecEvent_Started)(nil),
+		(*ExecEvent_Output)(nil),
+		(*ExecEvent_Finished)(nil),
+	}
+	file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[14].OneofWrappers = []any{
 		(*ReadFileResponse_Header)(nil),
 		(*ReadFileResponse_Chunk)(nil),
 	}
-	file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[8].OneofWrappers = []any{
+	file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[17].OneofWrappers = []any{
 		(*ReadLinesResponse_Chunk)(nil),
 		(*ReadLinesResponse_Summary)(nil),
 	}
-	file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[10].OneofWrappers = []any{
+	file_pkg_bridge_grpc_v1_sandbox_proto_msgTypes[19].OneofWrappers = []any{
 		(*WriteFileRequest_Header)(nil),
 		(*WriteFileRequest_Chunk)(nil),
 	}
@@ -1189,8 +1857,8 @@ func file_pkg_bridge_grpc_v1_sandbox_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pkg_bridge_grpc_v1_sandbox_proto_rawDesc), len(file_pkg_bridge_grpc_v1_sandbox_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   13,
+			NumEnums:      3,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

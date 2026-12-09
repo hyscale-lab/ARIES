@@ -79,6 +79,65 @@ message ExecResponse {
   bool truncated = 5;
 }
 
+// Start must be the first input. The caller can send more input after launch.
+message ExecInput {
+  oneof part {
+    Start start = 1;
+    Stdin stdin = 2;
+    CloseStdin close_stdin = 3;
+    Interrupt interrupt = 4;
+  }
+}
+
+message Start {
+  string script = 1;
+  bytes initial_stdin = 2;
+  bool login = 3;
+  // By default, commands use separate pipes for stdin, stdout, and stderr.
+  bool pty = 4;
+}
+
+message Stdin {
+  bytes data = 1;
+}
+
+// CloseStdin delivers pipe EOF. The caller can still send Interrupt.
+message CloseStdin {}
+
+// Interrupt targets this command and leaves the RPC open.
+message Interrupt {}
+
+message ExecEvent {
+  oneof part {
+    Started started = 1;
+    Output output = 2;
+    Finished finished = 3;
+  }
+}
+
+// Started confirms that the backend launched the command.
+message Started {}
+
+message Output {
+  OutputSource source = 1;
+  bytes data = 2;
+}
+
+enum OutputSource {
+  OUTPUT_SOURCE_UNSPECIFIED = 0;
+  OUTPUT_SOURCE_STDOUT = 1;
+  OUTPUT_SOURCE_STDERR = 2;
+  // A PTY combines stdout and stderr into one terminal stream.
+  OUTPUT_SOURCE_TERMINAL = 3;
+}
+
+// Finished follows the last output and reports the observed command result.
+message Finished {
+  int32 exit_code = 1;
+  Reason reason = 2;
+  bool truncated = 3;
+}
+
 message StatRequest {
   // path is absolute. A relative path is INVALID_ARGUMENT.
   string path = 1;
