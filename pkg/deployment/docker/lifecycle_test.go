@@ -12,15 +12,7 @@ import (
 	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
-	"github.com/moby/moby/api/types/events"
-	"github.com/moby/moby/client"
 )
-
-type exitedExecClient struct{ fakeClient }
-
-func (*exitedExecClient) ExecInspect(context.Context, string, client.ExecInspectOptions) (client.ExecInspectResult, error) {
-	return client.ExecInspectResult{PID: 123, ExitCode: 0}, nil
-}
 
 func TestCommandCancelDuringAttach(t *testing.T) {
 	pending := make(chan struct{})
@@ -60,7 +52,7 @@ func TestCommandCancelDuringAttach(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := manager.StartCommand(ctx, "runtime", core.Command{Path: "/bin/true"}, false)
+		_, err := manager.ExecStream(ctx, "runtime", core.Command{Path: "/bin/true"}, nil, nil, nil)
 		done <- err
 	}()
 	select {
@@ -90,106 +82,49 @@ func TestCommandCancelDuringAttach(t *testing.T) {
 }
 
 func TestCommandRejectsIncompleteOutput(t *testing.T) {
-	api := &exitedExecClient{}
+	api := &fakeClient{}
 	api.attach = func(conn net.Conn) {
 		// Docker declared two bytes, but only one arrived before disconnect.
 		_, _ = conn.Write([]byte{1, 0, 0, 0, 0, 0, 0, 2, 'x'})
 	}
 	manager := Manager{client: api}
-	h, err := manager.StartCommand(t.Context(), "runtime", core.Command{Path: "/bin/true"}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := h.Wait(nil, nil)
+	result, err := manager.ExecStream(t.Context(), "runtime", core.Command{Path: "/bin/true"}, nil, nil, nil)
 	if !errors.Is(err, io.ErrUnexpectedEOF) || result.ExitCode != -1 {
 		t.Fatalf("partial output frame: %+v, %v", result, err)
 	}
 }
 
-type queuedOutput struct {
-	ctx   context.Context
-	queue chan []byte
+type blockedOutput struct{}
+
+func (blockedOutput) Write([]byte) (int, error) {
+	return 0, errors.New("writer cannot observe the command deadline")
+}
+func (blockedOutput) WriteContext(ctx context.Context, _ []byte) (int, error) {
+	<-ctx.Done()
+	return 0, ctx.Err()
 }
 
-func (w queuedOutput) Write(p []byte) (int, error) {
-	select {
-	case w.queue <- append([]byte(nil), p...):
-		return len(p), nil
-	case <-w.ctx.Done():
-		return 0, w.ctx.Err()
-	}
-}
-
-func TestCommandTimeoutWithFullOutputQueue(t *testing.T) {
-	api := &exitedExecClient{}
+func TestExecStreamDeadlineWhileOutputBlocked(t *testing.T) {
+	api := &fakeClient{}
 	api.attach = func(conn net.Conn) { _, _ = conn.Write([]byte{1, 0, 0, 0, 0, 0, 0, 1, 'x'}) }
 	manager := Manager{client: api}
-	parent, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	result, err := manager.ExecStream(t.Context(), "runtime", core.Command{Path: "/bin/true", Timeout: 50 * time.Millisecond}, nil, blockedOutput{}, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || result.ExitCode != -1 || t.Context().Err() != nil {
+		t.Fatal(result, err)
+	}
+}
+
+func TestExecStreamCannotSilentlyDropPipeEOF(t *testing.T) {
+	// The test transport uses net.Pipe, which has no native CloseWrite.
+	api := &fakeClient{}
+	api.attach = func(conn net.Conn) { _, _ = io.Copy(io.Discard, conn) }
+	manager := Manager{client: api}
+	reader, writer := io.Pipe()
+	writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	h, err := manager.StartCommand(parent, "runtime", core.Command{Path: "/bin/true", Timeout: 100 * time.Millisecond}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	queue := make(chan []byte, 1)
-	queue <- []byte("full")
-	result, err := h.Wait(queuedOutput{h.Context(), queue}, nil)
-	if !errors.Is(err, context.DeadlineExceeded) || result.ExitCode != -1 || parent.Err() != nil {
-		t.Fatalf("command timeout: %+v, %v; parent: %v", result, err, parent.Err())
-	}
-}
-
-type ambiguousExitClient struct {
-	fakeClient
-	messages []events.Message
-}
-
-func (*ambiguousExitClient) ExecInspect(context.Context, string, client.ExecInspectOptions) (client.ExecInspectResult, error) {
-	return client.ExecInspectResult{PID: 123, ContainerID: "runtime", ExitCode: 126}, nil
-}
-
-func (api *ambiguousExitClient) Events(ctx context.Context, _ client.EventsListOptions) client.EventsResult {
-	messages := make(chan events.Message)
-	errs := make(chan error, 1)
-	go func() {
-		defer close(errs)
-		for _, message := range api.messages {
-			select {
-			case messages <- message:
-			case <-ctx.Done():
-				return
-			}
-		}
-		errs <- io.EOF
-	}()
-	return client.EventsResult{Messages: messages, Err: errs}
-}
-
-func TestCommandRequiresExitEvidenceFor126(t *testing.T) {
-	event := func(id, code string) events.Message {
-		return events.Message{Type: events.ContainerEventType, Action: events.ActionExecDie,
-			Actor: events.Actor{ID: "runtime", Attributes: map[string]string{"execID": id, "exitCode": code}}}
-	}
-	for _, test := range []struct {
-		name     string
-		evidence []events.Message
-		want     int
-	}{
-		{"missing", nil, -1},
-		{"sibling", []events.Message{event("other", "126")}, -1},
-		{"conflict", []events.Message{event("exec-id", "127")}, -1},
-		{"confirmed", []events.Message{event("exec-id", "126")}, 126},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			api := &ambiguousExitClient{messages: test.evidence}
-			manager := Manager{client: api}
-			h, err := manager.StartCommand(t.Context(), "runtime", core.Command{Path: "/bin/true"}, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			result, err := h.Wait(nil, nil)
-			if result.ExitCode != test.want || (err != nil) != (test.want < 0) {
-				t.Fatalf("exit evidence: %+v, %v", result, err)
-			}
-		})
+	result, err := manager.ExecStream(ctx, "runtime", core.Command{Path: "cat"}, reader, nil, nil)
+	if !errors.Is(err, errors.ErrUnsupported) || result.ExitCode != -1 {
+		t.Fatal(result, err)
 	}
 }

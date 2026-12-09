@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/hyscale-lab/aries/internal/testutil/grpcexec"
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"google.golang.org/grpc"
@@ -214,7 +215,7 @@ func withToolCallID(values ...string) []grpc.DialOption {
 // callEveryRPC makes one call of each RPC on /app/f, in the order Exec, Stat,
 // ReadFile, ReadLines, WriteFile, and returns the errors by RPC name.
 func callEveryRPC(client sandboxv1.SandboxClient) map[string]error {
-	_, execErr := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "true"})
+	_, execErr := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "true"})
 	_, statErr := client.Stat(context.Background(), &sandboxv1.StatRequest{Path: "/app/f"})
 	_, _, readErr := readFile(client, &sandboxv1.ReadFileRequest{Path: "/app/f"})
 	_, _, linesErr := readWindow(client, &sandboxv1.ReadLinesRequest{Path: "/app/f", FirstLine: 1, MaxLines: 1})

@@ -211,8 +211,7 @@ terminal backend. It is available only when `grpcio` is installed and
 `grpc_target` is set. The plugin reads the running tool-call id from the
 Hermes context variable and sends it as `aries-tool-call-id` metadata on each
 call. There is no id outside a tool call. The plugin fails to load if the
-pinned Hermes does not have that variable. Each command uses one unary `Exec`
-call through a channel shared by the environment's command and file tools.
+pinned Hermes does not have that variable. Each command uses one [bidirectional `Exec` stream](grpc-bridge.md#service) through a channel shared by the environment's command and file tools.
 Cancellation cancels that call. The backend creates no
 `FileSyncManager`, so Hermes syncs nothing into the sandbox, and there is no
 `~/.hermes` sync for the bridge to refuse. Its file operations send reads, the

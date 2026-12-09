@@ -30,7 +30,6 @@ import (
 )
 
 type dockerClient interface {
-	Events(context.Context, client.EventsListOptions) client.EventsResult
 	NetworkCreate(context.Context, string, client.NetworkCreateOptions) (client.NetworkCreateResult, error)
 	NetworkInspect(context.Context, string, client.NetworkInspectOptions) (client.NetworkInspectResult, error)
 	NetworkRemove(context.Context, string, client.NetworkRemoveOptions) (client.NetworkRemoveResult, error)

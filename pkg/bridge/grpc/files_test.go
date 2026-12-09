@@ -17,6 +17,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/hyscale-lab/aries/internal/testutil/grpcexec"
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"google.golang.org/grpc/codes"
@@ -219,8 +220,8 @@ func TestToolCallRecordsFollowTheSSHRules(t *testing.T) {
 	ctx := context.Background()
 	binary := []byte{0, 1, 2, 0xff}
 	sent := time.Now()
-	_, _ = client.Exec(ctx, &sandboxv1.ExecRequest{Script: "cat", Stdin: []byte("text-stdin")})
-	_, _ = client.Exec(ctx, &sandboxv1.ExecRequest{Script: "cat", Stdin: binary})
+	_, _ = grpcexec.Run(ctx, client, &sandboxv1.Start{Script: "cat", InitialStdin: []byte("text-stdin")})
+	_, _ = grpcexec.Run(ctx, client, &sandboxv1.Start{Script: "cat", InitialStdin: binary})
 	if _, err := writeFile(client, "/app/w", int64(len("text-file")), []byte("text-file")); err != nil {
 		t.Fatal(err)
 	}

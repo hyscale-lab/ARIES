@@ -59,13 +59,12 @@ func TestBorrowedCommandRejectsUnsupportedAndRevokedTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := core.Command{Path: "/bin/true"}
-	if _, err := b.StartCommand(t.Context(), cmd, true); !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("unsupported target: %v", err)
+	if b.SupportsPTY() {
+		t.Fatal("unsupported PTY advertised")
 	}
 	b.Revoke()
-	if _, err := b.StartCommand(t.Context(), cmd, false); err == nil || errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("revoked target: %v", err)
+	if _, err := b.ExecStream(t.Context(), core.Command{Path: "/bin/true"}, nil, nil, nil); err == nil {
+		t.Fatal("revoked command succeeded")
 	}
 	if backend.calls != 0 {
 		t.Fatal("unsupported or revoked command reached the backend")

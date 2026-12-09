@@ -39,10 +39,10 @@ class SandboxStub:
         Args:
             channel: A grpc.Channel.
         """
-        self.Exec = channel.unary_unary(
+        self.Exec = channel.stream_stream(
                 '/aries.sandbox.v1.Sandbox/Exec',
-                request_serializer=sandbox__pb2.ExecRequest.SerializeToString,
-                response_deserializer=sandbox__pb2.ExecResponse.FromString,
+                request_serializer=sandbox__pb2.ExecInput.SerializeToString,
+                response_deserializer=sandbox__pb2.ExecEvent.FromString,
                 _registered_method=True)
         self.Stat = channel.unary_unary(
                 '/aries.sandbox.v1.Sandbox/Stat',
@@ -74,8 +74,10 @@ class SandboxServicer:
     session is revoked.
     """
 
-    def Exec(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+    def Exec(self, request_iterator, context):
+        """One stream per command. Client half-close ends pipe input, not output.
+        In PTY mode half-close does not close the terminal or inject input.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -123,10 +125,10 @@ class SandboxServicer:
 
 def add_SandboxServicer_to_server(servicer, server):
     rpc_method_handlers = {
-            'Exec': grpc.unary_unary_rpc_method_handler(
+            'Exec': grpc.stream_stream_rpc_method_handler(
                     servicer.Exec,
-                    request_deserializer=sandbox__pb2.ExecRequest.FromString,
-                    response_serializer=sandbox__pb2.ExecResponse.SerializeToString,
+                    request_deserializer=sandbox__pb2.ExecInput.FromString,
+                    response_serializer=sandbox__pb2.ExecEvent.SerializeToString,
             ),
             'Stat': grpc.unary_unary_rpc_method_handler(
                     servicer.Stat,
@@ -165,7 +167,7 @@ class Sandbox:
     """
 
     @staticmethod
-    def Exec(request,
+    def Exec(request_iterator,
             target,
             options=(),
             channel_credentials=None,
@@ -175,12 +177,12 @@ class Sandbox:
             wait_for_ready=None,
             timeout=None,
             metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
+        return grpc.experimental.stream_stream(
+            request_iterator,
             target,
             '/aries.sandbox.v1.Sandbox/Exec',
-            sandbox__pb2.ExecRequest.SerializeToString,
-            sandbox__pb2.ExecResponse.FromString,
+            sandbox__pb2.ExecInput.SerializeToString,
+            sandbox__pb2.ExecEvent.FromString,
             options,
             channel_credentials,
             insecure,

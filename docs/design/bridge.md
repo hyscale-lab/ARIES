@@ -126,8 +126,8 @@ harness an endpoint with that transport as its protocol
   arguments are mapped to the task root, while shell bodies pass through
   unchanged. See [SSH bridges](../implementation/ssh-bridges.md).
 - **gRPC.** The `aries.sandbox.v1` service has typed calls and no dialect:
-  `Exec` carries a script, stdin, and a login flag, and four file procedures
-  carry a path and bytes. The ARIES Hermes plugin calls the gRPC transport
+  each `Exec` stream admits one command, carries its input and output, and
+  reports its result. Four independent file procedures serve paths and bytes. The ARIES Hermes plugin calls the gRPC transport
   in the Hermes process. See
   [gRPC bridge](../implementation/grpc-bridge.md) and
   [Hermes over gRPC](../implementation/harnesses.md#hermes-over-grpc). For the

@@ -3,10 +3,12 @@ package docker
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
 )
@@ -30,6 +33,8 @@ type execution struct {
 	client      dockerClient
 	containerID string
 }
+
+func (*Manager) SupportsPTY() bool { return true }
 
 func (manager *Manager) Exec(ctx context.Context, id string, command core.Command) (core.CommandResult, error) {
 	return (&execution{client: manager.client, containerID: id}).Exec(ctx, command)
@@ -81,7 +86,7 @@ func (s *execution) ExecStream(ctx context.Context, command core.Command, stdin 
 		execCtx, cancelTimeout = context.WithTimeout(execCtx, command.Timeout)
 		defer cancelTimeout()
 	}
-	id, attached, err := s.attach(execCtx, command, stdin != nil, false)
+	id, attached, err := s.attach(execCtx, command, stdin != nil, command.PTY)
 	if err != nil {
 		return failure(), err
 	}
@@ -89,32 +94,57 @@ func (s *execution) ExecStream(ctx context.Context, command core.Command, stdin 
 	stopCancellation := context.AfterFunc(execCtx, attached.Close)
 	defer stopCancellation()
 
-	// The caller owns stdin and closes it when its session ends. Like docker
-	// exec, output EOF determines completion even if stdin is still open or
-	// the command exits before consuming all input.
+	// A pipe reader belongs to this execution. Close it and join its copy
+	// even when output ends first. Other readers (such as SSH channels) are
+	// caller-owned and the caller releases a pending read.
+	inputDone := make(chan struct{})
+	pipe, liveInput := stdin.(*io.PipeReader)
+	if liveInput {
+		defer func() { pipe.Close(); <-inputDone }()
+	}
 	go func() {
+		defer close(inputDone)
 		if stdin != nil {
 			input := stdin
 			if !command.StreamProtocol {
 				input = io.LimitReader(stdin, maxExecInput+1)
 			}
-			written, _ := io.Copy(attached.Conn, input)
+			written, copyErr := io.Copy(attached.Conn, input)
 			if !command.StreamProtocol && written > maxExecInput {
 				cancel(fmt.Errorf("Docker exec stdin exceeds %d bytes", maxExecInput))
+				return
+			}
+			if liveInput && copyErr != nil {
+				// Closing our own read end or attachment releases an idle copy
+				// when the process exits without reading all its input.
+				if !errors.Is(copyErr, io.ErrClosedPipe) && !errors.Is(copyErr, net.ErrClosed) {
+					cancel(fmt.Errorf("write Docker exec stdin: %w", copyErr))
+				}
+				return
 			}
 		}
-		_ = attached.CloseWrite()
+		if !command.PTY {
+			// Moby's CloseWrite silently succeeds on a connection without
+			// half-close. A logical pipe EOF must reach the process or fail.
+			if _, ok := attached.Conn.(client.CloseWriter); liveInput && !ok {
+				cancel(fmt.Errorf("Docker exec pipe EOF: %w", errors.ErrUnsupported))
+				return
+			}
+			if err := attached.CloseWrite(); err != nil && !errors.Is(err, net.ErrClosed) {
+				cancel(fmt.Errorf("close Docker exec stdin: %w", err))
+			}
+		}
 	}()
 	stdoutWriter, stderrWriter := stdout, stderr
 	if !command.StreamProtocol {
-		stdoutWriter = &limitedWriter{writer: stdout, limit: outputLimit}
-		stderrWriter = &limitedWriter{writer: stderr, limit: outputLimit}
+		stdoutWriter = &limitedWriter{ctx: execCtx, writer: stdout, limit: outputLimit}
+		stderrWriter = &limitedWriter{ctx: execCtx, writer: stderr, limit: outputLimit}
 	}
-	_, err = stdcopy.StdCopy(
-		stdoutWriter,
-		stderrWriter,
-		attached.Reader,
-	)
+	if command.PTY {
+		_, err = io.Copy(stdoutWriter, attached.Reader)
+	} else {
+		err = copyCommandOutput(stdoutWriter, stderrWriter, attached.Reader)
+	}
 	attached.Close()
 	if cause := context.Cause(execCtx); cause != nil {
 		return failure(), cause
@@ -123,8 +153,14 @@ func (s *execution) ExecStream(ctx context.Context, command core.Command, stdin 
 		return failure(), err
 	}
 	inspection, err := s.client.ExecInspect(execCtx, id, client.ExecInspectOptions{})
+	if cause := context.Cause(execCtx); cause != nil {
+		return failure(), cause
+	}
 	if err != nil {
 		return failure(), fmt.Errorf("inspect Docker exec: %w", err)
+	}
+	if inspection.Running {
+		return failure(), errors.New("Docker attachment closed before command exit")
 	}
 	return core.CommandResult{ExitCode: inspection.ExitCode, Duration: time.Since(started)}, nil
 }
@@ -146,6 +182,7 @@ func (s *execution) attach(ctx context.Context, command core.Command, stdin, pty
 }
 
 type limitedWriter struct {
+	ctx    context.Context
 	writer io.Writer
 	wrote  int
 	limit  int
@@ -155,7 +192,7 @@ func (w *limitedWriter) Write(content []byte) (int, error) {
 	if len(content) > w.limit-w.wrote {
 		return 0, fmt.Errorf("Docker exec output exceeds %d bytes", w.limit)
 	}
-	written, err := w.writer.Write(content)
+	written, err := deployment.WriteCommandOutput(w.ctx, w.writer, content)
 	w.wrote += written
 	return written, err
 }
@@ -251,4 +288,36 @@ func validEnvName(value string) bool {
 		return false
 	}
 	return value != ""
+}
+
+// StdCopy treats EOF inside a frame as normal completion. A command handle
+// must report transport failure when the daemon's declared output is missing.
+func copyCommandOutput(stdout, stderr io.Writer, src io.Reader) error {
+	var header [8]byte
+	for {
+		_, err := io.ReadFull(src, header[:])
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var dst io.Writer
+		switch stdcopy.StdType(header[0]) {
+		case stdcopy.Stdout, stdcopy.Stdin:
+			dst = stdout
+		case stdcopy.Stderr:
+			dst = stderr
+		case stdcopy.Systemerr:
+			return errors.New("Docker daemon reported an exec stream error")
+		default:
+			return fmt.Errorf("invalid Docker exec stream type %d", header[0])
+		}
+		if _, err := io.CopyN(dst, src, int64(binary.BigEndian.Uint32(header[4:]))); err != nil {
+			if err == io.EOF {
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+	}
 }
