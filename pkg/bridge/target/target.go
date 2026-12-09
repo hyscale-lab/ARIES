@@ -12,6 +12,8 @@ import (
 	"sync"
 
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment"
+	"github.com/hyscale-lab/aries/pkg/runner"
 	"github.com/hyscale-lab/aries/pkg/sandbox"
 )
 
@@ -94,18 +96,34 @@ func (b *Borrowed) ContainerName() string { return b.descriptor.SandboxID }
 func (b *Borrowed) RunID() string         { return b.descriptor.RunID }
 func (b *Borrowed) TaskID() string        { return b.descriptor.TaskID }
 func (b *Borrowed) Workdir() string       { return b.descriptor.Workdir }
-func (b *Borrowed) ExecStream(ctx context.Context, c core.Command, in io.Reader, out, errout io.Writer) (core.CommandResult, error) {
+func (b *Borrowed) prepareCommand(c core.Command) (core.Command, error) {
 	b.mu.Lock()
 	closed := b.revoked
 	b.mu.Unlock()
 	if closed {
-		return core.CommandResult{ExitCode: -1}, errors.New("bridge target admission closed")
+		return core.Command{}, errors.New("bridge target admission closed")
 	}
-	c, err := sandbox.PrepareCommand(c, b.descriptor.Workdir, b.descriptor.ExecUser)
+	return sandbox.PrepareCommand(c, b.descriptor.Workdir, b.descriptor.ExecUser)
+}
+
+func (b *Borrowed) ExecStream(ctx context.Context, c core.Command, in io.Reader, out, errout io.Writer) (core.CommandResult, error) {
+	c, err := b.prepareCommand(c)
 	if err != nil {
 		return core.CommandResult{ExitCode: -1}, err
 	}
 	return b.backend.ExecStream(ctx, b.descriptor.RuntimeID, c, in, out, errout)
+}
+
+func (b *Borrowed) StartCommand(ctx context.Context, c core.Command, pty bool) (runner.CommandHandle, error) {
+	c, err := b.prepareCommand(c)
+	if err != nil {
+		return nil, err
+	}
+	starter, ok := b.backend.(deployment.CommandStarter)
+	if !ok {
+		return nil, errors.ErrUnsupported
+	}
+	return starter.StartCommand(ctx, b.descriptor.RuntimeID, c, pty)
 }
 
 func (b *Borrowed) StatFile(ctx context.Context, path string) (fs.FileInfo, error) {

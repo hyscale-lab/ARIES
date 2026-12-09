@@ -37,6 +37,7 @@ var (
 	_ runner.Sandbox           = (*Sandbox)(nil)
 	_ runner.LimitedDownloader = (*Sandbox)(nil)
 	_ runner.StreamExecutor    = (*Sandbox)(nil)
+	_ runner.CommandStarter    = (*Sandbox)(nil)
 )
 
 // Options configures benchmark policy and the shared runtime deployment.
@@ -340,6 +341,18 @@ func (s *Sandbox) ExecStream(ctx context.Context, command core.Command, stdin io
 		return core.CommandResult{ExitCode: -1}, err
 	}
 	return s.deployment.ExecStream(ctx, s.containerID, command, stdin, stdout, stderr)
+}
+
+func (s *Sandbox) StartCommand(ctx context.Context, command core.Command, pty bool) (runner.CommandHandle, error) {
+	command, err := PrepareCommand(command, s.workdir, s.execUser)
+	if err != nil {
+		return nil, err
+	}
+	starter, ok := s.deployment.(deployment.CommandStarter)
+	if !ok {
+		return nil, errors.ErrUnsupported
+	}
+	return starter.StartCommand(ctx, s.containerID, command, pty)
 }
 
 // Upload copies one regular host file to an absolute container path.

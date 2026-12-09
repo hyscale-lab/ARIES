@@ -8,6 +8,7 @@ import (
 	"io/fs"
 
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/runner"
 )
 
 // ErrAllocationUnconfirmed means Create could not establish allocation absence
@@ -28,6 +29,11 @@ type Deployment interface {
 	Runtime
 	Exec(context.Context, string, core.Command) (core.CommandResult, error)
 	ExecStream(context.Context, string, core.Command, io.Reader, io.Writer, io.Writer) (core.CommandResult, error)
+}
+
+// CommandStarter is the optional native command lifecycle for one runtime.
+type CommandStarter interface {
+	StartCommand(ctx context.Context, id string, command core.Command, pty bool) (runner.CommandHandle, error)
 }
 
 // Runtime manages lifecycle, private transfers and runner-facing control addresses.

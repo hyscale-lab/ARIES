@@ -81,17 +81,9 @@ func (s *execution) ExecStream(ctx context.Context, command core.Command, stdin 
 		execCtx, cancelTimeout = context.WithTimeout(execCtx, command.Timeout)
 		defer cancelTimeout()
 	}
-	created, err := s.client.ExecCreate(execCtx, s.containerID, client.ExecCreateOptions{
-		AttachStdin: stdin != nil, AttachStdout: true, AttachStderr: true,
-		Cmd: append([]string{command.Path}, command.Args...),
-		Env: dockerEnvironment(command.Env), WorkingDir: command.Dir, User: command.User,
-	})
+	id, attached, err := s.attach(execCtx, command, stdin != nil, false)
 	if err != nil {
-		return failure(), fmt.Errorf("create Docker exec: %w", err)
-	}
-	attached, err := s.client.ExecAttach(execCtx, created.ID, client.ExecAttachOptions{})
-	if err != nil {
-		return failure(), fmt.Errorf("attach Docker exec: %w", err)
+		return failure(), err
 	}
 	defer attached.Close()
 	stopCancellation := context.AfterFunc(execCtx, attached.Close)
@@ -130,11 +122,27 @@ func (s *execution) ExecStream(ctx context.Context, command core.Command, stdin 
 	if err != nil {
 		return failure(), err
 	}
-	inspection, err := s.client.ExecInspect(execCtx, created.ID, client.ExecInspectOptions{})
+	inspection, err := s.client.ExecInspect(execCtx, id, client.ExecInspectOptions{})
 	if err != nil {
 		return failure(), fmt.Errorf("inspect Docker exec: %w", err)
 	}
 	return core.CommandResult{ExitCode: inspection.ExitCode, Duration: time.Since(started)}, nil
+}
+
+func (s *execution) attach(ctx context.Context, command core.Command, stdin, pty bool) (string, client.ExecAttachResult, error) {
+	created, err := s.client.ExecCreate(ctx, s.containerID, client.ExecCreateOptions{
+		AttachStdin: stdin, AttachStdout: true, AttachStderr: true, TTY: pty,
+		Cmd: append([]string{command.Path}, command.Args...),
+		Env: dockerEnvironment(command.Env), WorkingDir: command.Dir, User: command.User,
+	})
+	if err != nil {
+		return "", client.ExecAttachResult{}, fmt.Errorf("create Docker exec: %w", err)
+	}
+	attached, err := s.client.ExecAttach(ctx, created.ID, client.ExecAttachOptions{TTY: pty})
+	if err != nil {
+		return "", client.ExecAttachResult{}, fmt.Errorf("attach Docker exec: %w", err)
+	}
+	return created.ID, attached, nil
 }
 
 type limitedWriter struct {

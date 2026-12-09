@@ -30,6 +30,7 @@ import (
 )
 
 type dockerClient interface {
+	Events(context.Context, client.EventsListOptions) client.EventsResult
 	NetworkCreate(context.Context, string, client.NetworkCreateOptions) (client.NetworkCreateResult, error)
 	NetworkInspect(context.Context, string, client.NetworkInspectOptions) (client.NetworkInspectResult, error)
 	NetworkRemove(context.Context, string, client.NetworkRemoveOptions) (client.NetworkRemoveResult, error)
@@ -83,7 +84,37 @@ func New(options Options) (*Manager, error) {
 	if logger == nil {
 		logger = logrus.StandardLogger()
 	}
-	return &Manager{client: api, logger: logger, timeout: options.CleanupTimeout}, nil
+	return &Manager{client: attachClient{api}, logger: logger, timeout: options.CleanupTimeout}, nil
+}
+
+type attachClient struct{ *client.Client }
+
+// Moby reads the upgrade headers directly from the socket. Keep that socket
+// cancellable while Moby negotiates the upgrade, before it returns the handle.
+func (api attachClient) ExecAttach(ctx context.Context, id string, opts client.ExecAttachOptions) (client.ExecAttachResult, error) {
+	conn, err := api.Dialer()(ctx)
+	if err != nil {
+		return client.ExecAttachResult{}, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	attach, err := client.New(client.WithHost(api.DaemonHost()), client.WithAPIVersion(api.ClientVersion()),
+		client.WithUserAgent("aries-deployment/1"),
+		client.WithDialContext(func(context.Context, string, string) (net.Conn, error) { return conn, nil }))
+	if err != nil {
+		_ = conn.Close()
+		return client.ExecAttachResult{}, err
+	}
+	defer attach.Close()
+	result, err := attach.ExecAttach(ctx, id, opts)
+	if cause := context.Cause(ctx); cause != nil {
+		_ = conn.Close()
+		return client.ExecAttachResult{}, cause
+	}
+	if err != nil {
+		_ = conn.Close()
+	}
+	return result, err
 }
 
 func (manager *Manager) Close() error {
