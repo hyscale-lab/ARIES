@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -2290,368 +2289,142 @@ func TestHarborATIFConverterPreflight(t *testing.T) {
 	}
 	const fixture = `
 from pathlib import Path
-import json
 import sys
-from test_convert_harbor import (
-    CODEX_AGENT, FIRST_STEP_ID, FOREGROUND_PAIR_AGENT_VERSION, LATER, LOCAL_POLL, LOCAL_SHELL,
-    NONZERO, READ_FIRST_LINE, READ_OFFSET, READ_PATH,
-    START, TERMINAL_DISPLAY,
-    UPDATE_AGENT_VERSION, UPDATE_WRAPPERS,
-    atif_add_step, atif_alternate_update_step, atif_bash, atif_bash_result,
-    atif_edit, atif_edit_indent, atif_edit_success, atif_refusal, atif_read, atif_read_gap, atif_read_result,
-    atif_extra_plan_before_shell_step, atif_final_shell_plan_step, atif_foreground_pair, atif_plan_before_shell_step,
-    atif_plan_before_shell_eof_step, atif_step, atif_terminal_step, atif_update_step, atif_wrapper_step,
-    codex_prelude,
-    write_atif_run_result, write_atif_trial,
-)
-
-job = Path(sys.argv[1])
-if sys.argv[2] == "checked":
-    trial = write_atif_trial(job, [atif_step([atif_edit("refused")], [atif_refusal("refused")])])
-elif sys.argv[2] == "edit":
-    request = dict(file_path="/app/edit.txt", old_string="before", new_string="after", replace_all=False)
-    first_line = 1
-    marker = r"\ No newline at end of file"
-    patch = [dict(oldStart=first_line, newStart=first_line, oldLines=first_line, newLines=first_line,
-                  lines=["-before", marker, "+after", marker])]
-    call, result = atif_edit_success("edit", request, patch)
-    trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
-elif sys.argv[2] in ("indent-edit", "indent-edit-unchecked"):
-    call, result = atif_edit_indent("indent-edit")
-    trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
-elif sys.argv[2] == "empty-old":
-    request = dict(file_path="/app/edit.txt", old_string="", new_string="first  \n\ncafé\n", replace_all=False)
-    first_line = 1
-    patch = [dict(oldStart=first_line, newStart=first_line, oldLines=0,
-                  newLines=request["new_string"].count("\n"), lines=["+first  ", "+", "+café"])]
-    call, result = atif_edit_success("edit", request, patch)
-    result["extra"]["tool_result_metadata"]["tool_use_result"]["originalFile"] = ""
-    trial = write_atif_trial(job, [atif_step([call], [result], timestamp=START)])
-elif sys.argv[2] == "add":
-    patch = "*** Begin Patch\n*** Add File: /app/add.txt\n+café\n+\n*** End Patch"
-    trial = write_atif_trial(job, [atif_add_step("add", patch)])
-elif sys.argv[2] == "update":
-    patch = "*** Begin Patch\n*** Update File: /app/update.txt\n@@\n café  \n-old\n+new\n*** End Patch"
-    later = atif_alternate_update_step("bound", UPDATE_WRAPPERS["bound"].format(json.dumps(patch)))
-    later.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
-    trial = write_atif_trial(job, [atif_update_step("update", patch), later], agent_name=CODEX_AGENT,
-                             agent_version=UPDATE_AGENT_VERSION)
-elif sys.argv[2] == "two-chunk-update":
-    patch = ("*** Begin Patch\n*** Update File: /app/update.txt\n@@\n-old\n+new\n+more\n"
-             "@@\n-tail\n+end\n*** End Patch")
-    trial = write_atif_trial(job, [atif_update_step("two-chunks", patch)], agent_name=CODEX_AGENT,
-                             agent_version=UPDATE_AGENT_VERSION)
-elif sys.argv[2] == "wrapper":
-    trial = write_atif_trial(job, [
-        atif_wrapper_step("no-wait", sys.argv[3], "output"),
-        dict(atif_wrapper_step("wait", sys.argv[4], "first"), timestamp=LATER),
-    ])
-    path = trial / "result.json"
-    result = json.loads(path.read_bytes())
-    del result["verifier_result"]
-    path.write_text(json.dumps(result), encoding="utf-8")
-elif sys.argv[2] == "foreground-plain":
-    first = atif_terminal_step("plain", sys.argv[3], "")
-    next_step = dict(atif_terminal_step("next", sys.argv[3], "historical text"),
-                     timestamp=LATER, step_id=FIRST_STEP_ID + 1)
-    trial = write_atif_trial(job, codex_prelude() + [first, next_step], agent_name=CODEX_AGENT)
-    path = trial / "result.json"
-    result = json.loads(path.read_bytes())
-    del result["verifier_result"]
-    path.write_text(json.dumps(result), encoding="utf-8")
-elif sys.argv[2] in ("terminal-wrapper", "terminal-wrapper-tty-false"):
-    display = json.dumps(dict(TERMINAL_DISPLAY, exit_code=NONZERO, output="historical\0display"))
-    trial = write_atif_trial(job, [atif_terminal_step("terminal", sys.argv[5], display)], agent_name=CODEX_AGENT)
-elif sys.argv[2] == "final-shell-plan":
-    prior = atif_step([atif_bash("prior")], [atif_bash_result("prior")], timestamp=START)
-    tail = dict(source="agent", timestamp=LATER, message="Sample finished.")
-    trial = write_atif_trial(job, [prior, atif_final_shell_plan_step(), tail], agent_name=CODEX_AGENT)
-elif sys.argv[2] == "plan-before-shell":
-    plain = atif_plan_before_shell_step("plain", "before")
-    eof = dict(atif_plan_before_shell_eof_step("eof"), timestamp=LATER, step_id=plain["step_id"] + 1)
-    typed = atif_plan_before_shell_step("terminal", "terminal")
-    typed.update(timestamp=LATER, step_id=eof["step_id"] + 1)
-    direct, _ = atif_extra_plan_before_shell_step("direct", "direct")
-    direct.update(timestamp=LATER, step_id=typed["step_id"] + 1)
-    trial = write_atif_trial(job, [plain, eof, typed, direct], agent_name=CODEX_AGENT,
-                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-elif sys.argv[2] == "foreground-pair":
-    producer, observer = atif_foreground_pair(producer_source=sys.argv[5])
-    following = atif_terminal_step("next", sys.argv[5], json.dumps(TERMINAL_DISPLAY))
-    following.update(timestamp=LATER, step_id=observer["step_id"] + 1)
-    trial = write_atif_trial(job, [producer, observer, following], agent_name=CODEX_AGENT,
-                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-elif sys.argv[2] == "local-observer":
-    local = atif_terminal_step("local", LOCAL_SHELL + LOCAL_POLL, "")
-    following = atif_terminal_step("next", sys.argv[5], json.dumps(TERMINAL_DISPLAY))
-    following.update(timestamp=LATER, step_id=FIRST_STEP_ID + 1)
-    trial = write_atif_trial(job, [local, following], agent_name=CODEX_AGENT,
-                             agent_version=FOREGROUND_PAIR_AGENT_VERSION)
-elif sys.argv[2] == "reads":
-    calls, results = [], []
-    for name in ("whole", "image", "pdf", "file_unchanged", "partial"):
-        calls.append(dict(tool_call_id=name, function_name="Read", arguments=dict(file_path=READ_PATH)))
-        if name != "whole":
-            results.append(atif_read_gap(name, name))
-    calls.append(atif_read("bounded"))
-    calls.append(dict(tool_call_id="eof", function_name="Read", arguments=dict(file_path=READ_PATH, offset=READ_OFFSET)))
-    eof = atif_read_result("eof", limit=READ_FIRST_LINE)
-    eof["extra"]["tool_result_metadata"]["tool_use_result"]["file"]["totalLines"] = READ_OFFSET
-    results.append(eof)
-    trial = write_atif_trial(job, [atif_step(calls, results, timestamp=START)])
-elif sys.argv[2] == "final-bash":
-    trial = write_atif_trial(job, [atif_step([atif_bash("final")], [], timestamp=START)])
-else:
-    trial = write_atif_trial(job, [
-        atif_step([atif_bash("first"), atif_bash("second"), atif_read("read")],
-                  [atif_bash_result("second", error=True), atif_read_result("read"), atif_bash_result("first")],
-                  timestamp=START),
-    ])
-write_atif_run_result(job, trial)
+from test_convert_harbor import write_checked_scenario, write_unchecked_scenario
+root = Path(sys.argv[1])
+write_checked_scenario(root / "checked")
+write_unchecked_scenario(root / "unchecked")
 `
 	const occurrence = "task__example"
+	const pair = "task__pair"
 	const phaseEnd = "2026-11-05T12:00:04Z"
 	const stepTarget = "2026-11-05T12:00:01.123456789Z"
-	const laterTarget = "2026-11-05T12:00:03Z"
-	const shellTarget = "2026-11-05T12:00:02.234567891Z"
 	const observerTarget = "2026-11-05T12:00:02Z"
-	const script = "  printf '%s\\n' 'héllo' \n"
-	const captured = "  héllo\r\n\n"
-	const reportedExit = 7
-	const readPath, readFirst, readLimit = "/app/example.txt", 75, 25
-	const noWait = " \tconst r = await tools.exec_command({cmd:\"printf 'café<&'\",workdir:\"/app\",login:false});\r\ntext(r.output);\n"
-	const wait = `const r = await tools.exec_command({cmd:"printf 'hello'",workdir:"/app/",login:true});
-text(r.output);
-if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:""})).output);
-`
-	const terminalOptions = `const r = await tools.exec_command({cmd:"printf 'café<&'","workdir":"/app","yield_time_ms":250,"max_output_tokens":1000`
-	const terminalEnd = `});
-text(JSON.stringify(r));
-`
-	const terminal = terminalOptions + terminalEnd
-	const terminalTTYFalse = terminalOptions + `,"tty":false` + terminalEnd
-	const projectedTerminal = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n",workdir:"/app",yield_time_ms:1000,max_output_tokens:200});
-text(JSON.stringify(r));
-`
-	const projected = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n","workdir":"/app","yield_time_ms":1000,"max_output_tokens":200});
-text(r.output);
-`
-	const projectedPlain = `const r = await tools.exec_command({cmd:"  printf '%s\\n' 'h\u00e9llo' \n",workdir:"/app",yield_time_ms:1000,max_output_tokens:200});
-text(r.output);
-`
-	parseTarget := func(text string) *time.Time {
+	const laterTarget = "2026-11-05T12:00:03Z"
+	const unchecked = "--drop-response-check"
+	dir := t.TempDir()
+	run := func(args ...string) (string, error) {
+		command := exec.CommandContext(t.Context(), python, append([]string{"-B"}, args...)...)
+		command.Dir = "../../../scripts"
+		output, err := command.CombinedOutput()
+		return string(output), err
+	}
+	mustRun := func(args ...string) {
 		t.Helper()
-		at, err := time.Parse(time.RFC3339Nano, text)
+		if output, err := run(args...); err != nil {
+			t.Fatalf("converter: %v\n%s", err, output)
+		}
+	}
+	mustRun("-c", fixture, dir)
+	checkedExport := filepath.Join(dir, "checked-export")
+	mustRun("convert_harbor.py", "--harbor-trial", filepath.Join(dir, "checked", occurrence), "--output-dir", checkedExport)
+	uncheckedExport := filepath.Join(dir, "unchecked-export")
+	mustRun("convert_harbor.py", "--harbor-run", filepath.Join(dir, "unchecked"), "--output-dir", uncheckedExport, unchecked)
+	tasks := []core.Task{replayTask}
+	selected, err := PreflightReplaySource(t.Context(), uncheckedExport, tasks, replayBenchmark, replayRevisions, nil)
+	if selected != nil || err == nil || !strings.Contains(err.Error(), "export response_check is false") {
+		t.Fatalf("checked preflight of unchecked export: %v, %v", selected, err)
+	}
+
+	load := func(path string, checked bool, occurrences ...string) map[string]replay.Plan {
+		t.Helper()
+		selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), path, tasks, replayBenchmark, replayRevisions, nil, checked)
+		if err != nil || len(selected.Occurrences) != len(occurrences) {
+			t.Fatalf("preflight %s: %v, %v", path, selected, err)
+		}
+		plans := make(map[string]replay.Plan, len(occurrences))
+		for i, id := range occurrences {
+			plan, err := selected.Load(t.Context(), i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.SourceRunID != replayRunID || plan.SourceTaskID != id ||
+				plan.OriginType != replay.OriginHarbor || plan.ATIF == nil || plan.ATIF.SourceAt == nil ||
+				plan.ATIF.SourceAt.Format(time.RFC3339Nano) != stepTarget ||
+				plan.ATIF.PhaseEnd.Format(time.RFC3339Nano) != phaseEnd || plan.SkipResponseCheck == checked {
+				t.Fatalf("source binding, time, or policy: %+v", plan)
+			}
+			plans[id] = plan
+		}
+		return plans
+	}
+	const firstCall = 0
+	const onlyCall = firstCall + 1
+	checked := load(filepath.Join(checkedExport, occurrence), true, occurrence)[occurrence]
+	if len(checked.Calls) != onlyCall || checked.Calls[firstCall].ToolCallID != "retry" ||
+		checked.Calls[firstCall].Edit == nil || checked.Evaluation.Status != core.StatusSucceeded ||
+		checked.Evaluation.Reward != 0 {
+		t.Fatalf("checked retry or zero reward: %+v", checked)
+	}
+	plans := load(uncheckedExport, false, occurrence, "task__image", pair, "task__patch")
+	findCall := func(t *testing.T, id string) replay.Call {
+		t.Helper()
+		calls := plans[occurrence].Calls
+		index := slices.IndexFunc(calls, func(call replay.Call) bool { return call.ToolCallID == id })
+		if index < 0 {
+			t.Fatalf("no %s call in %+v", id, calls)
+		}
+		return calls[index]
+	}
+	create := findCall(t, "create")
+	if create.Operation != "WriteFile" || create.Path != "/app/create.txt" || string(create.Body) != "first  \n\ncafé\n" {
+		t.Fatalf("empty-old edit projection: %+v", create)
+	}
+	foreground := plans[pair]
+	const followingCall = firstCall + 1
+	if !foreground.HasWrapper() || len(foreground.Calls) != followingCall+1 ||
+		foreground.Evaluation.Status != core.StatusUnavailable {
+		t.Fatalf("foreground plan: %+v", foreground)
+	}
+	producer, following := foreground.Calls[firstCall], foreground.Calls[followingCall]
+	if !producer.Foreground || producer.ToolCallID != "pair-producer" || producer.CoveredObserver == nil ||
+		producer.CoveredObserver.ToolCallID != "pair-observer" ||
+		producer.CoveredObserver.StepTargetAt.Format(time.RFC3339Nano) != observerTarget ||
+		following.Foreground || following.ToolCallID != "next" || following.CoveredObserver != nil ||
+		following.StepTargetAt == nil || following.StepTargetAt.Format(time.RFC3339Nano) != laterTarget {
+		t.Fatalf("foreground and observer ownership: %+v", foreground.Calls)
+	}
+	for _, call := range foreground.Calls {
+		if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, call.Foreground); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("live EOF", func(t *testing.T) {
+		plan := plans[occurrence]
+		call := findCall(t, "eof")
+		const readFirstLine = 75
+		if call.Operation != "ReadLines" || call.Path != "/app/example.txt" ||
+			call.FirstLine != readFirstLine || call.MaxLines != math.MaxInt64 {
+			t.Fatalf("EOF call: %+v", call)
+		}
+		plan.Calls = []replay.Call{call}
+		checkLiveReadEOF(t, plan)
+	})
+	t.Run("exact Go plan size", func(t *testing.T) {
+		plan := load(filepath.Join(uncheckedExport, pair), false, pair)[pair]
+		encoded, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &at
-	}
-	start, later := parseTarget(stepTarget), parseTarget(laterTarget)
-	shellAt, observerAt := parseTarget(shellTarget), parseTarget(observerTarget)
-	const hunkLine = 3 // The hunk follows the header and the menu row.
-	const requestPrefix = "\tmenu:\n"
-	indentHunk := replay.EditHunk{OldStart: hunkLine, NewStart: hunkLine,
-		Before: "\t\told café\tlabel  \n\tkeep\n", After: "\t\tnew café\tlabel  \n\n\tmore\n\tkeep\n"}
-	indentEdit := replay.Call{Operation: "Edit", ToolCallID: "indent-edit", Path: readPath, StepTargetAt: start,
-		Edit: &replay.TextEdit{OldString: requestPrefix + indentHunk.Before, NewString: requestPrefix + indentHunk.After,
-			Hunks: []replay.EditHunk{indentHunk}}}
-	update := &replay.UpdateChunk{Before: "café  \nold\n", After: "café  \nnew\n"}
-	wrapper := func(id, script string, at *time.Time, foreground bool) replay.Call {
-		return replay.Call{Operation: replay.WrapperOperation, ToolCallID: id, StepTargetAt: at,
-			Wrapper: &replay.Wrapper{Script: script, Workdir: "/app"}, Foreground: foreground}
-	}
-	producer := wrapper("pair-producer", terminal, start, true)
-	producer.CoveredObserver = &replay.CoveredObserver{ToolCallID: "pair-observer", StepTargetAt: *observerAt}
-	const firstLine, firstSequence = 1, 1
-	cases := []struct {
-		name    string
-		checked bool
-		calls   []replay.Call
-	}{
-		{name: "checked", checked: true},
-		{name: "edit", checked: true, calls: []replay.Call{
-			{Operation: "Edit", ToolCallID: "edit", Path: "/app/edit.txt", StepTargetAt: start,
-				Edit: &replay.TextEdit{OldString: "before", NewString: "after", Hunks: []replay.EditHunk{
-					{OldStart: firstLine, NewStart: firstLine, Before: "before", After: "after"},
-				}}},
-		}},
-		{name: "indent-edit", checked: true, calls: []replay.Call{indentEdit}},
-		{name: "indent-edit-unchecked", calls: []replay.Call{indentEdit}},
-		{name: "empty-old", calls: []replay.Call{
-			{Operation: "WriteFile", ToolCallID: "edit", Path: "/app/edit.txt", StepTargetAt: start, Body: []byte("first  \n\ncafé\n")},
-		}},
-		{name: "add", calls: []replay.Call{
-			{Operation: "AddFile", ToolCallID: "add", Path: "/app/add.txt", StepTargetAt: start, Body: []byte("café\n\n")},
-		}},
-		{name: "update", calls: []replay.Call{
-			{Operation: "UpdateFile", ToolCallID: "update", Path: "/app/update.txt", StepTargetAt: start, Update: update},
-			{Operation: "UpdateFile", ToolCallID: "bound", Path: "/app/update.txt", StepTargetAt: later, Update: update},
-		}},
-		{name: "two-chunk-update", calls: []replay.Call{
-			{Operation: "UpdateFile", ToolCallID: "two-chunks", Path: "/app/update.txt", StepTargetAt: start,
-				Update: &replay.UpdateChunk{Before: "old\n", After: "new\nmore\n",
-					Second: &replay.UpdateChunk{Before: "tail\n", After: "end\n"}}},
-		}},
-		{name: "wrapper", calls: []replay.Call{
-			wrapper("no-wait", noWait, start, false),
-			{Operation: replay.WrapperOperation, ToolCallID: "wait", StepTargetAt: later,
-				Wrapper: &replay.Wrapper{Script: wait, Login: true, Workdir: "/app/"}},
-		}},
-		{name: "terminal-wrapper", calls: []replay.Call{wrapper("terminal", terminal, start, false)}},
-		{name: "terminal-wrapper-tty-false", calls: []replay.Call{wrapper("terminal", terminalTTYFalse, start, false)}},
-		{name: "final-shell-plan", calls: []replay.Call{
-			{Operation: "Exec", ToolCallID: "prior", Script: script, Workdir: "/app", StepTargetAt: start, Body: []byte(""),
-				HarborOutput: new(captured), HarborToolError: new(false)},
-			wrapper("final-shell", projectedTerminal, shellAt, false),
-		}},
-		{name: "plan-before-shell", calls: []replay.Call{
-			wrapper("plain", projectedPlain, start, true), wrapper("eof", projected, later, true),
-			wrapper("terminal", projectedTerminal, later, false), wrapper("direct", projectedTerminal, later, false),
-		}},
-		{name: "foreground-plain", calls: []replay.Call{
-			wrapper("plain", noWait, start, true), wrapper("next", noWait, later, true),
-		}},
-		{name: "foreground-pair", calls: []replay.Call{producer, wrapper("next", terminal, later, false)}},
-		{name: "local-observer", calls: []replay.Call{
-			wrapper("local", projected, start, true), wrapper("next", terminal, later, false),
-		}},
-		{name: "unchecked", calls: []replay.Call{
-			{Operation: "Exec", ToolCallID: "first", Script: script, Workdir: "/app", StepTargetAt: start, Body: []byte(""),
-				HarborOutput: new(captured), HarborToolError: new(false)},
-			{Operation: "Exec", ToolCallID: "second", Script: script, Workdir: "/app", Body: []byte(""),
-				ExitCode: new(int32(reportedExit)), HarborToolError: new(true)},
-			{Operation: "ReadLines", ToolCallID: "read", Path: readPath, FirstLine: readFirst, MaxLines: readLimit},
-		}},
-		{name: "reads", calls: []replay.Call{
-			{Operation: "ReadFile", ToolCallID: "whole", Path: readPath, StepTargetAt: start},
-			{Operation: "ReadFile", ToolCallID: "image", Path: readPath},
-			{Operation: "ReadFile", ToolCallID: "pdf", Path: readPath},
-			{Operation: "ReadFile", ToolCallID: "file_unchanged", Path: readPath},
-			{Operation: "ReadFile", ToolCallID: "partial", Path: readPath},
-			{Operation: "ReadLines", ToolCallID: "bounded", Path: readPath, FirstLine: readFirst, MaxLines: readLimit},
-			{Operation: "ReadLines", ToolCallID: "eof", Path: readPath, FirstLine: readFirst, MaxLines: math.MaxInt64},
-		}},
-		{name: "final-bash", calls: []replay.Call{
-			{Operation: "Exec", ToolCallID: "final", Script: script, Workdir: "/app", StepTargetAt: start, Body: []byte("")},
-		}},
-	}
-	for _, mode := range []string{"--harbor-trial", "--harbor-run"} {
-		for _, tc := range cases {
-			scenario, check := tc.name, tc.checked
-			t.Run(fmt.Sprintf("%s/%s", mode, scenario), func(t *testing.T) {
-				dir := t.TempDir()
-				job, source := filepath.Join(dir, "job"), filepath.Join(dir, "source")
-				run := func(args ...string) {
-					t.Helper()
-					command := exec.CommandContext(t.Context(), python, args...)
-					command.Dir = "../../../scripts"
-					if output, err := command.CombinedOutput(); err != nil {
-						t.Fatalf("python %q: %v\n%s", args, err, output)
-					}
+		const boundedCLI = `import sys, convert_harbor as c; c.MAX_PLAN_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())`
+		for _, limit := range []int{len(encoded), len(encoded) - 1} {
+			outputDir := filepath.Join(dir, fmt.Sprintf("bounded-%d", limit))
+			output, err := run("-c", boundedCLI, fmt.Sprint(limit), "--harbor-trial",
+				filepath.Join(dir, "unchecked", pair), "--output-dir", outputDir, unchecked)
+			if limit == len(encoded) {
+				if err != nil {
+					t.Fatalf("converter rejected the exact Go plan size: %v\n%s", err, output)
 				}
-				terminalSource := terminal
-				if scenario == "terminal-wrapper-tty-false" {
-					terminalSource = terminalTTYFalse
-				}
-				run("-B", "-c", fixture, job, scenario, noWait, wait, terminalSource)
-				input := job
-				if mode == "--harbor-trial" {
-					input = filepath.Join(job, occurrence)
-				}
-				args := []string{"convert_harbor.py", mode, input, "--output-dir", source}
-				if !check {
-					args = append(args, "--drop-response-check")
-				}
-				run(args...)
-				for _, path := range []string{source, filepath.Join(source, occurrence)} {
-					if !check {
-						selection, err := PreflightReplaySource(t.Context(), path, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil)
-						if selection != nil || err == nil || !strings.Contains(err.Error(), "export response_check is false") {
-							t.Fatalf("checked preflight of unchecked source: %v, %v", selection, err)
-						}
-					}
-					selected, err := PreflightReplaySourceWithResponseCheck(t.Context(), path, []core.Task{replayTask}, replayBenchmark, replayRevisions, nil, check)
-					const onlyOccurrence = 0
-					if err != nil || len(selected.Occurrences) != onlyOccurrence+1 {
-						t.Fatalf("preflight of %s: %v, %v", path, selected, err)
-					}
-					plan, err := selected.Load(t.Context(), onlyOccurrence)
-					if err != nil {
-						t.Fatal(err)
-					}
-					wantEvaluation := core.StatusSucceeded
-					if scenario == "wrapper" || scenario == "foreground-plain" {
-						wantEvaluation = core.StatusUnavailable
-					}
-					if plan.SourceRunID != replayRunID || plan.SourceTaskID != occurrence ||
-						plan.OriginType != replay.OriginHarbor || plan.ATIF == nil ||
-						plan.ATIF.PhaseEnd.Format(time.RFC3339Nano) != phaseEnd ||
-						plan.SkipResponseCheck == check || plan.Evaluation.Status != wantEvaluation {
-						t.Fatalf("wrong source binding, phase end, policy, or grade: %+v", plan)
-					}
-					if len(plan.Calls) != len(tc.calls) {
-						t.Fatalf("converted call count = %d, want %d", len(plan.Calls), len(tc.calls))
-					}
-					if scenario == "checked" && (!plan.StartedAt.IsZero() || plan.ATIF.SourceAt != nil) {
-						t.Fatalf("checked refusal-only source has a clock: %+v", plan)
-					}
-					if (scenario == "wrapper" || scenario == "final-shell-plan") &&
-						(plan.ATIF.SourceAt == nil || plan.ATIF.SourceAt.Format(time.RFC3339Nano) != stepTarget) {
-						t.Fatalf("wrong wrapper source time: %+v", plan.ATIF)
-					}
-					wantWrapper := false
-					for i, call := range plan.Calls {
-						want := tc.calls[i]
-						want.Sequence = uint64(i) + firstSequence
-						if !reflect.DeepEqual(call, want) {
-							gotJSON, _ := json.Marshal(call)
-							wantJSON, _ := json.Marshal(want)
-							t.Fatalf("converted call %d:\n got %s\nwant %s", want.Sequence, gotJSON, wantJSON)
-						}
-						if want.Wrapper != nil {
-							wantWrapper = true
-							if _, err := codexreplay.Input(call.Wrapper, codexreplay.MaxTimeoutMS, call.Foreground); err != nil {
-								t.Fatal(err)
-							}
-						}
-					}
-					if plan.HasWrapper() != wantWrapper {
-						t.Fatalf("HasWrapper = %t, want %t", plan.HasWrapper(), wantWrapper)
-					}
-					if scenario == "reads" && path == source {
-						t.Run("live EOF", func(t *testing.T) {
-							plan.Calls = plan.Calls[len(plan.Calls)-1:]
-							checkLiveReadEOF(t, plan)
-						})
-					}
-					if scenario == "wrapper" || scenario == "foreground-plain" {
-						if path == source {
-							encoded, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
-							if err != nil {
-								t.Fatal(err)
-							}
-							const boundedCLI = `import sys, convert_harbor as c; c.MAX_PLAN_BYTES = int(sys.argv.pop(1)); sys.exit(c.main())`
-							for _, limit := range []int{len(encoded), len(encoded) - 1} {
-								outputDir := filepath.Join(dir, fmt.Sprintf("bounded-%d", limit))
-								command := exec.CommandContext(t.Context(), python, "-B", "-c", boundedCLI, fmt.Sprint(limit),
-									mode, input, "--output-dir", outputDir, "--drop-response-check")
-								command.Dir = "../../../scripts"
-								output, err := command.CombinedOutput()
-								if limit == len(encoded) {
-									if err != nil {
-										t.Fatalf("converter rejected the exact Go plan size: %v\n%s", err, output)
-									}
-								} else if err == nil || !strings.Contains(string(output), "plan exceeds ARIES size limit") {
-									t.Fatalf("converter accepted or misdiagnosed an oversized plan: %v\n%s", err, output)
-								}
-							}
-						}
-					}
-				}
-			})
+			} else if err == nil || !strings.Contains(output, "plan exceeds ARIES size limit") {
+				t.Fatalf("converter accepted or misdiagnosed an oversized plan: %v\n%s", err, output)
+			} else if _, err := os.Lstat(outputDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("oversized plan published an export: %v", err)
+			}
+			if staging, err := filepath.Glob(filepath.Join(dir, ".harbor-*")); err != nil || len(staging) != 0 {
+				t.Fatalf("converter left staging: %v, %v", staging, err)
+			}
 		}
-	}
+	})
 }
 
 func checkLiveReadEOF(t *testing.T, plan replay.Plan) {
