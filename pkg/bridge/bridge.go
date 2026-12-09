@@ -9,11 +9,9 @@ import (
 	"github.com/hyscale-lab/aries/pkg/runner"
 )
 
-// SandboxStaging places a native executor into the live sandbox before the
-// session exposes access, and removes it with confirmed absence after access is
-// released. It is optional and selected by composition for a protocol whose
-// executor is not part of the task image (Codex's exec-server). The session
-// owns ordering and retries; staging owns only the sandbox-side files.
+// SandboxStaging prepares an executor in the sandbox before the session
+// exposes access and confirms cleanup after release. The session owns
+// ordering and retries; staging owns only the resources it prepares.
 type SandboxStaging interface {
 	Stage(context.Context, runner.Sandbox, core.BridgeTarget) error
 	Remove(context.Context, runner.Sandbox, core.BridgeTarget) error

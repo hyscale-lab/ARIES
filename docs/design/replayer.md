@@ -54,11 +54,20 @@ A **sandbox call** is one bridge operation. One model-level **tool call** can ca
 
 A logical task differs from its per-run task occurrence (`internal/app/execution.go:32-43,84-112`).
 
-One replay trace belongs to one task occurrence. Replay selects the same benchmark and logical task, compares the recorded image reference and pinned benchmark revisions with the new run, and runs the benchmark's normal sandbox preparation. It does not prove that the prepared sandboxes have identical state. The image reference is a tag, which can name different bytes later (`internal/app/execution.go:32-43,84-112`; `internal/app/run.go:426-490`; `pkg/runner/runner.go:430-458`; `pkg/containerimage/image.go:20-38`). Replay may change the sandbox runtime from Docker to Kubernetes. Replay uses the earliest recorded `started_at` across the selected workload as its source timing origin. It preserves call-start offsets on that common timeline, not the delay before the earliest call. For multiple occurrences, the first call-bearing caller that completes readiness starts one UTC replay clock. Later callers reuse that clock. A single selected occurrence keeps its caller-local start after readiness. Each occurrence starts calls only after its sandbox, bridge, and caller are ready. Late readiness can delay calls but cannot reset the common timeline. Preserve the final post-call wait when the trace has calls. The gaps include opaque harness and model work; replay does not reproduce that work or inspect model responses. Network delay can move the bridge's actual start time. The first replay version reuses the source evaluation instead of running the benchmark verifier on the new sandbox (`pkg/runner/interfaces.go:17-37`; `pkg/runner/runner.go:430-441,480-514`; `pkg/bridge/grpc/files.go:358-365`).
+One replay trace belongs to one task occurrence. Replay selects the same benchmark and logical task, compares the recorded image reference and pinned benchmark revisions with the new run, and runs the benchmark's normal sandbox preparation. It does not prove that the prepared sandboxes have identical state. The image reference is a tag, which can name different bytes later (`internal/app/execution.go:32-43,84-112`; `internal/app/run.go:426-490`; `pkg/runner/runner.go:430-458`; `pkg/containerimage/image.go:20-38`). Replay may change the sandbox runtime from Docker to Kubernetes.
+
+Native replay uses the earliest recorded `started_at` as its source origin.
+It preserves call-start offsets and the final post-call wait, not the delay
+before the earliest call. [Harbor ATIF](#94-harbor-conversion-and-replay)
+uses step targets and an agent phase end. Both keep the
+[replay clock rules](#5-replayer-components) and require the sandbox, bridge,
+and caller to be ready before the first call. Replay does not reproduce model
+or harness work. It reuses the source evaluation instead of running a verifier
+on the new sandbox (`pkg/runner/interfaces.go`; `pkg/runner/runner.go`).
 
 Toolathlon is [deferred](#10-open-questions-and-deferred-features). Its setup requires an MCP-capable harness and prepares task-specific gateway services; the gRPC sandbox-call trace does not cover those MCP interactions (`internal/app/wiring/benchmark/toolathlon.go:21-36`; `pkg/benchmark/toolathlon/sandbox.go:66-175`).
 
-With the default policy, a strict gRPC result difference is a **replay mismatch**. Stop new calls on the first strict mismatch. Report a caller execution failure. A changed response SHA-256 alone is diagnostic and does not stop scheduling. Keep canonical response byte count and gRPC status strict for all calls, and check `Exec` exit code and successful `WriteFile` byte count explicitly. Do not change the expected response to make the trace pass. Calls already in flight must finish or be stopped before bridge revocation. Confirm caller stop and bridge revocation before treating replay as complete (`pkg/bridge/grpc/caller.go`; `pkg/runner/runner.go`). The [reused evaluation](#8-reused-evaluation-in-the-first-version) cannot turn a strict replay mismatch into success. Audit IDs and clocks are not response data. A hash difference can occur with or without a strict mismatch.
+With the default policy, a strict gRPC result difference is a **replay mismatch**. Stop new calls on the first strict mismatch. Report a caller execution failure. A changed response SHA-256 alone is diagnostic and does not stop scheduling. For native replay, keep canonical response byte count and gRPC status strict for all calls, and check `Exec` exit code and successful `WriteFile` byte count explicitly. Do not change the expected response to make the trace pass. Calls already in flight must finish or be stopped before bridge revocation. Confirm caller stop and bridge revocation before treating replay as complete (`pkg/bridge/grpc/caller.go`; `pkg/runner/runner.go`). The [reused evaluation](#8-reused-evaluation-in-the-first-version) cannot turn a strict replay mismatch into success. Audit IDs and clocks are not response data. A hash difference can occur with or without a strict mismatch.
 
 ## 3. Current evidence and gaps
 
@@ -91,7 +100,7 @@ Live gRPC runs with `--record-for-replay` extend the tool-call record while keep
 
 The recorder and caller use one versioned, deterministic outcome encoding. It length-prefixes the method and each deterministic protobuf response message. Stream bodies use fixed chunks, not the target's read sizes. The final fields hold the RPC status and message. The digest covers the response assembled and sent by the bridge, not output cut by a cap. It cannot prove that the client received each byte (`pkg/bridge/grpc/audit.go:41-83`; `pkg/bridge/grpc/caller.go:122-220`; `pkg/bridge/grpc/files.go:375-381`).
 
-Live audits retain printable request text in `tool-calls.jsonl`. The recorder marks omitted stdin and write content with `replay_error` (`pkg/bridge/grpc/bridge.go:423-447`; `pkg/bridge/grpc/files.go:420-449`). Before replay starts its task sandbox or sends any call, `LoadReplaySource` reads every record and validates the complete source. It rejects a rejected or canceled call, a missing input or outcome, and each failed `WriteFile`. An admitted non-write call that fails after sandbox dispatch can remain replayable when its inputs and outcome are complete. If call 11 omits a `WriteFile` body, replay reports the trace as not replayable. It does not send calls 1–10 (`pkg/bridge/grpc/replay.go:44-193,234-320`). The private audit retains bounded `Exec` output text or lossless base64 when recording, without a separate debug flag. A single `Exec` record beyond the 128 MiB line bound keeps a bounded `replay_error` marker. After confirmed harness stop and bridge revocation, Runner fails that recording task and skips evaluation (`pkg/bridge/grpc/audit.go:85-109`; `pkg/runner/runner.go:316-353`; `pkg/replay/responses.go:19-70`). If the combined 256 MiB audit limit latches a failure, bridge revocation and collection are unconfirmed; Runner blocks evaluation and reports the actual cleanup result (`pkg/bridge/internal/bridgekit/audit.go:130-165,249-258`; `pkg/bridge/session.go:220-320`; `pkg/runner/runner.go:329-345`). Captured output and `aries.log` can contain task-supplied text. Keep both private, and never deliberately log known credentials. A private payload format for omitted inputs is [deferred](#10-open-questions-and-deferred-features).
+Live audits retain printable request text in `tool-calls.jsonl`. The recorder marks omitted stdin and write content with `replay_error` (`pkg/bridge/grpc/bridge.go:423-447`; `pkg/bridge/grpc/files.go:420-449`). Before replay starts its task sandbox or sends any call, `LoadReplaySource` reads every record and validates the complete source. For native recordings, it rejects a refused or canceled call, a missing input, and each failed `WriteFile`. Checked replay also rejects missing response evidence. A native non-write call that fails after sandbox dispatch can remain replayable when its evidence meets these checks. If call 11 omits a `WriteFile` body, replay reports the trace as not replayable. It does not send calls 1–10 (`pkg/bridge/grpc/replay.go:44-193,234-320`). The private audit retains bounded `Exec` output text or lossless base64 when recording, without a separate debug flag. A single `Exec` record beyond the 128 MiB line bound keeps a bounded `replay_error` marker. After confirmed harness stop and bridge revocation, Runner fails that recording task and skips evaluation (`pkg/bridge/grpc/audit.go:85-109`; `pkg/runner/runner.go:316-353`; `pkg/replay/responses.go:19-70`). If the combined 256 MiB audit limit latches a failure, bridge revocation and collection are unconfirmed; Runner blocks evaluation and reports the actual cleanup result (`pkg/bridge/internal/bridgekit/audit.go:130-165,249-258`; `pkg/bridge/session.go:220-320`; `pkg/runner/runner.go:329-345`). Captured output and `aries.log` can contain task-supplied text. Keep both private, and never deliberately log known credentials. A private payload format for omitted inputs is [deferred](#10-open-questions-and-deferred-features).
 
 When recording, the control plane records a confirmed harness-completion marker with the same bridge host clock as call `timestamp`. Runner sends `CompleteHarness` after positive harness stop and before bridge release; the control server stamps its receipt (`pkg/runner/runner.go:316-334`; `pkg/bridge/session.go:109-130`; `pkg/bridge/control/server.go:160-174`). Release alone would include unrelated cleanup delay. The signal can arrive after the actual stop, so it is not an exact harness-stop time. A missing marker prevents replay readiness but does not skip release. For recording runs, per-task `bridge/runtime.json` stores schema version, `run_id`, `harness_completed_at`, benchmark type, logical task ID, image reference, pinned revisions, and runtime IDs (`pkg/bridge/session.go:30-43,80-107,283-320`). It does not contain a prepared sandbox snapshot, image digest, or credentials.
 
@@ -101,27 +110,96 @@ The loader requires recording metadata `run_id` to match the parent result, incl
 
 ## 5. Replayer components
 
-**Trace sanity check (parser).** Before task sandbox creation, preflight reads the versioned gRPC trace and per-task `bridge/runtime.json` for each selected occurrence. It checks the saved log length and SHA-256 digest before parsing calls. It rejects early refusals, canceled calls, missing inputs, `replay_error`, a missing completion marker, and an incomplete audit. Strict mode also rejects missing response checks. Both modes reject invalid comparison fields when present. The loader requires a matching benchmark type, logical task ID, and unique parent occurrence in `run-result.json`. Preflight reports image and revision differences separately from identity. It computes call-start offsets from the earliest `started_at` and the final wait from the latest completion `timestamp` to the completion marker. It rejects a negative final wait. An empty trace has no call offsets or final wait. File `sequence` identifies a source record in completion order, not start order. Only after preflight succeeds does Runner create and prepare the sandbox. A live [replay-ready trace](#4-capture-contract) supplies the parser with request inputs, timing, and response evidence (`pkg/bridge/grpc/replay.go`; `pkg/runner/runner.go`).
+**Trace sanity check (parser).** Before task sandbox creation, preflight reads
+the versioned trace and `bridge/runtime.json` for each selected occurrence.
+It checks log length and SHA-256 before parsing calls. It rejects missing
+inputs, `replay_error`, a missing completion marker, and incomplete audits.
+Native sources cannot include refused or canceled calls. Strict mode rejects
+missing comparison evidence. Both modes reject invalid comparison fields
+when present. The loader matches the benchmark type, logical task ID, and
+unique parent occurrence in `run-result.json`. It reports image and revision
+differences separately from identity. Runner creates and prepares the sandbox
+only after preflight succeeds (`pkg/bridge/grpc/replay.go`; `pkg/runner/runner.go`).
 
-Before task sandbox creation, whole-run preflight reports equal starts across occurrences through the owning run's Logrus logger in `aries.log`. Runner also reports equal starts within an occurrence. Each warning names the source run, source occurrence, source sequences, and common timestamp and offset. It contains no command, response output, or credentials.
+For a [native trace](#4-capture-contract), preflight computes call offsets from
+the earliest `started_at`. It computes the final wait from the latest completion
+`timestamp` to the completion marker. It rejects a negative final wait.
+The file `sequence` uses completion order, not start order. Whole-run preflight
+reports equal native starts across occurrences. Runner reports them within
+an occurrence. Each warning in `aries.log` contains source identities,
+sequences, timestamp, and offset, but no command, output, or credentials.
+For Harbor, see the [ATIF schedule](#94-harbor-conversion-and-replay).
 
 Before any task sandbox starts, whole-run preflight checks each JSON plan against the caller's 512 MiB bound. The size includes JSON escapes, base64-encoded request bodies, global offsets, and the longest serialized UTC replay origin. Recorded `Exec` workdirs must match an explicitly selected workdir. Runner also compares them with the resolved bridge endpoint workdir before starting the caller. Command arguments do not change.
 
-**Scheduler.** A plan can supply `ReplayAt`, a shared replay wall-clock instant encoded as a JSON timestamp with a time zone. Separate processes and Kubernetes nodes cannot share a monotonic clock origin. Each caller maps this wall-clock instant to its own monotonic clock once, when it accepts the plan for execution. Every call targets `ReplayAt + StartOffset`. Equal offsets in separate callers have the same target; unequal offsets keep their spacing. Readiness, private plan transfer, and late acceptance do not move the shared origin. Without `ReplayAt`, a legacy single-occurrence caller starts its local clock after preparation and readiness. Its first call is due immediately. `Plan.StartedAt` remains the recorded source origin, is not serialized, and never sets the replay clock. An explicit zero-valued `ReplayAt` differs from an absent origin (`pkg/replay/plan.go:37-48`; `pkg/bridge/grpc/caller.go:52-93`). For a multi-occurrence selection, the app supplies one UTC `ReplayAt` through a per-plan copy when the first call-bearing caller reaches execution after readiness. Later callers reuse it. Empty plans neither arm nor wait for the clock. Single-occurrence selections leave `ReplayAt` absent. Private plan staging and network delay after readiness can still delay actual calls; those delays remain diagnostic.
+**Scheduler.** A plan can supply `ReplayAt`, a shared replay wall-clock instant
+encoded as a JSON timestamp with a time zone. Each caller maps it to its own
+monotonic clock once when it accepts the plan. For a multi-occurrence selection,
+the app supplies one UTC `ReplayAt` when the first caller with calls reaches
+execution after readiness. Later callers reuse it. Readiness and plan transfer
+do not move the shared origin. Empty plans neither start nor wait for that
+clock. Single-occurrence selections leave `ReplayAt` absent and use the
+caller-local clock. `Plan.StartedAt` is the source origin, not the replay clock.
+It is not serialized. An explicit zero `ReplayAt` is not the same as an
+omitted origin (`pkg/replay/plan.go`; `pkg/bridge/grpc/caller.go`).
 
-The shared reference requires synchronized app and caller host wall clocks. Shared timing diagnostics also require the replay bridge clock to match them. Offset calculation across source bridges requires stable, synchronized source clocks. Clock error and changes before each caller maps the reference can cause different actual launch times. Later wall-clock changes do not correct the local monotonic schedule. Host scheduling, network delivery, and header receipt can delay bridge admission. Replay does not guarantee exact network arrival or physical execution times. Recorded `started_at` offsets remain the scheduling authority; measured timing drift is diagnostic, not a response-equality condition (`pkg/bridge/grpc/files.go:358-365`; `pkg/bridge/grpc/bridge.go:348-386`).
+The shared reference requires synchronized app and caller host clocks.
+Source offset calculation and timing diagnostics also require aligned bridge
+clocks. Host scheduling and network delivery can delay bridge admission.
+Replay does not guarantee exact admission or execution times. Measured timing
+drift is diagnostic, not a response check.
 
-Calls can overlap. Launch an overdue call as soon as possible, without moving later targets. Each launched RPC receives its full call timeout, including overdue calls. Managed callers bound readiness and private plan staging separately from execution. Execution budgets include the remaining wait to the last target, the RPC allowance, the recorded final wait, and bounded processing time. Overdue targets add no scheduling wait. Reject negative durations and duration overflow before staging or executing an unsafe plan (`pkg/replay/managed/caller.go:146-173`; `pkg/replay/managed/child.go:81-114`). After all launched calls finish, wait the complete source post-call interval. For a trace with no calls, stop after readiness without an artificial wait, even with a shared origin. A late reply can extend total session duration. The interval measures bridge-recorded idle time, not exact harness idle time (`pkg/bridge/internal/bridgekit/audit.go:130-165`). On a strict mismatch, stop new calls and join or cancel started calls through bounded cleanup. Keep one private endpoint and caller per occurrence, with positive caller stop before bridge revocation. Replay does not use the task-arrival file format.
+**Native schedule.** Each native call targets its recorded `StartOffset`
+on the replay clock. Equal offsets have equal targets, but calls can overlap.
+An overdue call starts as soon as possible without moving later targets.
+After all native calls finish, replay waits the full recorded post-call
+interval. A late reply can extend the session. That interval measures
+bridge-recorded idle time, not exact harness idle time.
+[Harbor ATIF](#94-harbor-conversion-and-replay) instead uses serial calls,
+step targets, and an absolute phase-end target.
 
-**Replay-only timing correlation.** The caller sends the source audit's existing `sequence` through `aries-replay-source-sequence` metadata on each gRPC call. This metadata is separate from `tool_call_id`; it does not add a live source identifier. The bridge rejects malformed values before sandbox dispatch and writes `replay_source_sequence` into the replay audit for all five RPCs (`pkg/bridge/grpc/caller.go:115-121`; `pkg/bridge/grpc/bridge.go:465-495`; `pkg/bridge/grpc/files.go:60-89`). Source and replay audit `sequence` values both follow completion order and cannot pair overlapping calls. Each sequence stays local to its source run and occurrence; no global operation identity is invented. After confirmed caller stop and bridge revocation with finalized audit collection, Runner reads only bounded shared audit fields. It pairs records by `replay_source_sequence`. When the app caller established a shared epoch, its side-effect-free `ReplayAt` metadata method exposes that epoch to Runner. `ReadTiming` compares each observed bridge start against `ReplayAt + StartOffset`, with `basis: "shared_replay_origin"`. This retains cross-occurrence displacement, staging delay, late readiness, and UTC clock skew instead of normalizing every occurrence independently. Without a shared epoch, `basis: "occurrence_first_start"` keeps the earlier comparison against that occurrence's earliest bridge start. Reading metadata never arms an unused clock. `task.replay.timing.calls` stores the source sequence and signed `drift_ns`. Missing, duplicate, or unrepresentable correlation makes timing `unavailable` with a reason; it does not turn a matching response into a mismatch or change the reused grade. Empty traces have no per-call timing. No response body is read or reported for timing.
+Each launched RPC receives its full call timeout. Managed callers bound
+readiness and plan staging separately from execution. Execution budgets
+include waits, RPC allowances, and bounded processing time. Reject negative
+durations and overflows before staging or execution
+(`pkg/replay/managed/caller.go`; `pkg/replay/managed/child.go`).
+On a strict mismatch, stop new calls and join or cancel started calls.
+Keep one private endpoint and caller per occurrence. Confirm caller stop
+before bridge revocation. Replay does not use the task-arrival file format.
 
-**Replay-only response correlation.** When comparison is enabled, Runner reads finalized private replay audit evidence after positive caller stop and bridge revocation. It compares each `response_sha256` with the source call by `replay_source_sequence`. `task.replay.responses.calls` records source sequence, expected and actual hashes, and `matched` or `drifted` status (`pkg/runner/runner.go`; `pkg/replay/responses.go`). This summary is separate from timing, replay execution status, and the reused grade. A missing or ambiguous audit makes the summary `unavailable` without changing replay status. Log hashes on every recorded drift, even when another strict check failed on that call. For `Exec`, log labeled source and replay stdout/stderr through the normal logger and stderr. Encode non-UTF-8 output as labeled base64; if the source audit has no captured output, log `source output unavailable`. File-call logs show hashes only. Never copy response text into `run-result.json` or a caller error. When comparison is disabled, Runner reports `skipped` without per-call comparisons.
+**Replay-only timing correlation.** The caller sends the source `sequence`
+through `aries-replay-source-sequence` on each gRPC call. This metadata is
+separate from `tool_call_id`. The bridge rejects malformed values before
+dispatch and writes `replay_source_sequence` into the replay audit for all
+five RPCs. Source and replay sequence values are local to an occurrence.
+Native audit sequences follow completion order and cannot pair overlapping
+calls (`pkg/bridge/grpc/caller.go`; `pkg/bridge/grpc/bridge.go`;
+`pkg/bridge/grpc/files.go`).
+
+After confirmed caller stop and bridge revocation, Runner pairs finalized
+audit records by `replay_source_sequence` without reading response bodies.
+For native replay with a shared clock, `ReadTiming` compares each observed
+bridge start against `ReplayAt + StartOffset` and reports
+`basis: "shared_replay_origin"`. This retains cross-occurrence displacement,
+staging delay, late readiness, and UTC clock skew. Without a shared clock,
+`basis: "occurrence_first_start"` uses the first bridge start. Reading the
+caller's clock metadata never starts a clock. `task.replay.timing.calls`
+stores the source sequence and signed `drift_ns`. Invalid correlation makes
+timing `unavailable` without changing execution, response comparison, or
+grade results. Empty traces have no per-call timing.
+[Harbor ATIF](#94-harbor-conversion-and-replay) has no recorded per-call
+starts for drift comparison.
+
+**Replay-only response correlation.** When comparison is enabled, Runner reads finalized private replay audit evidence after positive caller stop and bridge revocation. For native replay it compares each `response_sha256` with the source call by `replay_source_sequence`. `task.replay.responses.calls` records source sequence, expected and actual hashes, and `matched` or `drifted` status (`pkg/runner/runner.go`; `pkg/replay/responses.go`). This summary is separate from timing, replay execution status, and the reused grade. A missing or ambiguous audit makes the summary `unavailable` without changing replay status. Log hashes on every recorded drift, even when another strict check failed on that call. For `Exec`, log labeled source and replay stdout/stderr through the normal logger and stderr. Encode non-UTF-8 output as labeled base64; if the source audit has no captured output, log `source output unavailable`. File-call logs show hashes only. Never copy response text into `run-result.json` or a caller error. When comparison is disabled, Runner reports `skipped` without per-call comparisons. See [Harbor response comparison](#harbor-response-comparison) for imported evidence.
 
 **Tool caller.** A separate task-attached caller container or pod runs the replay mode of the pinned `aries-bridge` image. The caller requires private access to the native gRPC endpoint, which has no client authentication (`pkg/replay/managed/caller.go:38-100`; `cmd/aries/wiring.go:157-179`; `pkg/bridge/grpc/bridge.go:1-3,220-237`). The caller stages the validated plan through private deployment file transfer and runs without host mounts or credentials (`pkg/replay/managed/caller.go`). It uses the generated gRPC client for `Exec`, `Stat`, `ReadFile`, `ReadLines`, and `WriteFile`. For writes, send one header and the retained body in chunks. Half-close the stream and check that the target accepted the full body. Preserve a recorded `tool_call_id` when present; the new run uses its own task and sandbox identities (`pkg/bridge/grpc/caller.go`; `pkg/replay/managed/caller.go`). Give each call a bounded context; the server has no fixed call deadline (`docs/implementation/grpc-bridge.md:351-354`).
 
 With `replay.response_check: false`, the caller skips historical response checks. RPC errors, an incomplete `Exec`, and a short write still fail. A nonzero exit from a completed `Exec` does not by itself indicate an execution error. Timing, isolation, and cleanup retain their checks.
 
-Only the parser and caller know the transport. The scheduler consumes call offsets and comparison outcomes. Do not add a registry, generic transport framework, SSH caller, harness emulation, or model stub for the first version. The [lifecycle](#6-lifecycle-and-results) still determines where this component runs.
+Only the parser and caller know the transport. The scheduler consumes source
+timing and comparison outcomes. Do not add a registry, generic transport
+framework, SSH caller, harness emulation, or model stub for the first version.
+The [lifecycle](#6-lifecycle-and-results) determines where this component runs.
 
 ## 6. Lifecycle and results
 
@@ -141,9 +219,31 @@ Run the complete [trace sanity check](#5-replayer-components) and reject any sou
 
 See the [current replay limitations](../replay-limitations.md) for supported workload boundaries, capture limits, and fidelity limits. Proposed policy changes remain [deferred](#10-open-questions-and-deferred-features).
 
-Replay schedules RPCs from recorded `started_at` offsets and permits overlapping calls (`pkg/bridge/grpc/replay.go:181-197`; `pkg/bridge/grpc/caller.go:52-92`). It does not reproduce sandbox startup, preparation, idle lifetime, or removal timing. Thus the original number of simultaneously live sandboxes and the original resource contention are not guaranteed. Fresh sandbox preparation and sanitization remain required. The [lifecycle](#6-lifecycle-and-results) still requires positive caller isolation for replay or positive harness isolation for live runs. Positive bridge revocation and confirmed sandbox removal remain required (`pkg/runner/runner.go:413-432,471-488,514-549`; `docs/design.md:131-164`).
+Native replay schedules RPCs from `started_at` offsets and permits overlap.
+[Harbor ATIF](#94-harbor-conversion-and-replay) uses serial step scheduling.
+Neither reproduces sandbox startup, preparation, idle lifetime, or removal
+timing. Thus replay does not guarantee the original number of live sandboxes
+or the original resource contention. Fresh sandbox preparation and sanitization
+remain required. The [lifecycle](#6-lifecycle-and-results) still requires
+confirmed caller stop for replay or confirmed harness stop for live runs.
+Confirmed bridge revocation and sandbox removal remain required
+(`pkg/runner/runner.go`; `docs/design.md:131-164`).
 
-A replay-ready trace requires finalized evidence, complete request inputs, a common clock origin, and a task match. By default, it also requires response fingerprints. Check these before the first replay call. Test response capture for `Exec`, `Stat`, `ReadFile`, `ReadLines`, and `WriteFile`, including a returned `created` value and an expected RPC error. Test omitted binary input, writes above 16 MiB, early refusals, canceled calls, and negative final waits. Confirm that each rejects the complete source before sandbox creation or any replay call. Test caller readiness before the first call. Test recorded call-start spacing, final delay, an empty trace, overlapping starts, and a mismatch with another call in flight. Confirm that replay never invokes `Benchmark.Evaluate`, and that a missing parent result fails preflight. Confirm that an inherited source grade never hides a replay mismatch or isolation failure. These cases exercise the [capture contract](#4-capture-contract), [components](#5-replayer-components), and [lifecycle](#6-lifecycle-and-results) (`pkg/bridge/grpc/v1/sandbox.proto:15-36,66-202`; `pkg/bridge/grpc/audit.go:73-109`; `pkg/runner/runner.go`).
+A replay-ready trace requires finalized evidence, complete request inputs,
+and a task match. By default it also requires source comparison evidence.
+Check these before the first replay call. Test native response capture for
+`Exec`, `Stat`, `ReadFile`, `ReadLines`, and `WriteFile`, including a returned
+`created` value and an expected RPC error. Test rejection of omitted binary
+input, writes above 16 MiB, native early refusals, canceled calls, and negative
+native final waits before sandbox creation. Test caller readiness and empty
+traces. For native replay, test call-start spacing, the final post-call
+interval, overlapping starts, and a mismatch with a call in flight.
+For [Harbor ATIF](#94-harbor-conversion-and-replay), check serial order,
+timed steps, and the mapped phase end. Confirm that replay never invokes
+`Benchmark.Evaluate` and that a missing parent result fails preflight.
+An inherited grade must not hide a replay mismatch or isolation failure.
+See the [capture contract](#4-capture-contract),
+[components](#5-replayer-components), and [lifecycle](#6-lifecycle-and-results).
 
 Matching requests and response fingerprints shows equivalent **bridge-visible** behavior, not identical sandbox state. A script can launch background work after its RPC ends, and the bridge does not log later filesystem changes (`docs/design/bridge.md:167-175`; `pkg/bridge/grpc/bridge.go:348-427`). The live Runner evaluates task state separately; first-version replay deliberately does not (`pkg/runner/interfaces.go:17-24`; `docs/design.md:160-171`). Docker and Kubernetes can give different results for the same task image. Docker typed reads use the daemon; Kubernetes reads run inside the container (`docs/design/bridge.md:144-156`; `pkg/deployment/docker/files.go:3-12`; `pkg/deployment/kubernetes/files.go:3-10`). Do not normalize these response differences. Report SHA-only differences as nonfatal drift. Stop new calls on the first strict mismatch. Keep both separate from the reused source evaluation.
 
@@ -222,9 +322,16 @@ Historical sources recorded before the capture extension lack response checks, f
 Recording stores the execution occurrence in `bridge/runtime.json` as
 `occurrence_id`, separately from the logical `task_id`. Preflight and admission
 reload match the recorded occurrence to its entry in the parent `run-result.json`.
-An older finalized trace can omit `occurrence_id` only if its call log is nonempty
+An older finalized native trace can omit `occurrence_id` only if its call log is nonempty
 and every call identifies the selected occurrence. An empty trace needs the
 metadata ID because it has no calls to prove the binding.
+
+The loader reads `origin_type` from the occurrence metadata. Only an absent
+field defaults to `aries`. The plan retains the origin and any
+`task_package_digest`. Harbor metadata requires explicit `run_id` and
+`occurrence_id`. The loader accepts Harbor schema v2 from ATIF conversion.
+Reconvert Harbor v1 from the original ATIF. The native source schema stays
+unchanged.
 
 ### 9.3 Starting-state checks and application flow
 
@@ -235,6 +342,256 @@ The application now selects a replay branch before model preparation and preflig
 The app executes each selected occurrence once, with `execution.concurrency` as the allocation limit. It creates one fresh Runner, benchmark occurrence, sandbox, bridge session, and caller per admitted source. It releases these runtime owners before admitting replacement work. It does not prepare every loop-produced sandbox at once or create new loop iterations. Logical task IDs, source occurrence identities, and fresh execution identities remain separate. Local execution-ID strings can match across runs; their run IDs distinguish the executions. Zero-call occurrences remain in results, with or without a grade. Source artifacts stay unchanged; replay writes a separate run directory.
 
 The first version [reuses available source grades](#8-reused-evaluation-in-the-first-version) from `run-result.json`. It needs no replay judge model or evaluation-mode field. Show the inherited result with its source identity, separate from replay execution and isolation status. Rerunning a verifier or comparing new and old grades is future work.
+
+### 9.4 Harbor conversion and replay
+
+**Convert before replay.** Follow the
+[operator steps](../quick-start.md#replay-a-harbor-atif-recording) for one trial
+or one complete job. The [conversion limits](../replay-limitations.md#harbor-conversion-limits)
+define admitted evidence and operations. Job publication is all or nothing.
+ARIES does not read the original Harbor artifacts at replay time.
+
+**Bind evidence to the occurrence.** Each trial ID remains a separate source
+occurrence, even for repeated logical task IDs. The converted parent index and
+each occurrence's binding use the [ordinary replay layout](#92-source-occurrence-and-recorded-artifacts).
+The package digest is not a benchmark revision or image. Use the target catalog
+for sandbox preparation and the [starting-state checks](#93-starting-state-checks-and-application-flow).
+
+**Replay direct Bash.** One admitted ordinary Bash request becomes one `Exec`
+with the recorded script and workdir. See the
+[Bash limits](../replay-limitations.md#harbor-conversion-limits), including the
+restriction on confirmed background launches.
+
+#### Foreground Bash stdout spill
+
+The row keeps the destination and recorded size, not the historical preview
+or an inferred exit code. See the
+[spill requirements](../replay-limitations.md#harbor-conversion-limits).
+The caller uses existing `Exec` requests to reserve a private file beside
+the destination, capture complete fresh stdout, and publish by atomic
+rename. The recorded script is one unchanged Bash argument. Stderr stays
+separate. The unary reply does not carry the file body.
+
+The caller waits for confirmed capture before it starts publication.
+The next ATIF call waits for confirmed publication. Cancellation during
+capture prevents publication. An admitted rename gets its own bounded
+context. If prepare or publication is ambiguous, the caller reports the
+outcome as unconfirmed and stops replay. It neither retries nor tries to
+remove the stage. Sandbox teardown handles that case. A rename already in
+progress may finish after the connection closes. On other failures, the
+caller attempts to remove an owned stage with a fresh bounded context.
+The producer and its descendants must leave the stage and publication path
+unchanged. Deliberate interference by a process with the same sandbox
+permissions is outside this contract.
+
+Of the spill phases, only capture carries the source sequence. The bridge
+audit keeps all helper rows without duplicate source sequences. Harbor
+timing checks their identity, order, and completeness. A valid audit
+still reports that ATIF has no recorded per-call start times. Missing or
+invalid phases can instead report an evidence gap.
+
+#### Codex wrapper lifecycle
+
+The converter stores the admitted script without running it. Go checks
+the request fields and encoded size. The caller sends one fixed `Exec` per
+wrapper with the JavaScript in stdin. The runner validates the source
+against the resolved settings. See the
+[import forms](../replay-limitations.md#codex-shell-wrappers) and the
+[runner contract](../../scripts/harbor-js-runner/README.md#wrapper-client)
+for invocation and native replies.
+
+Go binds `foreground_wrapper` to the staged plan independently of
+`covered_observer`. A plain display has one source ID and one audit row,
+without a second request for exit status. See the
+[foreground replay contract](#codex-foreground-replay-contract) for covered
+observers and timing dependencies.
+
+Standalone terminal JSON uses a `wrapper` row. It requires a fresh native
+exit. A live inner result fails and uses the runner's termination path.
+
+Only a trial with wrapper calls starts a supervisor. The Docker task image
+must supply the verified Node `v24.22.3` and Codex `0.157.1` executables,
+`runner.cjs`, and `supervisor.cjs` under `/opt/aries/codex-replay`. ARIES
+does not install them. See [trial ownership](../../scripts/harbor-js-runner/README.md#trial-ownership)
+for the sandbox user, private socket, and shutdown protocol.
+
+After caller stop and bridge release, the session closes the supervisor
+owner stream and checks for a clean join. A lost attachment does not confirm
+exit. A failed join still permits audit collection after confirmed release;
+it remains a cleanup failure. Replay must confirm sandbox removal in all
+cases. A clean join does not prove absence of all descendants before removal.
+
+#### Harbor file operations
+
+See the [file operation limits](../replay-limitations.md#harbor-conversion-limits)
+for eligible receipts, path rules, live file requirements, and size bounds.
+A verified Codex image read assumes equivalent initial benchmark filesystems,
+not file identity. It requires a complete live whole-file `ReadFile` at the
+recorded path inside the sandbox, not on the host.
+
+**Nonempty-old Edit.** The converter and preflight each check that one
+literal replacement explains the complete ordered patch in single replacement
+mode. The caller uses one fixed Bash `Exec`. It sends the path, strings, and
+patch data through stdin, not as shell syntax. The script checks the patch
+against the live replacement bytes before staging.
+
+**Empty-old Edit.** Preflight checks the exported hunk again and maps the Edit
+to ordinary `WriteFile`. The write does not require an empty live target.
+It keeps the normal target checks and atomic publication.
+
+**Codex Add File.** The converter reads the literal as data. Each added line
+contributes its exact bytes and one line feed. Preflight checks the path and byte
+count. The caller sends the path and bytes through stdin in one fixed `Exec`.
+
+**Codex Update File.** The converter exports one typed
+`update` row with the path and exact LF-terminated `before` and `after`
+text for each chunk. The single-chunk representation stays unchanged.
+Replay does not need a prior Add, a historical file snapshot, or recorded line
+numbers. A separately recorded Add remains a separate operation.
+
+Preflight shares path and text checks with Claude Edit. The caller uses
+one bounded foreground `Exec` and retains source identifiers and order.
+The script requires one exact whole-line match per chunk on the same
+live preimage. It checks chunks in order, starting each search after the
+previous match. It never searches the inserted bytes. Replay preserves
+the gaps and rejects missing, ambiguous, reversed, or overlapping
+placements before writing. It rechecks live identity and bytes.
+
+Replay writes in place once, as does the pinned Codex `0.144.1` direct
+backend. The receipt does not establish historical backend or hard-link state.
+
+#### ATIF step schedule
+
+The converter uses each trial's first dispatched step timestamp as its
+clock anchor. If that step is untimed, it uses the agent phase start when
+available. It sorts trials by anchor, then trial ID. Trials without an
+anchor, including zero-call trials, come last.
+Replay maps that schedule to the earliest selected anchor when one exists.
+Concurrency and readiness can delay admission without resetting that clock.
+
+The [Codex message prelude](#codex-foreground-replay-contract) contributes
+no timing anchor.
+
+Each trial follows step order and then the recorded call list within each
+step. Each call finishes before the next starts. A timed step uses its
+timestamp as an approximate start target, with no extra wait between calls
+in that step. An untimed or late step can start when the previous step finishes.
+When a nonempty trial finishes early, replay keeps its sandbox until the mapped
+`agent_execution.finished_at` target. There is no extra wait if the target has
+passed or no clock is available. Zero-call trials have no scheduled wait.
+ATIF does not supply per-call start times, so its per-call drift is unavailable.
+Native replay still schedules recorded bridge admission offsets and reports
+drift against those offsets.
+
+#### Harbor response comparison
+
+The [conversion limits](../replay-limitations.md#harbor-conversion-limits)
+specify comparison evidence and forms that require unchecked replay.
+`--drop-response-check` marks the source as unchecked. Preflight requires
+`replay.response_check: false` in the [profile](../configuration.md#sandbox-call-replay)
+for that source. It rejects an export that claims to be checked but lacks
+required evidence.
+
+**Request-only Harbor evidence.** The loader accepts `status: "request_only"`
+in a finalized Harbor v2 call log only when `bridge/runtime.json` has
+`response_check: false` and the profile has `replay.response_check: false`.
+It accepts supported `ReadFile` and `ReadLines` requests. The converter emits
+these rows for supported reads without completion evidence. The loader also
+accepts a Bash request without outcome fields as the last row of that
+occurrence's finalized call log. The
+[conversion limits](../replay-limitations.md#harbor-conversion-limits)
+define which final ATIF request can produce this row.
+Request-only rows prove neither historical dispatch nor completion.
+The loader keeps the normal source integrity, request, and timing checks.
+It stages ordinary replay calls without historical outcomes. It does not copy
+the source status into the replay plan or audit. Native replay, response
+comparison, and the RPC API are unchanged.
+
+Unchecked replay reports RPC and completion failures. A nonzero exit from a
+completed command is not itself a dispatch or completion failure.
+Response policy does not change source integrity, request checks, cleanup, or the
+[historical grade](#8-reused-evaluation-in-the-first-version).
+See the [result fields](../run-results.md#sandbox-call-replay-results).
+
+#### Codex foreground replay contract
+
+The [conversion limits](../replay-limitations.md#harbor-conversion-limits)
+describe the forms the converter supports today. This contract does not
+admit new wrapper, wait, receipt, or patch forms by itself.
+
+- **Sandbox effects.** Preserve exact command bytes, arguments, effects,
+  order, timing dependencies, and trial isolation. Base replay on linked
+  ATIF evidence. Do not run a Codex agent or reconstruct its planning state.
+  A failure label does not prove that no work ran or that no files changed.
+- **Output.** Unchecked replay can omit output used only for display,
+  including a JSON-escaped NUL in an output string. Checked replay can omit
+  display output only if comparison does not use it. Preserve data used
+  by later arguments or control flow. A print can evaluate an expression
+  that has a sandbox effect. Output omission does not change command
+  validation or establish a new checked wrapper form.
+- **Plans.** Omit a verified standalone plan update without a sandbox
+  effect. In an approved mixed wrapper, preserve shell arguments, sandbox
+  order, and shell failure behavior. Preserve any hook that ATIF establishes
+  as a sandbox operation. Do not omit the entire mixed wrapper.
+  Both supported plan projections keep the source call ID, outer step target,
+  next operation target, and phase end. The shell runs once and must reach
+  a fresh native exit. A live yield or launch failure is not a completed
+  shell result. A fresh nonzero exit remains a shell outcome. The output-only
+  plan-before-shell form uses the bounded foreground executor. The typed forms
+  use the existing terminal executor.
+  Replay does not infer an inner start time, add a plan delay, or simulate
+  a hypothetical plan failure. It does not infer that no unrecorded hook ran.
+  Do not remove real overlap or control dependencies. These projections do not
+  establish full-job eligibility.
+- **Foreground waits.** Keep the ATIF request ID, outer cell ID, and inner
+  shell session ID distinct. Omit an empty poll only if prior evidence
+  proves it has no effect or operational consumer. A terminal result
+  first seen on that poll does not establish prior completion. Fuse a
+  proved chain into one foreground execution only when one producer and
+  its first terminal receipt are known, all polls are empty and
+  observer-only, and order, timing dependencies, and overlap stay unchanged.
+  Termination or an operational consumer prevents fusion. Do not move the
+  terminal receipt to the producer step or force the shell to exit early.
+  Reject proved live interleaving that foreground replay cannot preserve.
+  Keep unproved chains unresolved. This is not cross-request process control.
+  The supported adjacent pair uses one `Exec`, one native start, and no
+  poll. The runner must observe native exit within the existing deadline.
+  The source record and staged plan keep both source IDs and bind the
+  observer target as a source-order bound, not a runtime timing anchor.
+  The audit uses the producer ID and sequence. There is no observer audit
+  row. Replay does not wait for the observer timestamp. The next operation
+  keeps its original target and waits for foreground completion if that
+  is later.
+  The phase end and cleanup rules do not change.
+- **Local observers.** In the verified one-item form, one wrapper owns
+  both the shell and its conditional empty observer. Only the observer's
+  display may follow it. The receipt proves neither historical exit nor
+  observer execution. Replay omits the observer and its display. It keeps
+  the original call ID, targets, phase end, and owner. It adds no ID and
+  runs only the unchanged shell to a fresh exit under the existing foreground
+  bounds. An unresolved earlier live owner still blocks projection. A control
+  proved to belong to a different owner does not itself block it. Hook checks
+  do not change.
+- **Patches.** Resolve a relative path only against evidence of the patch
+  tool's working directory. Do not use a shell workdir as a substitute.
+  Before admitting Update, Delete, or a batch, prove the exact effects,
+  their order, and what remains after partial failure. Do not drop later
+  operations or map them to the existing single Add without that proof.
+- **Message prelude.** Drop the initial system and user message-only
+  prefix from the replay projection before checking phase membership.
+  It must have no calls, observations, or sandbox operations. It contributes
+  no records, schedule entries, or timing anchor. Its timestamps cannot
+  cause phase rejection. Keep the original ATIF and the other phase checks.
+- **Independent gate.** Classify all 445 Codex trials from source evidence, not
+  converter results. Freeze the expected outcomes and ledger digest before
+  the acceptance run. Run the unchecked offline CLI separately for each
+  trial with a fresh private destination. Validate every eligible export,
+  including offline preflight. Rejecting an eligible trial is an implementation
+  gap, not a source blocker. Match each expected rejection to its first source
+  blocker. Report implementation gaps, confirmed exclusions, and unresolved
+  cases separately. Run the full-job check separately. An excluded or
+  unresolved trial requires atomic rejection without partial output. The
+  Claude gate does not change.
 
 ## 10. Open questions and deferred features
 

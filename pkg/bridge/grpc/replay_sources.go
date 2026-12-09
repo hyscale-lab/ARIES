@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
@@ -21,6 +22,7 @@ import (
 type ReplayCallStart struct {
 	Sequence    uint64
 	StartOffset time.Duration
+	stepTarget  *time.Time
 }
 
 // ReplayOccurrence describes one selected source on the shared source timeline.
@@ -29,14 +31,16 @@ type ReplayOccurrence struct {
 	LogicalTaskID string
 	StartedAt     time.Time
 	Calls         []ReplayCallStart
+	atif          *replay.ATIFSchedule
 }
 
 // ReplaySelection retains compact source evidence, not request payload plans.
-// StartedAt is the earliest recorded call start, not a replay scheduling epoch.
+// StartedAt is the earliest selected source anchor, not a replay scheduling epoch.
 type ReplaySelection struct {
 	SourceRunID       string
 	Occurrences       []ReplayOccurrence
 	StartedAt         time.Time
+	hasAnchor         bool
 	sources           []replaySelectedSource
 	benchmark         string
 	revisions         map[string]string
@@ -64,7 +68,8 @@ type replayRunIndex struct {
 		TaskID     string          `json:"task_id"`
 		Evaluation json.RawMessage `json:"evaluation"`
 	} `json:"tasks"`
-	digest [sha256.Size]byte
+	digest            [sha256.Size]byte
+	harborFieldsValid func() bool
 }
 
 func (result *replayRunIndex) occurrenceEvaluation(id string) (json.RawMessage, error) {
@@ -96,6 +101,23 @@ func readReplayRunIndex(ctx context.Context, root *os.Root) (*replayRunIndex, er
 		return nil, errors.New("replay source run result is invalid")
 	}
 	result.digest = sha256.Sum256(data)
+	// Validate the same bytes that supplied the binding, once per index.
+	result.harborFieldsValid = sync.OnceValue(func() bool {
+		fields, err := harborFields(data)
+		if err != nil {
+			return false
+		}
+		var entries []json.RawMessage
+		if json.Unmarshal(fields["tasks"], &entries) != nil {
+			return false
+		}
+		for _, entry := range entries {
+			if _, err := harborFields(entry); err != nil {
+				return false
+			}
+		}
+		return true
+	})
 	return &result, nil
 }
 
@@ -143,7 +165,6 @@ func preflightReplaySource(ctx context.Context, sourceDir string, tasks []core.T
 	}
 	selection := &ReplaySelection{SourceRunID: result.RunID, benchmark: benchmarkType, revisions: maps.Clone(revisions), maxPlanBytes: maxPlanBytes, skipResponseCheck: !mustCheckResponse}
 	seen := make(map[string]bool, len(result.Tasks))
-	hasCalls := false
 	for _, candidate := range result.Tasks {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -166,7 +187,9 @@ func preflightReplaySource(ctx context.Context, sourceDir string, tasks []core.T
 		if err := errors.Join(readErr, closeErr); err != nil {
 			return nil, err
 		}
-		var metadata replaySourceMetadata
+		var metadata struct {
+			TaskID string `json:"task_id"`
+		}
 		if err := json.Unmarshal(data, &metadata); err != nil {
 			return nil, fmt.Errorf("decode replay runtime: %w", err)
 		}
@@ -187,15 +210,15 @@ func preflightReplaySource(ctx context.Context, sourceDir string, tasks []core.T
 		if err != nil {
 			return nil, err
 		}
-		occurrence := ReplayOccurrence{SourceTaskID: plan.SourceTaskID, LogicalTaskID: task.ID, StartedAt: plan.StartedAt}
+		occurrence := ReplayOccurrence{SourceTaskID: plan.SourceTaskID, LogicalTaskID: task.ID, StartedAt: plan.StartedAt, atif: plan.ATIF}
 		for _, call := range plan.Calls {
-			occurrence.Calls = append(occurrence.Calls, ReplayCallStart{Sequence: call.Sequence, StartOffset: call.StartOffset})
+			occurrence.Calls = append(occurrence.Calls, ReplayCallStart{Sequence: call.Sequence, StartOffset: call.StartOffset, stepTarget: call.StepTargetAt})
 		}
-		if len(plan.Calls) != 0 {
-			if !hasCalls || plan.StartedAt.Before(selection.StartedAt) {
+		if len(plan.Calls) != 0 && (plan.ATIF == nil || plan.ATIF.SourceAt != nil) {
+			if !selection.hasAnchor || plan.StartedAt.Before(selection.StartedAt) {
 				selection.StartedAt = plan.StartedAt
 			}
-			hasCalls = true
+			selection.hasAnchor = true
 		}
 		selection.Occurrences = append(selection.Occurrences, occurrence)
 		selection.sources = append(selection.sources, selected)
@@ -215,8 +238,17 @@ func preflightReplaySource(ctx context.Context, sourceDir string, tasks []core.T
 			const replayOriginBytes = len(`,"replay_at":"2006-01-02T15:04:05.999999999Z"`)
 			planBytes += replayOriginBytes
 		}
+		if occurrence.atif != nil && len(occurrence.Calls) != 0 && selection.hasAnchor {
+			planBytes += encodedATIFOriginBytes(&selection.StartedAt) - encodedATIFOriginBytes(occurrence.atif.SourceAt)
+			if err := occurrence.validateATIFOffsets(ctx, selection.StartedAt); err != nil {
+				return nil, err
+			}
+		}
 		if planBytes > selection.maxPlanBytes {
 			return nil, errors.New("replay global plan exceeds the encoded byte bound")
+		}
+		if occurrence.atif != nil {
+			continue
 		}
 		if len(occurrence.Calls) != 0 {
 			selection.sources[index].offset = occurrence.StartedAt.Sub(selection.StartedAt)
@@ -259,6 +291,31 @@ func preflightReplaySource(ctx context.Context, sourceDir string, tasks []core.T
 	return selection, nil
 }
 
+func encodedATIFOriginBytes(at *time.Time) int {
+	if at == nil {
+		return 0
+	}
+	return len(`,"source_at":""`) + len(at.UTC().Format(time.RFC3339Nano))
+}
+
+func (occurrence ReplayOccurrence) validateATIFOffsets(ctx context.Context, origin time.Time) error {
+	valid := func(target time.Time) bool {
+		return origin.Add(target.Sub(origin)).Equal(target)
+	}
+	if !valid(occurrence.atif.PhaseEnd) || occurrence.Calls[0].stepTarget == nil && occurrence.atif.PhaseStart != nil && !valid(*occurrence.atif.PhaseStart) {
+		return errors.New("ATIF phase target offset is not representable")
+	}
+	for _, call := range occurrence.Calls {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if call.stepTarget != nil && !valid(*call.stepTarget) {
+			return errors.New("ATIF step target offset is not representable")
+		}
+	}
+	return nil
+}
+
 // Load reloads one bounded plan and rejects changes to finalized source evidence.
 // Call offsets and StartedAt use the shared source timeline; empty plans have no source start.
 func (selection *ReplaySelection) Load(ctx context.Context, index int) (replay.Plan, error) {
@@ -275,10 +332,17 @@ func (selection *ReplaySelection) Load(ctx context.Context, index int) (replay.P
 		return replay.Plan{}, errors.New("replay source evidence changed after preflight")
 	}
 	if len(plan.Calls) != 0 {
-		plan.StartedAt = plan.StartedAt.Add(-source.offset)
-	}
-	for callIndex := range plan.Calls {
-		plan.Calls[callIndex].StartOffset += source.offset
+		if plan.ATIF != nil {
+			if selection.hasAnchor {
+				plan.StartedAt = selection.StartedAt
+				plan.ATIF.SourceAt = new(selection.StartedAt.UTC())
+			}
+		} else {
+			plan.StartedAt = plan.StartedAt.Add(-source.offset)
+			for callIndex := range plan.Calls {
+				plan.Calls[callIndex].StartOffset += source.offset
+			}
+		}
 	}
 	if _, err := replay.EncodePlan(plan, selection.maxPlanBytes); err != nil {
 		return replay.Plan{}, err

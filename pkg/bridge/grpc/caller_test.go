@@ -8,17 +8,21 @@ import (
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"testing/synctest"
 	"time"
 
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
+	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/replay"
+	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -87,9 +91,398 @@ func expectedReplayCall(operation string, messages ...proto.Message) replay.Call
 	return call
 }
 
+func TestReplayCallsRejectsUnsupportedOriginBeforeRPC(t *testing.T) {
+	response := &sandboxv1.ExecResponse{}
+	call := expectedReplayCall("Exec", response)
+	var called atomic.Bool
+	client := replayEndpoint(t, &replayServer{exec: func(context.Context, *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+		called.Store(true)
+		return response, nil
+	}})
+	ctx, cancel := context.WithTimeout(context.Background(), replayTestDeadline)
+	defer cancel()
+	for _, origin := range []string{replay.OriginHarbor, "unknown"} {
+		plan := replay.Plan{OriginType: origin, Calls: []replay.Call{call}}
+		if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err == nil {
+			t.Errorf("unsupported origin %q was accepted", origin)
+		}
+	}
+	if called.Load() {
+		t.Error("unsupported origin sent an RPC")
+	}
+}
+
+func TestReplayHarborReadFileStream(t *testing.T) {
+	const path, body = "/app/whole.txt", "some bytes\nunterminated tail"
+	const invalid = "invalid ReadFile stream"
+	header := func(size int64, truncated bool) *sandboxv1.ReadFileResponse {
+		return &sandboxv1.ReadFileResponse{Part: &sandboxv1.ReadFileResponse_Header{
+			Header: &sandboxv1.ReadFileHeader{Size: size, Truncated: truncated},
+		}}
+	}
+	chunk := &sandboxv1.ReadFileResponse{Part: &sandboxv1.ReadFileResponse_Chunk{Chunk: []byte(body)}}
+	full := header(int64(len(body)), false)
+	for _, tc := range []struct {
+		name, want string
+		frames     []*sandboxv1.ReadFileResponse
+		code       codes.Code
+		checked    bool
+	}{
+		{name: "complete", frames: []*sandboxv1.ReadFileResponse{full, chunk}},
+		{name: "empty file", frames: []*sandboxv1.ReadFileResponse{header(0, false)}},
+		{name: "missing header", frames: []*sandboxv1.ReadFileResponse{chunk}, want: invalid},
+		{name: "late header", frames: []*sandboxv1.ReadFileResponse{chunk, full}, want: invalid},
+		{name: "duplicate header", frames: []*sandboxv1.ReadFileResponse{full, full, chunk}, want: invalid},
+		{name: "truncated", frames: []*sandboxv1.ReadFileResponse{header(int64(len(body)), true), chunk}, want: invalid},
+		{name: "missing part", frames: []*sandboxv1.ReadFileResponse{full, {}, chunk}, want: invalid},
+		{name: "short body", frames: []*sandboxv1.ReadFileResponse{full}, want: invalid},
+		{name: "long body", frames: []*sandboxv1.ReadFileResponse{full, chunk, chunk}, want: invalid},
+		{name: "negative size", frames: []*sandboxv1.ReadFileResponse{header(-int64(len(body)), false)}, want: invalid},
+		{name: "failed before header", code: codes.NotFound, want: "RPC failed (NotFound)"},
+		{name: "failed after body", frames: []*sandboxv1.ReadFileResponse{full, chunk}, code: codes.Internal, want: "RPC failed (Internal)"},
+		{name: "checked", checked: true, want: "invalid Harbor evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reached atomic.Bool
+			client := replayEndpoint(t, &replayServer{readFile: func(request *sandboxv1.ReadFileRequest, stream grpc.ServerStreamingServer[sandboxv1.ReadFileResponse]) error {
+				reached.Store(true)
+				want := &sandboxv1.ReadFileRequest{Path: path}
+				if !proto.Equal(request, want) {
+					t.Errorf("request = %v, want %v", request, want)
+				}
+				for _, frame := range tc.frames {
+					if err := stream.Send(frame); err != nil {
+						return err
+					}
+				}
+				return status.Error(tc.code, "private target detail")
+			}})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			call := replay.Call{Operation: "ReadFile", Path: path}
+			plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: !tc.checked, Calls: []replay.Call{call}}
+			err := ReplayCalls(ctx, replayTestDeadline, client, plan)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) ||
+				strings.Contains(err.Error(), "private target detail")) {
+				t.Fatalf("replay error = %v, want %q", err, tc.want)
+			}
+			if reached.Load() == tc.checked {
+				t.Fatal("unexpected ReadFile dispatch")
+			}
+		})
+	}
+}
+
+func TestReplayHarborReadLinesStream(t *testing.T) {
+	const first, limit, sequence = 75, 25, 1
+	const path, id = "/app/read.txt", "read-window"
+	const input = "sample\n"
+	const total = first + limit
+	chunkFrame := func(body string) *sandboxv1.ReadLinesResponse {
+		return &sandboxv1.ReadLinesResponse{Part: &sandboxv1.ReadLinesResponse_Chunk{Chunk: []byte(body)}}
+	}
+	summaryFrame := func(lines, size int64, newline, more bool) *sandboxv1.ReadLinesResponse {
+		return &sandboxv1.ReadLinesResponse{Part: &sandboxv1.ReadLinesResponse_Summary{
+			Summary: &sandboxv1.ReadLinesSummary{TotalLines: lines, Size: size, EndsWithNewline: newline, More: more},
+		}}
+	}
+	chunk := chunkFrame(strings.Repeat(input, limit))
+	summary := summaryFrame(total, int64(total*len(input)), true, true)
+	empty := summaryFrame(0, 0, false, false)
+	badSummary := summaryFrame(0, 0, false, true)
+	const tail = "last"
+	beforeTail := chunkFrame(strings.Repeat(input, limit-1))
+	tailFrame := chunkFrame(tail)
+	tailTotal := int64(first + limit - 2)
+	tailSummary := summaryFrame(tailTotal, tailTotal*int64(len(input))+int64(len(tail)), false, false)
+	const firstFileLine = 1
+	for _, tc := range []struct {
+		name, want string
+		frames     []*sandboxv1.ReadLinesResponse
+		code       codes.Code
+		checked    bool
+		whole      bool
+	}{
+		{name: "complete", frames: []*sandboxv1.ReadLinesResponse{chunk, summary}},
+		{name: "empty file", frames: []*sandboxv1.ReadLinesResponse{empty}},
+		{name: "out of range", frames: []*sandboxv1.ReadLinesResponse{summaryFrame(first-2, first-1, false, false)}},
+		{name: "unterminated last line", frames: []*sandboxv1.ReadLinesResponse{beforeTail, tailFrame, tailSummary}},
+		{name: "only the unterminated last line", frames: []*sandboxv1.ReadLinesResponse{
+			tailFrame, summaryFrame(first-1, first-1+int64(len(tail)), false, false),
+		}},
+		{name: "unterminated line is past the window", frames: []*sandboxv1.ReadLinesResponse{
+			chunk, summaryFrame(total-1, int64((total-1)*len(input)+len(tail)), false, false),
+		}},
+		{name: "missing unterminated line", frames: []*sandboxv1.ReadLinesResponse{beforeTail, tailSummary}, want: "invalid ReadLines stream"},
+		{name: "missing data", frames: []*sandboxv1.ReadLinesResponse{summary}, want: "invalid ReadLines stream"},
+		{name: "excess LF", frames: []*sandboxv1.ReadLinesResponse{chunk, chunkFrame(input), summary}, want: "invalid ReadLines stream"},
+		{name: "excess bytes outside window", frames: []*sandboxv1.ReadLinesResponse{chunk, summaryFrame(total, int64(len(chunk.GetChunk())), true, true)}, want: "invalid ReadLines stream"},
+		{name: "excess unterminated data", frames: []*sandboxv1.ReadLinesResponse{chunk, tailFrame, summary}, want: "invalid ReadLines stream"},
+		{name: "missing bytes in whole window", whole: true, frames: []*sandboxv1.ReadLinesResponse{
+			chunkFrame("\n"), summaryFrame(firstFileLine, int64(len(input)), true, false),
+		}, want: "invalid ReadLines stream"},
+		{name: "missing summary", frames: []*sandboxv1.ReadLinesResponse{chunk}, want: "invalid ReadLines stream"},
+		{name: "duplicate summary", frames: []*sandboxv1.ReadLinesResponse{chunk, summary, summary}, want: "invalid ReadLines stream"},
+		{name: "late chunk", frames: []*sandboxv1.ReadLinesResponse{chunk, summary, chunk}, want: "invalid ReadLines stream"},
+		{name: "missing part", frames: []*sandboxv1.ReadLinesResponse{{}, summary}, want: "invalid ReadLines stream"},
+		{name: "contradictory summary", frames: []*sandboxv1.ReadLinesResponse{badSummary}, want: "invalid ReadLines stream"},
+		{name: "failed after summary", frames: []*sandboxv1.ReadLinesResponse{chunk, summary}, code: codes.Internal, want: "RPC failed (Internal)"},
+		{name: "failed before data", code: codes.NotFound, want: "RPC failed (NotFound)"},
+		{name: "checked", checked: true, want: "invalid Harbor evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			offset := int64(first)
+			if tc.whole {
+				offset = firstFileLine
+			}
+			var reached atomic.Bool
+			client := replayEndpoint(t, &replayServer{readLines: func(request *sandboxv1.ReadLinesRequest, stream grpc.ServerStreamingServer[sandboxv1.ReadLinesResponse]) error {
+				reached.Store(true)
+				want := &sandboxv1.ReadLinesRequest{Path: path, FirstLine: offset, MaxLines: limit}
+				if !proto.Equal(request, want) {
+					t.Errorf("request = %v, want %v", request, want)
+				}
+				md, _ := metadata.FromIncomingContext(stream.Context())
+				if got := md.Get(toolCallIDKey); len(got) != 1 || got[0] != id {
+					t.Errorf("tool call ID metadata = %v", got)
+				}
+				if got := md.Get(replaySourceSequenceKey); len(got) != 1 || got[0] != strconv.Itoa(sequence) {
+					t.Errorf("source sequence metadata = %v", got)
+				}
+				for _, frame := range tc.frames {
+					if err := stream.Send(frame); err != nil {
+						return err
+					}
+				}
+				return status.Error(tc.code, "private target detail")
+			}})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			call := replay.Call{Operation: "ReadLines", Path: path, FirstLine: offset, MaxLines: limit, Sequence: sequence, ToolCallID: id}
+			plan := replay.Plan{OriginType: replay.OriginHarbor, ATIF: &replay.ATIFSchedule{}, SkipResponseCheck: !tc.checked, Calls: []replay.Call{call}}
+			err := ReplayCalls(ctx, replayTestDeadline, client, plan)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) ||
+				strings.Contains(err.Error(), "private target detail")) {
+				t.Fatalf("replay error = %v, want %q", err, tc.want)
+			}
+			if reached.Load() == tc.checked {
+				t.Fatal("unexpected ReadLines dispatch")
+			}
+		})
+	}
+}
+
+func TestReplayHarborExec(t *testing.T) {
+	const privateText = "é\n"
+	const changedExit = 7
+	const privateRPC = "private transport text"
+	for _, tc := range []struct {
+		name, source, stdout, stderr, want string
+		sourceCut, targetCut, rpcError     bool
+		exit                               int32
+	}{
+		{name: "UTF-8 and newline", source: privateText, stdout: privateText},
+		{name: "empty", source: ""},
+		{name: "newline missing", source: privateText, stdout: "é", want: "output length mismatch"},
+		{name: "content drift", source: privateText, stdout: "aé"},
+		{name: "unknown interleaving", source: privateText, stdout: "\n", stderr: "é"},
+		{name: "unknown interleaving length mismatch", source: privateText, stdout: "\n", stderr: "a", want: "output length mismatch"},
+		{name: "source truncated", source: "é", stdout: privateText, sourceCut: true},
+		{name: "target truncated", source: privateText, stdout: "é", targetCut: true},
+		{name: "both truncated exit mismatch", source: privateText, stdout: "é", sourceCut: true, targetCut: true, exit: changedExit, want: "exit code mismatch"},
+		{name: "exit mismatch", source: privateText, stdout: privateText, exit: changedExit, want: "exit code mismatch"},
+		{name: "transport error", source: privateText, rpcError: true, want: "RPC failed (Unavailable)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			call := replay.Call{Operation: "Exec", HarborOutput: &tc.source, HarborTruncated: tc.sourceCut, ExitCode: new(int32)}
+			server := &replayServer{exec: func(context.Context, *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+				if tc.rpcError {
+					return nil, status.Error(codes.Unavailable, privateRPC)
+				}
+				return &sandboxv1.ExecResponse{Stdout: []byte(tc.stdout), Stderr: []byte(tc.stderr), Truncated: tc.targetCut, ExitCode: tc.exit, Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+			}}
+			err := ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), replay.Plan{OriginType: replay.OriginHarbor, Calls: []replay.Call{call}})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), privateRPC)) {
+				t.Fatalf("caller error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestReplayHarborFinalizedOutput(t *testing.T) {
+	const sequence = 1
+	const output = "private-é\n"
+	const changed = "private-ø\n"
+	const changedExit = 7
+	for _, tc := range []struct {
+		name, source, stdout, stderr, want string
+		truncated                          bool
+		exit                               int
+	}{
+		{name: "exact", source: output, stdout: output, want: "matched"},
+		{name: "empty", want: "matched"},
+		{name: "drift", source: output, stderr: changed, want: "drifted"},
+		{name: "two streams", source: output, stdout: "private-", stderr: "é\n", want: "length_matched"},
+		{name: "length mismatch", source: output, stdout: changed + "\n", want: "length_mismatch"},
+		{name: "truncated", source: output, stdout: "private-", truncated: true, want: "inconclusive"},
+		{name: "truncated with changed exit", source: output, stdout: "private-", truncated: true, exit: changedExit, want: "exit_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := newFakeExecutor(nil)
+			target.stdout, target.stderr = []byte(tc.stdout), []byte(tc.stderr)
+			target.exitCode = tc.exit
+			manager, client, endpoint := startBridge(t, target, Options{CaptureReplay: true, OmitRawLog: true})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			plan := replay.Plan{OriginType: replay.OriginHarbor, Calls: []replay.Call{{
+				Operation: "Exec", Sequence: sequence, Script: "true", HarborOutput: &tc.source, HarborTruncated: tc.truncated, ExitCode: new(int32),
+			}}}
+			err := ReplayCalls(ctx, replayTestDeadline, client, plan)
+			if (err != nil) != (tc.want == "length_mismatch" || tc.want == "exit_mismatch") {
+				t.Fatalf("unexpected caller outcome: %v", err)
+			}
+			stop(t, manager)
+			var logs bytes.Buffer
+			logger := logrus.New()
+			logger.SetOutput(&logs)
+			results := replay.ReadResponses(endpoint.LogPaths[0], plan, logger)
+			data, err := json.Marshal(results)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if results.Status != "available" || len(results.Calls) != len(plan.Calls) || results.Calls[0].Status != tc.want {
+				t.Fatalf("results = %s, want available %q", data, tc.want)
+			}
+			if bytes.Contains(data, []byte("private-")) || bytes.Contains(data, []byte("sha256")) || bytes.Contains(logs.Bytes(), []byte("private-")) {
+				t.Fatal("Harbor diagnostics contain private evidence")
+			}
+		})
+	}
+}
+
+func TestReplayHarborFinalizedWriteWithoutRetainedBody(t *testing.T) {
+	const writeSequence = 1
+	const execSequence = writeSequence + 1
+	const path = "/app/example.txt"
+	const body = "private\fbody"
+	const output = "kept\n"
+	target := newFakeExecutor(make(fstest.MapFS))
+	target.stdout = []byte(output)
+	manager, client, endpoint := startBridge(t, target, Options{CaptureReplay: true, OmitRawLog: true})
+	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+	defer cancel()
+	sourceOutput := output
+	plan := replay.Plan{OriginType: replay.OriginHarbor, Calls: []replay.Call{
+		{Operation: "WriteFile", Sequence: writeSequence, Path: path, Body: []byte(body)},
+		{Operation: "Exec", Sequence: execSequence, Script: "true", HarborOutput: &sourceOutput, ExitCode: new(int32)},
+	}}
+	if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err != nil {
+		t.Fatal(err)
+	}
+	stop(t, manager)
+	for _, record := range readToolCalls(t, endpoint.LogPaths[0]) {
+		if record["operation_class"] == kindFileWrite && record["replay_error"] != "write-content-omitted" {
+			t.Fatal("test did not produce an omitted write body")
+		}
+	}
+	responses := replay.ReadResponses(endpoint.LogPaths[0], plan, logrus.New())
+	if responses.Status != "available" || len(responses.Calls) != len(plan.Calls) {
+		t.Fatalf("finalized responses are incomplete: %+v", responses)
+	}
+	for index, call := range responses.Calls {
+		if call.SourceSequence != plan.Calls[index].Sequence || call.Status != "matched" {
+			t.Fatalf("unexpected finalized response: %+v", call)
+		}
+	}
+}
+
+func TestReplayHarborFinalizedEdit(t *testing.T) {
+	const first = 1
+	const failedExit = 1
+	source := harborEditSource(t, "/app/file", "old", "new", false, true, []map[string]any{
+		{"old_start": first, "new_start": first, "before": "old\n", "after": "new\n"},
+	})
+	plan, err := LoadReplaySource(source, replayTask, replayBenchmark, replayRevisions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		exit int
+	}{
+		{name: "matched"},
+		{name: "operation_failed", exit: failedExit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := newFakeExecutor(nil)
+			target.exitCode = tc.exit
+			manager, client, endpoint := startBridge(t, target, Options{CaptureReplay: true, OmitRawLog: true})
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			if err := ReplayCalls(ctx, replayTestDeadline, client, plan); (err != nil) != (tc.exit != 0) {
+				t.Fatalf("unexpected caller result: %v", err)
+			}
+			stop(t, manager)
+			results := replay.ReadResponses(endpoint.LogPaths[0], plan, logrus.New())
+			if results.Status != "available" || len(results.Calls) != len(plan.Calls) || results.Calls[0].Status != tc.name {
+				t.Fatalf("finalized response = %+v, want %s", results, tc.name)
+			}
+		})
+	}
+}
+
+func TestReplayHarborAddFramedBoundAndFinalizedAudit(t *testing.T) {
+	const (
+		sequence  = 1
+		callID    = "add-fixture"
+		path      = "/app/café.txt"
+		framing   = len("\x00\x00")
+		overBound = len("\n")
+	)
+	target := newFakeExecutor(nil)
+	manager, client, endpoint := startBridge(t, target, Options{CaptureReplay: true, OmitRawLog: true})
+	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+	defer cancel()
+	inputLimit := bridgekit.MaxRecordedInputBytes
+	body := bytes.Repeat([]byte("\n"), inputLimit-len(path)-framing+overBound)
+	plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, Calls: []replay.Call{{
+		Operation: "AddFile", Sequence: sequence, ToolCallID: callID, Path: path, Body: body[:len(body)-overBound],
+	}}}
+	if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err != nil {
+		t.Fatalf("Add File at the framed bound: %v", err)
+	}
+	plan.Calls[0].Body = body
+	if err := ReplayCalls(ctx, replayTestDeadline, client, plan); err == nil || !strings.Contains(err.Error(), "Add File input exceeds the bound") {
+		t.Fatalf("Add File above the framed bound: %v", err)
+	}
+	stop(t, manager)
+	records := readToolCalls(t, endpoint.LogPaths[0])
+	if len(records) != len(plan.Calls) {
+		t.Fatalf("audit has %d calls; only the request at the bound must reach the bridge", len(records))
+	}
+	record := records[0]
+	for key, want := range map[string]any{
+		"operation_class": kindExec, "status": "completed", "grpc_code": codes.OK.String(),
+		"exit_code": float64(0), "replay_source_sequence": float64(sequence), "tool_call_id": callID,
+		"stdin_bytes": float64(inputLimit), "stdin_encoding": "binary-omitted", "replay_error": "stdin-omitted",
+	} {
+		if record[key] != want {
+			t.Errorf("audit %s = %v, want %v", key, record[key], want)
+		}
+	}
+	digest, _ := record["response_sha256"].(string)
+	size, _ := record["response_bytes"].(float64)
+	if !validReplayDigest(digest) || size <= 0 {
+		t.Fatal("finalized audit has no live Exec response fingerprint")
+	}
+}
+
 func TestReplayUncheckedKeepsRPCAndWriteFailures(t *testing.T) {
 	const path = "/app/example.txt"
-	const body = "synthetic"
+	const body = "first  \n\ncafé\n"
+	const oneByte = 1
 	const privateDetail = "private detail"
 	for _, tc := range []struct {
 		name, operation, want string
@@ -116,14 +509,28 @@ func TestReplayUncheckedKeepsRPCAndWriteFailures(t *testing.T) {
 					return &sandboxv1.ExecResponse{Reason: tc.reason}, nil
 				},
 				writeFile: func(stream grpc.ClientStreamingServer[sandboxv1.WriteFileRequest, sandboxv1.WriteFileResponse]) error {
-					for {
-						if _, err := stream.Recv(); err != nil {
-							if err != io.EOF {
-								return err
-							}
-							return stream.SendAndClose(&sandboxv1.WriteFileResponse{})
-						}
+					first, err := stream.Recv()
+					if err != nil {
+						return err
 					}
+					if header := first.GetHeader(); header.GetPath() != path || header.GetSize() != int64(len(body)) {
+						t.Error("WriteFile header differs from replay request")
+					}
+					var got []byte
+					for {
+						req, err := stream.Recv()
+						if err == io.EOF {
+							break
+						}
+						if err != nil {
+							return err
+						}
+						got = append(got, req.GetChunk()...)
+					}
+					if string(got) != body {
+						t.Error("WriteFile body differs from replay request")
+					}
+					return stream.SendAndClose(&sandboxv1.WriteFileResponse{BytesWritten: int64(len(body) - oneByte)})
 				},
 			}
 			plan := replay.Plan{SkipResponseCheck: true,
@@ -141,40 +548,87 @@ func TestReplayLegacySerializedZeroExit(t *testing.T) {
 	const script = "true"
 	const first = 0
 	const callCount = 1
-	reply := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}
-	call := expectedReplayCall("Exec", reply)
-	call.Script = script
-	encoded, err := replay.EncodePlan(replay.Plan{Calls: []replay.Call{call}}, replay.MaxPlanBytes)
-	if err != nil {
+	for _, tc := range []struct{ name, origin string }{
+		{name: "native"},
+		{name: "Harbor", origin: replay.OriginHarbor},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}
+			call := expectedReplayCall("Exec", reply)
+			if tc.origin == replay.OriginHarbor {
+				call = replay.Call{Operation: "Exec", HarborOutput: new(string), ExitCode: new(int32)}
+			}
+			call.Script = script
+			encoded, err := replay.EncodePlan(replay.Plan{OriginType: tc.origin, Calls: []replay.Call{call}}, replay.MaxPlanBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			zeroExit := []byte(`,"exit_code":0`)
+			if !bytes.Contains(encoded, zeroExit) {
+				t.Fatalf("staged plan omitted the explicit zero exit: %s", encoded)
+			}
+			// The old encoder omitted zero exits from staged plans.
+			legacy := bytes.ReplaceAll(encoded, zeroExit, nil)
+			var plan replay.Plan
+			if err := json.Unmarshal(legacy, &plan); err != nil || len(plan.Calls) != callCount || plan.Calls[first].ExitCode != nil {
+				t.Fatalf("legacy plan did not omit the exit: %v", err)
+			}
+			dispatched := make(chan string, callCount)
+			server := &replayServer{exec: func(_ context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+				dispatched <- request.GetScript()
+				return reply, nil
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			if err := ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), plan); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-dispatched:
+				if got != script {
+					t.Fatalf("dispatched %q, want %q", got, script)
+				}
+			default:
+				t.Fatal("replay did not dispatch the staged call")
+			}
+		})
+	}
+}
+
+func TestReplayHarborFinalizedOmittedWriteWithFailedReply(t *testing.T) {
+	const sequence = 1
+	const path = "/app/example.txt"
+	const body = "private\fbody"
+	target := newFakeExecutor(make(fstest.MapFS))
+	manager, _, endpoint := startBridge(t, target, Options{CaptureReplay: true, OmitRawLog: true})
+	stream := &failedWriteReply{
+		ctx: metadata.NewIncomingContext(t.Context(), metadata.Pairs(replaySourceSequenceKey, strconv.Itoa(sequence))),
+		requests: []*sandboxv1.WriteFileRequest{
+			{Part: &sandboxv1.WriteFileRequest_Header{Header: &sandboxv1.WriteFileHeader{Path: path, Size: int64(len(body))}}},
+			{Part: &sandboxv1.WriteFileRequest_Chunk{Chunk: []byte(body)}},
+		},
+	}
+	svc := &service{session: manager.active}
+	if err := svc.WriteFile(stream); err != nil {
 		t.Fatal(err)
 	}
-	zeroExit := []byte(`,"exit_code":0`)
-	if !bytes.Contains(encoded, zeroExit) {
-		t.Fatalf("staged plan omitted the explicit zero exit: %s", encoded)
+	if stream.reply.GetBytesWritten() != int64(len(body)) {
+		t.Fatal("bridge did not attempt a full write reply")
 	}
-	// The old encoder omitted zero exits from staged plans.
-	legacy := bytes.ReplaceAll(encoded, zeroExit, nil)
-	var plan replay.Plan
-	if err := json.Unmarshal(legacy, &plan); err != nil || len(plan.Calls) != callCount || plan.Calls[first].ExitCode != nil {
-		t.Fatalf("legacy plan did not omit the exit: %v", err)
+	stop(t, manager)
+	records := readToolCalls(t, endpoint.LogPaths[0])
+	if len(records) != sequence || records[0]["status"] != "completed" || records[0]["stdin_encoding"] != "binary-omitted" {
+		t.Fatal("test did not produce a completed write with omitted body")
 	}
-	dispatched := make(chan string, callCount)
-	server := &replayServer{exec: func(_ context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
-		dispatched <- request.GetScript()
-		return reply, nil
+	plan := replay.Plan{OriginType: replay.OriginHarbor, Calls: []replay.Call{
+		{Operation: "WriteFile", Sequence: sequence, Path: path, Body: []byte(body)},
 	}}
-	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
-	defer cancel()
-	if err := ReplayCalls(ctx, replayTestDeadline, replayEndpoint(t, server), plan); err != nil {
-		t.Fatal(err)
+	responses := replay.ReadResponses(endpoint.LogPaths[0], plan, logrus.New())
+	if responses.Status != "available" || len(responses.Calls) != len(plan.Calls) || responses.Calls[0].Status != "operation_failed" {
+		t.Fatalf("expected finalized response-send failure: %+v", responses)
 	}
-	select {
-	case got := <-dispatched:
-		if got != script {
-			t.Fatalf("dispatched %q, want %q", got, script)
-		}
-	default:
-		t.Fatal("replay did not dispatch the staged call")
+	if records[0]["replay_error"] != "response-send-failed" {
+		t.Fatal("bridge did not retain the response-send marker")
 	}
 }
 
@@ -665,8 +1119,223 @@ type scheduledReplayClient struct {
 	exec func(context.Context) (*sandboxv1.ExecResponse, error)
 }
 
+func TestReplayCallsUseFixedWrapperExec(t *testing.T) {
+	const script = `const r = await tools.exec_command({cmd:"printf ok",workdir:"/app"}); text(r.output);
+if (r.session_id) text((await tools.write_stdin({session_id:r.session_id, chars:""})).output);`
+	const fixed = "exec /opt/aries/codex-replay/node /opt/aries/codex-replay/runner.cjs /tmp/aries-codex-replay/trial.sock"
+	const calls = 2
+	for _, tc := range []struct {
+		name, output string
+		exit         int32
+		want         string
+	}{
+		{name: "active child", output: `{"output":["ok"],"exit_code":null}`},
+		{name: "two output strings", output: `{"output":["initial","waited"],"exit_code":0}`},
+		{name: "command failed", output: `{"output":[""],"exit_code":7}`},
+		{name: "runner failed", output: `{"error":"fixture failure"}`, exit: 1, want: "wrapper client failed"},
+		{name: "invalid reply", output: `{"output":[null],"exit_code":null}`, want: "invalid wrapper reply"},
+		{name: "empty output list", output: `{"output":[],"exit_code":null}`, want: "invalid wrapper reply"},
+		{name: "too many output strings", output: `{"output":["one","two","three"],"exit_code":0}`, want: "invalid wrapper reply"},
+		{name: "extra reply", output: `{"output":["ok"],"exit_code":null} {}`, want: "invalid wrapper reply"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent atomic.Int32
+			client := replayEndpoint(t, &replayServer{exec: func(_ context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+				sent.Add(1)
+				var input struct {
+					Script      string `json:"script"`
+					Login       *bool  `json:"login"`
+					Workdir     string `json:"workdir"`
+					NodeVersion string `json:"node_version"`
+					TimeoutMS   int64  `json:"timeout_ms"`
+					MaxOutput   int    `json:"max_output_bytes"`
+				}
+				if err := json.Unmarshal(request.Stdin, &input); err != nil || request.Script != fixed || request.Login ||
+					input.Script != script || input.Login == nil || *input.Login || input.Workdir != "/app" ||
+					input.NodeVersion != "v24.22.3" || input.TimeoutMS <= 0 || input.MaxOutput != 1<<20 {
+					t.Errorf("invalid fixed Exec or request: %+v, %+v, %v", request, input, err)
+				}
+				return &sandboxv1.ExecResponse{Stdout: []byte(tc.output + "\n"), ExitCode: tc.exit, Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+			}})
+			plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ATIF: &replay.ATIFSchedule{}}
+			for sequence := range calls {
+				plan.Calls = append(plan.Calls, replay.Call{Operation: replay.WrapperOperation, Sequence: uint64(sequence + 1),
+					Wrapper: &replay.Wrapper{Script: script, Workdir: "/app"}})
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+			defer cancel()
+			err := ReplayCalls(ctx, replayTestDeadline, client, plan)
+			if tc.want != "" {
+				const attempted = 1
+				if err == nil || !strings.Contains(err.Error(), tc.want) || sent.Load() != attempted {
+					t.Fatalf("sent %d calls, error = %v; want %s", sent.Load(), err, tc.want)
+				}
+			} else if err != nil || sent.Load() != calls {
+				t.Fatalf("sent %d calls, error = %v", sent.Load(), err)
+			}
+		})
+	}
+}
+
 func (client scheduledReplayClient) Exec(ctx context.Context, _ *sandboxv1.ExecRequest, _ ...grpc.CallOption) (*sandboxv1.ExecResponse, error) {
 	return client.exec(ctx)
+}
+
+type foregroundReplayClient struct {
+	sandboxv1.SandboxClient
+	exec func(context.Context, *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error)
+}
+
+func (client foregroundReplayClient) Exec(ctx context.Context, request *sandboxv1.ExecRequest, _ ...grpc.CallOption) (*sandboxv1.ExecResponse, error) {
+	return client.exec(ctx, request)
+}
+
+const foregroundTerminalReply = `{"output":["{\"chunk_id\":\"abc123\",\"wall_time_seconds\":0.125,\"exit_code\":7,\"original_token_count\":0,\"output\":\"\"}"],"exit_code":7}`
+
+func TestReplayForegroundWrapperGatesNextCallAndKeepsAuditIdentity(t *testing.T) {
+	const step = time.Second
+	const nextTarget = step + step
+	const lateExit = nextTarget + step
+	const phaseEnd = lateExit + step
+	const callTimeout = phaseEnd
+	const producerID, observerID, nextID = "producer", "observer", "next"
+	const producerSequence, nextSequence = 1, 2
+	const fixed = "exec /opt/aries/codex-replay/node /opt/aries/codex-replay/runner.cjs /tmp/aries-codex-replay/trial.sock"
+	const terminal = foregroundTerminalReply
+	for _, tc := range []struct {
+		name, reply string
+		elapsed     time.Duration
+		wantErr     string
+		plain       bool
+	}{
+		{"early exit", terminal, 0, "", false},
+		{"late exit", terminal, lateExit, "", false},
+		{"pair no native exit", `{"output":["sample"],"exit_code":null}`, lateExit, "invalid wrapper reply", false},
+		{"client exit only", `{"output":["sample"],"exit_code":0}`, lateExit, "invalid wrapper reply", false},
+		{"contradictory exit", strings.Replace(terminal, `"exit_code":7}`, `"exit_code":0}`, 1), lateExit, "invalid wrapper reply", false},
+		{"deadline", terminal, callTimeout + step, "context deadline exceeded", false},
+		{"plain fresh nonzero exit", `{"output":["sample"],"exit_code":7}`, lateExit, "", true},
+		{"plain no native exit", `{"output":["sample"],"exit_code":null}`, lateExit, "invalid wrapper reply", true},
+		{"plain non-string", `{"output":[null],"exit_code":0}`, 0, "invalid wrapper reply", true},
+		{"plain unsafe exit", `{"output":[""],"exit_code":9007199254740992}`, 0, "invalid wrapper reply", true},
+		{"plain deadline", `{"output":[""],"exit_code":0}`, callTimeout + step, "context deadline exceeded", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				origin := time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), phaseEnd+callTimeout)
+				defer cancel()
+				plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true,
+					ATIF: &replay.ATIFSchedule{SourceAt: &origin, PhaseEnd: origin.Add(phaseEnd)},
+					Calls: []replay.Call{
+						{Operation: replay.WrapperOperation, Sequence: producerSequence, ToolCallID: producerID, StepTargetAt: &origin, Foreground: true,
+							Wrapper:         &replay.Wrapper{Script: harborForegroundFixture, Workdir: "/app"},
+							CoveredObserver: &replay.CoveredObserver{ToolCallID: observerID, StepTargetAt: origin.Add(step)}},
+						{Operation: "Exec", Sequence: nextSequence, ToolCallID: nextID, StepTargetAt: new(origin.Add(nextTarget))},
+					}}
+				source := harborForegroundFixture
+				if tc.plain {
+					source = harborWrapperFixture
+					plan.Calls[0].Wrapper.Script = source
+					plan.Calls[0].CoveredObserver = nil
+				}
+				var sent atomic.Int32
+				client := foregroundReplayClient{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+					md, _ := metadata.FromOutgoingContext(ctx)
+					id := strings.Join(md.Get(toolCallIDKey), ",")
+					seq := strings.Join(md.Get(replaySourceSequenceKey), ",")
+					switch sent.Add(1) {
+					case producerSequence:
+						var input struct {
+							Script     string `json:"script"`
+							Foreground bool   `json:"foreground"`
+						}
+						if err := json.Unmarshal(request.Stdin, &input); err != nil || !input.Foreground ||
+							input.Script != source || request.Script != fixed ||
+							id != producerID || seq != strconv.Itoa(producerSequence) || time.Since(origin) != 0 {
+							t.Errorf("producer dispatch changed: %s/%s %+v %v", id, seq, input, err)
+						}
+						select {
+						case <-time.After(tc.elapsed):
+							return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED, Stdout: []byte(tc.reply)}, nil
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					case nextSequence:
+						if tc.wantErr != "" || id != nextID || seq != strconv.Itoa(nextSequence) ||
+							time.Since(origin) != max(nextTarget, tc.elapsed) {
+							t.Errorf("unexpected next dispatch: %s/%s at %v", id, seq, time.Since(origin))
+						}
+					default:
+						t.Error("unexpected observer or additional dispatch")
+					}
+					return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+				}}
+				err := ReplayCalls(ctx, callTimeout, client, plan)
+				if tc.wantErr != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.wantErr) || sent.Load() != producerSequence {
+						t.Fatalf("dispatch count/error = %d/%v; want one call and %s", sent.Load(), err, tc.wantErr)
+					}
+				} else if err != nil || sent.Load() != nextSequence || time.Since(origin) != phaseEnd {
+					t.Fatalf("dispatch count/error/time = %d/%v/%v", sent.Load(), err, time.Since(origin))
+				}
+			})
+		})
+	}
+}
+
+func TestReplayForegroundWrapperWritesOnlyProducerAuditRow(t *testing.T) {
+	for _, mode := range []string{"structured", "plain"} {
+		t.Run(mode, func(t *testing.T) {
+			testReplayForegroundAudit(t, mode == "plain")
+		})
+	}
+}
+
+func testReplayForegroundAudit(t *testing.T, plain bool) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "tool-calls.jsonl")
+	structured, err := bridgekit.OpenAuditFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit := bridgekit.NewAuditWriter(structured, nil)
+	target := newFakeExecutor(nil)
+	target.stdout = []byte(foregroundTerminalReply)
+	server := service{session: &bridgeSession{
+		sandbox: target, sandboxID: "synthetic-sandbox", serveCtx: t.Context(), audit: audit, captureReplay: true,
+	}}
+	client := foregroundReplayClient{exec: func(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
+		out, _ := metadata.FromOutgoingContext(ctx)
+		return server.Exec(metadata.NewIncomingContext(ctx, out), request)
+	}}
+	at := time.Now()
+	const producerID, observerID, sequence = "producer", "observer", 1
+	plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true,
+		ATIF: &replay.ATIFSchedule{SourceAt: &at, PhaseEnd: at},
+		Calls: []replay.Call{{
+			Operation: replay.WrapperOperation, Sequence: sequence, ToolCallID: producerID, StepTargetAt: &at, Foreground: true,
+			Wrapper:         &replay.Wrapper{Script: harborForegroundFixture, Workdir: "/app"},
+			CoveredObserver: &replay.CoveredObserver{ToolCallID: observerID, StepTargetAt: at},
+		}}}
+	if plain {
+		target.stdout = []byte(`{"output":["sample"],"exit_code":7}`)
+		plan.Calls[0].Wrapper.Script = harborWrapperFixture
+		plan.Calls[0].CoveredObserver = nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), replayTestDeadline)
+	err = ReplayCalls(ctx, replayTestDeadline, client, plan)
+	cancel()
+	cleanup, done := context.WithTimeout(context.Background(), replayTestDeadline)
+	defer done()
+	if err := errors.Join(err, audit.SealAndWait(cleanup)); err != nil {
+		t.Fatal(err)
+	}
+	rows := readToolCalls(t, file)
+	if len(rows) != len(plan.Calls) || rows[0]["tool_call_id"] != producerID ||
+		rows[0]["replay_source_sequence"] != float64(sequence) || rows[0]["operation_class"] != kindExec {
+		t.Fatalf("audit does not map one physical Exec to the bound producer: %+v", rows)
+	}
 }
 
 func TestReplayCallsShareOriginAcrossDelayedCallers(t *testing.T) {
@@ -749,6 +1418,125 @@ func TestReplayCallsCancelSharedFutureSchedule(t *testing.T) {
 			t.Fatalf("shared schedule cancellation = %v", err)
 		}
 	})
+}
+
+func TestATIFCallersSerializeWithoutShiftingSharedTargets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const step = time.Second
+		const firstSequence = 1
+		const secondSequence = firstSequence + 1
+		const slow = 2 * step
+		const lastTarget = slow + slow
+		const phaseEnd = lastTarget + step
+		const callTimeout = slow + step
+		started := time.Now()
+		origin := started.Round(0)
+		ctx, cancel := context.WithTimeout(t.Context(), phaseEnd+callTimeout)
+		defer cancel()
+		tests := []struct {
+			name          string
+			targets       []*time.Time
+			phaseStart    *time.Time
+			ready, finish time.Duration
+			launches      []time.Duration
+			firstDuration time.Duration
+		}{
+			{name: "ordered", targets: []*time.Time{&origin, nil, &origin, new(origin.Add(lastTarget))}, launches: []time.Duration{0, slow, slow + step, lastTarget}, firstDuration: slow, finish: phaseEnd},
+			{name: "concurrent fallback", targets: []*time.Time{nil}, phaseStart: new(origin.Add(step)), launches: []time.Duration{step}, finish: phaseEnd},
+			{name: "late caller", targets: []*time.Time{&origin}, ready: phaseEnd + step, launches: []time.Duration{phaseEnd + step}, finish: phaseEnd + step},
+			{name: "empty", finish: 0},
+		}
+		done := make(chan struct{}, len(tests))
+		for _, tc := range tests {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				plan := replay.Plan{OriginType: replay.OriginHarbor, SkipResponseCheck: true, ReplayAt: &origin,
+					ATIF: &replay.ATIFSchedule{SourceAt: &origin, PhaseStart: tc.phaseStart, PhaseEnd: origin.Add(phaseEnd)}}
+				for index, target := range tc.targets {
+					plan.Calls = append(plan.Calls, replay.Call{Operation: "Exec", Sequence: uint64(index + firstSequence), StepTargetAt: target})
+				}
+				data, err := replay.EncodePlan(plan, replay.MaxPlanBytes)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var staged replay.Plan
+				if err := json.Unmarshal(data, &staged); err != nil {
+					t.Error(err)
+					return
+				}
+				client := scheduledReplayClient{exec: func(ctx context.Context) (*sandboxv1.ExecResponse, error) {
+					md, _ := metadata.FromOutgoingContext(ctx)
+					sequence, err := strconv.Atoi(md.Get(replaySourceSequenceKey)[0])
+					if err != nil {
+						return nil, err
+					}
+					if elapsed, want := time.Since(started), tc.launches[sequence-firstSequence]; elapsed != want {
+						t.Errorf("%s call %d launched at %s, want %s", tc.name, sequence, elapsed, want)
+					}
+					if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > callTimeout {
+						t.Errorf("%s call %d lost its deadline", tc.name, sequence)
+					}
+					if sequence == firstSequence && tc.firstDuration > 0 {
+						<-time.After(tc.firstDuration)
+					} else if sequence == secondSequence {
+						<-time.After(step)
+					}
+					return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+				}}
+				<-time.After(tc.ready)
+				if err := ReplayCalls(ctx, callTimeout, client, staged); err != nil {
+					t.Errorf("%s: %v", tc.name, err)
+				}
+				if elapsed := time.Since(started); elapsed != tc.finish {
+					t.Errorf("%s finished at %s, want %s", tc.name, elapsed, tc.finish)
+				}
+			}()
+		}
+		for range tests {
+			<-done
+		}
+	})
+}
+
+func TestATIFCallerStopsOnDeadlineOrPhaseCancellation(t *testing.T) {
+	for _, inCall := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			const step = time.Second
+			const phaseDuration = step + step
+			started := time.Now()
+			origin := started.Round(0)
+			ctx, cancel := context.WithTimeout(t.Context(), phaseDuration+step)
+			defer cancel()
+			call := replay.Call{Operation: "Exec", HarborOutput: new(""), ExitCode: new(int32)}
+			plan := replay.Plan{OriginType: replay.OriginHarbor, Calls: []replay.Call{call}, ReplayAt: &origin,
+				ATIF: &replay.ATIFSchedule{SourceAt: &origin, PhaseEnd: origin.Add(phaseDuration)}}
+			want := error(context.Canceled)
+			if inCall {
+				want = context.DeadlineExceeded
+				plan.Calls = append(plan.Calls, call)
+			} else {
+				go func() {
+					<-time.After(step)
+					cancel()
+				}()
+			}
+			launches := 0
+			client := scheduledReplayClient{exec: func(ctx context.Context) (*sandboxv1.ExecResponse, error) {
+				launches++
+				if inCall {
+					<-ctx.Done()
+					return nil, status.Error(codes.DeadlineExceeded, "deadline")
+				}
+				return &sandboxv1.ExecResponse{Reason: sandboxv1.Reason_REASON_COMPLETED}, nil
+			}}
+			err := ReplayCalls(ctx, step, client, plan)
+			const oneLaunch = 1
+			if !errors.Is(err, want) || time.Since(started) != step || launches != oneLaunch {
+				t.Fatalf("stop returned %v after %s with %d launches, want %v at %s with one launch", err, time.Since(started), launches, want, step)
+			}
+		})
+	}
 }
 
 func TestReplayCallsRequireDeadlineAndSkipEmptyTrace(t *testing.T) {

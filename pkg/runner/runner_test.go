@@ -1671,6 +1671,35 @@ func TestReplayEmptyTracePreservesSourceEvaluationWithoutVerifier(t *testing.T) 
 	}
 }
 
+func TestReplayEmptyHarborResultHasNoCallEvidence(t *testing.T) {
+	for _, skip := range []bool{false, true} {
+		rig, caller, plan := newReplayRig(t, core.Evaluation{Status: core.StatusUnavailable})
+		plan.OriginType, plan.SkipResponseCheck = replay.OriginHarbor, skip
+		rig.runner.loadSource = func(context.Context) (replay.Plan, error) { return plan, nil }
+		rig.runner.bridge = &timingFinalizingBridge{
+			fakeBridge: rig.bridge,
+			path:       filepath.Join(t.TempDir(), "tool-calls.jsonl"),
+			data:       []byte{},
+		}
+		result, err := rig.runner.Run(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := result.Tasks[0]
+		responseStatus := "available"
+		if skip {
+			responseStatus = "skipped"
+		}
+		if task.Replay.Status != core.StatusSucceeded || task.Replay.Error != "" ||
+			task.Isolation.Status != core.StatusConfirmed || task.Cleanup.Status != core.StatusSucceeded ||
+			task.Replay.Timing.Status != "available" || len(task.Replay.Timing.Calls) != 0 ||
+			len(task.Replay.Responses.Calls) != 0 ||
+			task.Replay.Responses.Status != responseStatus || !reflect.DeepEqual(plan, caller.plan) {
+			t.Fatalf("unexpected task result: %+v", task.Replay)
+		}
+	}
+}
+
 func TestReplayFailedSandboxPreparationBlocksCalls(t *testing.T) {
 	const firstReplaySequence = 1
 	call := replay.Call{Sequence: firstReplaySequence, Operation: "Stat", Path: "/target"}

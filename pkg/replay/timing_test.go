@@ -18,6 +18,29 @@ import (
 
 const timingFixtureStart = "2026-11-05T12:00:00Z"
 
+func TestATIFTimingHasNoPerCallDrift(t *testing.T) {
+	const sequence = 1
+	const otherSequence = sequence + 1
+	for _, tc := range []struct {
+		name, want string
+		fields     map[string]any
+	}{
+		{name: "valid audit", want: "ATIF has no recorded per-call start times", fields: map[string]any{"replay_source_sequence": sequence}},
+		{name: "missing sequence", want: "replay bridge audit has missing source sequence", fields: map[string]any{}},
+		{name: "incorrect sequence", want: "replay bridge audit has an unknown source sequence", fields: map[string]any{"replay_source_sequence": otherSequence}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.fields["started_at"] = timingFixtureStart
+			path := writeTimingAudit(t, tc.fields)
+			plan := Plan{OriginType: OriginHarbor, ATIF: &ATIFSchedule{}, Calls: []Call{{Sequence: sequence}}}
+			timing := ReadTiming(path, plan)
+			if timing.Status != "unavailable" || timing.Reason != tc.want || len(timing.Calls) != 0 {
+				t.Fatalf("timing = %+v, want unavailable with reason %q and no drift", timing, tc.want)
+			}
+		})
+	}
+}
+
 func writeTimingAudit(t *testing.T, records ...map[string]any) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tool-calls.jsonl")
