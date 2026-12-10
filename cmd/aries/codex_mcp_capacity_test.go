@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func bulkDigest(i int) string {
 // Run a second MCP client in the same private harness network namespace.
 // Only this fixture binary and sentinel are staged; no task or bridge access
 // settings change. Require one exact run-owned harness before the transfer.
-func runBulkProbe(ctx context.Context, cfg config.Config, runID string) error {
+func runHarnessProbe(ctx context.Context, cfg config.Config, runID, test, parent, evidence string) error {
 	var list, execute []string
 	d := cfg.Harness.Deployment
 	switch d.Backend {
@@ -60,7 +61,7 @@ func runBulkProbe(ctx context.Context, cfg config.Config, runID string) error {
 	if d.Backend == "kubernetes" {
 		execute = append(execute, "--")
 	}
-	execute = append(execute, "/bin/sh", "-c", `set -eu; umask 077; printf HARNESS_ONLY >/tmp/c6-input; cat >/run/aries/c6-test; chmod 500 /run/aries/c6-test; ARIES_C6_INSIDE=1 exec /run/aries/c6-test -test.run '^TestCodexMCPBulkClient$' -test.v`)
+	execute = append(execute, "/bin/sh", "-c", `set -eu; umask 077; printf HARNESS_ONLY >/tmp/c6-input; cat >/run/aries/c6-test; chmod 500 /run/aries/c6-test; ARIES_C6_INSIDE=1 ARIES_C6_PARENT="$2" exec /run/aries/c6-test -test.run "^$1$" -test.v`, "probe", test, parent)
 	command := exec.CommandContext(ctx, execute[0], execute[1:]...)
 	path, err := os.Executable()
 	if err != nil {
@@ -73,10 +74,10 @@ func runBulkProbe(ctx context.Context, cfg config.Config, runID string) error {
 	defer file.Close()
 	command.Stdin = file
 	out, err = command.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "--- PASS: TestCodexMCPBulkClient") {
-		return fmt.Errorf("harness capacity client: %v: %s", err, out)
+	if err != nil || !strings.Contains(string(out), "--- PASS: "+test+" ") {
+		return fmt.Errorf("harness probe %s: %v: %s", test, err, out)
 	}
-	return nil
+	return os.WriteFile(filepath.Join(evidence, test+".log"), out, 0600)
 }
 
 func TestCodexMCPBulkClient(t *testing.T) {

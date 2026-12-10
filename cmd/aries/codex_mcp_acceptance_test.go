@@ -30,6 +30,14 @@ import (
 // Only the benchmark and Responses endpoint are fixtures. The binary must
 // run from the repository root, beside the production helper executables.
 func TestManagedCodexMCP(t *testing.T) {
+	runManagedCodexMCP(t, false)
+}
+
+func TestManagedCodexMCPLiveRevocation(t *testing.T) {
+	runManagedCodexMCP(t, true)
+}
+
+func runManagedCodexMCP(t *testing.T, lifecycle bool) {
 	source := os.Getenv("ARIES_C6_PROFILE")
 	if source == "" {
 		t.Skip("set ARIES_C6_PROFILE for managed Docker or Kubernetes acceptance")
@@ -52,10 +60,30 @@ func TestManagedCodexMCP(t *testing.T) {
 	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
 		t.Fatal("ARIES_C6_FIXTURE_IP must be a host interface address reachable from the harness")
 	}
-	runID := make(chan string, 1)
+	runReady := make(chan struct{})
+	var runID string
+	probe := func(ctx context.Context, test, parent string) error {
+		select {
+		case <-runReady:
+			return runHarnessProbe(ctx, cfg, runID, test, parent, output)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	var model scriptedResponses
-	model.probe = func(ctx context.Context) error { return runBulkProbe(ctx, cfg, <-runID) }
+	model.probe = func(ctx context.Context) error {
+		return probe(ctx, "TestCodexMCPBulkClient", "")
+	}
 	model.evidence = output
+	wiring := commandWiring()
+	if lifecycle {
+		model.probe = nil
+		model.disconnect = func(ctx context.Context, parent string) error {
+			return probe(ctx, "TestCodexMCPDisconnectClient", parent)
+		}
+		model.revoke = captureGrant(&wiring)
+		checkAfterAdapterLoss(&wiring, &model, func(ctx context.Context) error { return probe(ctx, "TestCodexMCPAfterAdapterLoss", "") })
+	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(model.serve))
 	server.Listener.Close()
 	server.Listener, err = net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
@@ -92,19 +120,24 @@ func TestManagedCodexMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("ARIES_C6_DUMMY_KEY", "local-c6-only-placeholder")
-	wiring := commandWiring()
 	wiring.SetupBenchmark = func(context.Context, config.Config) error { return nil }
 	wiring.LoadBenchmark = func(_ context.Context, _ config.Config, root string, _ []string, _ func(string) ([]byte, bool)) (app.PreparedBenchmark, error) {
-		runID <- filepath.Base(root)
+		runID = filepath.Base(root)
+		close(runReady)
 		b := probeBenchmark{core.Task{ID: "c6-probe", Instruction: "Complete the probe.", Timeout: 4 * time.Minute, Environment: core.Environment{
 			Image: cfg.Versions.Codex.Image, Workdir: "/tmp", ExecUser: "65532:65532", MemoryMB: 512,
-		}}}
+		}}, lifecycle}
 		return app.PreparedBenchmark{Tasks: []core.Task{b.task}, NewOccurrence: func(_, id string) (runner.Benchmark, error) { b.task.ID = id; return b, nil }}, nil
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	if err := app.Run(ctx, profilePath, os.Stdout, app.Dependencies{Wiring: wiring}); err != nil {
-		t.Fatal(err)
+	runErr := app.Run(ctx, profilePath, os.Stdout, app.Dependencies{Wiring: wiring})
+	server.Close()
+	if runErr != nil && (!lifecycle || model.revoked.Load() == nil || !model.refused.Load()) {
+		t.Fatalf("Runner: %v", runErr)
+	}
+	if lifecycle && runErr == nil {
+		t.Fatal("Runner succeeded after live revocation")
 	}
 	resultPaths, err := filepath.Glob(filepath.Join(output, "*", "run-result.json"))
 	if err != nil || len(resultPaths) != 1 {
@@ -118,26 +151,37 @@ func TestManagedCodexMCP(t *testing.T) {
 	if err := json.Unmarshal(content, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Tasks) != 1 || result.Infrastructure == nil || result.Infrastructure.Cleanup.Status != core.StatusSucceeded {
+	if len(result.Tasks) != 1 || result.Infrastructure == nil || result.Infrastructure.Error != "" || result.Infrastructure.Cleanup.Status != core.StatusSucceeded {
 		t.Fatalf("shared cleanup or task count: %s", resultPaths[0])
 	}
 	task := result.Tasks[0]
+	if lifecycle {
+		checkLiveRevocation(t, task, &model)
+		return
+	}
 	if task.Error != "" || !task.Isolation.HarnessStopped || !task.Isolation.BridgeRevoked || task.Cleanup.Status != core.StatusSucceeded || task.Evaluation.Score != 1 || task.Harness.FinalResponse != "C6_PARENT_DONE" || !model.childDone.Load() {
 		t.Fatalf("managed acceptance failed: %s", resultPaths[0])
 	}
 	checkProbeAudit(t, task.ToolLogPaths)
 }
 
-type probeBenchmark struct{ task core.Task }
+type probeBenchmark struct {
+	task      core.Task
+	lifecycle bool
+}
 
 func (b probeBenchmark) Tasks(context.Context) ([]core.Task, error) { return []core.Task{b.task}, nil }
 func (probeBenchmark) PrepareSandbox(ctx context.Context, _ core.Task, s runner.Sandbox) error {
 	return probeCommand(ctx, s, `set -eu; printf 'TASK_ONLY\nSECOND\n' >/tmp/c6-input; chmod 0644 /tmp/c6-input; printf OLD >/tmp/c6-target; chown 65532:65532 /tmp/c6-target; ln /tmp/c6-target /tmp/c6-old; mkdir -m 700 /tmp/c6-private; touch /tmp/c6-private/file`)
 }
-func (probeBenchmark) Evaluate(ctx context.Context, _ core.Task, s runner.Sandbox, _ runner.EvaluationSandboxes) (core.Evaluation, error) {
-	err := probeCommand(ctx, s, `set -eu; test "$(cat /tmp/c6-target)" = NEW; test "$(cat /tmp/c6-old)" = OLD; sha256sum -c <<'END'
-`+bulkDigest(len(bulkSizes)-1)+`  /tmp/!!!
-END`)
+func (b probeBenchmark) Evaluate(ctx context.Context, _ core.Task, s runner.Sandbox, _ runner.EvaluationSandboxes) (core.Evaluation, error) {
+	script := `set -eu; test "$(cat /tmp/c6-target)" = NEW; test "$(cat /tmp/c6-old)" = OLD; sha256sum -c <<'END'
+` + bulkDigest(len(bulkSizes)-1) + `  /tmp/!!!
+END`
+	if b.lifecycle {
+		script = `set -eu; test "$(cat /tmp/c6-parent)" = live; test "$(cat /tmp/c6-child)" = child; test ! -e /tmp/c6-fallback`
+	}
+	err := probeCommand(ctx, s, script)
 	if err != nil {
 		return core.Evaluation{}, err
 	}
@@ -155,10 +199,14 @@ func probeCommand(ctx context.Context, s runner.Sandbox, script string) error {
 }
 
 type scriptedResponses struct {
-	turn      atomic.Int32
-	childDone atomic.Bool
-	probe     func(context.Context) error
-	evidence  string
+	turn       atomic.Int32
+	childDone  atomic.Bool
+	probe      func(context.Context) error
+	disconnect func(context.Context, string) error
+	revoke     func(context.Context) error
+	revoked    atomic.Pointer[time.Time]
+	refused    atomic.Bool
+	evidence   string
 }
 type probeTool struct {
 	Name  string
@@ -213,7 +261,7 @@ func (m *scriptedResponses) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := m.turn.Add(1)
-	if n == 1 {
+	if n == 1 && m.probe != nil {
 		if err := m.probe(r.Context()); err != nil {
 			_ = os.WriteFile(filepath.Join(m.evidence, "probe-error.txt"), []byte(err.Error()), 0600)
 			http.Error(w, "capacity probe failed", 400)
@@ -280,6 +328,37 @@ func (m *scriptedResponses) serve(w http.ResponseWriter, r *http.Request) {
 		return map[string]string{"type": "function_call", "namespace": ns, "name": name, "call_id": id, "arguments": string(encoded)}
 	}
 	item := func() any {
+		if m.revoke != nil {
+			start, ok := outputs["live-parent"]
+			if !ok && n == 1 {
+				return call("mcp__task", "Exec", "live-parent", map[string]any{"script": `read x && printf '%s\n' "$x" >> /tmp/c6-parent && printf ACK; read y`, "yield_ms": 0})
+			}
+			match := probeSession.FindStringSubmatch(start)
+			if match == nil {
+				return nil
+			}
+			if n == 2 {
+				if err := m.disconnect(r.Context(), match[1]); err != nil {
+					_ = os.WriteFile(filepath.Join(m.evidence, "probe-error.txt"), []byte(err.Error()), 0600)
+					return nil
+				}
+				return call("mcp__task", "Exec", "live-continue", map[string]any{"session_id": match[1], "stdin": "live\n", "yield_ms": 5000})
+			}
+			if n == 3 && strings.Contains(outputs["live-continue"], "ACK") && strings.Contains(outputs["live-continue"], match[1]) {
+				// Revocation terminates the adapter and its native child. The HTTP
+				// request can disappear before the managed Stop finishes.
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+				defer cancel()
+				started := time.Now()
+				if err := m.revoke(ctx); err != nil {
+					_ = os.WriteFile(filepath.Join(m.evidence, "probe-error.txt"), []byte(err.Error()), 0600)
+					return nil
+				}
+				m.revoked.Store(&started)
+				return call("", "exec_command", "excluded-native", map[string]string{"cmd": "touch /tmp/c6-fallback"})
+			}
+			return nil
+		}
 		if !child && !spawned {
 			return call("collaboration", "spawn_agent", "spawn", map[string]string{"task_name": "probe", "message": "Run the child probe.", "fork_turns": "none"})
 		}
