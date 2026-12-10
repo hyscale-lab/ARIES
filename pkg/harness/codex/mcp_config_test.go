@@ -12,9 +12,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
+	adapter "github.com/hyscale-lab/aries/pkg/harness/codex/mcp"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 func TestNativeMCPCatalog(t *testing.T) {
@@ -32,7 +38,7 @@ func TestNativeMCPCatalog(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(version)) != "codex-cli "+supportedVersion {
 		t.Fatalf("unexpected Codex version: %s (%v)", version, err)
 	}
-	for _, model := range []string{"fixture", "gpt-6-astra", "unavailable", "child-unavailable"} {
+	for _, model := range []string{"fixture", "gpt-6-astra", "adapter", "unavailable", "child-unavailable"} {
 		t.Run(model, func(t *testing.T) { runNativeCatalog(t, binary, model) })
 	}
 }
@@ -43,12 +49,42 @@ type catalogTool struct {
 	Tools       []catalogTool
 }
 
+type catalogSandbox struct {
+	pb.SandboxClient
+	t     *testing.T
+	calls *atomic.Int32
+	seen  sync.Map
+}
+
+func (s *catalogSandbox) Stat(ctx context.Context, r *pb.StatRequest, _ ...grpc.CallOption) (*pb.StatResponse, error) {
+	md, _ := metadata.FromOutgoingContext(ctx)
+	expected := map[string]string{"/task/child": "probe-stat-42", "/task/parent": "root-stat-17"}
+	if ids := md.Get("aries-tool-call-id"); expected[r.Path] == "" || !slices.Equal(ids, []string{expected[r.Path]}) {
+		s.t.Errorf("native Stat: path=%q id=%v", r.Path, ids)
+	}
+	if _, duplicate := s.seen.LoadOrStore(r.Path, true); duplicate {
+		s.t.Errorf("duplicate native Stat: %q", r.Path)
+	}
+	s.calls.Add(1)
+	return &pb.StatResponse{Exists: true, Size: 42133, Type: pb.FileType_FILE_TYPE_REGULAR}, nil
+}
+
 func runNativeCatalog(t *testing.T, binary, model string) {
 	var calls, responses, unavailableStatCalls atomic.Int32
 	var parentSeen, childSeen atomic.Bool
+	realAdapter := model == "adapter" || model == "child-unavailable"
+	task := adapter.NewHandler(&catalogSandbox{t: t, calls: &calls})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/mcp":
+			if realAdapter && (model == "adapter" || responses.Load() == 0) {
+				task.ServeHTTP(w, r)
+				return
+			}
+			if r.Method != http.MethodPost {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			var body struct {
 				ID     json.RawMessage
 				Method string
@@ -126,20 +162,21 @@ func runNativeCatalog(t *testing.T, binary, model string) {
 				spawned = spawned || i.Name == "spawn_agent"
 				out := string(i.Output)
 				spawnFailed = spawnFailed || (strings.Contains(out, "collab spawn failed") && strings.Contains(out, "required MCP servers failed to initialize"))
-				statResult = statResult || strings.Contains(out, "MCP_RESULT")
+				statResult = statResult || strings.Contains(out, "MCP_RESULT") || (realAdapter && strings.Contains(out, "42133"))
 				statFailed = statFailed || (i.Type == "function_call_output" && strings.Contains(out, "HTTP 503: fixture Stat unavailable"))
 				codeHostMissing = codeHostMissing || (i.Type == "custom_tool_call_output" && strings.Contains(out, "failed to spawn code-mode host") && strings.Contains(out, "No such file or directory"))
 				shellRejected = shellRejected || strings.Contains(out, "unsupported call: exec_command")
 				patchRejected = patchRejected || strings.Contains(out, "unsupported call: apply_patch")
 			}
-			checkNativeCatalog(t, body.Tools, model == "gpt-6-astra")
+			checkNativeCatalog(t, body.Tools, model == "gpt-6-astra", !realAdapter)
 			var item any = map[string]any{"type": "message", "id": "m", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "OK"}}}
-			call := func(ns, name, args string) {
+			call := func(ns, name, args string) map[string]string {
 				f := map[string]string{"type": "function_call", "call_id": fmt.Sprintf("call%d", n), "name": name, "arguments": args}
 				if ns != "" {
 					f["namespace"] = ns
 				}
 				item = f
+				return f
 			}
 			switch {
 			case !child && !spawned:
@@ -149,12 +186,16 @@ func runNativeCatalog(t *testing.T, binary, model string) {
 					t.Error("child started without required MCP")
 				}
 				if !statFailed {
-					call("mcp__task", "Stat", "{}")
+					call("mcp__task", "Stat", `{"path":"/task/file"}`)
 				} else {
 					parentSeen.Store(true)
 				}
 			case !statResult:
-				call("mcp__task", "Stat", "{}")
+				if child {
+					call("mcp__task", "Stat", `{"path":"/task/child"}`)["call_id"] = "probe-stat-42"
+				} else {
+					call("mcp__task", "Stat", `{"path":"/task/parent"}`)["call_id"] = "root-stat-17"
+				}
 			case model == "gpt-6-astra" && !codeHostMissing:
 				// ARIES stages the CLI without the code-mode host. The advertised
 				// custom tool must return the host error in each thread.
@@ -222,7 +263,7 @@ func runNativeCatalog(t *testing.T, binary, model string) {
 	}
 }
 
-func checkNativeCatalog(t *testing.T, tools []catalogTool, wantCodeMode bool) {
+func checkNativeCatalog(t *testing.T, tools []catalogTool, wantCodeMode, wantExec bool) {
 	t.Helper()
 	var task []string
 	var codeMode, nestedClock bool
@@ -259,7 +300,11 @@ func checkNativeCatalog(t *testing.T, tools []catalogTool, wantCodeMode bool) {
 		t.Errorf("functions.exec=%t nested clock=%t, want code mode=%t", codeMode, nestedClock, wantCodeMode)
 	}
 	slices.Sort(task)
-	if !slices.Equal(task, []string{"Exec", "ReadFile", "ReadLines", "Stat", "WriteFile"}) {
+	want := []string{"ReadFile", "ReadLines", "Stat", "WriteFile"}
+	if wantExec {
+		want = append([]string{"Exec"}, want...)
+	}
+	if !slices.Equal(task, want) {
 		t.Errorf("task tools: %v", task)
 	}
 }

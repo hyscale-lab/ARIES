@@ -366,7 +366,7 @@ func (svc *service) WriteFile(stream grpc.ClientStreamingServer[sandboxv1.WriteF
 	if err != nil {
 		return err
 	}
-	sink := newSink(nil, true)
+	sink := newSink(nil, !svc.session.digestOnlyWrites)
 	recv := func() (*sandboxv1.WriteFileRequest, error) {
 		message, err := stream.Recv()
 		return message, call.streamErr(err)
@@ -437,10 +437,15 @@ func (call *fileCall) recordFile(sink *contentSink, truncated bool, duration int
 		}
 		if kind == kindFileWrite {
 			record.StdinBytes, raw.StdinBytes = sink.count, sink.count
-			record.Stdin, record.StdinEncoding = session.describeInput(sink.kept.Bytes(), sink.count)
-			raw.Stdin = sink.kept.Bytes()
-			if !sink.keep {
-				raw.Stdin = []byte(sizeOmitted(sink.count))
+			if session.digestOnlyWrites {
+				record.Stdin, record.StdinEncoding = "[write payload not retained]", "digest-only"
+				raw.Stdin = []byte(record.Stdin)
+			} else {
+				record.Stdin, record.StdinEncoding = session.describeInput(sink.kept.Bytes(), sink.count)
+				raw.Stdin = sink.kept.Bytes()
+				if !sink.keep {
+					raw.Stdin = []byte(sizeOmitted(sink.count))
+				}
 			}
 		} else {
 			record.StdoutBytes, raw.ReadBytes = sink.count, sink.count

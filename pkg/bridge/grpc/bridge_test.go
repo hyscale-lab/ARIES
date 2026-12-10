@@ -211,21 +211,28 @@ func TestRevokedSessionRefusesEveryRPC(t *testing.T) {
 // TestFailedAuditRefusesEveryRPC pins that after the audit latches an error,
 // no call reaches the sandbox, because the call could not be recorded.
 func TestFailedAuditRefusesEveryRPC(t *testing.T) {
-	executor := newFakeExecutor(nil)
-	manager, client, _ := startBridge(t, executor, Options{})
-	auditErr := errors.New("audit failed in test")
-	manager.active.audit.Latch(auditErr)
+	for _, mode := range []struct {
+		name       string
+		digestOnly bool
+	}{{"payload", false}, {"digest", true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			executor := newFakeExecutor(nil)
+			manager, client, _ := startBridge(t, executor, Options{DigestOnlyWrites: mode.digestOnly})
+			auditErr := errors.New("audit failed in test")
+			manager.active.audit.Latch(auditErr)
 
-	for name, err := range callEveryRPC(client) {
-		if status.Code(err) != codes.Unavailable {
-			t.Fatalf("%s after an audit failure = %v, want Unavailable", name, err)
-		}
-	}
-	if commands, _, fileOps := executor.snapshot(); len(commands) != 0 || fileOps != 0 {
-		t.Fatalf("a call reached the sandbox after an audit failure: %d commands, %d file operations", len(commands), fileOps)
-	}
-	if err := manager.Stop(context.Background()); !errors.Is(err, auditErr) {
-		t.Fatalf("Stop() error = %v, want the audit error", err)
+			for name, err := range callEveryRPC(client) {
+				if status.Code(err) != codes.Unavailable {
+					t.Fatalf("%s after an audit failure = %v, want Unavailable", name, err)
+				}
+			}
+			if commands, _, fileOps := executor.snapshot(); len(commands) != 0 || fileOps != 0 {
+				t.Fatalf("a call reached the sandbox after an audit failure: %d commands, %d file operations", len(commands), fileOps)
+			}
+			if err := manager.Stop(context.Background()); !errors.Is(err, auditErr) {
+				t.Fatalf("Stop() error = %v, want the audit error", err)
+			}
+		})
 	}
 }
 
