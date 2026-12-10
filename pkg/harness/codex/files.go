@@ -44,9 +44,13 @@ func (manager *Manager) runtimeArchive(active *harness.Occurrence, configuration
 		}
 	}
 	// The session stages its helper copy read-only, as for OpenClaw.
-	helper, err := privatefiles.Read(active.Endpoint.ClientSourceFile, 0o555)
+	helperLimit := int64(privatefiles.MaxPrivateFileBytes)
+	if manager.taskMCP {
+		helperLimit = 64 << 20 // Same bound as the managed bridge's client staging.
+	}
+	helper, err := privatefiles.ReadBounded(active.Endpoint.ClientSourceFile, 0o555, helperLimit)
 	if err != nil {
-		return nil, fmt.Errorf("read Codex SSH helper: %w", err)
+		return nil, fmt.Errorf("read Codex bridge client: %w", err)
 	}
 	binary, err := readStaticExecutable(manager.codexSource)
 	if err != nil {
@@ -56,7 +60,7 @@ func (manager *Manager) runtimeArchive(active *harness.Occurrence, configuration
 		configPath: {Content: configuration, Mode: 0o600}, environmentsPath: {Content: environments, Mode: 0o600},
 		modelKeyPath:     {Content: active.Credentials.Get("model"), Mode: 0o600},
 		agentWrapperPath: {Content: agentWrapperScript(active.Model.APIKeyEnv), Mode: 0o500},
-		codexPath:        {Content: binary, Mode: 0o500}, clientPath: {Content: helper, Mode: 0o500},
+		codexPath:        {Content: binary, Mode: 0o500}, active.Endpoint.ClientCommand: {Content: helper, Mode: 0o500},
 	}
 	directories := map[string]int64{"run/aries": 0o700, "run/aries/codex": 0o700, "run/aries/codex/home": 0o700}
 	if len(caBundle) != 0 {

@@ -226,6 +226,26 @@ func TestHarnessStagesSeparateContainerWithoutModelCredentialMetadata(t *testing
 	}
 }
 
+func TestHarnessRunsTaskAdapterForGRPCGrant(t *testing.T) {
+	manager, fake, request, _ := testManager(t, Options{TaskMCP: true})
+	if err := manager.Start(t.Context(), request); err == nil || len(fake.calls) != 0 {
+		t.Fatal("MCP profile accepted an SSH grant")
+	}
+	request.Endpoint.Protocol = "grpc"
+	request.Endpoint.ClientCommand = "/run/aries/codex/aries-codex-mcp"
+	if err := manager.Start(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Stop(t.Context())
+	if _, err := manager.Run(t.Context(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	last := fake.commands[len(fake.commands)-1]
+	if last.Path != request.Endpoint.ClientCommand || len(last.Args) < 2 || !slices.Equal(last.Args[:2], []string{"run", request.Endpoint.Address}) {
+		t.Fatalf("run command: %#v", last)
+	}
+}
+
 func TestStartRejectsUnconfirmedIsolationBeforeStart(t *testing.T) {
 	manager, fake, request, _ := testManager(t)
 	fake.validateErr = errors.New("deployment no-new-privileges is not enabled")
@@ -237,6 +257,25 @@ func TestStartRejectsUnconfirmedIsolationBeforeStart(t *testing.T) {
 	}
 	if !fake.removed {
 		t.Fatal("unconfirmed runtime was not rolled back")
+	}
+}
+
+func TestMCPReadinessFailureRetainsUnconfirmedRuntime(t *testing.T) {
+	manager, fake, request, _ := testManager(t, Options{TaskMCP: true})
+	request.Endpoint.Protocol, request.Endpoint.ClientCommand = "grpc", mcpClientPath
+	fake.exit, fake.refuseRemoval = 1, true
+	if err := manager.Start(t.Context(), request); err == nil || !strings.Contains(err.Error(), "readiness check failed") {
+		t.Fatalf("readiness failure: %v", err)
+	}
+	if _, err := manager.Run(t.Context(), "test"); err == nil {
+		t.Fatal("partial startup allowed a turn")
+	}
+	if err := manager.Stop(t.Context()); err == nil || fake.removed {
+		t.Fatal("unconfirmed stop released ownership")
+	}
+	fake.refuseRemoval = false
+	if err := manager.Stop(t.Context()); err != nil || !fake.removed {
+		t.Fatalf("cleanup retry: %v", err)
 	}
 }
 

@@ -59,7 +59,7 @@ func ServeChild(ctx context.Context, c managed.LaunchConfig, logger *logrus.Logg
 	if err != nil {
 		return err
 	}
-	return managed.Serve(ctx, managed.ServeOptions{Config: c, Backend: backend, NewNative: native})
+	return managed.Serve(ctx, managed.ServeOptions{Config: c, Backend: backend, NewNative: native, TaskUserReads: c.BridgeType == "codex-grpc"})
 }
 
 // newNative makes one host key per child process: every SSH listener of the
@@ -91,8 +91,8 @@ func newNative(c managed.LaunchConfig, logger *logrus.Logger) (func(string, stri
 				return nil, err
 			}
 			return &dsh.Manager{Manager: manager}, nil
-		case "hermes-grpc":
-			return grpcbridge.New(grpcbridge.Options{SandboxID: sandboxID, ResolveListen: options.ResolveListen, OutputDir: outputDir, Logger: logger, OmitRawLog: options.OmitRawLog})
+		case "hermes-grpc", "codex-grpc":
+			return grpcbridge.New(grpcbridge.Options{SandboxID: sandboxID, ResolveListen: options.ResolveListen, OutputDir: outputDir, Logger: logger, OmitRawLog: options.OmitRawLog, DigestOnlyWrites: c.BridgeType == "codex-grpc"})
 		default:
 			return nil, errors.New("unsupported bridge protocol")
 		}

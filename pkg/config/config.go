@@ -885,9 +885,13 @@ func (c *Config) validate() error {
 	if c.Harness.Type == "codex" && c.Runtime.Backend != "openai" && c.Runtime.Backend != "sglang" {
 		return errors.New("Codex requires runtime.backend openai or sglang with Responses API support")
 	}
-	// Codex's executor staging and per-call exec have run only on Docker.
-	if c.Harness.Type == "codex" && (c.Harness.Deployment.Backend != "docker" || c.Sandbox.Deployment.Backend != "docker" || c.Bridge.Deployment.Backend != "docker") {
-		return errors.New("Codex is supported only with the docker deployment backend")
+	if c.Harness.Type == "codex" && c.Harness.Deployment.Backend != "docker" {
+		if c.Bridge.Type != "codex-grpc" {
+			return errors.New("Codex is supported only with the docker deployment backend for SSH")
+		}
+		if c.Harness.Deployment.Backend != "kubernetes" {
+			return errors.New("codex-grpc requires Docker or Kubernetes")
+		}
 	}
 	if c.Harness.Type == "dsh" && c.Runtime.Backend != "deepseek" && c.Model.ReasoningEffort != "" {
 		return errors.New("DSH does not support OpenAI-compatible reasoning effort")

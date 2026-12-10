@@ -1099,9 +1099,10 @@ Changing the main agent's generation settings does not change FACT requests.
 - `harness.voice_transcribe`: see the [voice guide](voice_mode.md).
 - `harness.codex.executable`: the pinned static Codex CLI, relative to the
   profile; required for `harness.type: "codex"`, which pairs with
-  `bridge.type: "codex-ssh"` and the Docker deployment backend. `versions.codex`
+  `bridge.type: "codex-ssh"` on Docker or `"codex-grpc"` on Docker and Kubernetes. `versions.codex`
   pins its image and CLI version.
   See the [Codex guide](codex.md).
 - `bridge.retain_raw_log`: defaults to false. Enabling it retains sensitive,
   replayable tool-call input in `<transport>_raw.log` (`ssh_raw.log` or
   `grpc_raw.log`); see [run artifacts](run-results.md#bridge-evidence).
+  `codex-grpc` records write byte counts and SHA-256 digests even when raw logging is enabled. It does not retain write bodies.

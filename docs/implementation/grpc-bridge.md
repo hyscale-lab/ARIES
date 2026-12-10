@@ -1,7 +1,7 @@
 # gRPC bridge implementation
 
 The gRPC transport implements the [ToolBridge contract](../design/bridge.md)
-for runs with `bridge.type: "hermes-grpc"`. It is the second transport of the
+for runs with `bridge.type: "hermes-grpc"` or `"codex-grpc"`. It is the second transport of the
 shared tool bridge, beside [SSH](ssh-bridges.md). One transport serves a whole
 run; see [transports](../design/bridge.md#transports).
 
@@ -17,6 +17,8 @@ reaches it through the execution backend of the run, the Docker Engine API or
 `kubectl exec` on Kubernetes. The ARIES Hermes plugin calls the gRPC
 transport in the Hermes process; see
 [Hermes over gRPC](harnesses.md#hermes-over-grpc).
+For [Codex task MCP](../codex.md#task-mcp), the client runs in the harness.
+The managed bridge uses task-user reads and digest-only write evidence on that route.
 
 ## Origin
 

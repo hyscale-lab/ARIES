@@ -15,6 +15,9 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
+// LoopbackPort is private to one managed harness container or pod.
+const LoopbackPort = 18791
+
 // NewHandler serves Streamable HTTP at /mcp. The caller owns the listener and client.
 func NewHandler(client pb.SandboxClient) http.Handler {
 	return newHandler(client, new(sync.Map))

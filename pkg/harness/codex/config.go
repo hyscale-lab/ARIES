@@ -25,6 +25,7 @@ const (
 	modelKeyPath     = stagedRoot + "/codex/model.key"
 	agentWrapperPath = stagedRoot + "/codex/run-agent"
 	clientPath       = stagedRoot + "/codex/aries-codex-ssh"
+	mcpClientPath    = stagedRoot + "/codex/aries-codex-mcp"
 )
 
 // proactiveDelegationText is Codex 0.157.1's bundled proactive multi-agent
@@ -140,13 +141,17 @@ func validateEndpoint(endpoint core.ToolEndpoint) error {
 	if endpoint.Protocol != "ssh" || endpoint.Username != "aries" {
 		return errors.New("Codex requires a task-local SSH endpoint")
 	}
+	if endpoint.ClientCommand != clientPath || endpoint.ClientSourceFile == "" {
+		return errors.New("Codex requires the bridge's staged SSH helper")
+	}
+	return validateAddressAndWorkdir(endpoint)
+}
+
+func validateAddressAndWorkdir(endpoint core.ToolEndpoint) error {
 	host, port, err := net.SplitHostPort(endpoint.Address)
 	portNumber, portErr := strconv.Atoi(port)
 	if err != nil || !core.ValidEndpointHost(host) || portErr != nil || portNumber < 1 || portNumber > 65535 {
-		return errors.New("Codex SSH address must include a valid host and port")
-	}
-	if endpoint.ClientCommand != clientPath || endpoint.ClientSourceFile == "" {
-		return errors.New("Codex requires the bridge's staged SSH helper")
+		return errors.New("Codex bridge address must include a valid host and port")
 	}
 	if !path.IsAbs(endpoint.Workdir) || path.Clean(endpoint.Workdir) != endpoint.Workdir || strings.ContainsFunc(endpoint.Workdir, unicode.IsControl) || endpoint.Workdir == stagedRoot || strings.HasPrefix(endpoint.Workdir, stagedRoot+"/") {
 		return errors.New("Codex task workdir must be a clean absolute path outside its private runtime")

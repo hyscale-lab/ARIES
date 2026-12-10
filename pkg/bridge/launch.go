@@ -31,7 +31,7 @@ func transportOf(bridgeType string) string {
 	switch bridgeType {
 	case "hermes-ssh", "openclaw-ssh", "dsh-ssh":
 		return "ssh"
-	case "hermes-grpc":
+	case "hermes-grpc", "codex-grpc":
 		return "grpc"
 	}
 	return ""

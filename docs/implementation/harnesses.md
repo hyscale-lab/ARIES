@@ -268,7 +268,11 @@ stderr, and placeholder-only TOML are private artifacts. After the turn, the
 harness copies Codex's native session rollouts out of the still-running runtime
 through the deployment archive operation.
 
-The pinned `environments.toml` selects only the bridge-backed environment
+With `codex-grpc`, `environments.toml` disables all execution environments.
+The required task MCP adapter runs in the harness for one Codex invocation.
+See [task MCP](../codex.md#task-mcp) for tool semantics and cleanup.
+
+With `codex-ssh`, the pinned `environments.toml` selects only the bridge-backed environment
 (`include_local = false`) and spawns the staged `aries-codex-ssh` helper with
 the endpoint address. The helper gives each executor call its own SSH exec, so
 shell and filesystem operations use Codex's native executor inside the task

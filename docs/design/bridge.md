@@ -110,7 +110,7 @@ native factories and optional client staging.
 A transport is the wire between a harness and the tool bridge for tool calls.
 One transport serves a whole run. `bridge.type` selects it in
 [child wiring](../../internal/app/wiring/bridge/child.go):
-`openclaw-ssh` and `hermes-ssh` select SSH, and `hermes-grpc` selects gRPC
+`openclaw-ssh` and `hermes-ssh` select SSH. `hermes-grpc` and `codex-grpc` select gRPC
 ([`transportOf`](../../pkg/bridge/launch.go)). The run service rejects a
 registered endpoint whose transport is not the run's transport, and gives the
 harness an endpoint with that transport as its protocol
