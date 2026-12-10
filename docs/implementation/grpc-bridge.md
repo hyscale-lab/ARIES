@@ -81,9 +81,9 @@ with the control API. The service has five procedures:
   `Accepted` before dispatch. Admission does not prove
   launch. The bridge runs `/bin/bash -c SCRIPT` (or `/bin/bash -l -c SCRIPT`)
   in the task workdir as the task user. Separate streams can run concurrently.
-  Send more `Stdin` in order. `CloseStdin` delivers pipe EOF and leaves controls
+  Send more `Stdin` in order. `CloseStdin` closes the input pipe and leaves controls
   open. Repeating it has no effect; later stdin is an error. Half-close ends
-  all client messages and delivers pipe EOF. For a terminal, half-close sends
+  all client messages and closes the input pipe. For a terminal, half-close sends
   no terminal byte, and explicit `CloseStdin` is invalid.
   `Output` carries stdout, stderr, or merged terminal bytes. `Finished` follows
   the last output and reports the backend exit code, reason, and truncation.
@@ -186,8 +186,8 @@ reports its real result.
   are limited to 64 KiB each and 16 MiB in total including initial input.
   Excess input ends the RPC with `RESOURCE_EXHAUSTED`. Previously accepted
   bytes may already have reached the command. Input validation and interrupt
-  refusal continue when the backend stops reading stdin. Pipe EOF follows all
-  accepted input bytes. A workdir that is not
+  refusal continue when the backend stops reading stdin. The command reads all
+  accepted input bytes before it sees the end of the pipe. A workdir that is not
   shell-neutral gives `FAILED_PRECONDITION` before dispatch.
 - The bridge sends up to 16 MiB per output source in chunks of at most 64 KiB.
   It counts all observed bytes and marks truncation if it drops bytes. Docker
@@ -238,7 +238,7 @@ it during cleanup. No executable is copied into the harness for this
 transport.
 
 A foreground command sends `Start` and half-closes. Hermes drains output
-through its cancellable process handle. It returns stdout followed by stderr
+through its process handle, which supports cancellation. It returns stdout followed by stderr
 when `Finished` and clean RPC completion arrive. Truncation adds a notice.
 A transport or backend error returns 255. A timeout cancels only this stream.
 

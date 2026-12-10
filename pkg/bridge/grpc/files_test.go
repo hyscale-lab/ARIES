@@ -422,13 +422,19 @@ func TestClientCancelMidStreamStillConfirmsRevocation(t *testing.T) {
 // confirm the release. The record keeps the error.
 func TestTargetErrorDuringCancellationDoesNotFailRevocation(t *testing.T) {
 	executor := newFakeExecutor(nil)
+	hookStarted := make(chan struct{})
 	executor.writeHook = func(ctx context.Context) error {
+		close(hookStarted)
 		<-ctx.Done()
 		return errors.New("rename not confirmed")
 	}
 	manager, client, endpoint := startBridge(t, executor, Options{})
 	go func() { _, _ = writeFile(client, "/new", 1, []byte("x")) }()
-	waitForFileOps(executor, 1)
+	select {
+	case <-hookStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("target did not reach the write hook")
+	}
 	if err := manager.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop() = %v, want confirmed revocation", err)
 	}
