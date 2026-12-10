@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +22,7 @@ import (
 	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	adapter "github.com/hyscale-lab/aries/pkg/harness/codex/mcp"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -56,6 +59,41 @@ type catalogSandbox struct {
 	seen  sync.Map
 }
 
+type catalogExec struct {
+	pb.UnimplementedSandboxServer
+	t      *testing.T
+	starts atomic.Int32
+}
+
+func (s *catalogExec) Exec(stream pb.Sandbox_ExecServer) error {
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	md, _ := metadata.FromIncomingContext(stream.Context())
+	if first.GetStart().GetScript() != "read input" || !slices.Equal(md.Get("aries-tool-call-id"), []string{"root-exec-31"}) {
+		s.t.Errorf("unexpected Exec: %v %v", first, md)
+	}
+	s.starts.Add(1)
+	if err := stream.Send(&pb.ExecEvent{Part: &pb.ExecEvent_Accepted{Accepted: &pb.Accepted{}}}); err != nil {
+		return err
+	}
+	input, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	if string(input.GetStdin().GetData()) != "native input" {
+		s.t.Errorf("stdin: %v", input)
+	}
+	if _, err := stream.Recv(); err != io.EOF {
+		return fmt.Errorf("expected EOF: %v", err)
+	}
+	if err := stream.Send(&pb.ExecEvent{Part: &pb.ExecEvent_Output{Output: &pb.Output{Source: pb.OutputSource_OUTPUT_SOURCE_STDOUT, Data: []byte("NATIVE_EXEC_DONE")}}}); err != nil {
+		return err
+	}
+	return stream.Send(&pb.ExecEvent{Part: &pb.ExecEvent_Finished{Finished: &pb.Finished{ExitCode: 7, Reason: pb.Reason_REASON_COMPLETED}}})
+}
+
 func (s *catalogSandbox) Stat(ctx context.Context, r *pb.StatRequest, _ ...grpc.CallOption) (*pb.StatResponse, error) {
 	md, _ := metadata.FromOutgoingContext(ctx)
 	expected := map[string]string{"/task/child": "probe-stat-42", "/task/parent": "root-stat-17"}
@@ -73,7 +111,26 @@ func runNativeCatalog(t *testing.T, binary, model string) {
 	var calls, responses, unavailableStatCalls atomic.Int32
 	var parentSeen, childSeen atomic.Bool
 	realAdapter := model == "adapter" || model == "child-unavailable"
-	task := adapter.NewHandler(&catalogSandbox{t: t, calls: &calls})
+	sandbox := &catalogSandbox{t: t, calls: &calls}
+	backend := &catalogExec{t: t}
+	if model == "adapter" {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rpc := grpc.NewServer()
+		pb.RegisterSandboxServer(rpc, backend)
+		go rpc.Serve(listener)
+		defer rpc.Stop()
+		conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		sandbox.SandboxClient = pb.NewSandboxClient(conn)
+	}
+	task := adapter.NewHandler(sandbox)
+	idPattern := regexp.MustCompile(`session_id[^A-Z2-7]+([A-Z2-7]{26})`)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/mcp":
@@ -154,13 +211,18 @@ func runNativeCatalog(t *testing.T, binary, model string) {
 				return
 			}
 			var child, spawned, spawnFailed, statResult, shellRejected, patchRejected, childDone bool
-			var statFailed, codeHostMissing bool
+			var statFailed, codeHostMissing, execDone bool
+			var commandID string
 			for _, i := range body.Input {
 				body.Tools = append(body.Tools, i.Tools...)
 				child = child || i.Recipient == "/root/probe"
 				childDone = childDone || (i.Type == "agent_message" && i.Recipient == "/root")
 				spawned = spawned || i.Name == "spawn_agent"
 				out := string(i.Output)
+				if match := idPattern.FindStringSubmatch(out); match != nil {
+					commandID = match[1]
+				}
+				execDone = execDone || strings.Contains(out, "NATIVE_EXEC_DONE")
 				spawnFailed = spawnFailed || (strings.Contains(out, "collab spawn failed") && strings.Contains(out, "required MCP servers failed to initialize"))
 				statResult = statResult || strings.Contains(out, "MCP_RESULT") || (realAdapter && strings.Contains(out, "42133"))
 				statFailed = statFailed || (i.Type == "function_call_output" && strings.Contains(out, "HTTP 503: fixture Stat unavailable"))
@@ -168,7 +230,7 @@ func runNativeCatalog(t *testing.T, binary, model string) {
 				shellRejected = shellRejected || strings.Contains(out, "unsupported call: exec_command")
 				patchRejected = patchRejected || strings.Contains(out, "unsupported call: apply_patch")
 			}
-			checkNativeCatalog(t, body.Tools, model == "gpt-6-astra", !realAdapter)
+			checkNativeCatalog(t, body.Tools, model == "gpt-6-astra")
 			var item any = map[string]any{"type": "message", "id": "m", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "OK"}}}
 			call := func(ns, name, args string) map[string]string {
 				f := map[string]string{"type": "function_call", "call_id": fmt.Sprintf("call%d", n), "name": name, "arguments": args}
@@ -195,6 +257,12 @@ func runNativeCatalog(t *testing.T, binary, model string) {
 					call("mcp__task", "Stat", `{"path":"/task/child"}`)["call_id"] = "probe-stat-42"
 				} else {
 					call("mcp__task", "Stat", `{"path":"/task/parent"}`)["call_id"] = "root-stat-17"
+				}
+			case model == "adapter" && !child && !execDone:
+				if commandID == "" {
+					call("mcp__task", "Exec", `{"script":"read input","yield_ms":0}`)["call_id"] = "root-exec-31"
+				} else {
+					call("mcp__task", "Exec", fmt.Sprintf(`{"session_id":%q,"stdin":"native input","close_stdin":true}`, commandID))
 				}
 			case model == "gpt-6-astra" && !codeHostMissing:
 				// ARIES stages the CLI without the code-mode host. The advertised
@@ -261,9 +329,12 @@ func runNativeCatalog(t *testing.T, binary, model string) {
 	if err != nil || !parentSeen.Load() || !childSeen.Load() || calls.Load() != 2 {
 		t.Fatalf("parent=%v child=%v calls=%d: %v\n%s", parentSeen.Load(), childSeen.Load(), calls.Load(), err, output)
 	}
+	if model == "adapter" && backend.starts.Load() != 1 {
+		t.Fatalf("Exec dispatches: %d", backend.starts.Load())
+	}
 }
 
-func checkNativeCatalog(t *testing.T, tools []catalogTool, wantCodeMode, wantExec bool) {
+func checkNativeCatalog(t *testing.T, tools []catalogTool, wantCodeMode bool) {
 	t.Helper()
 	var task []string
 	var codeMode, nestedClock bool
@@ -300,10 +371,7 @@ func checkNativeCatalog(t *testing.T, tools []catalogTool, wantCodeMode, wantExe
 		t.Errorf("functions.exec=%t nested clock=%t, want code mode=%t", codeMode, nestedClock, wantCodeMode)
 	}
 	slices.Sort(task)
-	want := []string{"ReadFile", "ReadLines", "Stat", "WriteFile"}
-	if wantExec {
-		want = append([]string{"Exec"}, want...)
-	}
+	want := []string{"Exec", "ReadFile", "ReadLines", "Stat", "WriteFile"}
 	if !slices.Equal(task, want) {
 		t.Errorf("task tools: %v", task)
 	}
