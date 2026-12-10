@@ -1,7 +1,7 @@
 # Codex with a Responses API model server
 
 ARIES supports the unmodified Codex CLI `0.157.1` as a text harness paired
-with `codex-ssh`. This version's experimental native remote executor carries
+with `codex-grpc` or `codex-ssh`. With SSH, the experimental native remote executor carries
 shell and filesystem tools over SSH into the task container. The harness and
 evaluator therefore operate on the same task files, with the usual harness
 stop and bridge revocation gates before evaluation.
@@ -12,7 +12,7 @@ the deterministic integration test implies no live model result.
 
 ## Prepare the pinned CLI
 
-Linux, Docker, and the normal ARIES build prerequisites are required. Use the
+Use Linux, the selected deployment backend, and the normal ARIES build prerequisites. Use the
 official static musl binary matching both the host and task-image architecture.
 For `linux/amd64`, run from the ARIES repository:
 
@@ -31,8 +31,8 @@ make build
 
 The checksum above identifies the archive used for validation. ARIES rejects
 scripts, dynamic executables, symlinks, and a staged CLI that reports a
-different version. `make build` also builds the static `aries-codex-ssh`
-client; keep it beside `bin/aries`, and build the bridge image with
+different version. `make build` also builds the static `aries-codex-ssh` and
+`aries-codex-mcp` clients. Keep them beside `bin/aries`, and build the Docker bridge image with
 `make bridge-image`.
 The version and base image are declared in `configs/versions.json`.
 For HTTPS endpoints, ARIES stages the host's public X.509 CA bundle into the
@@ -43,15 +43,16 @@ install packages into the image or disable TLS verification.
 
 ## Configure and run
 
-Edit `profiles/codex-tb2-fix-git-openai.json`:
+For required task MCP, use `profiles/codex-grpc-tb2-fix-git-openai.json` or its `profiles/kubernetes/` counterpart.
+For SSH, use `profiles/codex-tb2-fix-git-openai.json`. Set the following values:
 
 - Set `model.base_url` to a `/v1` endpoint reachable from the harness container.
   Host-loopback `127.0.0.1` refers to the container itself.
 - Set `model.id` to the exact served model ID and export the credential under
   `model.api_key_env` (`MODEL_API_KEY` in the example). For an unauthenticated
   local server, use a non-secret placeholder if the server accepts one.
-- Keep `harness.type: "codex"` paired with `bridge.type: "codex-ssh"`. Codex
-  runs only on the Docker deployment backend; a Kubernetes profile is rejected.
+- Keep `harness.type: "codex"` paired with the selected bridge. SSH requires Docker.
+  For Kubernetes MCP, use the [Kubernetes bridge image with kubectl](../k8s/README.md) and set deployment options for your cluster.
   `harness.codex.executable` is relative to the profile file. Optionally set
   `model.context_length` to the model's actual window.
 
@@ -63,6 +64,21 @@ rejects the native DeepSeek backend, `max_tokens`, `temperature`, voice, web,
 MCP, and compaction settings. `model.reasoning_effort` is sent unchanged
 (`off` becomes `none`); Codex's own `ultra` and `persistent` selections are
 not accepted.
+
+### Task MCP
+
+`codex-grpc` uses a required HTTP MCP server on private harness loopback.
+Parent and child agents have no native task execution environment. Both receive
+`Stat`, `ReadFile`, `ReadLines`, `WriteFile`, and `Exec`. The adapter disables catalog caching.
+Each file operation uses its typed bridge procedure and the task user's file access.
+`WriteFile` replaces files atomically. Its audit records the call ID, byte count, and SHA-256 digest.
+A yielded `Exec` returns a session ID for later input or polling on the same command stream.
+
+At startup the harness checks the task gRPC connection and completes an MCP handshake over private loopback.
+At run time the adapter binds again, connects to the same grant, and serves MCP before launching Codex.
+The adapter closes its transport and exits with Codex. Bridge disconnect stops the turn.
+Runner removes the harness and requires confirmed bridge revocation and sealed evidence before evaluation.
+The SSH helper and task-side Codex executable are unnecessary for this profile.
 
 ### Sub-agents
 
@@ -81,7 +97,7 @@ byte-identical to the pinned source.
 
 `harness.subagents.max_concurrent` maps to
 `agents.max_concurrent_threads_per_session` and counts children. Children
-inherit the parent model and use the same bridge-backed environment, so
+inherit the parent model and access the same task grant, so
 their tool calls are bridge records like the parent's.
 
 ```sh
@@ -94,7 +110,7 @@ model. During a run, ARIES keeps the model credential in the harness only;
 task commands do not receive it. The task image must support the selected
 Linux architecture and provide `/bin/sh`, `mkdir`, `chmod`, and `rm` for bridge
 staging and cleanup. Native command execution also needs the requested shell.
-The bridge stages about 300 MiB of binaries per active task.
+The SSH bridge stages about 300 MiB of binaries per active task. MCP stages no binaries in the task.
 
 Native commands inherit the task image's environment, including toolchain
 variables such as `CARGO_HOME` and `RUSTUP_HOME`. ARIES disables login shells
@@ -110,7 +126,7 @@ stream. Each rollout is Codex's own session record: session metadata and
 instructions, turn context, events, and the response items exchanged with the
 model, including tool calls and their outputs as Codex recorded them. Rollouts are retained byte for byte except that the model key is
 replaced by `[REDACTED]`; a successful turn without one fails. Bridge artifacts
-contain replayable native RPC inputs and must remain private. Each executor
+must remain private. With SSH, each executor
 call (a process, a filesystem request, or a handshake) is its own bridge
 record, whose stdin holds that call's JSON-RPC requests. Release removes the
 staged executor from the task sandbox before evaluation.

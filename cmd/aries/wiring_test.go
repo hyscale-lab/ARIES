@@ -132,6 +132,7 @@ func TestValidateComponentsRequiresPairedHarnessAndBridge(t *testing.T) {
 		{name: "hermes pair", harness: "hermes", bridge: "hermes-ssh"},
 		{name: "codex pair", harness: "codex", bridge: "codex-ssh"},
 		{name: "dsh pair", harness: "dsh", bridge: "dsh-ssh"},
+		{name: "codex MCP pair", harness: "codex", bridge: "codex-grpc"},
 		{name: "hermes with openclaw bridge", harness: "hermes", bridge: "openclaw-ssh", wantErr: true},
 		{name: "openclaw with hermes bridge", harness: "openclaw", bridge: "hermes-ssh", wantErr: true},
 		{name: "codex with hermes bridge", harness: "codex", bridge: "hermes-ssh", wantErr: true},

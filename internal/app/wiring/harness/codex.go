@@ -27,6 +27,7 @@ func NewCodex(cfg config.Config, outputRoot string, lookup func(string) ([]byte,
 		},
 		CodexPath:    cfg.Harness.Codex.ResolvedExecutable,
 		CodexVersion: cfg.Versions.Codex.Version,
+		TaskMCP:      cfg.Bridge.Type == "codex-grpc",
 		Subagents: codexharness.Subagents{
 			Enabled:       cfg.Harness.Subagents.Enabled != nil && *cfg.Harness.Subagents.Enabled,
 			MaxConcurrent: cfg.Harness.Subagents.MaxConcurrent,

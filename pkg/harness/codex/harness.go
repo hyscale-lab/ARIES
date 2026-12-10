@@ -1,5 +1,5 @@
 // Package codex runs the pinned upstream Codex CLI in a private runtime.
-// Task tools use the bridge's native remote exec-server environment over SSH.
+// Task tools use the selected SSH executor or the required task MCP adapter.
 package codex
 
 import (
@@ -15,6 +15,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/hyscale-lab/aries/pkg/harness"
+	"github.com/hyscale-lab/aries/pkg/harness/codex/mcp"
 	"github.com/hyscale-lab/aries/pkg/harness/internal/privatefiles"
 	"github.com/hyscale-lab/aries/pkg/runner"
 	"github.com/sirupsen/logrus"
@@ -35,12 +36,14 @@ type Options struct {
 	// HTTP endpoints never read it. An empty path uses fixed Linux system paths.
 	CABundlePath string
 	Subagents    Subagents
+	TaskMCP      bool
 }
 
 type Manager struct {
 	runtime                     *harness.Runtime
 	codexSource, caBundleSource string
 	subagents                   Subagents
+	taskMCP                     bool
 	newID                       func() (string, error)
 
 	mu     sync.Mutex
@@ -52,7 +55,7 @@ var _ runner.AgentHarness = (*Manager)(nil)
 // New validates host-local options without contacting the deployment.
 func New(options Options) (*Manager, error) {
 	if options.CodexVersion != supportedVersion {
-		return nil, fmt.Errorf("Codex native SSH integration requires version %s", supportedVersion)
+		return nil, fmt.Errorf("Codex integration requires version %s", supportedVersion)
 	}
 	if strings.TrimSpace(options.CodexPath) == "" {
 		return nil, errors.New("Codex executable is required")
@@ -78,7 +81,26 @@ func New(options Options) (*Manager, error) {
 	if options.Subagents.MaxConcurrent < 0 {
 		return nil, errors.New("Codex sub-agent concurrency must not be negative")
 	}
-	return &Manager{runtime: runtime, codexSource: source, caBundleSource: caBundleSource, subagents: options.Subagents, newID: privatefiles.RandomID}, nil
+	return &Manager{runtime: runtime, codexSource: source, caBundleSource: caBundleSource, subagents: options.Subagents, taskMCP: options.TaskMCP, newID: privatefiles.RandomID}, nil
+}
+
+func (manager *Manager) configuration(request core.HarnessRequest) ([]byte, []byte, error) {
+	if manager.taskMCP {
+		e := request.Endpoint
+		if e.Protocol != "grpc" || e.Username != "aries" || e.ClientCommand != mcpClientPath || e.ClientSourceFile == "" {
+			return nil, nil, errors.New("Codex MCP requires the staged adapter and a task gRPC endpoint")
+		}
+		if err := validateAddressAndWorkdir(e); err != nil {
+			return nil, nil, err
+		}
+		return renderMCPConfig(request.Model, manager.subagents, mcp.LoopbackPort)
+	}
+	config, err := renderConfig(request.Model, manager.subagents)
+	if err != nil {
+		return nil, nil, err
+	}
+	environments, err := renderEnvironments(request.Endpoint)
+	return config, environments, err
 }
 
 // Close releases the deployment transport after lifecycle cleanup.
@@ -107,11 +129,7 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if len(request.Connectivity.MCPServers) != 0 {
 		return errors.New("Codex does not support task MCP servers")
 	}
-	configuration, err := renderConfig(request.Model, manager.subagents)
-	if err != nil {
-		return err
-	}
-	environments, err := renderEnvironments(request.Endpoint)
+	configuration, environments, err := manager.configuration(request)
 	if err != nil {
 		return err
 	}
@@ -190,6 +208,14 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if version.ExitCode != 0 || strings.TrimSpace(version.Stdout) != "codex-cli "+supportedVersion {
 		return fail(errors.New("staged Codex does not report the pinned version"))
 	}
+	if manager.taskMCP {
+		result, err := manager.runtime.Options.Deployment.Exec(startCtx, active.ID, core.Command{
+			Path: mcpClientPath, Args: []string{"check", active.Endpoint.Address}, Dir: "/", OutputLimitBytes: maxOutputBytes,
+		})
+		if err != nil || result.ExitCode != 0 {
+			return fail(errors.Join(errors.New("Codex task adapter readiness check failed"), err, errors.New(result.Stderr)))
+		}
+	}
 	manager.active = active
 	manager.runtime.Ready()
 	manager.runtime.Options.Logger.WithContext(ctx).WithFields(logrus.Fields{"task_id": active.TaskID, "container": active.Name}).Info("Codex harness started")
@@ -211,10 +237,15 @@ func (manager *Manager) Run(ctx context.Context, instruction string) (core.Harne
 	manager.mu.Unlock()
 	defer active.Credentials.Clear()
 	runCtx, cancel := context.WithTimeout(ctx, active.AgentTimeout)
-	output, runErr := manager.runtime.Options.Deployment.Exec(runCtx, active.ID, core.Command{
+	command := core.Command{
 		Path: agentWrapperPath, Args: []string{"exec", "--json", "--skip-git-repo-check", "--ignore-rules", "--color", "never", "--cd", active.Endpoint.Workdir, "--", instruction},
 		Dir: active.Endpoint.Workdir, OutputLimitBytes: maxOutputBytes,
-	})
+	}
+	if manager.taskMCP {
+		command.Path = mcpClientPath
+		command.Args = append([]string{"run", active.Endpoint.Address, agentWrapperPath}, command.Args...)
+	}
+	output, runErr := manager.runtime.Options.Deployment.Exec(runCtx, active.ID, command)
 	cancel()
 	stdout, stderr := active.Credentials.Redact([]byte(output.Stdout)), active.Credentials.Redact([]byte(output.Stderr))
 	if runErr == nil && output.ExitCode != 0 {

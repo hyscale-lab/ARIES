@@ -54,6 +54,27 @@ type Borrowed struct {
 	streams    map[context.Context]context.CancelFunc
 	descriptor core.BridgeTarget
 	backend    Backend
+	userReads  taskUserReads
+}
+
+type taskUserReads interface {
+	WriteFileAs(ctx context.Context, id, path string, content io.Reader, size int64, user string) (bool, error)
+	StatFileAs(ctx context.Context, id, path, user string) (fs.FileInfo, error)
+	OpenFileAs(ctx context.Context, id, path, user string) (io.ReadCloser, fs.FileInfo, error)
+}
+
+// NewTaskUserReads requires file reads in the task user's mount namespace and identity.
+func NewTaskUserReads(ctx context.Context, d core.BridgeTarget, backend Backend) (*Borrowed, error) {
+	reads, ok := backend.(taskUserReads)
+	if !ok {
+		return nil, errors.New("bridge backend does not support task-user reads")
+	}
+	b, err := New(ctx, d, backend)
+	if err != nil {
+		return nil, err
+	}
+	b.userReads = reads
+	return b, nil
 }
 
 // ErrRevoked means the grant refused a new operation.
@@ -166,6 +187,9 @@ func (b *Borrowed) StatFile(ctx context.Context, path string) (fs.FileInfo, erro
 	if b.admissionClosed() {
 		return nil, ErrRevoked
 	}
+	if b.userReads != nil {
+		return b.userReads.StatFileAs(ctx, b.descriptor.RuntimeID, path, b.descriptor.ExecUser)
+	}
 	return b.backend.StatFile(ctx, b.descriptor.RuntimeID, path)
 }
 
@@ -173,12 +197,18 @@ func (b *Borrowed) OpenFile(ctx context.Context, path string) (io.ReadCloser, fs
 	if b.admissionClosed() {
 		return nil, nil, ErrRevoked
 	}
+	if b.userReads != nil {
+		return b.userReads.OpenFileAs(ctx, b.descriptor.RuntimeID, path, b.descriptor.ExecUser)
+	}
 	return b.backend.OpenFile(ctx, b.descriptor.RuntimeID, path)
 }
 
 func (b *Borrowed) WriteFile(ctx context.Context, path string, content io.Reader, size int64) (bool, error) {
 	if b.admissionClosed() {
 		return false, ErrRevoked
+	}
+	if b.userReads != nil {
+		return b.userReads.WriteFileAs(ctx, b.descriptor.RuntimeID, path, content, size, b.descriptor.ExecUser)
 	}
 	return b.backend.WriteFile(ctx, b.descriptor.RuntimeID, path, content, size, b.descriptor.ExecUser)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"path/filepath"
 	"slices"
@@ -64,14 +65,22 @@ func (s *execution) Exec(ctx context.Context, command core.Command) (core.Comman
 // ExecStream streams a native Docker exec. Cancellation closes the attachment;
 // the remote command may continue until it exits or the sandbox is removed.
 func (s *execution) ExecStream(ctx context.Context, command core.Command, stdin io.Reader, stdout, stderr io.Writer) (core.CommandResult, error) {
+	outputLimit := command.OutputLimitBytes
+	if outputLimit == 0 {
+		outputLimit = maxExecOutput
+	}
+	return s.execStream(ctx, command, stdin, stdout, stderr, outputLimit, maxExecInput)
+}
+
+func (manager *Manager) runTaskFile(ctx context.Context, id string, command core.Command, stdin io.Reader, stdout, stderr io.Writer) (core.CommandResult, error) {
+	return (&execution{client: manager.client, containerID: id}).execStream(ctx, command, stdin, stdout, stderr, math.MaxInt, math.MaxInt64-1)
+}
+
+func (s *execution) execStream(ctx context.Context, command core.Command, stdin io.Reader, stdout, stderr io.Writer, outputLimit int, inputLimit int64) (core.CommandResult, error) {
 	started := time.Now()
 	failure := func() core.CommandResult { return core.CommandResult{ExitCode: -1, Duration: time.Since(started)} }
 	if err := validateCommand(command); err != nil {
 		return failure(), err
-	}
-	outputLimit := command.OutputLimitBytes
-	if outputLimit == 0 {
-		outputLimit = maxExecOutput
 	}
 	if stdout == nil {
 		stdout = io.Discard
@@ -107,11 +116,11 @@ func (s *execution) ExecStream(ctx context.Context, command core.Command, stdin 
 		if stdin != nil {
 			input := stdin
 			if !command.StreamProtocol {
-				input = io.LimitReader(stdin, maxExecInput+1)
+				input = io.LimitReader(stdin, inputLimit+1)
 			}
 			written, copyErr := io.Copy(attached.Conn, input)
-			if !command.StreamProtocol && written > maxExecInput {
-				cancel(fmt.Errorf("Docker exec stdin exceeds %d bytes", maxExecInput))
+			if !command.StreamProtocol && written > inputLimit {
+				cancel(fmt.Errorf("Docker exec stdin exceeds %d bytes", inputLimit))
 				return
 			}
 			if liveInput && copyErr != nil {

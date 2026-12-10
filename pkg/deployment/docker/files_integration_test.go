@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hyscale-lab/aries/internal/testutil"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/sirupsen/logrus"
@@ -240,6 +241,12 @@ func TestFileEdgeCasesAgainstARealContainer(t *testing.T) {
 	}
 	if _, err := manager.WriteFile(ctx, id, "/work/file/child", strings.NewReader("x"), 1, agentUser); !errors.Is(err, syscall.ENOTDIR) {
 		t.Fatalf("WriteFile(/work/file/child) = %v, want ENOTDIR", err)
+	}
+	sourceErr := errors.New("source failed on its final bytes")
+	for _, write := range []func(context.Context, string, string, io.Reader, int64, string) (bool, error){manager.WriteFileAs, manager.WriteFile} {
+		if _, err := write(ctx, id, "/work/file", &testutil.FinalReadError{Data: []byte("new"), Err: sourceErr}, 3, ""); !errors.Is(err, sourceErr) {
+			t.Errorf("final source error: %v", err)
+		}
 	}
 	for _, content := range []string{"longer", "sh"} {
 		if _, err := manager.WriteFile(ctx, id, "/work/file", strings.NewReader(content), 3, ""); err == nil {

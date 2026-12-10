@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hyscale-lab/aries/internal/testutil"
 )
 
 const testPod = "aries-sandbox-abc123"
@@ -269,6 +271,10 @@ func TestWriteFileRefusesWithoutWriting(t *testing.T) {
 		t.Fatalf("write under a file = %v, want ENOTDIR", err)
 	}
 	calls := len(fake.calls)
+	sourceErr := errors.New("source failed on its final bytes")
+	if _, err := manager.WriteFileAs(t.Context(), testPod, filepath.Join(root, "file"), &testutil.FinalReadError{Data: []byte("new"), Err: sourceErr}, 3, ""); !errors.Is(err, sourceErr) {
+		t.Errorf("final source error: %v", err)
+	}
 	for _, content := range []string{"longer", "sh"} {
 		if _, err := manager.WriteFile(context.Background(), testPod, filepath.Join(root, "file"), strings.NewReader(content), 3, ""); err == nil {
 			t.Fatalf("content %q of another size was written", content)
@@ -317,9 +323,9 @@ func TestWriteFileCancelBeforeTheRenameNeverLands(t *testing.T) {
 			target := filepath.Join(root, "f")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			script := map[string]string{"stream": streamScript, "rename": renameScript}[stage]
+
 			fake.respond = func(callCtx context.Context, args []string, stdin []byte, stdout, stderr io.Writer) error {
-				if !slices.Contains(args, script) {
+				if !slices.Contains(args, "aries-write-"+stage) {
 					return run(callCtx, args, stdin, stdout, stderr)
 				}
 				// The stream lands the temporary before the cancel; the
@@ -373,6 +379,175 @@ func TestWritesUseSetprivAndReadsDoNot(t *testing.T) {
 		if user != (index < writes) {
 			t.Fatalf("call %d %q: setpriv %v, want %v", index, remote, user, index < writes)
 		}
+	}
+}
+
+// The fake kubectl exposes the fixture directory only inside the selected pod.
+func TestTaskUserReadsUsePodMountAndIdentity(t *testing.T) {
+	manager, fake, _ := hostFiles(t)
+	run := fake.respond
+	root := t.TempDir()
+	writeHostFile(t, filepath.Join(root, "visible"), "mounted\n", 0o644)
+	fake.respond = func(ctx context.Context, args []string, stdin []byte, stdout, stderr io.Writer) error {
+		prefix := []string{"exec", "-n", manager.options.Namespace, testPod, "-c", containerName, "--",
+			"env", "HOME=/", "setpriv", "--reuid=65532", "--regid=65532", "--clear-groups", "--"}
+		if !slices.Equal(args[:min(len(args), len(prefix))], prefix) {
+			return errors.New("wrong pod or task identity")
+		}
+		switch args[len(args)-1] {
+		case "/mount/visible":
+			args[len(args)-1] = filepath.Join(root, "visible")
+		case "/mount/private":
+			return exitError(77)
+		default:
+			return errors.New("unexpected fixture path")
+		}
+		return run(ctx, args, stdin, stdout, stderr)
+	}
+	const user = "65532:65532"
+	info, err := manager.StatFileAs(t.Context(), testPod, "/mount/visible", user)
+	if err != nil || info.Size() != 8 {
+		t.Fatalf("mounted stat: %v, %v", info, err)
+	}
+	reader, _, err := manager.OpenFileAs(t.Context(), testPod, "/mount/visible", user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if content, err := io.ReadAll(reader); err != nil || string(content) != "mounted\n" {
+		t.Fatalf("mounted read: %q, %v", content, err)
+	}
+	if _, _, err := manager.OpenFileAs(t.Context(), testPod, "/mount/private", user); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("private read: %v", err)
+	}
+}
+
+func TestKubectlStatDistinguishesDenialFromAbsence(t *testing.T) {
+	manager, fake := newTestManager(t, Options{})
+	for _, tc := range []struct {
+		message string
+		want    error
+	}{
+		{"Permission denied", fs.ErrPermission},
+		{"No such file or directory", fs.ErrNotExist},
+	} {
+		fake.respond = func(_ context.Context, _ []string, _ []byte, _, stderr io.Writer) error {
+			_, _ = io.WriteString(stderr, "stat: cannot stat '/Permission denied': "+tc.message+"\ncommand terminated with exit code 66\n")
+			return exitError(66)
+		}
+		if _, err := manager.StatFileAs(t.Context(), testPod, "/Permission denied", "65532:65532"); !errors.Is(err, tc.want) {
+			t.Fatalf("stat with %q: %v", tc.message, err)
+		}
+	}
+}
+
+func TestReadMetadataMatchesContentAcrossAtomicReplacement(t *testing.T) {
+	manager, _, _ := hostFiles(t)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "current")
+	writeHostFile(t, target, "old", 0o644)
+	writeHostFile(t, target+".next", "replacement", 0o600)
+	// Replace the pathname after the first stat. An open descriptor remains valid.
+	stat, err := exec.LookPath("stat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TARGET", target)
+	t.Setenv("REAL_STAT", stat)
+	writeHostFile(t, filepath.Join(dir, "stat"), `#!/bin/sh
+"$REAL_STAT" "$@" || exit $?
+if [ -f "$TARGET.next" ]; then mv -- "$TARGET.next" "$TARGET"; fi
+`, 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	r, info, err := manager.OpenFileAs(t.Context(), testPod, target, "65532:65532")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	content, err := io.ReadAll(r)
+	if err != nil || info.Size() != int64(len(content)) ||
+		!(string(content) == "old" && info.Mode().Perm() == 0o644 ||
+			string(content) == "replacement" && info.Mode().Perm() == 0o600) {
+		t.Fatalf("read returned mixed versions: %q, %v, %v", content, info, err)
+	}
+}
+
+func TestTaskUserAndDefaultWritesResolvePathsIndependently(t *testing.T) {
+	manager, _, _ := hostFiles(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "mounted", "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("mounted/child", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	name := root + "/link/../file"
+	const user = "65532:65532"
+	if _, err := manager.WriteFileAs(t.Context(), testPod, name, strings.NewReader("mounted"), 7, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.WriteFile(t.Context(), testPod, name, strings.NewReader("default"), 7, user); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{"mounted/file": "mounted", "file": "default"} {
+		if got, err := os.ReadFile(filepath.Join(root, file)); err != nil || string(got) != want {
+			t.Fatalf("%s: %q, %v", file, got, err)
+		}
+	}
+}
+
+func TestWriteStagesPrivateBytesAndPreservesTargetMode(t *testing.T) {
+	dir := t.TempDir()
+	cat, err := exec.LookPath("cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Observe the output inode after writing one byte, before the copy completes.
+	t.Setenv("REAL_CAT", cat)
+	t.Setenv("MODE_RECORD", filepath.Join(dir, "mode"))
+	writeHostFile(t, filepath.Join(dir, "cat"), `#!/bin/sh
+dd bs=1 count=1 2>/dev/null || exit 1
+stat -L -c %a /proc/self/fd/3 3>&1 >"$MODE_RECORD" || exit 1
+exec "$REAL_CAT"
+`, 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	manager, _, _ := hostFiles(t)
+	target := filepath.Join(dir, "target")
+	writeHostFile(t, target, "old", 0o640)
+	if _, err := manager.WriteFileAs(t.Context(), testPod, target, strings.NewReader("new"), 3, "65532:65532"); err != nil {
+		t.Fatal(err)
+	}
+	if mode, err := os.ReadFile(os.Getenv("MODE_RECORD")); err != nil || string(mode) != "600\n" {
+		t.Fatalf("staging mode: %q, %v", mode, err)
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("target mode: %v, %v", info, err)
+	}
+	assertNoTemporary(t, dir)
+}
+
+func TestTaskUserWriteCannotSkipPrivateDirectoryInLink(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires directory permission checks")
+	}
+	manager, _, _ := hostFiles(t)
+	root := t.TempDir()
+	target := filepath.Join(root, "visible")
+	writeHostFile(t, target, "old", 0o644)
+	private := filepath.Join(root, "private")
+	if err := os.Mkdir(private, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(private, 0o700) })
+	link := filepath.Join(root, "link")
+	if err := os.Symlink("private/../visible", link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.WriteFileAs(t.Context(), testPod, link, strings.NewReader("new"), 3, "65532:65532"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("write through private directory: %v", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
+		t.Fatalf("inaccessible target: %q, %v", got, err)
 	}
 }
 

@@ -19,7 +19,7 @@ This page summarizes capabilities and limitations. Use the
 | --- | --- | --- |
 | Agent harness | **OpenClaw** — text, realtime, and voice-transcribe modes; web tools, configurable subagent spawning, and portable plugins | [Harness configuration](configuration.md), [portable plugins](configuration.md#portable-plugins), [realtime mode](configuration.md#realtime-openclaw-mode), [voice guide](voice_mode.md) |
 | Agent harness | **Hermes** — text and voice-transcribe modes through its native Gateway; web tools, context compaction, custom request bodies for compatible backends, and portable plugins | [Hermes configuration](configuration.md#hermes-context-window-compaction-and-request-extra-body), [portable plugins](configuration.md#portable-plugins), [voice guide](voice_mode.md) |
-| Agent harness | **Codex** — text only; unmodified CLI `0.157.1` with its native remote executor; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
+| Agent harness | **Codex** — text only; unmodified CLI `0.157.1` with native remote execution or required task MCP; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
 | Agent harness | **DeepSeek Harness (DSH)** — native headless CLI and matching SSH providers on Docker | [DSH configuration](configuration.md#deepseek-harness-dsh) |
 | Benchmark | **Terminal-Bench 2** — verifier-based terminal tasks | [Quick start](quick-start.md) |
 | Benchmark | **Deep Research Bench** — open-ended research reports with RACE grading and optional FACT citation checking; grading can be disabled | [Benchmark guide](benchmarks/deep-research-bench.md) |
@@ -30,8 +30,8 @@ This page summarizes capabilities and limitations. Use the
 | Tool sandbox and deployment | **Kubernetes** — one pod per runtime, driven through `kubectl`; Terminal-Bench 2, SWE-bench Pro and Deep Research Bench with OpenClaw or Hermes in text mode | [Kubernetes deployment](configuration.md#kubernetes-deployment), [Kubernetes implementation](implementation/kubernetes.md), [cluster setup](../k8s/README.md) |
 | Tool sandbox and deployment | **Apptainer** 1.5 or newer — unprivileged instances for hosts without Docker, such as HPC clusters; harness, sandbox and bridge all on Apptainer, one task at a time | [Apptainer placement](configuration.md#apptainer-placement), [Apptainer implementation](implementation/apptainer.md) |
 | Tool bridge | **OpenClaw SSH** and **Hermes SSH** — managed Docker container, Kubernetes pod, or a process in an Apptainer run’s namespace; **Codex SSH** — Docker only | [SSH bridge implementation](implementation/ssh-bridges.md) |
+| Tool bridge | **Hermes gRPC** and **Codex gRPC** — managed Docker container or Kubernetes pod; typed command and file procedures through the Hermes plugin or the Codex task MCP adapter | [gRPC bridge implementation](implementation/grpc-bridge.md), [Codex guide](codex.md) |
 | Tool bridge | **DSH SSH** — managed Docker container with the native helper archive | [DSH SSH implementation](implementation/ssh-bridges.md#dsh-ssh-bridge) |
-| Tool bridge | **Hermes gRPC** — managed Docker container or Kubernetes pod; typed `Exec` and file procedures through the ARIES Hermes plugin; not on Apptainer | [gRPC bridge implementation](implementation/grpc-bridge.md) |
 | Model service | **DeepSeek** — external endpoint | [Model backends](configuration.md#model-backends) |
 | Model service | **SGLang** — external endpoint or one ARIES-managed host process per run | [Model backends](configuration.md#model-backends) |
 | Model service | **OpenAI-compatible server** — external only, including vLLM, llama.cpp, gateways, and hosted endpoints | [Model backends](configuration.md#model-backends) |
@@ -50,11 +50,11 @@ guides above.
 ## Current limitations
 
 - Each bridge type supports its corresponding harness: OpenClaw uses
-  `openclaw-ssh`, Codex uses `codex-ssh` (Docker only), and Hermes uses `hermes-ssh` or `hermes-grpc`. Crossed pairs
+  `openclaw-ssh`, Codex uses `codex-ssh` (Docker only) or `codex-grpc`, and Hermes uses `hermes-ssh` or `hermes-grpc`. Crossed pairs
   are rejected before execution. One run uses one transport. OpenClaw over gRPC
   is not implemented. Hermes requires `/bin/bash` in the task image; its SSH bridge
   rejects Hermes's private `~/.hermes` file synchronization. OpenClaw requires
-  `bin/aries-ssh-client` beside `bin/aries`; Codex requires `bin/aries-codex-ssh`. Both Hermes transports use the
+  `bin/aries-ssh-client` beside `bin/aries`; Codex requires `bin/aries-codex-ssh` or `bin/aries-codex-mcp` for the selected transport. Both Hermes transports use the
   ARIES Hermes image, which contains the in-process gRPC plugin. With Docker or
   Kubernetes placement, these bridges require the matched bridge image built with
   `make bridge-image`; on Apptainer the bridge runs `bin/aries-bridge`, which

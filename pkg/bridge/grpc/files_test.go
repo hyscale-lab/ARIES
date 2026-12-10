@@ -180,6 +180,36 @@ func TestFileProceduresMapFailuresToStatuses(t *testing.T) {
 	}
 }
 
+func TestWriteFileValidatesTheFinalFrame(t *testing.T) {
+	executor := newFakeExecutor(fstest.MapFS{"app/f": &fstest.MapFile{Data: []byte("old"), Mode: 0o600}})
+	_, client, _ := startBridge(t, executor, Options{})
+	for _, tc := range []struct {
+		final   *sandboxv1.WriteFileRequest
+		code    codes.Code
+		content string
+	}{
+		{&sandboxv1.WriteFileRequest{}, codes.InvalidArgument, "old"},
+		{&sandboxv1.WriteFileRequest{Part: &sandboxv1.WriteFileRequest_Chunk{}}, codes.OK, "new"},
+	} {
+		stream, err := client.WriteFile(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, frame := range []*sandboxv1.WriteFileRequest{
+			{Part: &sandboxv1.WriteFileRequest_Header{Header: &sandboxv1.WriteFileHeader{Path: "/app/f", Size: 3}}},
+			{Part: &sandboxv1.WriteFileRequest_Chunk{Chunk: []byte("new")}}, tc.final,
+		} {
+			if err := stream.Send(frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err = stream.CloseAndRecv()
+		if status.Code(err) != tc.code || string(executor.files["app/f"].Data) != tc.content {
+			t.Fatalf("final %T: %v, content %q", tc.final.Part, err, executor.files["app/f"].Data)
+		}
+	}
+}
+
 // The container root is a directory, as the backends report it: Stat finds a
 // directory, and both reads refuse it as not a regular file.
 func TestContainerRootIsADirectory(t *testing.T) {

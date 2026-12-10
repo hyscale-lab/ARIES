@@ -10,6 +10,18 @@ import (
 
 const codexVersionSection = `"codex":{"image":"docker.io/library/debian:12.12-slim","version":"0.157.1"}`
 
+func TestLoadCodexGRPCProfiles(t *testing.T) {
+	for _, directory := range []string{"profiles", "profiles/kubernetes"} {
+		cfg, err := Load(filepath.Join("../..", directory, "codex-grpc-tb2-fix-git-openai.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Bridge.Type != "codex-grpc" || cfg.Harness.Type != "codex" {
+			t.Fatalf("unexpected pairing in %s", directory)
+		}
+	}
+}
+
 func TestDecodeCodexSupportsResponsesBackendsAndContextLength(t *testing.T) {
 	for _, backend := range []string{"openai", "sglang"} {
 		input := strings.Replace(codexProfileJSON(), `"backend":"openai"`, `"backend":"`+backend+`"`, 1)

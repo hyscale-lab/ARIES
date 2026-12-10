@@ -63,17 +63,20 @@ type Options struct {
 	// OmitRawLog drops grpc_raw.log, the only artifact holding binary stdin
 	// and written content that the structured log omits.
 	OmitRawLog bool
+	// DigestOnlyWrites records write size and digest without retaining file bytes.
+	DigestOnlyWrites bool
 }
 
 // Manager owns one occurrence and serves its calls to the borrowed target.
 type Manager struct {
-	used           bool
-	sandboxID      string
-	resolveListen  func(context.Context) (core.BridgeListen, error)
-	outputDir      string
-	cleanupTimeout time.Duration
-	logger         *logrus.Logger
-	omitRawLog     bool
+	used             bool
+	sandboxID        string
+	resolveListen    func(context.Context) (core.BridgeListen, error)
+	outputDir        string
+	cleanupTimeout   time.Duration
+	logger           *logrus.Logger
+	omitRawLog       bool
+	digestOnlyWrites bool
 
 	mu       sync.Mutex
 	active   *bridgeSession
@@ -83,17 +86,18 @@ type Manager struct {
 }
 
 type bridgeSession struct {
-	sandbox      target.Executor
-	sandboxID    string
-	listener     net.Listener
-	server       *grpc.Server
-	serveCtx     context.Context
-	cancel       context.CancelFunc
-	artifactDir  string
-	toolLogPath  string
-	rawLogPath   string
-	audit        *bridgekit.AuditWriter
-	partialStart bool
+	sandbox          target.Executor
+	sandboxID        string
+	listener         net.Listener
+	server           *grpc.Server
+	serveCtx         context.Context
+	cancel           context.CancelFunc
+	artifactDir      string
+	toolLogPath      string
+	rawLogPath       string
+	audit            *bridgekit.AuditWriter
+	partialStart     bool
+	digestOnlyWrites bool
 
 	// revoked is set before the transport is touched, so a call arriving
 	// concurrently is refused by construction rather than by timing.
@@ -131,6 +135,7 @@ func New(options Options) (*Manager, error) {
 		sandboxID: options.SandboxID, resolveListen: options.ResolveListen,
 		outputDir: outputDir, cleanupTimeout: options.CleanupTimeout,
 		logger: options.Logger, omitRawLog: options.OmitRawLog,
+		digestOnlyWrites: options.DigestOnlyWrites,
 	}, nil
 }
 
@@ -153,7 +158,7 @@ func (manager *Manager) StartTarget(ctx context.Context, sandbox target.Executor
 		return core.ToolEndpoint{}, errors.New("gRPC bridge requires a bind IP and valid port")
 	}
 	manager.used = true
-	session := &bridgeSession{sandbox: sandbox, sandboxID: manager.sandboxID, artifactDir: manager.outputDir}
+	session := &bridgeSession{sandbox: sandbox, sandboxID: manager.sandboxID, artifactDir: manager.outputDir, digestOnlyWrites: manager.digestOnlyWrites}
 	fail := func(primary error) (core.ToolEndpoint, error) {
 		session.partialStart = true
 		session.revoke()

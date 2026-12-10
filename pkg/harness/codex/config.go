@@ -25,6 +25,7 @@ const (
 	modelKeyPath     = stagedRoot + "/codex/model.key"
 	agentWrapperPath = stagedRoot + "/codex/run-agent"
 	clientPath       = stagedRoot + "/codex/aries-codex-ssh"
+	mcpClientPath    = stagedRoot + "/codex/aries-codex-mcp"
 )
 
 // proactiveDelegationText is Codex 0.157.1's bundled proactive multi-agent
@@ -46,6 +47,30 @@ type Subagents struct {
 // Codex 0.157.1 speaks Responses to custom providers. Chat Completions-only
 // providers and unsupported generation knobs must fail before any side effect.
 func renderConfig(model core.ModelConfig, subagents Subagents) ([]byte, error) {
+	return renderModelConfig(model, subagents, "danger-full-access")
+}
+
+// renderMCPConfig prepares both native files for a harness-local task adapter.
+// No execution environment is registered, including for child agents.
+// The adapter must set codex/tool-catalog-cache.cacheable to false at
+// initialization. Otherwise a child can start from the parent's cached tools.
+func renderMCPConfig(model core.ModelConfig, subagents Subagents, port int) ([]byte, []byte, error) {
+	if port < 1 || port > 65535 {
+		return nil, nil, errors.New("Codex task MCP requires a valid loopback port")
+	}
+	config, err := renderModelConfig(model, subagents, "read-only")
+	if err != nil {
+		return nil, nil, err
+	}
+	server := fmt.Sprintf("\n[mcp_servers.task]\nurl = \"http://127.0.0.1:%d/mcp\"\n", port) + `required = true
+enabled_tools = ["Stat", "ReadFile", "ReadLines", "WriteFile", "Exec"]
+default_tools_approval_mode = "approve"
+omit_tools_from = ["deferred", "code_mode"]
+`
+	return append(config, server...), []byte("default = \"none\"\ninclude_local = false\n"), nil
+}
+
+func renderModelConfig(model core.ModelConfig, subagents Subagents, sandbox string) ([]byte, error) {
 	if model.Provider != "openai" && model.Provider != "sglang" {
 		return nil, errors.New("Codex requires an openai or sglang backend with the Responses API")
 	}
@@ -78,7 +103,7 @@ func renderConfig(model core.ModelConfig, subagents Subagents) ([]byte, error) {
 		return nil, errors.New("Codex sub-agent concurrency must not be negative")
 	}
 	var output bytes.Buffer
-	fmt.Fprintf(&output, "model = %s\nmodel_provider = \"aries\"\napproval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\nweb_search = \"disabled\"\nallow_login_shell = false\n", tomlString(model.Model))
+	fmt.Fprintf(&output, "model = %s\nmodel_provider = \"aries\"\napproval_policy = \"never\"\nsandbox_mode = %s\nweb_search = \"disabled\"\nallow_login_shell = false\n", tomlString(model.Model), tomlString(sandbox))
 	if model.ContextLength > 0 {
 		fmt.Fprintf(&output, "model_context_window = %d\n", model.ContextLength)
 	}
@@ -116,13 +141,17 @@ func validateEndpoint(endpoint core.ToolEndpoint) error {
 	if endpoint.Protocol != "ssh" || endpoint.Username != "aries" {
 		return errors.New("Codex requires a task-local SSH endpoint")
 	}
+	if endpoint.ClientCommand != clientPath || endpoint.ClientSourceFile == "" {
+		return errors.New("Codex requires the bridge's staged SSH helper")
+	}
+	return validateAddressAndWorkdir(endpoint)
+}
+
+func validateAddressAndWorkdir(endpoint core.ToolEndpoint) error {
 	host, port, err := net.SplitHostPort(endpoint.Address)
 	portNumber, portErr := strconv.Atoi(port)
 	if err != nil || !core.ValidEndpointHost(host) || portErr != nil || portNumber < 1 || portNumber > 65535 {
-		return errors.New("Codex SSH address must include a valid host and port")
-	}
-	if endpoint.ClientCommand != clientPath || endpoint.ClientSourceFile == "" {
-		return errors.New("Codex requires the bridge's staged SSH helper")
+		return errors.New("Codex bridge address must include a valid host and port")
 	}
 	if !path.IsAbs(endpoint.Workdir) || path.Clean(endpoint.Workdir) != endpoint.Workdir || strings.ContainsFunc(endpoint.Workdir, unicode.IsControl) || endpoint.Workdir == stagedRoot || strings.HasPrefix(endpoint.Workdir, stagedRoot+"/") {
 		return errors.New("Codex task workdir must be a clean absolute path outside its private runtime")

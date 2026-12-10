@@ -12,6 +12,7 @@ func TestClientConfigSelectsTheHelperOfTheBridgeType(t *testing.T) {
 		"hermes-ssh":   {},
 		"openclaw-ssh": {Command: "/opt/aries/bin/aries-ssh-client", SourcePath: "/opt/build/bin/aries-ssh-client"},
 		"hermes-grpc":  {},
+		"codex-grpc":   {Command: "/run/aries/codex/aries-codex-mcp", SourcePath: "/opt/build/bin/aries-codex-mcp"},
 		"codex-ssh":    {Command: "/run/aries/codex/aries-codex-ssh", SourcePath: "/opt/build/bin/aries-codex-ssh"},
 	} {
 		got, err := ClientConfig(bridgeType, helperDir)

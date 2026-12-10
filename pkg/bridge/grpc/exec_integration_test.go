@@ -3,6 +3,7 @@
 package grpc
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -24,31 +25,7 @@ func TestDockerExecStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	const image = "docker.io/library/debian:12-slim@sha256:abd67ffcfa541b485a3dff59865ab629aa048a6c613e639d36e7456b0b229241"
-	backend, err := docker.New(docker.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer backend.Close()
-	name := fmt.Sprintf("aries-grpc-stream-%d", time.Now().UnixNano())
-	grant := core.BridgeTarget{SandboxID: name, RunID: "grpc-stream", TaskID: "exec", Backend: "docker", Workdir: "/work"}
-	grant.RuntimeID, err = backend.Create(ctx, deployment.Request{
-		Name: name, Image: image, Init: true, Entrypoint: []string{"sleep"}, Args: []string{"120"}, Workdir: grant.Workdir,
-		Placement: core.RuntimePlacement{AttachmentID: "none"},
-		Labels:    map[string]string{"aries.managed": "true", "aries.kind": "task-container", "aries.component": "sandbox", "aries.run": grant.RunID, "aries.task": grant.TaskID},
-	})
-	if grant.RuntimeID != "" {
-		defer func() {
-			if err := backend.Stop(t.Context(), grant.RuntimeID); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := backend.Start(ctx, grant.RuntimeID); err != nil {
-		t.Fatal(err)
-	}
+	backend, grant := dockerFixture(t, ctx, image)
 	borrowed, err := target.New(ctx, grant, backend)
 	if err != nil {
 		t.Fatal(err)
@@ -163,4 +140,128 @@ func TestDockerExecStream(t *testing.T) {
 			t.Fatalf("backend failure produced %T, %v", event.GetPart(), err)
 		}
 	}
+}
+
+func TestDockerTaskUserFileRPCs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	const image = "docker.io/library/busybox:1.37.0-musl@sha256:222ad6d973c0d198014546a65cd02c5fdedcc172123c5b4c2bf0af636550bd94"
+	backend, grant := dockerFixture(t, ctx, image)
+	result, err := backend.Exec(ctx, grant.RuntimeID, core.Command{Path: "/bin/sh", Args: []string{"-ec", `
+printf 'first\nsecond\n' >/dev/shm/visible
+chown 65532:65532 /dev/shm/visible
+mkdir /dev/shm/child
+ln -s /dev/shm/child /work/link
+echo untouched >/work/visible
+mkdir -m 700 /dev/shm/private
+echo secret >/dev/shm/private/file
+dd if=/dev/zero of=/dev/shm/large bs=1M count=17 2>/dev/null
+printf '\nend\n' >>/dev/shm/large
+chown 65532:65532 /work`}})
+	if err != nil || result.ExitCode != 0 {
+		t.Fatalf("fixture: %+v, %v", result, err)
+	}
+	grant.ExecUser = "65532:65532"
+	borrowed, err := target.NewTaskUserReads(ctx, grant, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := newTestManager(t, Options{SandboxID: grant.SandboxID})
+	endpoint, err := manager.StartTarget(ctx, borrowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := dial(t, endpoint)
+	stat, err := client.Stat(ctx, &pb.StatRequest{Path: "/dev/shm/visible"})
+	if err != nil || stat.GetSize() != 13 {
+		t.Fatalf("mounted stat: %v, %v", stat, err)
+	}
+	content, header, err := readFile(client, &pb.ReadFileRequest{Path: "/dev/shm/visible", MaxBytes: 5})
+	if err != nil || !header.GetTruncated() || string(content) != "first" {
+		t.Fatalf("mounted read: %q, %v, %v", content, header, err)
+	}
+	lines, summary, err := readWindow(client, &pb.ReadLinesRequest{Path: "/dev/shm/large", FirstLine: 2, MaxLines: 1})
+	if err != nil || string(lines) != "end\n" || summary.GetTotalLines() != 2 {
+		t.Fatalf("large line window: %q, %v, %v", lines, summary, err)
+	}
+	const private = "/dev/shm/private/file"
+	if _, err := client.Stat(ctx, &pb.StatRequest{Path: private}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("private stat: %v", err)
+	}
+	if _, _, err := readFile(client, &pb.ReadFileRequest{Path: private}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("private read: %v", err)
+	}
+	if _, _, err := readWindow(client, &pb.ReadLinesRequest{Path: private, FirstLine: 1, MaxLines: 1}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("private lines: %v", err)
+	}
+	if _, err := client.Stat(ctx, &pb.StatRequest{Path: "/dev/shm/private/../visible"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("stat traversed a private directory: %v", err)
+	}
+	if _, err := writeFile(client, "/work/file", 3, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeFile(client, "/work/file", 4, []byte("bad")); err == nil {
+		t.Fatal("short replacement succeeded")
+	}
+	if data, _, err := readFile(client, &pb.ReadFileRequest{Path: "/work/file"}); err != nil || string(data) != "old" {
+		t.Fatalf("failed replacement changed file: %q, %v", data, err)
+	}
+	const mounted = "/work/link/../visible"
+	replacement := bytes.Repeat([]byte("abcd"), 5<<20)
+	if _, err := writeFile(client, mounted, int64(len(replacement)), replacement); err != nil {
+		t.Fatal(err)
+	}
+	if stat, err := client.Stat(ctx, &pb.StatRequest{Path: mounted}); err != nil || stat.GetSize() != int64(len(replacement)) {
+		t.Fatalf("mounted stat after replacement: %v, %v", stat, err)
+	}
+	if data, _, err := readFile(client, &pb.ReadFileRequest{Path: mounted}); err != nil || !bytes.Equal(data, replacement) {
+		t.Fatalf("mounted replacement: %d bytes, %v", len(data), err)
+	}
+	if data, _, err := readFile(client, &pb.ReadFileRequest{Path: "/work/visible"}); err != nil || string(data) != "untouched\n" {
+		t.Fatalf("lexical target changed: %q, %v", data, err)
+	}
+	borrowed.Revoke()
+	stop(t, manager)
+	records := readToolCalls(t, endpoint.LogPaths[0])
+	want := []string{"stat", "read", "read", "stat", "read", "read", "stat", "write", "write", "read", "write", "stat", "read", "read"}
+	if len(records) != len(want) {
+		t.Fatalf("got %d audit records, want %d", len(records), len(want))
+	}
+	for i, class := range want {
+		if records[i]["operation_class"] != class {
+			t.Fatalf("audit record %d: %v", i, records[i])
+		}
+	}
+}
+
+func dockerFixture(t *testing.T, ctx context.Context, image string) (*docker.Manager, core.BridgeTarget) {
+	t.Helper()
+	backend, err := docker.New(docker.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	name := fmt.Sprintf("aries-grpc-stream-%d", time.Now().UnixNano())
+	grant := core.BridgeTarget{SandboxID: name, RunID: "grpc-stream", TaskID: "exec", Backend: "docker", Workdir: "/work"}
+	grant.RuntimeID, err = backend.Create(ctx, deployment.Request{
+		Name: name, Image: image, Init: true, Entrypoint: []string{"sleep"}, Args: []string{"120"}, Workdir: grant.Workdir,
+		Placement: core.RuntimePlacement{AttachmentID: "none"},
+		Labels:    map[string]string{"aries.managed": "true", "aries.kind": "task-container", "aries.component": "sandbox", "aries.run": grant.RunID, "aries.task": grant.TaskID},
+	})
+	if grant.RuntimeID != "" {
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := backend.Stop(cleanup, grant.RuntimeID); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx, grant.RuntimeID); err != nil {
+		t.Fatal(err)
+	}
+	return backend, grant
 }

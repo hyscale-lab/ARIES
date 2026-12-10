@@ -17,9 +17,10 @@ import (
 )
 
 type ServeOptions struct {
-	Config    LaunchConfig
-	Backend   target.Backend
-	NewNative func(string, string) (NativeServer, error)
+	Config        LaunchConfig
+	Backend       target.Backend
+	NewNative     func(string, string) (NativeServer, error)
+	TaskUserReads bool
 }
 
 // Serve owns the run service's independent native sandbox access.
@@ -75,7 +76,11 @@ type nativeSandbox struct {
 func (s *nativeSandbox) Register(ctx context.Context) (*v1.Endpoint, error) {
 	descriptor := control.TargetFromRegistration(s.request, s.options.Config.RunID, s.options.Config.Backend)
 	var err error
-	s.borrowed, err = target.New(ctx, descriptor, s.options.Backend)
+	bind := target.New
+	if s.options.TaskUserReads {
+		bind = target.NewTaskUserReads
+	}
+	s.borrowed, err = bind(ctx, descriptor, s.options.Backend)
 	if err != nil {
 		return nil, err
 	}

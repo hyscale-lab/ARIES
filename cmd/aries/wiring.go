@@ -55,6 +55,9 @@ func validateComponents(cfg config.Config) error {
 	if cfg.Sandbox.Deployment.Backend == "apptainer" && cfg.Bridge.Type == "hermes-grpc" {
 		return errors.New("the hermes-grpc bridge is not supported on the Apptainer backend; use hermes-ssh")
 	}
+	if cfg.Sandbox.Deployment.Backend == "apptainer" && cfg.Bridge.Type == "codex-grpc" {
+		return errors.New("codex-grpc requires Docker or Kubernetes")
+	}
 	switch cfg.Benchmark.Type {
 	case "terminalbench2":
 	case "deepresearchbench":
@@ -78,12 +81,12 @@ func validateComponents(cfg config.Config) error {
 	switch cfg.Bridge.Type {
 	case "openclaw-ssh":
 	case "hermes-ssh":
-	case "codex-ssh", "dsh-ssh", "hermes-grpc":
+	case "codex-ssh", "codex-grpc", "dsh-ssh", "hermes-grpc":
 	default:
 		return fmt.Errorf("unsupported bridge type %q", cfg.Bridge.Type)
 	}
 	// Each bridge serves one harness; check the pair before tool execution.
-	if cfg.Harness.Type+"-ssh" != cfg.Bridge.Type && !(cfg.Harness.Type == "hermes" && cfg.Bridge.Type == "hermes-grpc") {
+	if cfg.Harness.Type+"-ssh" != cfg.Bridge.Type && cfg.Harness.Type+"-grpc" != cfg.Bridge.Type {
 		return fmt.Errorf("harness type %q requires its paired bridge, not %q", cfg.Harness.Type, cfg.Bridge.Type)
 	}
 	return nil
@@ -192,7 +195,7 @@ func newSharedBridge(cfg config.Config, runID, outputRoot string, placement core
 		return nil, err
 	}
 	switch cfg.Bridge.Type {
-	case "openclaw-ssh", "hermes-ssh", "codex-ssh", "dsh-ssh", "hermes-grpc":
+	case "openclaw-ssh", "hermes-ssh", "codex-ssh", "codex-grpc", "dsh-ssh", "hermes-grpc":
 	default:
 		return nil, fmt.Errorf("unsupported bridge type %q", cfg.Bridge.Type)
 	}
