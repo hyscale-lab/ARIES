@@ -53,6 +53,46 @@ func (b *backendStub) WriteFile(_ context.Context, id, path string, _ io.Reader,
 func validDescriptor() core.BridgeTarget {
 	return core.BridgeTarget{RunID: "run", TaskID: "task", SandboxID: "occurrence", Backend: "docker", RuntimeID: "immutable-id", Workdir: "/app", ExecUser: "1000:1000"}
 }
+
+type userReadBackend struct{ backendStub }
+
+func (b *userReadBackend) WriteFileAs(ctx context.Context, id, path string, content io.Reader, size int64, user string) (bool, error) {
+	return b.WriteFile(ctx, id, path, content, size, user)
+}
+
+func (b *userReadBackend) StatFileAs(_ context.Context, id, path, user string) (fs.FileInfo, error) {
+	b.id, b.path, b.user = id, path, user
+	return nil, fs.ErrPermission
+}
+
+func (b *userReadBackend) OpenFileAs(_ context.Context, id, path, user string) (io.ReadCloser, fs.FileInfo, error) {
+	b.id, b.path, b.user = id, path, user
+	return nil, nil, fs.ErrPermission
+}
+
+func TestTaskUserReadsBindTheGrantWithoutFallback(t *testing.T) {
+	d := validDescriptor()
+	if _, err := NewTaskUserReads(t.Context(), d, &backendStub{}); err == nil {
+		t.Fatal("accepted a provider without task-user reads")
+	}
+	backend := &userReadBackend{}
+	b, err := NewTaskUserReads(t.Context(), d, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.StatFile(t.Context(), "/a"); !errors.Is(err, fs.ErrPermission) ||
+		backend.id != d.RuntimeID || backend.path != "/a" || backend.user != d.ExecUser {
+		t.Fatalf("stat grant: %+v, %v", backend, err)
+	}
+	if _, _, err := b.OpenFile(t.Context(), "/b"); !errors.Is(err, fs.ErrPermission) ||
+		backend.id != d.RuntimeID || backend.path != "/b" || backend.user != d.ExecUser {
+		t.Fatalf("read grant: %+v, %v", backend, err)
+	}
+	b.Revoke()
+	if _, _, err := b.OpenFile(t.Context(), "/c"); !errors.Is(err, ErrRevoked) || backend.path != "/b" {
+		t.Fatalf("read after revocation: %v", err)
+	}
+}
 func TestBorrowedCommandRejectsUnsupportedAndRevokedTargets(t *testing.T) {
 	backend := &backendStub{}
 	b, err := New(t.Context(), validDescriptor(), backend)

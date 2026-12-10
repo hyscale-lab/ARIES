@@ -8,11 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
+	"math"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
+	"github.com/hyscale-lab/aries/pkg/deployment/internal/taskfile"
 	"github.com/hyscale-lab/aries/pkg/runner"
 )
 
@@ -50,6 +50,18 @@ func (manager *Manager) Exec(ctx context.Context, id string, command core.Comman
 // ExecStream preserves argv and streams I/O through kubectl. Cancellation
 // closes the client connection; the remote command may continue running.
 func (manager *Manager) ExecStream(ctx context.Context, id string, command core.Command, stdin io.Reader, stdout, stderr io.Writer) (core.CommandResult, error) {
+	outputLimit := command.OutputLimitBytes
+	if outputLimit == 0 {
+		outputLimit = maxExecOutput
+	}
+	return manager.execStream(ctx, id, command, stdin, stdout, stderr, outputLimit)
+}
+
+func (manager *Manager) runTaskFile(ctx context.Context, id string, command core.Command, stdin io.Reader, stdout, stderr io.Writer) (core.CommandResult, error) {
+	return manager.execStream(ctx, id, command, stdin, stdout, stderr, math.MaxInt)
+}
+
+func (manager *Manager) execStream(ctx context.Context, id string, command core.Command, stdin io.Reader, stdout, stderr io.Writer, outputLimit int) (core.CommandResult, error) {
 	started := time.Now()
 	failure := func() core.CommandResult { return core.CommandResult{ExitCode: -1, Duration: time.Since(started)} }
 	if command.PTY {
@@ -57,10 +69,6 @@ func (manager *Manager) ExecStream(ctx context.Context, id string, command core.
 	}
 	if err := validateCommand(command); err != nil {
 		return failure(), err
-	}
-	outputLimit := command.OutputLimitBytes
-	if outputLimit == 0 {
-		outputLimit = maxExecOutput
 	}
 	if stdout == nil {
 		stdout = io.Discard
@@ -198,32 +206,7 @@ func (stream *archiveStream) Close() error {
 	return stream.PipeReader.Close()
 }
 
-// parseStat reads `stat -c '%s %f'`: a decimal size and the raw mode in hex.
-func parseStat(output string) (deployment.FileInfo, error) {
-	fields := strings.Fields(output)
-	if len(fields) != 2 {
-		return deployment.FileInfo{}, fmt.Errorf("unexpected stat output %q", output)
-	}
-	size, err := strconv.ParseInt(fields[0], 10, 64)
-	if err != nil {
-		return deployment.FileInfo{}, fmt.Errorf("parse stat size: %w", err)
-	}
-	raw, err := strconv.ParseUint(fields[1], 16, 32)
-	if err != nil {
-		return deployment.FileInfo{}, fmt.Errorf("parse stat mode: %w", err)
-	}
-	mode := fs.FileMode(raw & 0o777)
-	switch raw & 0o170000 {
-	case 0o100000:
-	case 0o040000:
-		mode |= fs.ModeDir
-	case 0o120000:
-		mode |= fs.ModeSymlink
-	default:
-		mode |= fs.ModeIrregular
-	}
-	return deployment.FileInfo{Size: size, Mode: mode}, nil
-}
+func parseStat(output string) (deployment.FileInfo, error) { return taskfile.ParseStat(output) }
 
 type limitedWriter struct {
 	ctx      context.Context

@@ -8,8 +8,8 @@ package docker
 // A write acts as the user of the agent's shell: the exec user, or the image
 // USER when none is set. That user creates the parents, passes the access
 // check and renames the file into place; the daemon only uploads the
-// temporary file. Reads (stat, open) still act as the daemon, i.e. root, so
-// they can reach files the agent's own shell cannot.
+// temporary file. Default reads use the daemon and can reach files the task
+// user cannot read. Task-user reads use a process in the running container.
 // docs/implementation/docker.md records it.
 
 import (
@@ -29,6 +29,7 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment/internal/taskfile"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
@@ -176,20 +177,7 @@ func (manager *Manager) WriteFile(ctx context.Context, id, name string, content 
 			Mode: mode, Size: size, Uid: uid, Gid: gid, ModTime: time.Now(),
 		})
 		if writeErr == nil {
-			var written int64
-			written, writeErr = io.CopyN(writer, content, size)
-			if writeErr == nil && written != size {
-				writeErr = io.ErrUnexpectedEOF
-			}
-		}
-		// The content must end exactly at size. Reading on also makes a
-		// streamed caller finish before anything is renamed into place.
-		if writeErr == nil {
-			if _, endErr := io.ReadFull(content, make([]byte, 1)); endErr == nil {
-				writeErr = errors.New("content is longer than its size")
-			} else if !errors.Is(endErr, io.EOF) {
-				writeErr = endErr
-			}
+			writeErr = taskfile.CopyExact(writer, content, size)
 		}
 		if closeErr := writer.Close(); writeErr == nil {
 			writeErr = closeErr
@@ -346,3 +334,18 @@ func (p pathInfo) Mode() fs.FileMode  { return p.stat.Mode }
 func (p pathInfo) ModTime() time.Time { return p.stat.Mtime }
 func (p pathInfo) IsDir() bool        { return p.stat.Mode.IsDir() }
 func (p pathInfo) Sys() any           { return nil }
+
+// StatFileAs follows a path inside the runtime as the task user.
+func (manager *Manager) StatFileAs(ctx context.Context, id, name, user string) (fs.FileInfo, error) {
+	return taskfile.Stat(ctx, manager.runTaskFile, id, name, user)
+}
+
+// OpenFileAs streams a path inside the runtime as the task user.
+func (manager *Manager) OpenFileAs(ctx context.Context, id, name, user string) (io.ReadCloser, fs.FileInfo, error) {
+	return taskfile.Open(ctx, manager.runTaskFile, id, name, user)
+}
+
+// WriteFileAs writes inside the same mount namespace as OpenFileAs.
+func (manager *Manager) WriteFileAs(ctx context.Context, id, name string, content io.Reader, size int64, user string) (bool, error) {
+	return taskfile.Write(ctx, manager.runTaskFile, manager.cleanupTimeout(), id, name, content, size, user)
+}

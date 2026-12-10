@@ -395,7 +395,7 @@ type streamReader struct {
 func (reader *streamReader) Read(buffer []byte) (int, error) {
 	for len(reader.pending) == 0 {
 		message, err := reader.recv()
-		if errors.Is(err, io.EOF) {
+		if err == io.EOF {
 			if reader.remaining != 0 {
 				return 0, errWriteStream
 			}
@@ -404,10 +404,11 @@ func (reader *streamReader) Read(buffer []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		chunk := message.GetChunk()
-		if message.GetHeader() != nil || int64(len(chunk)) > reader.remaining {
+		body, ok := message.GetPart().(*sandboxv1.WriteFileRequest_Chunk)
+		if !ok || int64(len(body.Chunk)) > reader.remaining {
 			return 0, errWriteStream
 		}
+		chunk := body.Chunk
 		reader.remaining -= int64(len(chunk))
 		reader.pending = chunk
 		_, _ = reader.sink.Write(chunk)
