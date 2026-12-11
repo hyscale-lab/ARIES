@@ -38,6 +38,9 @@ const dshMCPFinal = "dsh mcp complete"
 type dshMCPBenchmark struct {
 	task      core.Task
 	evaluated bool
+	// serverDown leaves the tool server unstarted, as a server that fails
+	// would be.
+	serverDown bool
 }
 
 func (b *dshMCPBenchmark) Tasks(context.Context) ([]core.Task, error) {
@@ -45,6 +48,9 @@ func (b *dshMCPBenchmark) Tasks(context.Context) ([]core.Task, error) {
 }
 
 func (b *dshMCPBenchmark) PrepareSandbox(ctx context.Context, _ core.Task, sandbox runner.Sandbox) error {
+	if b.serverDown {
+		return nil
+	}
 	started, err := sandbox.Exec(ctx, core.Command{Path: "/bin/sh", Args: []string{"-c", `mkdir -p -m 700 /var/lib/aries-fdbv3 && nohup python3 -I /opt/fdbv3/tool_server.py --host 0.0.0.0 --port 8400 --log /var/lib/aries-fdbv3/tool_calls.jsonl >/var/lib/aries-fdbv3/tool_server.log 2>&1 &`}})
 	if err != nil || started.ExitCode != 0 {
 		return fmt.Errorf("start FDB-v3 tool server: %#v, %v", started, err)
@@ -83,6 +89,18 @@ func (b *dshMCPBenchmark) Evaluate(ctx context.Context, _ core.Task, sandbox run
 // only tools are its MCP server: DSH must offer that server's tools and none
 // of its own that act in the sandbox, and the call must reach the server.
 func TestRunnerDSHCallsTaskMCPWithoutSandboxTools(t *testing.T) {
+	runDSHMCPScenario(t, false)
+}
+
+// TestRunnerDSHRefusesToStartWhenATaskMCPServerIsDown: DSH would treat the
+// failed MCP entry as optional and run without the task's tools, so the
+// harness's own probe must fail the start before DSH reaches the model.
+func TestRunnerDSHRefusesToStartWhenATaskMCPServerIsDown(t *testing.T) {
+	runDSHMCPScenario(t, true)
+}
+
+func runDSHMCPScenario(t *testing.T, serverDown bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	api, err := client.New(client.FromEnv)
@@ -287,7 +305,7 @@ func TestRunnerDSHCallsTaskMCPWithoutSandboxTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	benchmark := &dshMCPBenchmark{task: core.Task{
+	benchmark := &dshMCPBenchmark{serverDown: serverDown, task: core.Task{
 		ID: "dsh-mcp", Instruction: "Find flights to London on 2026-08-20 with the flight search tool.", Timeout: 2 * time.Minute, NoSandboxTools: true,
 		Environment: core.Environment{Image: tools.Image, Workdir: "/workspace", MemoryMB: 1024, AllowNetwork: true,
 			Services: core.TaskServices{MCP: []core.TaskMCPService{fdbv3.ToolService()}}},
@@ -302,6 +320,14 @@ func TestRunnerDSHCallsTaskMCPWithoutSandboxTools(t *testing.T) {
 	t.Logf("tools DSH offered: %v", offeredNames)
 	if len(problems) != 0 {
 		t.Fatalf("model fixture: %s", strings.Join(problems, "; "))
+	}
+	if serverDown {
+		if len(result.Tasks) != 1 || result.Tasks[0].Harness.Status != core.StatusFailed ||
+			!strings.Contains(result.Tasks[0].Harness.Error, "did not complete an MCP handshake") || offered || calls != 0 {
+			t.Fatalf("a task whose MCP server is down was not refused at start: %v; %#v; offered %t", runErr, result, offered)
+		}
+		t.Logf("start refused: %s", result.Tasks[0].Harness.Error)
+		return
 	}
 	if runErr != nil || len(result.Tasks) != 1 {
 		t.Fatalf("real DSH Runner: %v; %#v", runErr, result)

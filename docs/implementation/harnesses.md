@@ -420,8 +420,12 @@ ARIES's separate task container provides filesystem and process isolation.
 
 A task's MCP servers become native `@deepseek-ai/dsh-mcp-client` rows
 (`transport: streamable-http`, `failOnStartupError: true`, the server's
-timeout as `toolCallTimeoutMs`), so DSH fails to start rather than run without
-the task's tools; their tools appear as `mcp__<server>__<tool>`. Only url
+timeout as `toolCallTimeoutMs`); their tools appear as `mcp__<server>__<tool>`.
+DSH's startup policy treats a failed MCP entry as optional, though: it warns
+and runs the turn without that server's tools. So before DSH starts, the
+harness completes an MCP handshake (`initialize`, then every `tools/list`
+page) with each task server from DSH's own runtime, retrying briefly, and
+fails the start when a server does not answer or lists no tools. Only url
 servers are accepted, the server name must suit DSH's pattern
 (`[A-Za-z0-9_-]{1,32}`), and `secret_env` is refused. For a task without
 sandbox tools the rows `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-fs`,

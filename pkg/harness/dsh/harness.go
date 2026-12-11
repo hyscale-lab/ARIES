@@ -282,6 +282,11 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := manager.runtime.Options.Deployment.UploadArchive(readyCtx, active.ID, "/", bytes.NewReader(knownHosts)); err != nil {
 		return fail(err)
 	}
+	// DSH would treat a task MCP server that fails to connect as optional and
+	// run without its tools; refuse to start instead.
+	if err := probeTaskMCPServers(readyCtx, manager.runtime.Options.Deployment, active.ID, request.Connectivity.MCPServers); err != nil {
+		return fail(err)
+	}
 	state := frontend{launch: launch}
 	if voiceFrontend {
 		// Everything DSH reads is staged: let the launcher start the Gateway.
