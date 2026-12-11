@@ -213,18 +213,44 @@ func TestCheckedInProfilesPassComponentValidation(t *testing.T) {
 	}
 }
 
-// The run builds its bridge for every bridge type that preflight accepts.
-func TestNewSharedBridgeAcceptsTheHermesGRPCBridge(t *testing.T) {
-	cfg, err := config.Load(filepath.Join("..", "..", "profiles", "hermes-tb2-fix-git-grpc-deepseek.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	bridge, err := newSharedBridge(cfg, "run-1", t.TempDir(), core.RuntimePlacement{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := bridge.Stop(context.Background()); err != nil {
-		t.Fatal(err)
+// The run builds its bridge for every bridge type that preflight accepts: a
+// type that passes validation but has no transport would otherwise fail only
+// when a real run starts.
+func TestNewSharedBridgeBuildsEveryBridgeType(t *testing.T) {
+	for bridgeType, profile := range map[string]string{
+		"openclaw-ssh": "openclaw-tb2-fix-git-deepseek.json",
+		"hermes-ssh":   "hermes-tb2-fix-git-deepseek.json",
+		"hermes-grpc":  "hermes-tb2-fix-git-grpc-deepseek.json",
+		"codex-ssh":    "codex-tb2-fix-git-openai.json",
+		"dsh-ssh":      "dsh-tb2-fix-git-deepseek.json",
+	} {
+		t.Run(bridgeType, func(t *testing.T) {
+			cfg, err := config.Load(filepath.Join("..", "..", "profiles", profile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Bridge.Type != bridgeType {
+				t.Fatalf("profile %s uses bridge %q", profile, cfg.Bridge.Type)
+			}
+			if err := validateComponents(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if bridgeType == "codex-ssh" {
+				// The bridge stages the Codex binary into each sandbox.
+				stub := filepath.Join(t.TempDir(), "codex")
+				if err := os.WriteFile(stub, []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				cfg.Harness.Codex.ResolvedExecutable = stub
+			}
+			bridge, err := newSharedBridge(cfg, "run-1", t.TempDir(), core.RuntimePlacement{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := bridge.Stop(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
