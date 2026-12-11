@@ -23,6 +23,8 @@ type fakeSession struct {
 	onAppend  func(count int)
 	created   []string
 	err       error
+	// replyDelay holds RespondInput until it passes or the context ends.
+	replyDelay time.Duration
 }
 
 func newFake(rate int) *fakeSession {
@@ -33,9 +35,21 @@ func (f *fakeSession) push(typ string, payload map[string]any) {
 	f.pushAt(typ, payload, time.Now())
 }
 
+// pushAt queues an event; like the client, it updates the session's input
+// rate as the event arrives, before the user handles it.
 func (f *fakeSession) pushAt(typ string, payload map[string]any, at time.Time) {
 	payload["type"] = typ
 	raw, _ := json.Marshal(payload)
+	f.mu.Lock()
+	switch {
+	case typ == gateway.EventVoiceReady:
+		if rate, ok := payload["inputSampleRate"].(int); ok {
+			f.rate = rate
+		}
+	case typ == gateway.EventVoiceConnection && payload["state"] == "unavailable":
+		f.rate = 0
+	}
+	f.mu.Unlock()
 	f.events <- gateway.Event{Type: typ, Raw: raw, ReceivedAt: at}
 }
 
@@ -47,7 +61,11 @@ func (f *fakeSession) record(call string) {
 
 func (f *fakeSession) Events() <-chan gateway.Event { return f.events }
 func (f *fakeSession) Err() error                   { return f.err }
-func (f *fakeSession) InputSampleRate() int         { return f.rate }
+func (f *fakeSession) InputSampleRate() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.rate
+}
 func (f *fakeSession) AppendAudio(_ context.Context, pcm []byte) error {
 	f.mu.Lock()
 	if len(f.appended) == 0 {
@@ -83,8 +101,15 @@ func (f *fakeSession) CreateTask(_ context.Context, text string) (gateway.TaskSn
 func (f *fakeSession) GetTask(context.Context, string) (gateway.TaskSnapshot, error) {
 	return gateway.TaskSnapshot{}, errors.New("unused")
 }
-func (f *fakeSession) RespondInput(_ context.Context, task, input string, action gateway.InputAction, _ string) (json.RawMessage, error) {
+func (f *fakeSession) RespondInput(ctx context.Context, task, input string, action gateway.InputAction, _ string) (json.RawMessage, error) {
 	f.record("input:" + task + ":" + input + ":" + string(action))
+	if f.replyDelay > 0 {
+		select {
+		case <-time.After(f.replyDelay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	return nil, nil
 }
 func (f *fakeSession) RespondPermission(_ context.Context, id string, decision gateway.PermissionDecision) (json.RawMessage, error) {
@@ -720,5 +745,113 @@ func TestRunRecordsTheEndWhenFrontendAudioIsUnusable(t *testing.T) {
 	}
 	if result.EndReason != EndSessionError || result.InputEnd.IsZero() || result.InputEnd.Before(result.StreamStart) {
 		t.Fatalf("end %q, input end %v, stream start %v", result.EndReason, result.InputEnd, result.StreamStart)
+	}
+}
+
+func TestRunFailsAfterAGatewayErrorButKeepsTheRecording(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count == 1 {
+			fake.push(gateway.EventAudioDelta, audioDelta("r1", 2400))
+			fake.push(gateway.EventAudioDone, map[string]any{"responseId": "r1"})
+			fake.push(gateway.EventError, map[string]any{"error": map[string]any{"code": "provider_error", "message": "realtime provider failed"}})
+		}
+	}
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, fastOptions(), nil)
+	if err == nil || !strings.Contains(err.Error(), "realtime provider failed") {
+		t.Fatalf("a Gateway error left the run successful: %v", err)
+	}
+	if result.EndReason != EndSettled || result.HeardSamples != 2400 {
+		t.Fatalf("end %q, heard %d: the session should run to its end and keep what was heard", result.EndReason, result.HeardSamples)
+	}
+}
+
+func TestRunFailsWhenTheListeningLimitComesDuringAnOutage(t *testing.T) {
+	fake := newFake(16000)
+	fake.onAppend = func(count int) {
+		if count == 1 {
+			fake.push(gateway.EventVoiceConnection, map[string]any{"state": "unavailable", "provider": "openai"})
+		}
+	}
+	options := fastOptions()
+	options.ListenAfter = 200 * time.Millisecond
+	options.UnavailableGrace = time.Hour
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+	if err == nil || !strings.Contains(err.Error(), "unavailable") || result.EndReason != EndListenElapsed {
+		t.Fatalf("end %q, err %v", result.EndReason, err)
+	}
+}
+
+func TestRunFailsWhenTheVoiceConnectionRecoversTooLate(t *testing.T) {
+	options := fastOptions()
+	options.UnavailableGrace = 150 * time.Millisecond
+	for _, test := range []struct {
+		name    string
+		outage  time.Duration
+		failure bool
+	}{{"timely", 50 * time.Millisecond, false}, {"late", 300 * time.Millisecond, true}} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := newFake(16000)
+			fake.onAppend = func(count int) {
+				if count == 1 {
+					// Both arrive in one tick, before the outage check.
+					at := time.Now()
+					fake.pushAt(gateway.EventVoiceConnection, map[string]any{"state": "unavailable", "provider": "openai"}, at)
+					fake.pushAt(gateway.EventVoiceConnection, map[string]any{"state": "connected", "provider": "openai"}, at.Add(test.outage))
+				}
+			}
+			_, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+			if (err != nil) != test.failure {
+				t.Fatalf("outage of %s: err %v", test.outage, err)
+			}
+		})
+	}
+}
+
+func TestRunBoundsAReplyWaitByTheListeningLimit(t *testing.T) {
+	fake := newFake(16000)
+	fake.replyDelay = time.Minute
+	go func() {
+		for {
+			fake.mu.Lock()
+			sent := len(fake.appended)
+			fake.mu.Unlock()
+			if sent >= 2 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond)
+		input := task("t1", "input_required", "")
+		input["input"] = map[string]any{"id": "q1", "taskId": "t1", "prompt": "Which order?"}
+		fake.push(gateway.EventTaskInputRequest, input)
+	}()
+	options := fastOptions()
+	options.ListenAfter = 300 * time.Millisecond
+	options.QuietDuration = time.Hour
+	began := time.Now()
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+	if err != nil || result.EndReason != EndListenElapsed {
+		t.Fatalf("end %q, err %v", result.EndReason, err)
+	}
+	if elapsed := time.Since(began); elapsed > 5*time.Second {
+		t.Fatalf("a slow reply held the session for %s", elapsed)
+	}
+}
+
+func TestRunUsesTheInputRateOfTheCurrentVoiceConnection(t *testing.T) {
+	fake := newFake(0)
+	fake.push(gateway.EventVoiceReady, map[string]any{"inputSampleRate": 16000})
+	fake.push(gateway.EventVoiceConnection, map[string]any{"state": "unavailable", "provider": "openai"})
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		fake.push(gateway.EventVoiceConnection, map[string]any{"state": "connected", "provider": "openai"})
+		fake.push(gateway.EventVoiceReady, map[string]any{"inputSampleRate": 24000})
+	}()
+	options := fastOptions()
+	options.FallbackInputSampleRate = 8000
+	result, err := Run(context.Background(), fake, Input{PCM: tone(320), SampleRate: 16000}, options, nil)
+	if err != nil || result.InputSampleRate != 24000 {
+		t.Fatalf("input rate %d, err %v", result.InputSampleRate, err)
 	}
 }

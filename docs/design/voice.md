@@ -133,9 +133,12 @@ sequenceDiagram
     R->>B: EvaluateResponse(task, sandbox, response)
 ```
 
-A run fails or stops early on a Gateway error, a closed session, cancellation,
-or a voice connection that stays unavailable; the recording made until then is
-still returned, because evaluation is independent of harness success.
+A closed session, cancellation, a voice connection that stays unavailable, or
+the listening limit reached during an outage ends the run early and fails it.
+A Gateway `error` event does not end the session, so the recording stays
+complete, but it fails the run. A successful run therefore had no Gateway
+error. In every case the recording made until the end is still returned,
+because evaluation is independent of harness success.
 
 ## The simulated user and the timeline
 
@@ -182,11 +185,13 @@ benchmark that scores speech should reject it at validation.
 
 ## Isolation and trust
 
-- The frontend can only talk and delegate: the Gateway's web, knowledge,
-  memory, scheduling and computer-use tools are off, so it cannot answer a task
-  without the backend.
+- The Gateway's own web, knowledge, memory, scheduling and computer-use tools
+  are off. In `delegated`, the frontend can therefore only talk and delegate,
+  and cannot answer a task without the backend. In `frontend-direct`, it also
+  calls the task's MCP tools, through loopback relays to the task's own
+  servers and nothing else.
 - The backend agent reaches the sandbox only through its bridge, as in text
-  mode. `frontend-direct` relays only the task's own MCP servers.
+  mode.
 - The Gateway and agent run as an unprivileged user; the frontend key and the
   per-task Gateway token are staged as private files, never as rendered
   configuration, environment metadata or results.
@@ -200,9 +205,10 @@ Every harness keeps the Gateway's own log (timed Task, realtime-response and
 tool-call events) beside the session artifacts. Hermes also keeps its OTel
 spans, including one per ACP request, and writes `frontend-tasks.json`, which
 links each Gateway Task to the ACP requests that served it. The pinned Gateway
-sends no Task ID to its backend, so the link is made by time, and is a best
-guess when Task windows overlap. OpenClaw and Codex record their sessions as in
-text mode, without OTel.
+sends no Task ID to its backend, so the link is made by time, and only where it
+is unambiguous: a request that more than one Task could have issued is listed
+with those Tasks instead of being assigned. OpenClaw and Codex record their
+sessions as in text mode, without OTel.
 
 ## Substitution and current limits
 

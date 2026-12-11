@@ -157,13 +157,15 @@ passed since the input ended; or at the agent timeout. Audio the frontend sent
 that had not played by then is not part of the recording. The session fails if
 the frontend's voice connection stays unavailable for 15 s (the Gateway blocks
 a provider after a fatal error, such as a rejected key, without closing the
-session). With a backend, the harness outcome is a success only if a Task
-completed. The Gateway reports a backend model failure as a completed Task
+session), or if the listening limit is reached while it is unavailable. A
+Gateway `error` event does not end the session, but it fails the run; the
+recording is kept either way. With a backend, the harness outcome is a success
+only if a Task completed. The Gateway reports a backend model failure as a completed Task
 whose result is the error, so read the result text as well as the status.
 
-The frontend can only talk and delegate: the Gateway's web search, URL fetch,
-knowledge, notes, recall, reminders, memory extraction, and computer use are
-off. The Gateway still prefixes the delegated text with its own backend profile
+The frontend can only talk, delegate, and in `frontend-direct` call the task's
+MCP tools: the Gateway's web search, URL fetch, knowledge, notes, recall,
+reminders, memory extraction, and computer use are off. The Gateway still prefixes the delegated text with its own backend profile
 (about 1.4 KB); record that, and each harness's differences below, as method
 differences when comparing with text runs.
 
@@ -192,10 +194,11 @@ Main artifacts, besides the harness's own:
 - `harness/frontend-tasks.json` (Hermes) - each Gateway Task with the ACP
   requests that served it, their windows, Hermes session ID and OTel trace and
   span IDs. The pinned Gateway passes no Task ID to its backend, so requests
-  are matched to Tasks by time: a request joins the Task whose run window
-  contains its start, the latest-started one when windows overlap, and
-  otherwise the nearest window within one second of clock skew. When Task
-  windows overlap, the match is a best guess, not a record.
+  are matched to Tasks by time: a request joins the one Task whose run window
+  contains its start or, if none does, the one window within one second of it,
+  which absorbs clock skew. A request that more than one Task could have
+  issued (overlapping windows) is listed under `ambiguous_turns` with those
+  Tasks; one near no window is under `unmatched_turns`.
 
 ### `voice-frontend` per harness
 

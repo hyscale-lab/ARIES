@@ -539,9 +539,13 @@ func TestContextCancellation(t *testing.T) {
 		client, _ := dialTest(t, url, testHello())
 		ctx, cancel := context.WithCancel(context.Background())
 		go func() {
-			// Cancel while GetTask waits for the reply, not before it sends.
+			// Cancel while GetTask waits for the reply: the server has read
+			// task.get, and holding the write slot means send has finished
+			// with it, so the cancellation cannot close the socket mid-write.
 			<-received
+			client.writeSlot <- struct{}{}
 			cancel()
+			<-client.writeSlot
 		}()
 		if _, err := client.GetTask(ctx, "task_1"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("get error %v", err)

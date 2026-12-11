@@ -342,9 +342,9 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		}
 		// Secrets reach Hermes through its .env in single quotes, which
 		// python-dotenv still expands ${NAME} inside.
-		for _, value := range [][]byte{credentials.Get("model"), credentials.Get("extract")} {
-			if !dotenvLiteral(value) {
-				return errors.New("Hermes voice-frontend credentials must not contain quotes, line breaks or ${")
+		for _, secret := range []struct{ name, env string }{{"model", request.Model.APIKeyEnv}, {"extract", tavilyAPIKeyEnv}} {
+			if !dotenvLiteral(credentials.Get(secret.name)) {
+				return fmt.Errorf("Hermes voice-frontend %s key %s %s", secret.name, secret.env, dotenvRule)
 			}
 		}
 		if manager.options.VoiceFrontend.NeedsSpeech(request) {
@@ -796,7 +796,7 @@ func (manager *Manager) runtimeArchive(active *session, configuration []byte) ([
 		}
 		for _, hostVar := range mcpHostVars {
 			if !dotenvLiteral(active.Credentials.MCPFiles()[hostVar]) {
-				return nil, fmt.Errorf("Hermes MCP secret %s must not contain quotes, line breaks or ${ in voice-frontend mode", hostVar)
+				return nil, fmt.Errorf("Hermes MCP secret %s %s in voice-frontend mode", hostVar, dotenvRule)
 			}
 			secretVars[hostVar] = stateContainerPath + "/mcp_" + hostVar + ".key"
 		}
