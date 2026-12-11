@@ -1492,11 +1492,11 @@ func (h *HarnessConfig) validate() error {
 	switch h.Mode {
 	case "voice-frontend":
 		switch h.Type {
-		case "hermes", "openclaw", "codex":
+		case "hermes", "openclaw", "codex", "dsh":
 			// Each starts its agent as the frontend's ACP backend; a harness
 			// constructor refuses the mode until it implements it.
 		default:
-			return errors.New("harness.mode voice-frontend requires Hermes, OpenClaw, or Codex")
+			return errors.New("harness.mode voice-frontend requires Hermes, OpenClaw, Codex, or DSH")
 		}
 		if h.Realtime != (HarnessRealtimeConfig{}) || h.VoiceTranscribe != (HarnessVoiceTranscribeConfig{}) {
 			return errors.New("harness.realtime and harness.voice_transcribe must be empty in voice-frontend mode")

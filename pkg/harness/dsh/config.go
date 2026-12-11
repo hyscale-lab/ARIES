@@ -35,8 +35,15 @@ func renderConfig(model core.ModelConfig, options harness.Options, endpoint core
 	if model.Temperature != nil {
 		return nil, errors.New("DSH does not support model.temperature through its native provider configuration")
 	}
-	if options.Mode != "" && options.Mode != "agent" {
-		return nil, errors.New("DSH supports only agent mode")
+	if options.Mode != "" && options.Mode != "agent" && options.Mode != ModeVoiceFrontend {
+		return nil, errors.New("DSH supports only agent and voice-frontend modes")
+	}
+	// In voice-frontend mode the Gateway starts DSH's ACP profile and passes
+	// it only DSH_* and DEEPSEEK_* variables, so the key goes by a DSH_ name.
+	acp := options.Mode == ModeVoiceFrontend
+	keyEnv := modelKeyEnv
+	if acp {
+		keyEnv = frontendModelKeyEnv
 	}
 	if options.WebSearchEnabled || options.ExtractAPIKeyEnv != "" {
 		return nil, errors.New("DSH does not support the ARIES web search or extract configuration")
@@ -69,9 +76,6 @@ func renderConfig(model core.ModelConfig, options harness.Options, endpoint core
 		{"id": "approval", "config": map[string]any{"policy": "never"}},
 		{"id": "credentials", "config": map[string]any{"path": "/run/aries/dsh/home/.credentials.yaml"}},
 		{"id": "session-persistence-jsonl", "config": map[string]any{"root": "/run/aries/dsh/sessions", "compression": "none"}},
-		// Native headless can otherwise run with failed tool plugins. Require
-		// the remote execution and job services before admitting the benchmark turn.
-		{"id": "headless-runner", "inject": []string{"headlessStartup", "fs", "subprocess", "sandbox", "shell", "ptcRuntime", "jobs"}},
 		{"id": "storage-json", "config": map[string]any{"root": "/run/aries/dsh/storages"}},
 		{"id": "tool-web", "config": map[string]any{"search": false, "fetch": true}},
 		{"id": "ptc-runtime", "config": map[string]any{
@@ -99,7 +103,7 @@ func renderConfig(model core.ModelConfig, options harness.Options, endpoint core
 		if err != nil {
 			return nil, err
 		}
-		provider := map[string]any{"baseURL": baseURL, "apiKeyEnv": "ARIES_MODEL_API_KEY"}
+		provider := map[string]any{"baseURL": baseURL, "apiKeyEnv": keyEnv}
 		if model.ContextLength > 0 || model.MaxTokens > 0 {
 			provider["models"] = []map[string]any{modelEntry(model)}
 		}
@@ -127,13 +131,23 @@ func renderConfig(model core.ModelConfig, options harness.Options, endpoint core
 		}
 		patch = append(patch, map[string]any{"id": "llm-pi-ai", "config": map[string]any{
 			"providers": map[string]any{model.Provider: map[string]any{
-				"api": "openai-completions", "baseURL": baseURL, "apiKeyEnv": "ARIES_MODEL_API_KEY",
+				"api": "openai-completions", "baseURL": baseURL, "apiKeyEnv": keyEnv,
 				"models": []map[string]any{modelEntry(model)},
 				"compat": map[string]any{"maxTokensField": "max_tokens"},
 			}},
 		}})
 	}
 	patch = append(patch, map[string]any{"id": "agent-default-model", "config": selection})
+	// Native DSH can otherwise run with failed tool plugins. Require the
+	// remote execution and job services before admitting the benchmark turn:
+	// headless's runner, or the ACP server, whose own provider and model
+	// select every session's agent.
+	if acp {
+		patch = append(patch, map[string]any{"id": "acp", "inject": []string{"acpAppStartup", "fs", "subprocess", "sandbox", "shell", "ptcRuntime", "jobs"},
+			"config": map[string]any{"provider": selection["provider"], "model": selection["model"]}})
+	} else {
+		patch = append(patch, map[string]any{"id": "headless-runner", "inject": []string{"headlessStartup", "fs", "subprocess", "sandbox", "shell", "ptcRuntime", "jobs"}})
+	}
 	toolRows, err := tools.rows()
 	if err != nil {
 		return nil, err
@@ -189,6 +203,13 @@ func deepSeekBaseURL(baseURL string) (string, error) {
 	}
 	return parsed.String(), nil
 }
+
+// modelKeyEnv carries the model key to headless DSH; frontendModelKeyEnv to
+// the ACP profile the voice-frontend Gateway starts.
+const (
+	modelKeyEnv         = "ARIES_MODEL_API_KEY"
+	frontendModelKeyEnv = "DSH_ARIES_MODEL_API_KEY"
+)
 
 // taskTools is what a task asks of the agent's tools: its own MCP servers,
 // and whether the agent withholds the tools that act in the sandbox.

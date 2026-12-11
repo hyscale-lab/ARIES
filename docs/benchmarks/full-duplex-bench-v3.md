@@ -5,7 +5,7 @@
 request, with natural disfluencies, to a voice agent that has 12 mock tools,
 and scores its tool calls, its spoken reply, and three latencies. 100 examples
 cover 79 scenarios, 12 speakers, and four domains; easy, medium, and hard
-examples need one, two, and three tool calls. ARIES runs it with Hermes, OpenClaw, or Codex in
+examples need one, two, and three tool calls. ARIES runs it with Hermes, OpenClaw, Codex, or DSH in
 [`harness.mode: "voice-frontend"`](../voice_mode.md#voice-frontend) on the
 Docker backend in the `delegated` or `frontend-direct` condition; profile
 validation rejects any other mode, and `backend-direct` (which needs a text
@@ -17,9 +17,10 @@ export OPENAI_API_KEY DEEPSEEK_API_KEY
 ./bin/aries profiles/hermes-fdbv3-smoke1-gpt-realtime-2.1.json
 ```
 
-`profiles/openclaw-fdbv3-smoke1-gpt-realtime-2.1.json` and
-`profiles/codex-fdbv3-smoke1-gpt-realtime-2.1.json` run the same example with
-OpenClaw and Codex. All FDB-v3 profiles set `model.reasoning_effort` to `low`
+`profiles/openclaw-fdbv3-smoke1-gpt-realtime-2.1.json`,
+`profiles/codex-fdbv3-smoke1-gpt-realtime-2.1.json` and
+`profiles/dsh-fdbv3-smoke1-gpt-realtime-2.1.json` run the same example with
+OpenClaw, Codex and DSH. All FDB-v3 profiles set `model.reasoning_effort` to `low`
 explicitly, so the harnesses are compared at the same effort (Codex also needs
 a Responses API endpoint and its [prepared CLI](../codex.md)).
 
@@ -91,7 +92,8 @@ and no response accuracy or task-completion latency.
 
 ## Integration tests
 
-The Hermes, OpenClaw and Codex voice-frontend integration tests run in FDB-v3's
+The Hermes, OpenClaw and Codex voice-frontend integration tests, and DSH's MCP
+test, run in FDB-v3's
 tool image, so `make integration` needs a prepared FDB-v3 root first:
 
 ```sh

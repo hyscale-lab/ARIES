@@ -17,10 +17,12 @@ import (
 	"sync"
 	"time"
 
+	audioinput "github.com/hyscale-lab/aries/pkg/audio"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/hyscale-lab/aries/pkg/harness"
 	"github.com/hyscale-lab/aries/pkg/harness/internal/privatefiles"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 )
 
 const (
@@ -43,14 +45,20 @@ exec dsh --profile headless --patch /run/aries/dsh/config.json -- --json -
 
 type Options struct {
 	Runtime harness.RuntimeOptions
-	Common  harness.Options
+	// Common.Mode is "agent" (the default) or voice-frontend, which requires
+	// Runtime.Image to be the image VoiceFrontendImage names.
+	Common        harness.Options
+	VoiceFrontend qwenaudio.Options
 }
 
 type Manager struct {
-	mu      sync.Mutex
-	runtime *harness.Runtime
-	options harness.Options
-	active  *harness.Occurrence
+	mu        sync.Mutex
+	runtime   *harness.Runtime
+	options   harness.Options
+	voice     qwenaudio.Options
+	newSpeech audioinput.NewSpeechSynthesizer
+	active    *harness.Occurrence
+	frontend  frontend
 }
 
 func New(options Options) (*Manager, error) {
@@ -58,10 +66,23 @@ func New(options Options) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	if options.Common.Mode != "" && options.Common.Mode != "agent" {
-		return nil, errors.New("DSH supports agent mode only")
+	switch options.Common.Mode {
+	case "", "agent":
+		if options.VoiceFrontend != (qwenaudio.Options{}) {
+			return nil, errors.New("DSH voice-frontend options require voice-frontend mode")
+		}
+	case ModeVoiceFrontend:
+		if err := options.VoiceFrontend.Validate("DSH"); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("DSH mode must be agent or voice-frontend")
 	}
-	return &Manager{runtime: runtime, options: options.Common}, nil
+	return &Manager{runtime: runtime, options: options.Common, voice: options.VoiceFrontend,
+		newSpeech: func(options audioinput.SpeechClientOptions) (audioinput.SpeechSynthesizer, error) {
+			return audioinput.NewSpeechClient(options)
+		},
+	}, nil
 }
 
 func (manager *Manager) Close() error { return manager.runtime.Close() }
@@ -80,6 +101,14 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	}
 	if request.Timeout < 0 {
 		return errors.New("DSH task timeout must not be negative")
+	}
+	voiceFrontend := manager.options.Mode == ModeVoiceFrontend
+	if !voiceFrontend {
+		if err := harness.RejectAudio("DSH", manager.options.Mode, request); err != nil {
+			return err
+		}
+	} else if err := manager.voice.RejectAudio("DSH", request); err != nil {
+		return err
 	}
 	if err := harness.ValidateModel("DSH", request.Model); err != nil {
 		return err
@@ -108,6 +137,30 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	} else if !ok {
 		return fmt.Errorf("DSH API-key environment %q is not set", request.Model.APIKeyEnv)
 	}
+	var launch *qwenaudio.Launch
+	if voiceFrontend {
+		if ok, err := credentials.Load("frontend", manager.voice.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
+			return fmt.Errorf("DSH voice-frontend API key: %w", err)
+		} else if !ok {
+			return fmt.Errorf("DSH voice-frontend API-key environment %q is not set", manager.voice.APIKeyEnv)
+		}
+		if manager.voice.NeedsSpeech(request) {
+			if ok, err := credentials.Load("voice", manager.voice.TTS.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
+				return fmt.Errorf("DSH voice-frontend TTS API key: %w", err)
+			} else if !ok {
+				return fmt.Errorf("DSH voice-frontend TTS API-key environment %q is not set", manager.voice.TTS.APIKeyEnv)
+			}
+		}
+		token, err := privatefiles.RandomSecret(32)
+		if err != nil {
+			return fmt.Errorf("generate DSH Gateway credential: %w", err)
+		}
+		credentials.Set("gateway", token)
+		clear(token)
+		if launch, err = manager.frontendLaunch(request); err != nil {
+			return err
+		}
+	}
 	timeout := request.Timeout
 	if timeout == 0 {
 		timeout = manager.runtime.Options.AgentTimeout
@@ -118,6 +171,9 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		ArtifactDir: filepath.Join(manager.runtime.Options.OutputDir, request.TaskID, "harness"),
 		Endpoint:    request.Endpoint, Model: request.Model,
 		AgentTimeout: timeout, Credentials: credentials,
+	}
+	if voiceFrontend {
+		active.Audio = request.Audio
 	}
 	active.Artifacts = &harness.Artifacts{Directory: active.ArtifactDir}
 	credentials = nil
@@ -146,6 +202,23 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		{Name: "run/aries/dsh/home", Mode: 0700},
 		{Name: "root/.ssh", Mode: 0700},
 	}
+	entrypointArgs := []string{"-c", "exec sleep infinity"}
+	environment := []string{"HOME=" + privateRoot + "/home", "DSH_HOME=" + privateRoot + "/home"}
+	servicePort := 0
+	if voiceFrontend {
+		directories = append(directories, harness.ArchiveDirectory{Name: trimRoot(frontendRoot), Mode: 0700}, harness.ArchiveDirectory{Name: trimRoot(frontendConfigDir), Mode: 0700})
+		if err := manager.frontendFiles(active, launch, request.Endpoint.Workdir, files); err != nil {
+			return fail(fmt.Errorf("DSH voice-frontend: %w", err))
+		}
+		frontendEnvironment, err := launch.Environment()
+		if err != nil {
+			return fail(fmt.Errorf("DSH voice-frontend: %w", err))
+		}
+		// The launch sets HOME to the Gateway's own directory; DSH keeps
+		// DSH_HOME, which the Gateway passes it.
+		environment = append([]string{"DSH_HOME=" + privateRoot + "/home"}, frontendEnvironment...)
+		entrypointArgs, servicePort = []string{"-c", "exec " + frontendLauncherPath}, qwenaudio.GatewayPort
+	}
 	archive, err := harness.StageArchive(directories, files)
 	if err != nil {
 		return fail(err)
@@ -155,8 +228,8 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		Name: active.Name, Image: manager.runtime.Options.Image,
 		Workdir: privateRoot, Placement: request.Connectivity.Placement,
 		CPU: request.CPU, MemoryMB: request.MemoryMB,
-		Entrypoint: []string{"/bin/sh"}, Args: []string{"-c", "exec sleep infinity"},
-		Env: []string{"HOME=" + privateRoot + "/home", "DSH_HOME=" + privateRoot + "/home"},
+		Entrypoint: []string{"/bin/sh"}, Args: entrypointArgs, ServicePort: servicePort,
+		Env: environment,
 		Labels: map[string]string{
 			"aries.managed": "true", "aries.kind": "dsh-harness",
 			"aries.component": "harness", "aries.run": request.RunID,
@@ -183,7 +256,13 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := active.Artifacts.Write("config.json", active.Credentials.Redact(configuration)); err != nil {
 		return fail(err)
 	}
-	archiveConfig, err := harness.StageArchive(nil, map[string]harness.ArchiveFile{"run/aries/dsh/config.json": {Content: configuration, Mode: 0600}})
+	configPath := "run/aries/dsh/config.json"
+	if voiceFrontend {
+		// The Gateway starts `dsh --profile acp` without --patch; the
+		// home-level layer applies to every profile.
+		configPath = trimRoot(homePatchPath)
+	}
+	archiveConfig, err := harness.StageArchive(nil, map[string]harness.ArchiveFile{configPath: {Content: configuration, Mode: 0600}})
 	if err != nil {
 		return fail(err)
 	}
@@ -203,6 +282,30 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := manager.runtime.Options.Deployment.UploadArchive(readyCtx, active.ID, "/", bytes.NewReader(knownHosts)); err != nil {
 		return fail(err)
 	}
+	state := frontend{launch: launch}
+	if voiceFrontend {
+		// Everything DSH reads is staged: let the launcher start the Gateway.
+		ready, err := harness.StageArchive(nil, map[string]harness.ArchiveFile{trimRoot(frontendReadyPath): {Content: []byte("ready\n"), Mode: 0600}})
+		if err != nil {
+			return fail(err)
+		}
+		if err := manager.runtime.Options.Deployment.UploadArchive(readyCtx, active.ID, "/", bytes.NewReader(ready)); err != nil {
+			return fail(err)
+		}
+		address, err := manager.runtime.Options.Deployment.Address(readyCtx, active.ID, qwenaudio.GatewayPort)
+		if err != nil {
+			return fail(fmt.Errorf("resolve DSH voice frontend: %w", err))
+		}
+		state.address = address
+		state.inputRate, err = qwenaudio.WaitReady(readyCtx, "DSH", address, active.Credentials.Get("gateway"), launch.Backend,
+			func(ctx context.Context) (bool, error) {
+				return manager.runtime.Options.Deployment.Running(ctx, active.ID)
+			})
+		if err != nil {
+			return fail(err)
+		}
+	}
+	manager.frontend = state
 	manager.active = active
 	manager.runtime.Ready()
 	return nil
@@ -216,8 +319,12 @@ func (manager *Manager) Run(ctx context.Context, instruction string) (core.Harne
 		return core.HarnessResult{Status: core.StatusFailed, Error: err.Error()}, err
 	}
 	active := manager.active.Snapshot()
+	state := manager.frontend
 	manager.mu.Unlock()
 	defer active.Credentials.Clear()
+	if manager.options.Mode == ModeVoiceFrontend {
+		return manager.runVoiceFrontend(ctx, active, state, instruction, started)
+	}
 	runCtx, cancel := context.WithTimeout(ctx, active.AgentTimeout)
 	var stdout, stderr bytes.Buffer
 	commandResult, runErr := manager.runtime.Options.Deployment.ExecStream(runCtx, active.ID, core.Command{
@@ -382,6 +489,9 @@ func (manager *Manager) Stop(ctx context.Context) error {
 	manager.mu.Lock()
 	if active == nil || active.ID == "" {
 		manager.active = nil
+	}
+	if err == nil {
+		manager.frontend = frontend{}
 	}
 	manager.runtime.FinishStop(err)
 	manager.mu.Unlock()

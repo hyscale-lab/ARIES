@@ -460,6 +460,31 @@ Exceeding a bound fails the harness with an evidence error and preserves
 already-collected artifacts. CLI output overflow also terminates that exec
 through deployment's existing cancellation path.
 
+### DSH voice-frontend
+
+`harness.mode: "voice-frontend"` runs qwen-audio-agent's Gateway in an image
+derived from the local DSH image with the pinned `qwen_audio_agent` release
+(`aries-local/dsh-voicefrontend`); the DSH base already ships Node and npm.
+The Gateway's native DeepSeek backend (`AGENT_PROTOCOL=deepseek`) starts
+`DEEPSEEK_HARNESS_BIN --profile acp` in `DEEPSEEK_HARNESS_WORKSPACE`, the
+sandbox workdir, which the launcher creates, and passes it only system,
+`DSH_*` and `DEEPSEEK_*` variables.
+
+The ACP profile takes no `--patch`, so ARIES stages its rendered
+configuration as DSH's home-level layer (`$DSH_HOME/cordis.patch.yml`), which
+every profile reads after its own. That ACP variant replaces the headless
+runner row with the `acp` row: it sets the ACP server's provider and model,
+which select every session's agent, and requires the same native services
+before a session starts. The model key goes by `DSH_ARIES_MODEL_API_KEY`, a
+name the Gateway passes. The launcher waits until Start has staged the layer
+and the bridge's host key, links the ACP profile to the installed packages,
+and then replaces itself with the Gateway on 3101. Readiness waits for
+`/api/health` with backend `READY`.
+
+`Run` drives the session with the simulated user, keeps the Gateway's log as
+`gateway.log`, and collects DSH's durable sessions as in text mode when a
+backend Task completed. `frontend-direct` starts no DSH.
+
 ## Model Context Protocol (`MCP`)
 
 ARIES supports configuring Model Context Protocol (`MCP`) servers for agent harnesses via `harness.mcp_servers`.

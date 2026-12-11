@@ -1032,7 +1032,7 @@ harnesses are in [portable plugins](implementation/harnesses.md#portable-plugins
 ### Voice-frontend mode
 
 `harness.mode: "voice-frontend"` puts qwen-audio-agent's realtime voice
-frontend in front of Hermes, OpenClaw, or Codex; see [voice modes](voice_mode.md#voice-frontend)
+frontend in front of Hermes, OpenClaw, Codex, or DSH; see [voice modes](voice_mode.md#voice-frontend)
 for what each condition measures. It runs on the Docker backend only, and
 preparation derives an image for the harness that adds the catalog's
 `qwen_audio_agent` npm release (for Codex also Node and `codex-acp`; see the

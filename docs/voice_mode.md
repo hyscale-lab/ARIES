@@ -101,7 +101,7 @@ Main artifacts:
 
 ## `voice-frontend`
 
-Hermes, OpenClaw, and Codex support this mode, paired with their usual bridge. Use:
+Hermes, OpenClaw, Codex, and DSH support this mode, paired with their usual bridge. Use:
 
 ```json
 "harness": {
@@ -229,3 +229,11 @@ Main artifacts, besides the harness's own:
   tool-less model request per turn. `codex-acp` 1.13.1 targets Codex 0.156;
   its use with 0.157.1 rests on ARIES's integration tests. See
   [the implementation](implementation/harnesses.md#codex-voice-frontend).
+- **DSH.** The Gateway's native DeepSeek backend starts DSH's own ACP profile
+  (`dsh --profile acp`). ARIES's rendered configuration is DSH's home-level
+  patch layer, which every profile reads, so the ACP agent keeps the model,
+  native SSH providers, task MCP servers and tool restrictions of the headless
+  route; the ACP server's own provider and model are set to the profile's.
+  The Gateway also gives DSH its coordination tools over MCP. As in text mode,
+  the runtime runs as root. See
+  [the implementation](implementation/harnesses.md#dsh-voice-frontend).
