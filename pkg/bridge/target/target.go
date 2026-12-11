@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/runner"
 	"github.com/hyscale-lab/aries/pkg/sandbox"
 )
 
@@ -49,10 +50,14 @@ type Backend interface {
 
 type Borrowed struct {
 	mu         sync.Mutex
-	revoked    bool
+	closed     bool
+	streams    map[context.Context]context.CancelFunc
 	descriptor core.BridgeTarget
 	backend    Backend
 }
+
+// ErrRevoked means the grant refused a new operation.
+var ErrRevoked = errors.New("bridge target admission closed")
 
 var backendIdentifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
@@ -87,61 +92,104 @@ func New(ctx context.Context, d core.BridgeTarget, backend Backend) (*Borrowed, 
 	if err := backend.ValidateBridgeTarget(ctx, d); err != nil {
 		return nil, err
 	}
-	return &Borrowed{descriptor: d, backend: backend}, nil
+	return &Borrowed{descriptor: d, backend: backend, streams: make(map[context.Context]context.CancelFunc)}, nil
 }
 func (b *Borrowed) ContainerID() string   { return b.descriptor.RuntimeID }
 func (b *Borrowed) ContainerName() string { return b.descriptor.SandboxID }
 func (b *Borrowed) RunID() string         { return b.descriptor.RunID }
 func (b *Borrowed) TaskID() string        { return b.descriptor.TaskID }
 func (b *Borrowed) Workdir() string       { return b.descriptor.Workdir }
-func (b *Borrowed) ExecStream(ctx context.Context, c core.Command, in io.Reader, out, errout io.Writer) (core.CommandResult, error) {
+func (b *Borrowed) admissionClosed() bool {
 	b.mu.Lock()
-	closed := b.revoked
-	b.mu.Unlock()
-	if closed {
-		return core.CommandResult{ExitCode: -1}, errors.New("bridge target admission closed")
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+func (b *Borrowed) prepareCommand(c core.Command) (core.Command, error) {
+	if b.admissionClosed() {
+		return core.Command{}, ErrRevoked
 	}
-	c, err := sandbox.PrepareCommand(c, b.descriptor.Workdir, b.descriptor.ExecUser)
+	return sandbox.PrepareCommand(c, b.descriptor.Workdir, b.descriptor.ExecUser)
+}
+
+func (b *Borrowed) ExecStream(ctx context.Context, c core.Command, in io.Reader, out, errout io.Writer) (core.CommandResult, error) {
+	c, err := b.prepareCommand(c)
 	if err != nil {
 		return core.CommandResult{ExitCode: -1}, err
 	}
 	return b.backend.ExecStream(ctx, b.descriptor.RuntimeID, c, in, out, errout)
 }
 
-func (b *Borrowed) StatFile(ctx context.Context, path string) (fs.FileInfo, error) {
+// CommandExec dispatches the prepared command for one admitted stream.
+type CommandExec func(context.Context, io.Reader, io.Writer, io.Writer) (core.CommandResult, error)
+
+// CommandAdmission is an executor whose grant can be revoked independently
+// of the stream. Admission registers cancellation before dispatch is possible.
+type CommandAdmission interface {
+	WithAdmittedExec(context.Context, core.Command, func(context.Context, CommandExec) error) error
+}
+
+// WithAdmittedExec binds admission and cancellation to the same grant. Register
+// each stream under the revocation lock. Revocation either refuses the request
+// or cancels the registered stream. Never hold the lock across I/O.
+func (b *Borrowed) WithAdmittedExec(ctx context.Context, command core.Command, serve func(context.Context, CommandExec) error) error {
 	b.mu.Lock()
-	closed := b.revoked
+	if b.closed {
+		b.mu.Unlock()
+		return ErrRevoked
+	}
+	admitted, cancel := context.WithCancel(ctx)
+	b.streams[admitted] = cancel
 	b.mu.Unlock()
-	if closed {
-		return nil, errors.New("bridge target admission closed")
+	defer func() { cancel(); b.mu.Lock(); delete(b.streams, admitted); b.mu.Unlock() }()
+	prepared, err := sandbox.PrepareCommand(command, b.descriptor.Workdir, b.descriptor.ExecUser)
+	if err != nil {
+		return err
+	}
+	return serve(admitted, func(ctx context.Context, in io.Reader, out, stderr io.Writer) (core.CommandResult, error) {
+		if err := admitted.Err(); err != nil {
+			return core.CommandResult{ExitCode: -1}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return core.CommandResult{ExitCode: -1}, err
+		}
+		return b.backend.ExecStream(ctx, b.descriptor.RuntimeID, prepared, in, out, stderr)
+	})
+}
+
+func (b *Borrowed) SupportsPTY() bool {
+	support, ok := b.backend.(runner.PTYSupport)
+	return ok && support.SupportsPTY()
+}
+
+func (b *Borrowed) StatFile(ctx context.Context, path string) (fs.FileInfo, error) {
+	if b.admissionClosed() {
+		return nil, ErrRevoked
 	}
 	return b.backend.StatFile(ctx, b.descriptor.RuntimeID, path)
 }
 
 func (b *Borrowed) OpenFile(ctx context.Context, path string) (io.ReadCloser, fs.FileInfo, error) {
-	b.mu.Lock()
-	closed := b.revoked
-	b.mu.Unlock()
-	if closed {
-		return nil, nil, errors.New("bridge target admission closed")
+	if b.admissionClosed() {
+		return nil, nil, ErrRevoked
 	}
 	return b.backend.OpenFile(ctx, b.descriptor.RuntimeID, path)
 }
 
 func (b *Borrowed) WriteFile(ctx context.Context, path string, content io.Reader, size int64) (bool, error) {
-	b.mu.Lock()
-	closed := b.revoked
-	b.mu.Unlock()
-	if closed {
-		return false, errors.New("bridge target admission closed")
+	if b.admissionClosed() {
+		return false, ErrRevoked
 	}
 	return b.backend.WriteFile(ctx, b.descriptor.RuntimeID, path, content, size, b.descriptor.ExecUser)
 }
 
 // Revoke closes admission without changing the independently owned sandbox.
-// The native bridge owns cancellation and joining of its active handlers.
+// It also cancels streams registered for revocation. The native bridge joins them.
 func (b *Borrowed) Revoke() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.revoked = true
+	b.closed = true
+	for _, cancel := range b.streams {
+		cancel()
+	}
 }

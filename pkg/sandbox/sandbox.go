@@ -37,6 +37,7 @@ var (
 	_ runner.Sandbox           = (*Sandbox)(nil)
 	_ runner.LimitedDownloader = (*Sandbox)(nil)
 	_ runner.StreamExecutor    = (*Sandbox)(nil)
+	_ runner.PTYSupport        = (*Sandbox)(nil)
 )
 
 // Options configures benchmark policy and the shared runtime deployment.
@@ -340,6 +341,11 @@ func (s *Sandbox) ExecStream(ctx context.Context, command core.Command, stdin io
 		return core.CommandResult{ExitCode: -1}, err
 	}
 	return s.deployment.ExecStream(ctx, s.containerID, command, stdin, stdout, stderr)
+}
+
+func (s *Sandbox) SupportsPTY() bool {
+	support, ok := s.deployment.(runner.PTYSupport)
+	return ok && support.SupportsPTY()
 }
 
 // Upload copies one regular host file to an absolute container path.

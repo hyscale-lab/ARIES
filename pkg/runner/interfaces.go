@@ -71,10 +71,14 @@ type LimitedDownloader interface {
 }
 
 // StreamExecutor is an optional sandbox capability for keeping command output
-// outside an agent-writable container filesystem.
+// outside an agent-writable container filesystem. Supply a pipe reader for live
+// command input. The backend may close that read end when execution ends.
 type StreamExecutor interface {
 	ExecStream(ctx context.Context, command core.Command, stdin io.Reader, stdout, stderr io.Writer) (core.CommandResult, error)
 }
+
+// PTYSupport reports whether ExecStream can attach a native terminal.
+type PTYSupport interface{ SupportsPTY() bool }
 
 // ToolBridge grants and then positively revokes harness access to a sandbox.
 // A nil Stop error is the positive revocation confirmation.

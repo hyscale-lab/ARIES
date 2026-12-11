@@ -457,7 +457,26 @@ func (k execKubectl) Run(ctx context.Context, stdin io.Reader, stdout, stderr io
 		if err != nil {
 			return err
 		}
+		inputDone := make(chan struct{})
+		source := stdin
+		input, commandSource := stdin.(*commandInput)
+		if commandSource {
+			source = input.Reader
+		}
+		live, owned := source.(*io.PipeReader)
+		defer func() {
+			// Stop observing before our own close releases the reader.
+			if commandSource {
+				input.finished.Store(true)
+			}
+			if owned {
+				live.Close()
+				pipe.Close()
+				<-inputDone
+			}
+		}()
 		go func() {
+			defer close(inputDone)
 			_, _ = io.Copy(pipe, stdin)
 			_ = pipe.Close()
 		}()
