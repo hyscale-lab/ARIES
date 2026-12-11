@@ -1,5 +1,5 @@
 {
-  "name": "hermes-fdbv3-smoke1-gpt-realtime",
+  "name": "hermes-fdbv3-smoke1-frontend-direct-gpt-realtime-2.1",
   "versions_file": "../configs/versions.json",
   "overrides_file": "",
   "execution": {
@@ -22,6 +22,7 @@
     "type": "hermes",
     "mode": "voice-frontend",
     "voice_frontend": {
+      "condition": "frontend-direct",
       "frontend": {
         "provider": "openai",
         "model": "gpt-realtime-2.1",

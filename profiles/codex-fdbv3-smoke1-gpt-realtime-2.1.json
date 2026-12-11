@@ -1,5 +1,5 @@
 {
-  "name": "openclaw-fdbv3-smoke1-gpt-realtime",
+  "name": "codex-fdbv3-smoke1-gpt-realtime-2.1",
   "versions_file": "../configs/versions.json",
   "overrides_file": "",
   "execution": {
@@ -19,7 +19,7 @@
     }
   },
   "harness": {
-    "type": "openclaw",
+    "type": "codex",
     "mode": "voice-frontend",
     "voice_frontend": {
       "frontend": {
@@ -31,6 +31,9 @@
     },
     "subagents": {
       "enabled": false
+    },
+    "codex": {
+      "executable": "../.cache/codex/0.157.1/codex"
     },
     "deployment": {
       "backend": "docker",
@@ -51,17 +54,17 @@
     "deployment": {
       "backend": "docker"
     },
-    "type": "openclaw-ssh",
+    "type": "codex-ssh",
     "mode": "managed"
   },
   "runtime": {
-    "backend": "deepseek",
+    "backend": "openai",
     "mode": "external"
   },
   "model": {
-    "base_url": "https://api.deepseek.com",
-    "api_key_env": "DEEPSEEK_API_KEY",
-    "id": "deepseek-flash",
+    "base_url": "http://model.local:8000/v1",
+    "api_key_env": "MODEL_API_KEY",
+    "id": "replace-with-served-model-id",
     "reasoning_effort": "low"
   },
   "output_dir": "runs"

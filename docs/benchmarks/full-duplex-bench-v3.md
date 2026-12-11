@@ -13,12 +13,12 @@ instruction), before anything starts.
 
 ```sh
 export OPENAI_API_KEY DEEPSEEK_API_KEY
-./bin/aries setup profiles/hermes-fdbv3-smoke1-gpt-realtime.json
-./bin/aries profiles/hermes-fdbv3-smoke1-gpt-realtime.json
+./bin/aries setup profiles/hermes-fdbv3-smoke1-gpt-realtime-2.1.json
+./bin/aries profiles/hermes-fdbv3-smoke1-gpt-realtime-2.1.json
 ```
 
-`profiles/openclaw-fdbv3-smoke1-gpt-realtime.json` and
-`profiles/codex-fdbv3-smoke1-gpt-realtime.json` run the same example with
+`profiles/openclaw-fdbv3-smoke1-gpt-realtime-2.1.json` and
+`profiles/codex-fdbv3-smoke1-gpt-realtime-2.1.json` run the same example with
 OpenClaw and Codex. All FDB-v3 profiles set `model.reasoning_effort` to `low`
 explicitly, so the harnesses are compared at the same effort (Codex also needs
 a Responses API endpoint and its [prepared CLI](../codex.md)).
