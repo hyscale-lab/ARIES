@@ -122,7 +122,9 @@ staged executor from the task sandbox before evaluation.
 
 With the pinned CLI installed, `make integration` includes a real Codex
 container, a deterministic local Responses endpoint, and the actual native
-SSH executor. Missing CLI prerequisites are reported as a skipped test.
+SSH executor. Missing CLI prerequisites are reported as a skipped test. The
+voice-frontend tests also need FDB-v3's prepared root; see
+[its integration tests](benchmarks/full-duplex-bench-v3.md#integration-tests).
 Use `ARIES_CODEX_BINARY` to select another local path to the same pinned
 binary. Unit and race tests need neither Docker nor a model service.
 
@@ -136,8 +138,9 @@ for custom Responses providers.
 
 ## Task MCP servers and tasks without sandbox tools
 
-A benchmark's task MCP servers (streamable HTTP URLs in the sandbox) render as
-Codex's native `[mcp_servers.<name>]` entries with `required = true`, so Codex fails the turn
+A benchmark's task MCP servers (streamable HTTP URLs in the sandbox, such as
+Full-Duplex-Bench v3's tool server) render as Codex's native
+`[mcp_servers.<name>]` entries with `required = true`, so Codex fails the turn
 rather than run without them; SSE and command servers are refused before
 anything starts. A task that withholds sandbox tools gets an
 `environments.toml` with `include_local = false` and no environment, so Codex

@@ -48,7 +48,7 @@ flowchart LR
     end
     subgraph RT[Harness runtime container]
         G[qwen-audio Gateway<br/>port 3101]
-        A[Backend agent<br/>Hermes, OpenClaw or Codex]
+        A[Backend agent<br/>Hermes, OpenClaw,<br/>Codex or DSH]
     end
     P[Realtime voice provider]
     M[Model API]
@@ -95,7 +95,7 @@ accept audio.
 | [`pkg/harness/qwenaudio`](../../pkg/harness/qwenaudio) | Mode options and conditions, launch rendering (Gateway settings, launcher, frontend-direct relays), readiness, the session driver `Run` and its artifacts, and Task-to-backend correlation. |
 | [`qwenaudio/gateway`](../../pkg/harness/qwenaudio/gateway) | The Gateway's client protocol: handshake, capabilities, events, commands and health. |
 | [`qwenaudio/user`](../../pkg/harness/qwenaudio/user) | The simulated user: input streaming, playback, the recording and the session's end. |
-| `pkg/harness/{hermes,openclaw,codex}` (`voicefrontend.go`) | The derived runtime image, how the agent is started as the Gateway's ACP backend, readiness, and the harness's usual evidence. |
+| `pkg/harness/{hermes,openclaw,codex,dsh}` (`voicefrontend.go`) | The derived runtime image, how the agent is started as the Gateway's ACP backend, readiness, and the harness's usual evidence. |
 | [`internal/app/wiring/harness`](../../internal/app/wiring/harness) | Mapping `harness.voice_frontend` to the shared options and preparing the derived images. |
 
 ## One task, end to end
@@ -192,8 +192,9 @@ benchmark that scores speech should reject it at validation.
   servers and nothing else.
 - The backend agent reaches the sandbox only through its bridge, as in text
   mode.
-- The Gateway and agent run as an unprivileged user; the frontend key and the
-  per-task Gateway token are staged as private files, never as rendered
+- The Gateway and agent run as an unprivileged user, except with DSH, whose
+  runtime runs as root in voice-frontend mode as in text mode; the frontend
+  key and the per-task Gateway token are staged as private files, never as rendered
   configuration, environment metadata or results.
 - The recorded response is untrusted candidate output. Runner exposes it only
   after the harness is confirmed stopped and the bridge revoked, and the

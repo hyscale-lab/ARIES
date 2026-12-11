@@ -418,6 +418,20 @@ into that exact sandbox; commands and file operations execute there.
 The native sandbox policy is `danger-full-access` with approvals disabled;
 ARIES's separate task container provides filesystem and process isolation.
 
+A task's MCP servers become native `@deepseek-ai/dsh-mcp-client` rows
+(`transport: streamable-http`, `failOnStartupError: true`, the server's
+timeout as `toolCallTimeoutMs`); their tools appear as `mcp__<server>__<tool>`.
+DSH's startup policy treats a failed MCP entry as optional, though: it warns
+and runs the turn without that server's tools. So before DSH starts, the
+harness completes an MCP handshake (`initialize`, then every `tools/list`
+page) with each task server from DSH's own runtime, retrying briefly, and
+fails the start when a server does not answer or lists no tools. Only url
+servers are accepted, the server name must suit DSH's pattern
+(`[A-Za-z0-9_-]{1,32}`), and `secret_env` is refused. For a task without
+sandbox tools the rows `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-fs`,
+`tool-fs-search`, `workflow-ptc` and `tool-workflow` are disabled; the SSH
+services under them stay, as the runner requires them.
+
 Each task has a private HOME, configuration, CLI profile state and session
 directory under `/run/aries/dsh` in the separate harness container. The model
 key is staged separately and exported by the launcher. OpenSSH reads
@@ -449,6 +463,31 @@ session archive is capped at 64 MiB, including metadata and skipped entries.
 Exceeding a bound fails the harness with an evidence error and preserves
 already-collected artifacts. CLI output overflow also terminates that exec
 through deployment's existing cancellation path.
+
+### DSH voice-frontend
+
+`harness.mode: "voice-frontend"` runs qwen-audio-agent's Gateway in an image
+derived from the local DSH image with the pinned `qwen_audio_agent` release
+(`aries-local/dsh-voicefrontend`); the DSH base already ships Node and npm.
+The Gateway's native DeepSeek backend (`AGENT_PROTOCOL=deepseek`) starts
+`DEEPSEEK_HARNESS_BIN --profile acp` in `DEEPSEEK_HARNESS_WORKSPACE`, the
+sandbox workdir, which the launcher creates, and passes it only system,
+`DSH_*` and `DEEPSEEK_*` variables.
+
+The ACP profile takes no `--patch`, so ARIES stages its rendered
+configuration as DSH's home-level layer (`$DSH_HOME/cordis.patch.yml`), which
+every profile reads after its own. That ACP variant replaces the headless
+runner row with the `acp` row: it sets the ACP server's provider and model,
+which select every session's agent, and requires the same native services
+before a session starts. The model key goes by `DSH_ARIES_MODEL_API_KEY`, a
+name the Gateway passes. The launcher waits until Start has staged the layer
+and the bridge's host key, links the ACP profile to the installed packages,
+and then replaces itself with the Gateway on 3101. Readiness waits for
+`/api/health` with backend `READY`.
+
+`Run` drives the session with the simulated user, keeps the Gateway's log as
+`gateway.log`, and collects DSH's durable sessions as in text mode when a
+backend Task completed. `frontend-direct` starts no DSH.
 
 ## Model Context Protocol (`MCP`)
 

@@ -870,7 +870,11 @@ The [DSH profile](../profiles/dsh-tb2-fix-git-deepseek.json) uses the same
 ```
 
 DSH supports text-agent mode and native subagents on Docker only. Kubernetes
-and Apptainer placement are not supported. It is paired with
+and Apptainer placement are not supported. A task's own MCP servers (url
+servers over streamable HTTP, as FDB-v3's) are given to DSH's native MCP
+client, and a task without sandbox tools gets none of DSH's shell, file,
+search, job or code-execution tools; profile `harness.mcp_servers` and
+`harness.plugins` remain unsupported. It is paired with
 `bridge.type: "dsh-ssh"`; a crossed harness/bridge pair is rejected before
 execution. The task image must provide Linux glibc, `sh`, `tar`, and Bash.
 
@@ -1028,13 +1032,14 @@ harnesses are in [portable plugins](implementation/harnesses.md#portable-plugins
 ### Voice-frontend mode
 
 `harness.mode: "voice-frontend"` puts qwen-audio-agent's realtime voice
-frontend in front of Hermes, OpenClaw, or Codex; see [voice modes](voice_mode.md#voice-frontend)
+frontend in front of Hermes, OpenClaw, Codex, or DSH; see [voice modes](voice_mode.md#voice-frontend)
 for what each condition measures. It runs on the Docker backend only, and
 preparation derives an image for the harness that adds the catalog's
 `qwen_audio_agent` npm release (for Codex also Node and `codex-acp`; see the
 [Codex guide](codex.md#voice-frontend-mode)). Set `model.reasoning_effort`
 explicitly: over ACP, OpenClaw cannot receive a per-request thinking level and
-Codex's adapter sends `medium` when none is set.
+Codex's adapter sends `medium` when none is set. The checked-in FDB-v3
+profiles use `low`.
 
 ```json
 "harness": {
@@ -1062,8 +1067,9 @@ Codex's adapter sends `medium` when none is set.
 | `quiet_duration` | Silence that ends the session once nothing is playing and every delegated Task is final and announced (default 5s). |
 
 The frontend key, the TTS key, and the model key are separate; none belongs in
-profile JSON. Benchmarks whose tasks are recorded speech check in their own
-profiles for this mode.
+profile JSON. The checked-in profiles for this mode run
+[Full-Duplex-Bench v3](benchmarks/full-duplex-bench-v3.md), whose tasks are
+recorded speech.
 
 ## Benchmark settings
 
@@ -1094,6 +1100,13 @@ these guides:
   `credential_files_env`, which map the token fields and key files of the
   account-backed tasks to environment variables; the profile names variables,
   never values.
+- [Full-Duplex-Bench v3](benchmarks/full-duplex-bench-v3.md) (`fdbv3`) supplies
+  recorded speech and scores the agent's spoken reply, so it requires
+  `harness.mode: "voice-frontend"` on Docker. It requires a `judge` block with
+  no generation settings, or `{"enabled": false}`; upstream's judge is
+  `gpt-4o`, and another `id` is recorded as a departure. It
+  rejects `environment`, `fact`, `toolathlon`, and a `harness.mcp_servers`
+  entry named `fdbv3`.
 
 ### Judge model settings
 

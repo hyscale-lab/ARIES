@@ -20,12 +20,13 @@ This page summarizes capabilities and limitations. Use the
 | Agent harness | **OpenClaw** — text, realtime, voice-transcribe, and voice-frontend (behind qwen-audio-agent over OpenClaw's ACP bridge, Docker only) modes; web tools, configurable subagent spawning, and portable plugins | [Harness configuration](configuration.md), [portable plugins](configuration.md#portable-plugins), [realtime mode](configuration.md#realtime-openclaw-mode), [voice guide](voice_mode.md) |
 | Agent harness | **Hermes** — text and voice-transcribe modes through its native Gateway, and voice-frontend mode behind qwen-audio-agent's realtime voice frontend over ACP (Docker only); web tools, context compaction, custom request bodies for compatible backends, and portable plugins | [Hermes configuration](configuration.md#hermes-context-window-compaction-and-request-extra-body), [portable plugins](configuration.md#portable-plugins), [voice-frontend mode](configuration.md#voice-frontend-mode), [voice guide](voice_mode.md) |
 | Agent harness | **Codex** — text and voice-frontend (behind qwen-audio-agent through `codex-acp` and `codex app-server`, Docker only) modes; unmodified CLI `0.157.1` with its native remote executor; task MCP servers over streamable HTTP; Responses API model servers | [Codex guide](codex.md), [harness implementation](implementation/harnesses.md#codex) |
-| Agent harness | **DeepSeek Harness (DSH)** — native headless CLI and matching SSH providers on Docker | [DSH configuration](configuration.md#deepseek-harness-dsh) |
+| Agent harness | **DeepSeek Harness (DSH)** — native headless CLI and matching SSH providers on Docker, and voice-frontend mode behind qwen-audio-agent over DSH's ACP profile | [DSH configuration](configuration.md#deepseek-harness-dsh) |
 | Benchmark | **Terminal-Bench 2** — verifier-based terminal tasks | [Quick start](quick-start.md) |
 | Benchmark | **Deep Research Bench** — open-ended research reports with RACE grading and optional FACT citation checking; grading can be disabled | [Benchmark guide](benchmarks/deep-research-bench.md) |
 | Benchmark | **SWE-Atlas QA** — codebase Q&A with host-side rubric grading; grading can be disabled; only the QA track is implemented | [Benchmark guide](benchmarks/swe-atlas-qa.md) |
 | Benchmark | **SWE-bench Pro** — public issue-resolution split with pinned task scripts and parser | [Benchmark guide](benchmarks/swe-bench-pro.md) |
 | Benchmark | **Toolathlon** — tool-use tasks over MCP servers that are local, public, or backed by Toolathlon's self-hosted applications (Canvas, poste.io, WooCommerce), and, given your account credentials, by third-party services; the `k8s` tasks are not supported | [Benchmark guide](benchmarks/toolathlon.md) |
+| Benchmark | **Full-Duplex-Bench v3** — recorded spoken requests to a voice agent with 12 mock tools; scores tool calls, the spoken reply, and latencies in a fresh sandbox with pinned upstream scripts and offline ASR; scored by upstream's gpt-4o judge (as in the checked-in profiles), another judge model (recorded as a departure), or no judge; the profile must name one or disable it; Hermes, OpenClaw, Codex, or DSH voice-frontend on Docker only | [Benchmark guide](benchmarks/full-duplex-bench-v3.md) |
 | Tool sandbox and deployment | **Docker** — local containers managed through the Moby Go SDK | [Deployment configuration](configuration.md#deployment-configuration), [Docker implementation](implementation/docker.md) |
 | Tool sandbox and deployment | **Kubernetes** — one pod per runtime, driven through `kubectl`; Terminal-Bench 2, SWE-bench Pro and Deep Research Bench with OpenClaw or Hermes in text mode | [Kubernetes deployment](configuration.md#kubernetes-deployment), [Kubernetes implementation](implementation/kubernetes.md), [cluster setup](../k8s/README.md) |
 | Tool sandbox and deployment | **Apptainer** 1.5 or newer — unprivileged instances for hosts without Docker, such as HPC clusters; harness, sandbox and bridge all on Apptainer, one task at a time | [Apptainer placement](configuration.md#apptainer-placement), [Apptainer implementation](implementation/apptainer.md) |
@@ -60,7 +61,8 @@ guides above.
   `make bridge-image`; on Apptainer the bridge runs `bin/aries-bridge`, which
   `make build` builds beside `bin/aries`, and `hermes-grpc` is refused.
 - DSH supports agent mode and native subagents on Docker only; Kubernetes and
-  Apptainer placement are not supported. Its helper requires
+  Apptainer placement are not supported. It takes a task's own url MCP servers
+  and tasks without sandbox tools, but not profile MCP servers or plugins. Its helper requires
   Linux glibc, Bash and `tar`; the task workdir must be absolute and must
   neither contain nor be inside `/tmp/aries-dsh-runtime`. DSH setup builds a
   separate `dsh-ssh` bridge image carrying the native helper archive;
@@ -86,9 +88,10 @@ guides above.
   `PATH`. In ARIES's OpenClaw sessions,
   which run in sandbox mode, a skill is listed but its body cannot be opened. See
   [portable plugins](implementation/harnesses.md#portable-plugins).
-- Voice-frontend mode is Hermes, OpenClaw, and Codex only, Docker-only, and needs a realtime-frontend
+- Voice-frontend mode is Hermes, OpenClaw, Codex, and DSH only, Docker-only, and needs a realtime-frontend
   credential; with the OpenAI provider it accepts only `gpt-realtime-2.1`. It is
-  the only mode that accepts benchmark audio. See [voice modes](voice_mode.md#voice-frontend).
+  the only mode that accepts benchmark audio, which Full-Duplex-Bench v3
+  requires. See [voice modes](voice_mode.md#voice-frontend).
 - Realtime mode is OpenClaw-only and needs a separate TTS credential. See the
   [realtime setup](configuration.md#realtime-openclaw-mode).
 - External model servers are operated separately from ARIES. ARIES does not

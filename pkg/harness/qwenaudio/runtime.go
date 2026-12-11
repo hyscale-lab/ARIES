@@ -69,7 +69,7 @@ func (l Launch) Environment() ([]string, error) {
 		return nil, fmt.Errorf("qwen-audio frontend provider %q is unsupported", l.Frontend.Provider)
 	}
 	switch l.Backend {
-	case "hermes", "openclaw", "codex", "none":
+	case "hermes", "openclaw", "codex", "deepseek", "none":
 	default:
 		return nil, fmt.Errorf("qwen-audio backend %q is unsupported", l.Backend)
 	}
