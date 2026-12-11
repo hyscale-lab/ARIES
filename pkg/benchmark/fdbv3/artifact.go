@@ -179,7 +179,7 @@ func (b *Benchmark) summarize(details taskDetails, paths map[string]string, wind
 			ArgumentMatching: "llm judge (upstream falls back to exact match when a judge call fails)"}
 		if b.judge.model != upstreamJudgeModel {
 			artifact.MethodNotes = append(artifact.MethodNotes, fmt.Sprintf(
-				"The judge was %s, not upstream's %s: each judge request upstream makes went to %s with upstream's prompt, temperature 0 and max_tokens 200, so argument accuracy, response accuracy and the pass rate are not comparable with upstream's %s results.",
+				"The judge was %s, not upstream's %s: each judge request upstream makes went to %s with upstream's prompt and settings (temperature 0; max_tokens 200 for argument and response judging, 500 in analyze_tool_latency), so argument accuracy, response accuracy and the pass rate are not comparable with upstream's %s results.",
 				b.judge.model, upstreamJudgeModel, b.judge.model, upstreamJudgeModel))
 		}
 		if failedJudgeCalls > 0 {

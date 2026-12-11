@@ -122,7 +122,9 @@ staged executor from the task sandbox before evaluation.
 
 With the pinned CLI installed, `make integration` includes a real Codex
 container, a deterministic local Responses endpoint, and the actual native
-SSH executor. Missing CLI prerequisites are reported as a skipped test.
+SSH executor. Missing CLI prerequisites are reported as a skipped test. The
+voice-frontend tests also need FDB-v3's prepared root; see
+[its integration tests](benchmarks/full-duplex-bench-v3.md#integration-tests).
 Use `ARIES_CODEX_BINARY` to select another local path to the same pinned
 binary. Unit and race tests need neither Docker nor a model service.
 

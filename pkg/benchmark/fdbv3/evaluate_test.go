@@ -45,6 +45,9 @@ func TestParseCallLogBoundsAndShape(t *testing.T) {
 		"extra field":      `{"function":"track_order","args":{},"timestamp_start":1,"timestamp_end":1,"result":{}}`,
 		"truncated":        `{"function":"track_order","args":{`,
 		"two records":      `{"function":"track_order","args":{},"timestamp_start":1,"timestamp_end":1}{"function":"track_order","args":{},"timestamp_start":1,"timestamp_end":1}`,
+		"extra brace":      `{"function":"track_order","args":{},"timestamp_start":1,"timestamp_end":1}}`,
+		"extra bracket":    `{"function":"track_order","args":{},"timestamp_start":1,"timestamp_end":1}]`,
+		"trailing value":   `{"function":"track_order","args":{},"timestamp_start":1,"timestamp_end":1} 7`,
 		"oversized line":   `{"function":"track_order","args":{"order_id":"` + strings.Repeat("x", maxCallLogLine) + `"},"timestamp_start":1,"timestamp_end":1}`,
 		"too many records": strings.Repeat(`{"function":"track_order","args":{},"timestamp_start":1,"timestamp_end":1}`+"\n", maxCallLogLines+1),
 	} {
@@ -396,6 +399,25 @@ func TestEvaluateRefusesUntrustedCallLogAndEvaluatorFailure(t *testing.T) {
 	}
 	if stderr, _ := os.ReadFile(evaluation.LogPaths[3]); string(stderr) != "Traceback" {
 		t.Fatalf("evaluator stderr artifact = %q", stderr)
+	}
+
+	// A report the summary rejects names only files that exist.
+	unjudged := benchmark.judge
+	benchmark.judge = &judge{model: "gpt-4o", apiKey: []byte("k")} // expects a failure count the stub does not print
+	fresh.sandbox.exec = func(sandbox *fakeSandbox, command core.Command) (core.CommandResult, error) {
+		result, err := judgedEvaluatorStub(t, true, true, "gpt-4o", 0)(sandbox, command)
+		result.Stdout = "processed\n"
+		return result, err
+	}
+	evaluation, err = benchmark.EvaluateResponse(context.Background(), tasks[0], taskSandbox, fresh, nil)
+	benchmark.judge = unjudged
+	if err == nil || !strings.Contains(err.Error(), "judge failures") {
+		t.Fatalf("missing failure count: err = %v", err)
+	}
+	for _, path := range evaluation.LogPaths {
+		if _, statErr := os.Stat(path); statErr != nil {
+			t.Fatalf("a failed evaluation lists a missing artifact %s: %v", filepath.Base(path), statErr)
+		}
 	}
 
 	// A report for another scenario is not scored.

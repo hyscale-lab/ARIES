@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"slices"
@@ -68,7 +69,9 @@ func parseCallLog(name string) ([]toolCall, error) {
 		if err := decoder.Decode(&call); err != nil {
 			return nil, fmt.Errorf("tool call log line %d: %w", line, err)
 		}
-		if decoder.More() {
+		// Anything after the record, even a stray closing brace, makes the
+		// line malformed rather than a valid prefix.
+		if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("tool call log line %d holds more than one record", line)
 		}
 		if !slices.Contains(toolNames, call.Function) {

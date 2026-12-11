@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hyscale-lab/aries/pkg/containerimage"
 )
@@ -38,6 +39,16 @@ const (
 
 // httpClient fetches the pinned archives; tests replace it.
 var httpClient = http.DefaultClient
+
+// downloadStall bounds how long a download may wait for its response or for
+// the next bytes of its body. It is not a total deadline, so the multi-GiB
+// data archive can take as long as a slow link needs while it keeps moving;
+// a server that stops sending fails setup instead of hanging it. Tests
+// shorten it.
+var downloadStall = 2 * time.Minute
+
+// errDownloadStalled is the cause recorded when downloadStall elapses.
+var errDownloadStalled = errors.New("download stalled")
 
 // Pins are the configs/versions.json fdbv3 entry.
 type Pins struct {
@@ -214,6 +225,20 @@ func Setup(ctx context.Context, root string, pins Pins) error {
 // download fetches source to destination, refusing more than limit bytes
 // and any digest other than want.
 func download(ctx context.Context, source, destination, want string, limit int64) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stalled := time.AfterFunc(downloadStall, func() { cancel(fmt.Errorf("%w: no data from %s for %s", errDownloadStalled, source, downloadStall)) })
+	defer stalled.Stop()
+	err := downloadWithin(ctx, source, destination, want, limit, func() { stalled.Reset(downloadStall) })
+	if cause := context.Cause(ctx); err != nil && errors.Is(cause, errDownloadStalled) {
+		return cause
+	}
+	return err
+}
+
+// downloadWithin is download under ctx, calling progress whenever body bytes
+// arrive.
+func downloadWithin(ctx context.Context, source, destination, want string, limit int64, progress func()) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
 		return err
@@ -232,7 +257,8 @@ func download(ctx context.Context, source, destination, want string, limit int64
 		return err
 	}
 	digest := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(file, digest), io.LimitReader(response.Body, limit+1))
+	progress()
+	written, copyErr := io.Copy(io.MultiWriter(file, digest), io.LimitReader(progressReader{response.Body, progress}, limit+1))
 	if closeErr := file.Close(); copyErr == nil {
 		copyErr = closeErr
 	}
@@ -386,4 +412,18 @@ func lowerHex(value string, length int) bool {
 		}
 	}
 	return true
+}
+
+// progressReader calls progress after every read that returns bytes.
+type progressReader struct {
+	reader   io.Reader
+	progress func()
+}
+
+func (r progressReader) Read(buffer []byte) (int, error) {
+	n, err := r.reader.Read(buffer)
+	if n > 0 {
+		r.progress()
+	}
+	return n, err
 }

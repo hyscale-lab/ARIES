@@ -265,6 +265,15 @@ func (m *deterministicVoiceModel) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	}
 	message := map[string]any{"role": "assistant", "content": voiceFinalText}
 	finish := "stop"
+	m.mu.Lock()
+	called := m.toolCalls > 0
+	m.mu.Unlock()
+	if called && !answered {
+		// After its call, the fixture answers only from the tool result, so
+		// a passing test proves OpenClaw returned it.
+		m.fail(w, "continuation after the tool call lacks the tool result (tools offered: %v)", names)
+		return
+	}
 	if len(names) != 0 && !answered {
 		m.mu.Lock()
 		m.tools = names

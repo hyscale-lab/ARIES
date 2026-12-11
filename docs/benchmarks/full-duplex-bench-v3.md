@@ -77,15 +77,29 @@ only its LiveKit inference step replaced, then `evaluate_tool_calls.py`,
 and response accuracy, first-response, tool-call and task-completion latency,
 both transcripts, judge settings, the upstream revision, and method notes.
 
-`benchmark.judge` is required. Upstream's judge is `gpt-4o`; another `id`
-takes its place, with upstream's prompts and its fixed temperature 0 and
-`max_tokens` 200, so `reasoning_effort`, `max_tokens` and `temperature` must be
-unset. The model must accept those settings on the Chat Completions API: a
+`benchmark.judge` is required: name a judge model, or set `{"enabled":
+false}`. Upstream's judge is `gpt-4o`, which the checked-in profiles use;
+another `id` takes its place, with upstream's prompts and fixed settings
+(temperature 0; `max_tokens` 200 for argument and response judging, 500 in
+`analyze_tool_latency.py`), so `reasoning_effort`, `max_tokens` and
+`temperature` must be unset. The model must accept those settings on the Chat Completions API: a
 request it rejects falls back as upstream does (exact match for arguments, 0
 for the response), and `judge.failed_calls` in the artifact counts such
 requests. The key and base URL reach only the evaluator process.
 `{"enabled": false}` runs upstream without `--use-llm`: exact-match arguments,
 and no response accuracy or task-completion latency.
+
+## Integration tests
+
+The Hermes, OpenClaw and Codex voice-frontend integration tests run in FDB-v3's
+tool image, so `make integration` needs a prepared FDB-v3 root first:
+
+```sh
+OPENAI_API_KEY=unused ./bin/aries setup profiles/hermes-fdbv3-smoke1-gpt-realtime-2.1.json
+```
+
+Setup downloads the pinned upstream code and data and builds the images; it
+contacts no model, so the judge key variable only has to be set.
 
 ## Differences from upstream
 

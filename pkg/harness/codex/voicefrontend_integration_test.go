@@ -55,9 +55,10 @@ func TestCodexVoiceFrontendBackendDirectShellReachesSandboxThroughBridge(t *test
 	runVoiceFrontendScenario(t, false)
 }
 
-// The MCP scenario is FDB-v3's route: no sandbox tools, so Codex offers no
+// The MCP scenario is a backend-direct control of the native Codex MCP leg
+// that a delegated FDB-v3 task uses: with no sandbox tools Codex offers no
 // shell, patch or image tool, and the task's tool server in the sandbox
-// records the MCP call the model makes.
+// records the MCP call the model makes, with its arguments.
 func TestCodexVoiceFrontendBackendDirectCallsTaskMCPWithoutSandboxTools(t *testing.T) {
 	runVoiceFrontendScenario(t, true)
 }
@@ -179,6 +180,8 @@ func runVoiceFrontendScenario(t *testing.T, mcp bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Stage the selected helper itself, whatever its file name.
+	clientConfig.SourcePath = helper
 	staging, err := bridgecodex.NewStaging(binary)
 	if err != nil {
 		t.Fatal(err)
@@ -294,7 +297,7 @@ func runVoiceFrontendScenario(t *testing.T, mcp bool) {
 	}
 	result, runErr := harness.Run(ctx, instruction)
 	// The App Server is the staged, pinned CLI, and nothing in the runtime
-	// runs as root but the container's idle init shell, if any.
+	// runs as root; the inspector and its children are left out of the list.
 	processes := harnessProcesses(t, ctx, api, harnessID)
 	t.Logf("harness processes (uid cmdline):\n%s", processes)
 	appServer := false
@@ -303,7 +306,7 @@ func runVoiceFrontendScenario(t *testing.T, mcp bool) {
 		if strings.HasPrefix(cmdline, "/run/aries/codex/codex app-server") {
 			appServer = uid == "65532"
 		}
-		if uid == "0" && !strings.HasPrefix(cmdline, "/bin/sh -c") {
+		if uid == "0" {
 			t.Errorf("runtime process runs as root: %s", cmdline)
 		}
 	}
@@ -348,7 +351,7 @@ func runVoiceFrontendScenario(t *testing.T, mcp bool) {
 	}
 	// The sandbox's own state, read after both isolation gates as an
 	// evaluator would.
-	check := `set -eu; for entry in /.aries-codex-*; do test ! -e "$entry" && test ! -L "$entry"; done; `
+	check := `set -eu; for entry in /.aries-codex-*; do if [ -e "$entry" ] || [ -L "$entry" ]; then echo "staged executor entry left: $entry" >&2; exit 1; fi; done; `
 	if mcp {
 		check += `grep -q '"function": "search_flights"' /var/lib/aries-fdbv3/tool_calls.jsonl; test ! -e /workspace/voice-native-state`
 	} else {
@@ -359,6 +362,24 @@ func runVoiceFrontendScenario(t *testing.T, mcp bool) {
 	t.Logf("sandbox FDB-v3 tool_calls.jsonl: %s", strings.TrimSpace(calls.Stdout))
 	if err != nil || verified.ExitCode != 0 {
 		t.Fatalf("sandbox state: %#v, %v", verified, err)
+	}
+	if mcp {
+		// The mock answers FL123 for any route, so the forwarded arguments
+		// are checked in the tool server's own log.
+		forwarded := false
+		for _, line := range strings.Split(strings.TrimSpace(calls.Stdout), "\n") {
+			var call struct {
+				Function string            `json:"function"`
+				Args     map[string]string `json:"args"`
+			}
+			if json.Unmarshal([]byte(line), &call) == nil && call.Function == "search_flights" &&
+				call.Args["destination"] == "London" && call.Args["date"] == "2026-08-20" {
+				forwarded = true
+			}
+		}
+		if !forwarded {
+			t.Fatalf("search_flights was not logged with the model's arguments (London, 2026-08-20): %s", calls.Stdout)
+		}
 	}
 	// Every executor call is a bridge record; without sandbox tools Codex
 	// has no environment, so it starts no process through the bridge.
@@ -556,10 +577,12 @@ func (fixture *voiceResponsesFixture) ServeHTTP(writer http.ResponseWriter, requ
 }
 
 // harnessProcesses lists "uid cmdline" for each process in the runtime,
-// through the Docker API rather than the harness's own path.
+// through the Docker API rather than the harness's own path. The inspector
+// runs as root, so it and its children are identified by process ID and left
+// out; nothing is exempted by its command line.
 func harnessProcesses(t *testing.T, ctx context.Context, api *client.Client, id string) string {
 	t.Helper()
-	script := `for p in /proc/[0-9]*; do [ -r "$p/status" ] || continue; printf '%s %s\n' "$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$p/status")" "$(tr '\000' ' ' < "$p/cmdline")"; done`
+	script := `echo "inspector $$"; for p in /proc/[0-9]*; do [ -r "$p/status" ] || continue; printf '%s %s %s %s\n' "${p#/proc/}" "$(sed -n 's/^PPid:[[:space:]]*\([0-9]*\).*/\1/p' "$p/status")" "$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$p/status")" "$(tr '\000' ' ' < "$p/cmdline")"; done`
 	created, err := api.ExecCreate(ctx, id, client.ExecCreateOptions{Cmd: []string{"/bin/sh", "-c", script}, User: "0:0", AttachStdout: true, AttachStderr: true})
 	if err != nil {
 		t.Fatal(err)
@@ -573,5 +596,35 @@ func harnessProcesses(t *testing.T, ctx context.Context, api *client.Client, id 
 	if _, err := stdcopy.StdCopy(&stdout, &stderr, attached.Reader); err != nil {
 		t.Fatal(err)
 	}
-	return stdout.String()
+	inspector, rows := "", [][4]string{}
+	for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+		if pid, ok := strings.CutPrefix(line, "inspector "); ok {
+			inspector = pid
+			continue
+		}
+		fields := strings.SplitN(line, " ", 4)
+		if len(fields) < 3 {
+			continue
+		}
+		rows = append(rows, [4]string{fields[0], fields[1], fields[2], strings.TrimSpace(strings.Join(fields[3:], ""))})
+	}
+	if inspector == "" {
+		t.Fatalf("process inspector did not report its PID: %s", stdout.String())
+	}
+	ours := map[string]bool{inspector: true}
+	for changed := true; changed; {
+		changed = false
+		for _, row := range rows {
+			if !ours[row[0]] && ours[row[1]] {
+				ours[row[0]], changed = true, true
+			}
+		}
+	}
+	var listed strings.Builder
+	for _, row := range rows {
+		if !ours[row[0]] {
+			fmt.Fprintf(&listed, "%s %s\n", row[2], row[3])
+		}
+	}
+	return listed.String()
 }

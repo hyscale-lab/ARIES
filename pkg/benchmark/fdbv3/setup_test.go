@@ -8,12 +8,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func codeArchive(t *testing.T, extra map[string]string) []byte {
@@ -135,6 +137,39 @@ func TestSetupVerifiesPinsBeforeExtracting(t *testing.T) {
 	}
 	if changed, err := Images(root, pins); err != nil || changed[0].Image == specs[0].Image || changed[1].Image != specs[1].Image {
 		t.Fatalf("a changed tool file must change only the tool image tag: %v", err)
+	}
+}
+
+func TestDownloadFailsWhenTheServerStopsSending(t *testing.T) {
+	defer func(stall time.Duration) { downloadStall = stall }(downloadStall)
+	downloadStall = 200 * time.Millisecond
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			// Steady bytes, each within the stall bound: a slow but live link.
+			for range 5 {
+				w.Write([]byte("x"))
+				w.(http.Flusher).Flush()
+				time.Sleep(100 * time.Millisecond)
+			}
+			return
+		}
+		w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	defer server.Close()
+	defer close(release)
+	defer func(client *http.Client) { httpClient = client }(httpClient)
+	httpClient = server.Client()
+
+	started := time.Now()
+	err := download(context.Background(), server.URL+"/stuck", filepath.Join(t.TempDir(), "stuck"), strings.Repeat("0", 64), 1<<20)
+	if !errors.Is(err, errDownloadStalled) || time.Since(started) > 5*time.Second {
+		t.Fatalf("stalled download: err = %v after %s", err, time.Since(started))
+	}
+	if err := download(context.Background(), server.URL+"/slow", filepath.Join(t.TempDir(), "slow"), digest([]byte("xxxxx")), 1<<20); err != nil {
+		t.Fatalf("a slow download that kept sending failed: %v", err)
 	}
 }
 

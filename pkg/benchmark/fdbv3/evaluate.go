@@ -47,8 +47,11 @@ var evaluationArtifactNames = []string{
 	provider + "_latency_report.json",
 	"evaluator_stdout.log",
 	"evaluator_stderr.log",
-	"fdbv3_evaluation.json",
+	evaluationArtifactName,
 }
+
+// evaluationArtifactName is the ARIES summary Evaluate writes last.
+const evaluationArtifactName = "fdbv3_evaluation.json"
 
 // Evaluate scores the example with no recorded response, as silence. Runner
 // calls EvaluateResponse instead, since Benchmark is a ResponseEvaluator.
@@ -222,7 +225,9 @@ func (b *Benchmark) EvaluateResponse(ctx context.Context, task core.Task, sandbo
 	}
 	evaluation.LogPaths = make([]string, 0, len(evaluationArtifactNames))
 	for _, name := range evaluationArtifactNames {
-		evaluation.LogPaths = append(evaluation.LogPaths, paths[name])
+		if name != evaluationArtifactName {
+			evaluation.LogPaths = append(evaluation.LogPaths, paths[name])
+		}
 	}
 
 	failedJudgeCalls, err := judgeFailures(result.Stdout, b.judge != nil)
@@ -237,9 +242,11 @@ func (b *Benchmark) EvaluateResponse(ctx context.Context, task core.Task, sandbo
 	if err != nil {
 		return finish(err)
 	}
-	if err := os.WriteFile(paths["fdbv3_evaluation.json"], append(content, '\n'), 0o600); err != nil {
+	if err := os.WriteFile(paths[evaluationArtifactName], append(content, '\n'), 0o600); err != nil {
 		return finish(fmt.Errorf("write fdbv3 evaluation artifact: %w", err))
 	}
+	// Listed only once it exists, so a failed evaluation names no missing file.
+	evaluation.LogPaths = append(evaluation.LogPaths, paths[evaluationArtifactName])
 	if artifact.Passed {
 		evaluation.Score, evaluation.Reward = 1, 1
 		evaluation.Status, evaluation.VerifierStatus = core.StatusSucceeded, core.StatusSucceeded
