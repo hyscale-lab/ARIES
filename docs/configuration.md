@@ -1098,8 +1098,9 @@ these guides:
   never values.
 - [Full-Duplex-Bench v3](benchmarks/full-duplex-bench-v3.md) (`fdbv3`) supplies
   recorded speech and scores the agent's spoken reply, so it requires
-  `harness.mode: "voice-frontend"` on Docker. It requires a `judge` block whose
-  `id` is `gpt-4o` with no generation settings, or `{"enabled": false}`; it
+  `harness.mode: "voice-frontend"` on Docker. It requires a `judge` block with
+  no generation settings, or `{"enabled": false}`; upstream's judge is
+  `gpt-4o`, and another `id` is recorded as a departure. It
   rejects `environment`, `fact`, `toolathlon`, and a `harness.mcp_servers`
   entry named `fdbv3`.
 

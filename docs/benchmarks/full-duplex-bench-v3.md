@@ -77,11 +77,15 @@ only its LiveKit inference step replaced, then `evaluate_tool_calls.py`,
 and response accuracy, first-response, tool-call and task-completion latency,
 both transcripts, judge settings, the upstream revision, and method notes.
 
-`benchmark.judge` is required. Its `id` must be `gpt-4o` with no
-`reasoning_effort`, `max_tokens`, or `temperature`, because upstream hard-codes
-them; its key and base URL reach only the evaluator process. `{"enabled":
-false}` runs upstream without `--use-llm`: exact-match arguments, and no
-response accuracy or task-completion latency.
+`benchmark.judge` is required. Upstream's judge is `gpt-4o`; another `id`
+takes its place, with upstream's prompts and its fixed temperature 0 and
+`max_tokens` 200, so `reasoning_effort`, `max_tokens` and `temperature` must be
+unset. The model must accept those settings on the Chat Completions API: a
+request it rejects falls back as upstream does (exact match for arguments, 0
+for the response), and `judge.failed_calls` in the artifact counts such
+requests. The key and base URL reach only the evaluator process.
+`{"enabled": false}` runs upstream without `--use-llm`: exact-match arguments,
+and no response accuracy or task-completion latency.
 
 ## Differences from upstream
 
@@ -104,3 +108,6 @@ settings, which the run's harness configuration records.
 - Tool-call times use the sandbox clock and the stream start the harness
   host's, which coincide on one Docker host.
 - ASR runs on CPU unless CUDA is present.
+- A judge other than `gpt-4o` replaces upstream's in every judge request, so
+  argument accuracy, response accuracy and the pass rate cannot be compared
+  with upstream's results.

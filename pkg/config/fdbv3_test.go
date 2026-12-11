@@ -20,10 +20,11 @@ const (
 	fdbv3Judge        = `,"judge":{"provider":"openai","base_url":"https://api.openai.com/v1","api_key_env":"OPENAI_API_KEY","id":"gpt-4o"}`
 )
 
-func TestFDBv3RequiresVoiceFrontendAndUpstreamJudge(t *testing.T) {
+func TestFDBv3RequiresVoiceFrontendAndAJudgeDecision(t *testing.T) {
 	for name, profile := range map[string]string{
 		"judge":          fdbv3Profile(t, fdbv3VoiceHarness, fdbv3Judge),
 		"judge disabled": fdbv3Profile(t, fdbv3VoiceHarness, `,"judge":{"enabled":false}`),
+		"other judge":    fdbv3Profile(t, fdbv3VoiceHarness, strings.Replace(fdbv3Judge, `"gpt-4o"`, `"gpt-5"`, 1)),
 	} {
 		if _, err := Decode(strings.NewReader(profile)); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -33,7 +34,6 @@ func TestFDBv3RequiresVoiceFrontendAndUpstreamJudge(t *testing.T) {
 		"agent mode":                {fdbv3Profile(t, `"harness":{"type":"hermes"}`, fdbv3Judge), `requires harness.mode "voice-frontend", not "agent"`},
 		"backend-direct":            {fdbv3Profile(t, strings.Replace(fdbv3VoiceHarness, `"voice_frontend":{`, `"voice_frontend":{"condition":"backend-direct",`, 1), fdbv3Judge), `"backend-direct" cannot run fdbv3`},
 		"no judge":                  {fdbv3Profile(t, fdbv3VoiceHarness, ""), "benchmark.judge is required for fdbv3"},
-		"other judge model":         {fdbv3Profile(t, fdbv3VoiceHarness, strings.Replace(fdbv3Judge, `"gpt-4o"`, `"gpt-5"`, 1)), `must be "gpt-4o"`},
 		"judge temperature":         {fdbv3Profile(t, fdbv3VoiceHarness, strings.Replace(fdbv3Judge, `}`, `,"temperature":0.5}`, 1)), "upstream fixes them"},
 		"disabled judge with model": {fdbv3Profile(t, fdbv3VoiceHarness, `,"judge":{"enabled":false,"id":"gpt-4o"}`), "must not be set"},
 		"environment":               {fdbv3Profile(t, fdbv3VoiceHarness, fdbv3Judge+`,"environment":{"image":"x:1"}`), "benchmark.environment must not be set for fdbv3"},

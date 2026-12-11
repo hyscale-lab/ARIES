@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,17 +19,23 @@ import (
 const (
 	// The evaluation sandbox's layout: upstream's released results layout
 	// under workDir, with the ARIES inputs beside it.
-	evalWorkDir       = "/fdbv3/work"
-	evalResultsDir    = evalWorkDir + "/fdb_v3_data_released"
-	evalResponsePath  = evalWorkDir + "/response.wav"
-	evalCallsPath     = evalWorkDir + "/tool_calls.jsonl"
-	evalParamsPath    = evalWorkDir + "/params.json"
-	evalProgramPath   = "/opt/fdbv3/aries_eval.py"
-	evalPython        = "/usr/local/bin/python3"
-	evalRoom          = "aries-fdbv3"
-	maxReportBytes    = 16 << 20
-	maxEvaluatorLog   = 8 << 20
-	evaluationTimeout = 30 * time.Minute
+	evalWorkDir = "/fdbv3/work"
+	// upstreamJudgeModel is the model every upstream judge request names;
+	// image/aries_eval.py sends those requests to the profile's judge.
+	upstreamJudgeModel = "gpt-4o"
+	// judgeFailuresMarker prefixes the failed judge request count that
+	// image/aries_eval.py prints.
+	judgeFailuresMarker = "aries_judge_failed_calls="
+	evalResultsDir      = evalWorkDir + "/fdb_v3_data_released"
+	evalResponsePath    = evalWorkDir + "/response.wav"
+	evalCallsPath       = evalWorkDir + "/tool_calls.jsonl"
+	evalParamsPath      = evalWorkDir + "/params.json"
+	evalProgramPath     = "/opt/fdbv3/aries_eval.py"
+	evalPython          = "/usr/local/bin/python3"
+	evalRoom            = "aries-fdbv3"
+	maxReportBytes      = 16 << 20
+	maxEvaluatorLog     = 8 << 20
+	evaluationTimeout   = 30 * time.Minute
 )
 
 var evaluationArtifactNames = []string{
@@ -138,10 +145,14 @@ func (b *Benchmark) EvaluateResponse(ctx context.Context, task core.Task, sandbo
 	if window.StreamStart != nil {
 		streamStart = float64(window.StreamStart.UnixNano()) / 1e9
 	}
+	judgeModel := ""
+	if b.judge != nil {
+		judgeModel = b.judge.model
+	}
 	params, err := json.Marshal(map[string]any{
 		"work_dir": evalWorkDir, "example_folder": details.folder, "provider": provider, "room": evalRoom,
 		"stream_start_time": streamStart, "target_samples": recordingWindow(details.input), "use_llm": b.judge != nil,
-		"calls_path": evalCallsPath, "response_path": evalResponsePath,
+		"judge_model": judgeModel, "calls_path": evalCallsPath, "response_path": evalResponsePath,
 	})
 	if err != nil {
 		return finish(err)
@@ -214,7 +225,11 @@ func (b *Benchmark) EvaluateResponse(ctx context.Context, task core.Task, sandbo
 		evaluation.LogPaths = append(evaluation.LogPaths, paths[name])
 	}
 
-	artifact, err := b.summarize(details, paths, window, len(calls), notes)
+	failedJudgeCalls, err := judgeFailures(result.Stdout, b.judge != nil)
+	if err != nil {
+		return finish(err)
+	}
+	artifact, err := b.summarize(details, paths, window, len(calls), failedJudgeCalls, notes)
 	if err != nil {
 		return finish(err)
 	}
@@ -230,6 +245,24 @@ func (b *Benchmark) EvaluateResponse(ctx context.Context, task core.Task, sandbo
 		evaluation.Status, evaluation.VerifierStatus = core.StatusSucceeded, core.StatusSucceeded
 	}
 	return finish(nil)
+}
+
+// judgeFailures reads the count of failed judge requests that the evaluator
+// prints after the upstream scripts when the judge is on.
+func judgeFailures(stdout string, judged bool) (int, error) {
+	if !judged {
+		return 0, nil
+	}
+	for _, line := range strings.Split(stdout, "\n") {
+		if count, ok := strings.CutPrefix(strings.TrimSpace(line), judgeFailuresMarker); ok {
+			n, err := strconv.Atoi(count)
+			if err != nil || n < 0 {
+				return 0, fmt.Errorf("fdbv3 evaluator reported an invalid judge failure count %q", count)
+			}
+			return n, nil
+		}
+	}
+	return 0, errors.New("fdbv3 evaluator did not report its judge failures")
 }
 
 // scrub removes the judge key from evaluator output and errors.

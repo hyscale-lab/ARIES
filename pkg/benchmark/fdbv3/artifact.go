@@ -91,6 +91,9 @@ type judgeArtifact struct {
 	Enabled bool   `json:"enabled"`
 	Model   string `json:"model,omitempty"`
 	BaseURL string `json:"base_url,omitempty"`
+	// FailedCalls counts judge requests that failed; upstream falls back on
+	// each (exact match for arguments, 0 for the response) without saying so.
+	FailedCalls int `json:"failed_calls"`
 	// ArgumentMatching is how upstream matched arguments: its gpt-4o judge,
 	// or its exact-match fallback without --use-llm.
 	ArgumentMatching string `json:"argument_matching"`
@@ -113,7 +116,7 @@ var methodNotes = []string{
 }
 
 // summarize maps upstream's reports for the one example into the artifact.
-func (b *Benchmark) summarize(details taskDetails, paths map[string]string, window windowedResponse, calls int, notes []string) (evaluationArtifact, error) {
+func (b *Benchmark) summarize(details taskDetails, paths map[string]string, window windowedResponse, calls, failedJudgeCalls int, notes []string) (evaluationArtifact, error) {
 	var (
 		result   resultFile
 		tools    toolEvaluationReport
@@ -172,7 +175,17 @@ func (b *Benchmark) summarize(details taskDetails, paths map[string]string, wind
 		artifact.MethodNotes = append(artifact.MethodNotes, "tool-call latency withheld: without a stream start the call times are not on the recording's timeline")
 	}
 	if b.judge != nil {
-		artifact.Judge = judgeArtifact{Enabled: true, Model: b.judge.model, BaseURL: b.judge.baseURL, ArgumentMatching: "llm judge (upstream falls back to exact match when a judge call fails)"}
+		artifact.Judge = judgeArtifact{Enabled: true, Model: b.judge.model, BaseURL: b.judge.baseURL, FailedCalls: failedJudgeCalls,
+			ArgumentMatching: "llm judge (upstream falls back to exact match when a judge call fails)"}
+		if b.judge.model != upstreamJudgeModel {
+			artifact.MethodNotes = append(artifact.MethodNotes, fmt.Sprintf(
+				"The judge was %s, not upstream's %s: each judge request upstream makes went to %s with upstream's prompt, temperature 0 and max_tokens 200, so argument accuracy, response accuracy and the pass rate are not comparable with upstream's %s results.",
+				b.judge.model, upstreamJudgeModel, b.judge.model, upstreamJudgeModel))
+		}
+		if failedJudgeCalls > 0 {
+			artifact.MethodNotes = append(artifact.MethodNotes, fmt.Sprintf(
+				"%d judge request(s) failed; for each, upstream matched arguments exactly or scored the response 0.", failedJudgeCalls))
+		}
 	} else {
 		artifact.Judge = judgeArtifact{ArgumentMatching: "exact match (upstream without --use-llm)"}
 		artifact.MethodNotes = append(artifact.MethodNotes,

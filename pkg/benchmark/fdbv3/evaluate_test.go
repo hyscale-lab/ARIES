@@ -165,6 +165,12 @@ func TestResponseWindowTruncatesPadsAndHandlesMissingResponses(t *testing.T) {
 // evaluatorStub stands in for image/aries_eval.py: it checks what the
 // evaluation sandbox received and writes upstream-shaped reports.
 func evaluatorStub(t *testing.T, passed bool, judged bool) func(*fakeSandbox, core.Command) (core.CommandResult, error) {
+	return judgedEvaluatorStub(t, passed, judged, "gpt-4o", 0)
+}
+
+// judgedEvaluatorStub is evaluatorStub for a judge model, reporting
+// failedJudgeCalls as image/aries_eval.py does.
+func judgedEvaluatorStub(t *testing.T, passed, judged bool, judgeModel string, failedJudgeCalls int) func(*fakeSandbox, core.Command) (core.CommandResult, error) {
 	return func(sandbox *fakeSandbox, command core.Command) (core.CommandResult, error) {
 		if command.Path != evalPython {
 			return core.CommandResult{}, nil
@@ -173,7 +179,11 @@ func evaluatorStub(t *testing.T, passed bool, judged bool) func(*fakeSandbox, co
 		if err := json.Unmarshal(sandbox.file(evalParamsPath), &params); err != nil {
 			t.Errorf("params: %v", err)
 		}
-		if params["use_llm"] != judged || params["example_folder"] != testFolder || params["target_samples"] != float64(24000) {
+		wantModel := ""
+		if judged {
+			wantModel = judgeModel
+		}
+		if params["use_llm"] != judged || params["judge_model"] != wantModel || params["example_folder"] != testFolder || params["target_samples"] != float64(24000) {
 			t.Errorf("params = %v", params)
 		}
 		if _, hasKey := command.Env["OPENAI_API_KEY"]; hasKey != judged {
@@ -193,7 +203,7 @@ func evaluatorStub(t *testing.T, passed bool, judged bool) func(*fakeSandbox, co
 		sandbox.files[evalWorkDir+"/aries_latency_report.json"] = []byte(`{"per_scenario":[{"example_id":"travel_01","first_response_latency_s":0.8,"tool_call_latency_s":0.4,"task_completion_latency_s":null}]}`)
 		stdout := "processed\n"
 		if judged {
-			stdout += "key=" + command.Env["OPENAI_API_KEY"] + "\n"
+			stdout += "key=" + command.Env["OPENAI_API_KEY"] + "\n" + fmt.Sprintf("%s%d\n", judgeFailuresMarker, failedJudgeCalls)
 		}
 		return core.CommandResult{Stdout: stdout}, nil
 	}
@@ -293,6 +303,68 @@ func TestEvaluateRunsUpstreamPipelineInFreshSandbox(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEvaluateRecordsAnotherJudgeModelAsADeparture(t *testing.T) {
+	root := writeTestRoot(t, testPins(), testFolder)
+	responsePath := filepath.Join(t.TempDir(), "response.wav")
+	if err := os.WriteFile(responsePath, wavBytes(24000, 1, 16, 30000, 3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, testCase := range []struct {
+		model     string
+		failed    int
+		departure bool
+	}{{"gpt-4o", 0, false}, {"gpt-5", 2, true}} {
+		t.Run(testCase.model, func(t *testing.T) {
+			benchmark := newTestBenchmark(t, root, Options{
+				Judge:        core.ModelConfig{Provider: "openai", BaseURL: "https://judge.example/v1", Model: testCase.model, APIKeyEnv: "JUDGE_KEY"},
+				APIKeyLookup: func(string) ([]byte, bool) { return []byte("sk-secret-judge"), true },
+			})
+			tasks, err := benchmark.Tasks(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			taskSandbox := newFakeSandbox()
+			taskSandbox.files[callLogPath] = []byte(`{"function":"search_flights","args":{},"timestamp_start":1796617403.5,"timestamp_end":1796617403.6}` + "\n")
+			fresh := &fakeEvaluationSandboxes{sandbox: newFakeSandbox()}
+			fresh.sandbox.exec = judgedEvaluatorStub(t, true, true, testCase.model, testCase.failed)
+			evaluation, err := benchmark.EvaluateResponse(context.Background(), tasks[0], taskSandbox, fresh, &core.Response{AudioPath: responsePath, StreamStart: time.Unix(1796617400, 0)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			content, err := os.ReadFile(evaluation.LogPaths[len(evaluation.LogPaths)-1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var artifact evaluationArtifact
+			if err := json.Unmarshal(content, &artifact); err != nil {
+				t.Fatal(err)
+			}
+			notes := strings.Join(artifact.MethodNotes, "\n")
+			if artifact.Judge.Model != testCase.model || artifact.Judge.FailedCalls != testCase.failed {
+				t.Fatalf("judge = %#v", artifact.Judge)
+			}
+			if strings.Contains(notes, "not upstream's gpt-4o") != testCase.departure {
+				t.Fatalf("judge departure recorded = %v, want %v: %s", !testCase.departure, testCase.departure, notes)
+			}
+			if strings.Contains(notes, "judge request(s) failed") != (testCase.failed > 0) {
+				t.Fatalf("failed judge requests not recorded: %s", notes)
+			}
+		})
+	}
+}
+
+func TestEvaluateRequiresTheJudgeFailureCount(t *testing.T) {
+	if _, err := judgeFailures("processed\n", true); err == nil {
+		t.Fatal("a judged evaluation without a failure count was accepted")
+	}
+	if n, err := judgeFailures("processed\n", false); err != nil || n != 0 {
+		t.Fatalf("unjudged evaluation: %d, %v", n, err)
+	}
+	if n, err := judgeFailures("x\n"+judgeFailuresMarker+"3\n", true); err != nil || n != 3 {
+		t.Fatalf("count = %d, %v", n, err)
 	}
 }
 

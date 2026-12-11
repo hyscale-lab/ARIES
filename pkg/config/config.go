@@ -1325,11 +1325,10 @@ func (c *Config) validateBenchmarkType() error {
 			return err
 		}
 		if judge.Enabled == nil || *judge.Enabled {
-			// Upstream's scripts call gpt-4o through the OpenAI client with
-			// fixed temperature and max_tokens; only the endpoint and key vary.
-			if judge.ID != FDBv3JudgeModel {
-				return fmt.Errorf("benchmark.judge.id must be %q for fdbv3: upstream's judge model is fixed", FDBv3JudgeModel)
-			}
+			// Upstream's scripts call the judge through the OpenAI client with
+			// fixed temperature and max_tokens. Any model can stand in for
+			// FDBv3JudgeModel; the evaluation artifact records it as a
+			// departure from upstream.
 			if judge.ReasoningEffort != "" || judge.MaxTokens != 0 || judge.Temperature != nil {
 				return errors.New("benchmark.judge reasoning_effort, max_tokens and temperature must be unset for fdbv3: upstream fixes them")
 			}
@@ -1349,7 +1348,8 @@ func (c *Config) validateBenchmarkType() error {
 	}
 }
 
-// FDBv3JudgeModel is the judge model FDB-v3's evaluation scripts call.
+// FDBv3JudgeModel is the judge model FDB-v3's evaluation scripts call; a
+// profile may name another.
 const FDBv3JudgeModel = "gpt-4o"
 
 // validateHermesBlocks rejects the Hermes-only blocks under another harness

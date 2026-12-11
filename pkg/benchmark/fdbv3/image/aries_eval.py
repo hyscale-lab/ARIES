@@ -19,6 +19,13 @@ The pinned upstream v3 scripts live in /opt/fdbv3/v3 and run unchanged:
    judge it cannot start (it constructs an OpenAI client unconditionally), so
    its own compute_latencies and aggregate_stats run with client=None, which
    is upstream's no-LLM path inside that function.
+
+With the judge on, each script runs through JUDGE_LAUNCHER: every request
+upstream makes for gpt-4o goes to the profile's judge model instead (the
+prompt, temperature and max_tokens unchanged), and every request that fails
+is counted. Upstream catches a failed judge call and falls back without
+saying so (exact match for arguments, 0 for the response), so the count is
+printed for ARIES to record.
 """
 
 import argparse
@@ -35,6 +42,31 @@ UPSTREAM = Path("/opt/fdbv3/v3")
 CAPTURE_SAMPLE_RATE = 24000  # livekit_inference.CAPTURE_SAMPLE_RATE
 TELEMETRY_PATH = Path("/tmp/agent_tool_calls.log")  # lk_agent_tool.log_tool_call
 HEARTBEAT_PATH = Path("/tmp/agent_heartbeat.log")  # lk_agent_tool.LatencyTracker
+UPSTREAM_JUDGE_MODEL = "gpt-4o"  # the model every upstream judge call names
+JUDGE_FAILURES_MARKER = "aries_judge_failed_calls="
+
+# Runs one upstream script (argv: model, failure log, script, script args)
+# with the OpenAI client sending upstream's gpt-4o requests to the judge
+# model and logging each request that raises.
+JUDGE_LAUNCHER = r"""
+import runpy, sys
+from openai.resources.chat.completions import Completions
+model, failures, script = sys.argv[1:4]
+create = Completions.create
+def judged(self, *args, **kwargs):
+    if kwargs.get("model") == "gpt-4o":
+        kwargs["model"] = model
+    try:
+        return create(self, *args, **kwargs)
+    except Exception:
+        with open(failures, "a", encoding="utf-8") as log:
+            log.write("1\n")
+        raise
+Completions.create = judged
+sys.argv = [script, *sys.argv[4:]]
+sys.path.insert(0, script.rsplit("/", 1)[0])
+runpy.run_path(script, run_name="__main__")
+"""
 
 
 def window_response(source: Path, destination: Path, target_samples: int) -> None:
@@ -137,14 +169,24 @@ def main() -> int:
 
     common = ["--benchmark", str(UPSTREAM / "benchmark_data_v2.json"), "--results-dir", str(root), "--provider", provider]
     judge = ["--use-llm"] if use_llm else []
-    subprocess.run([sys.executable, str(UPSTREAM / "evaluate_tool_calls.py"), *common,
-                    "--output", str(work / f"{provider}_evaluation_report.json"), *judge], check=True)
-    subprocess.run([sys.executable, str(UPSTREAM / "evaluate_pass_rate.py"), *common,
-                    "--output", str(work / f"{provider}_pass_rate_report.json"), *judge], check=True)
+    failures = work / "judge_failures.log"
+
+    def upstream(script: str, *args: str) -> list:
+        if not use_llm:
+            return [sys.executable, str(UPSTREAM / script), *args]
+        model = params.get("judge_model") or UPSTREAM_JUDGE_MODEL
+        return [sys.executable, "-c", JUDGE_LAUNCHER, model, str(failures), str(UPSTREAM / script), *args]
+
+    subprocess.run(upstream("evaluate_tool_calls.py", *common,
+                            "--output", str(work / f"{provider}_evaluation_report.json"), *judge), check=True)
+    subprocess.run(upstream("evaluate_pass_rate.py", *common,
+                            "--output", str(work / f"{provider}_pass_rate_report.json"), *judge), check=True)
     latency_report = work / f"{provider}_latency_report.json"
     if use_llm:
-        subprocess.run([sys.executable, str(UPSTREAM / "analyze_tool_latency.py"), "--results-dir", str(root),
-                        "--provider", provider, "--output", str(latency_report)], check=True)
+        subprocess.run(upstream("analyze_tool_latency.py", "--results-dir", str(root),
+                                "--provider", provider, "--output", str(latency_report)), check=True)
+        failed = len(failures.read_text(encoding="utf-8").splitlines()) if failures.exists() else 0
+        print(f"{JUDGE_FAILURES_MARKER}{failed}")
     else:
         latency_without_judge(input_path.parent, provider, latency_report)
     return 0
