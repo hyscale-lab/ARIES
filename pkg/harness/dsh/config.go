@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -21,7 +22,10 @@ import (
 // The launcher exports the staged credential as ARIES_MODEL_API_KEY and keeps
 // HOME and DSH_HOME under /run/aries/dsh/home. The task filesystem and processes
 // use the version-matched native SSH providers, independently of that home.
-func renderConfig(model core.ModelConfig, options harness.Options, endpoint core.ToolEndpoint, helperHash string) ([]byte, error) {
+//
+// tools carries the task's own MCP servers and whether it withholds the
+// sandbox tools; see taskTools.
+func renderConfig(model core.ModelConfig, options harness.Options, endpoint core.ToolEndpoint, helperHash string, tools taskTools) ([]byte, error) {
 	if err := harness.ValidateModel("DSH", model); err != nil {
 		return nil, err
 	}
@@ -130,6 +134,11 @@ func renderConfig(model core.ModelConfig, options harness.Options, endpoint core
 		}})
 	}
 	patch = append(patch, map[string]any{"id": "agent-default-model", "config": selection})
+	toolRows, err := tools.rows()
+	if err != nil {
+		return nil, err
+	}
+	patch = append(patch, toolRows...)
 	if !options.SubagentsEnabled {
 		for _, id := range []string{"tool-subagent", "tool-subagent-fork", "tool-subagent-control", "tool-subagent-list-agents", "tool-workflow"} {
 			patch = append(patch, map[string]any{"id": id, "disabled": true})
@@ -179,4 +188,61 @@ func deepSeekBaseURL(baseURL string) (string, error) {
 		parsed.Path = "/anthropic"
 	}
 	return parsed.String(), nil
+}
+
+// taskTools is what a task asks of the agent's tools: its own MCP servers,
+// and whether the agent withholds the tools that act in the sandbox.
+type taskTools struct {
+	MCPServers     []core.MCPServerConfig
+	NoSandboxTools bool
+}
+
+// sandboxToolRows are the native tool rows that act in the sandbox: shell,
+// jobs, file access and search, and code execution. The SSH services under
+// them stay; only the model-facing tools go.
+var sandboxToolRows = []string{"tool-bash", "tool-pwsh", "tool-jobs", "tool-fs", "tool-fs-search", "workflow-ptc", "tool-workflow"}
+
+// dshServerName is the native MCP client's serverName pattern; tools appear
+// as mcp__<serverName>__<tool>.
+var dshServerName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+
+// rows renders the task's MCP servers as native dsh-mcp-client entries and,
+// for a task without sandbox tools, disables the sandbox tool rows. Task
+// servers are url servers in the sandbox, so other kinds are refused. Each
+// must connect at startup: DSH fails activation rather than run without the
+// task's tools.
+func (tools taskTools) rows() ([]map[string]any, error) {
+	var rows []map[string]any
+	var servers []map[string]any
+	for _, server := range tools.MCPServers {
+		if server.URL == "" || server.Command != "" {
+			return nil, fmt.Errorf("DSH supports only url task MCP servers (%q is not one)", server.Name)
+		}
+		if server.Transport != "" && server.Transport != "streamable-http" {
+			return nil, fmt.Errorf("DSH speaks only streamable HTTP to MCP server %q", server.Name)
+		}
+		if !dshServerName.MatchString(server.Name) {
+			return nil, fmt.Errorf("DSH MCP server name %q must match %s", server.Name, dshServerName)
+		}
+		if len(server.SecretEnv) != 0 {
+			return nil, fmt.Errorf("DSH task MCP server %q cannot take secret_env", server.Name)
+		}
+		config := map[string]any{"serverName": server.Name, "transport": "streamable-http", "url": server.URL, "failOnStartupError": true}
+		if len(server.Headers) != 0 {
+			config["headers"] = server.Headers
+		}
+		if server.TimeoutSeconds > 0 {
+			config["toolCallTimeoutMs"] = server.TimeoutSeconds * 1000
+		}
+		servers = append(servers, map[string]any{"id": "mcp-" + server.Name, "name": "@deepseek-ai/dsh-mcp-client", "config": config})
+	}
+	if len(servers) != 0 {
+		rows = append(rows, map[string]any{"insert": servers})
+	}
+	if tools.NoSandboxTools {
+		for _, id := range sandboxToolRows {
+			rows = append(rows, map[string]any{"id": id, "disabled": true})
+		}
+	}
+	return rows, nil
 }

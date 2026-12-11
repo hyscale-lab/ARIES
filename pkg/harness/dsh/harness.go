@@ -81,9 +81,6 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if request.Timeout < 0 {
 		return errors.New("DSH task timeout must not be negative")
 	}
-	if request.NoSandboxTools || len(request.Connectivity.MCPServers) != 0 {
-		return errors.New("DSH task MCP/tool restrictions are not supported")
-	}
 	if err := harness.ValidateModel("DSH", request.Model); err != nil {
 		return err
 	}
@@ -175,7 +172,8 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err != nil || result.ExitCode != 0 {
 		return fail(errors.Join(errors.New("read pinned DSH helper digest"), err))
 	}
-	configuration, err := renderConfig(request.Model, manager.options, request.Endpoint, strings.TrimSpace(result.Stdout))
+	configuration, err := renderConfig(request.Model, manager.options, request.Endpoint, strings.TrimSpace(result.Stdout),
+		taskTools{MCPServers: request.Connectivity.MCPServers, NoSandboxTools: request.NoSandboxTools})
 	if err != nil {
 		return fail(err)
 	}

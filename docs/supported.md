@@ -61,7 +61,8 @@ guides above.
   `make bridge-image`; on Apptainer the bridge runs `bin/aries-bridge`, which
   `make build` builds beside `bin/aries`, and `hermes-grpc` is refused.
 - DSH supports agent mode and native subagents on Docker only; Kubernetes and
-  Apptainer placement are not supported. Its helper requires
+  Apptainer placement are not supported. It takes a task's own url MCP servers
+  and tasks without sandbox tools, but not profile MCP servers or plugins. Its helper requires
   Linux glibc, Bash and `tar`; the task workdir must be absolute and must
   neither contain nor be inside `/tmp/aries-dsh-runtime`. DSH setup builds a
   separate `dsh-ssh` bridge image carrying the native helper archive;

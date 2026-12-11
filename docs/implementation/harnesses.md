@@ -418,6 +418,16 @@ into that exact sandbox; commands and file operations execute there.
 The native sandbox policy is `danger-full-access` with approvals disabled;
 ARIES's separate task container provides filesystem and process isolation.
 
+A task's MCP servers become native `@deepseek-ai/dsh-mcp-client` rows
+(`transport: streamable-http`, `failOnStartupError: true`, the server's
+timeout as `toolCallTimeoutMs`), so DSH fails to start rather than run without
+the task's tools; their tools appear as `mcp__<server>__<tool>`. Only url
+servers are accepted, the server name must suit DSH's pattern
+(`[A-Za-z0-9_-]{1,32}`), and `secret_env` is refused. For a task without
+sandbox tools the rows `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-fs`,
+`tool-fs-search`, `workflow-ptc` and `tool-workflow` are disabled; the SSH
+services under them stay, as the runner requires them.
+
 Each task has a private HOME, configuration, CLI profile state and session
 directory under `/run/aries/dsh` in the separate harness container. The model
 key is staged separately and exported by the launcher. OpenSSH reads

@@ -870,7 +870,11 @@ The [DSH profile](../profiles/dsh-tb2-fix-git-deepseek.json) uses the same
 ```
 
 DSH supports text-agent mode and native subagents on Docker only. Kubernetes
-and Apptainer placement are not supported. It is paired with
+and Apptainer placement are not supported. A task's own MCP servers (url
+servers over streamable HTTP, as FDB-v3's) are given to DSH's native MCP
+client, and a task without sandbox tools gets none of DSH's shell, file,
+search, job or code-execution tools; profile `harness.mcp_servers` and
+`harness.plugins` remain unsupported. It is paired with
 `bridge.type: "dsh-ssh"`; a crossed harness/bridge pair is rejected before
 execution. The task image must provide Linux glibc, `sh`, `tar`, and Bash.
 
