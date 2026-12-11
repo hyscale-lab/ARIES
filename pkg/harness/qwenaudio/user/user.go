@@ -199,6 +199,8 @@ type user struct {
 	notifyPending map[string]bool
 	frontendCalls map[string]bool // frontend tool calls received and not yet finished
 	unavailable   time.Time       // when the voice connection became unavailable; zero when connected
+	outage        error           // an outage that lasted UnavailableGrace, even if it later recovered
+	gatewayErrors []string        // error events the Gateway pushed
 	lastActivity  time.Time
 	inputDone     bool
 	sending       bool // the audio sender's result has not been received
@@ -215,6 +217,11 @@ func Run(ctx context.Context, session Session, input Input, options Options, sin
 	u.speaker = speaker{session: u, responses: map[string]*responseState{}}
 	err := u.run(input)
 	result.Ended = options.Now()
+	if err == nil && len(u.gatewayErrors) != 0 {
+		// The session ran to its end, so the recording is complete, but the
+		// Gateway reported a failure: the run is not a clean measurement.
+		err = fmt.Errorf("frontend reported %d error event(s), first: %s", len(u.gatewayErrors), u.gatewayErrors[0])
+	}
 	if err != nil {
 		// Paths that fail on the frontend's output (an unusable audio
 		// delta) record the end here.
@@ -352,8 +359,8 @@ func (u *user) awaitInputRate() (int, error) {
 				if err := u.handle(event); err != nil {
 					return 0, err
 				}
-				if ready, err := event.VoiceReady(); err == nil && ready.InputSampleRate > 0 {
-					return ready.InputSampleRate, nil
+				if rate := u.readyRate(event); rate > 0 {
+					return rate, nil
 				}
 			}
 			if u.options.FallbackInputSampleRate > 0 {
@@ -368,11 +375,22 @@ func (u *user) awaitInputRate() (int, error) {
 			if err := u.handle(event); err != nil {
 				return 0, err
 			}
-			if ready, err := event.VoiceReady(); err == nil && ready.InputSampleRate > 0 {
-				return ready.InputSampleRate, nil
+			if rate := u.readyRate(event); rate > 0 {
+				return rate, nil
 			}
 		}
 	}
+}
+
+// readyRate is the input rate once event is a voice.ready. The session's own
+// rate is read rather than the event's: the client updates it as events
+// arrive, so a voice.ready followed by an outage that is still queued gives
+// no rate, and a later voice.ready gives the current connection's rate.
+func (u *user) readyRate(event gateway.Event) int {
+	if event.Type != gateway.EventVoiceReady {
+		return 0
+	}
+	return u.session.InputSampleRate()
 }
 
 // stream sends pcm in real time, on an absolute schedule so that send delays
@@ -471,6 +489,14 @@ func (u *user) listen(sent <-chan error) error {
 					return err
 				}
 				u.result.EndReason = EndListenElapsed
+				// The limit can come before the grace period; an audio session
+				// still without its voice connection did not end cleanly.
+				if err := u.unavailableTooLong(now); err != nil {
+					return err
+				}
+				if u.result.InputKind == "audio" && !u.unavailable.IsZero() {
+					return fmt.Errorf("frontend voice connection unavailable at the listening limit, for %s", now.Sub(u.unavailable).Round(time.Second))
+				}
 				return nil
 			}
 			if handled {
@@ -514,6 +540,9 @@ func (u *user) drain() (bool, error) {
 // after a fatal error (bad credentials, rejected configuration) without
 // closing the client's socket. A text session does not use the frontend.
 func (u *user) unavailableTooLong(now time.Time) error {
+	if u.outage != nil {
+		return u.outage
+	}
 	if u.result.InputKind != "audio" || u.unavailable.IsZero() || now.Sub(u.unavailable) < u.options.UnavailableGrace {
 		return nil
 	}
@@ -602,6 +631,10 @@ func (u *user) handle(event gateway.Event) error {
 				}
 			}
 		case "connected":
+			// A recovery after the grace period does not undo the outage.
+			if !u.unavailable.IsZero() && u.result.InputKind == "audio" && at.Sub(u.unavailable) >= u.options.UnavailableGrace && u.outage == nil {
+				u.outage = fmt.Errorf("frontend voice connection was unavailable for %s", at.Sub(u.unavailable).Round(time.Second))
+			}
 			u.unavailable = time.Time{}
 		}
 	case gateway.EventTranscriptFinal:
@@ -640,14 +673,28 @@ func (u *user) handle(event gateway.Event) error {
 			}
 		}
 	case gateway.EventError:
+		// Errors that answer a pending command reach that command; this one is
+		// unsolicited or rejects a fire-and-forget message (audio, receipts).
 		if protocolErr, err := event.ProtocolError(); err == nil && protocolErr != nil {
 			u.result.Errors = append(u.result.Errors, protocolErr.Error())
+			u.gatewayErrors = append(u.gatewayErrors, protocolErr.Error())
 		}
 	}
 	if strings.HasPrefix(event.Type, "task.") {
 		return u.task(event)
 	}
 	return nil
+}
+
+// replyContext bounds a wait for the Gateway's reply by the listening limit
+// once the input has ended, so a slow reply cannot hold the session open past
+// it; the next tick then ends the session as listen_elapsed.
+func (u *user) replyContext() (context.Context, context.CancelFunc) {
+	if !u.inputDone {
+		return context.WithCancel(u.ctx)
+	}
+	remaining := u.result.InputEnd.Add(u.options.ListenAfter).Sub(u.options.Now())
+	return context.WithTimeout(u.ctx, remaining)
 }
 
 func (u *user) task(event gateway.Event) error {
@@ -681,7 +728,10 @@ func (u *user) task(event gateway.Event) error {
 			request = taskEvent.Task.InputRequest
 		}
 		if request != nil && request.ID != "" {
-			if _, err := u.session.RespondInput(u.ctx, id, request.ID, gateway.InputDecline, ""); err != nil {
+			ctx, cancel := u.replyContext()
+			_, err := u.session.RespondInput(ctx, id, request.ID, gateway.InputDecline, "")
+			cancel()
+			if err != nil {
 				u.result.Errors = append(u.result.Errors, "decline backend input: "+err.Error())
 			} else {
 				u.result.InputsDeclined++
@@ -695,7 +745,10 @@ func (u *user) task(event gateway.Event) error {
 		if permission != nil && permission.ID != "" {
 			// The backend already runs with full permissions in its sandbox;
 			// a remaining request is granted for this Task only.
-			if _, err := u.session.RespondPermission(u.ctx, permission.ID, gateway.PermissionTask); err != nil {
+			ctx, cancel := u.replyContext()
+			_, err := u.session.RespondPermission(ctx, permission.ID, gateway.PermissionTask)
+			cancel()
+			if err != nil {
 				u.result.Errors = append(u.result.Errors, "grant backend permission: "+err.Error())
 			} else {
 				u.result.Permissions++

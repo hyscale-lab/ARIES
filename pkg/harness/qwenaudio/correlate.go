@@ -40,23 +40,32 @@ type TaskTurns struct {
 	Turns       []BackendTurn `json:"backend_turns"`
 }
 
-// TaskCorrelation is the content of TaskCorrelationFile.
-type TaskCorrelation struct {
-	SchemaVersion int           `json:"schema_version"`
-	Method        string        `json:"method"`
-	Tasks         []TaskTurns   `json:"tasks"`
-	Unmatched     []BackendTurn `json:"unmatched_turns,omitempty"`
+// AmbiguousTurn is a backend request that more than one Task could have
+// issued; it is listed with those Tasks instead of being assigned to one.
+type AmbiguousTurn struct {
+	BackendTurn
+	Candidates []string `json:"candidate_task_ids"`
 }
 
-const correlationMethod = "The pinned Gateway passes no Task ID to its ACP backend, so each backend request is matched by time: " +
-	"it belongs to the Task, among those already started, that started last and had not completed when the request began " +
-	"(1 s tolerance). The Gateway runs one prompt at a time in its persistent coordinator session, so prompts do not overlap."
+// TaskCorrelation is the content of TaskCorrelationFile.
+type TaskCorrelation struct {
+	SchemaVersion int             `json:"schema_version"`
+	Method        string          `json:"method"`
+	Tasks         []TaskTurns     `json:"tasks"`
+	Ambiguous     []AmbiguousTurn `json:"ambiguous_turns,omitempty"`
+	Unmatched     []BackendTurn   `json:"unmatched_turns,omitempty"`
+}
 
-// CorrelateTasks matches backend turns to the Tasks whose run window contains
-// each turn's start; when windows overlap, the most recently started Task
-// wins. A turn that starts in no window goes to the nearest window within
-// matchSlack, so clock skew never outranks an exact match. Turns farther from
-// every window are returned as unmatched.
+const correlationMethod = "The pinned Gateway passes no Task ID to its ACP backend, so each backend request is matched by time. " +
+	"A request belongs to the one Task whose run window (start to completion, open while running) contains its start; " +
+	"if no window contains it, to the one window within 1 s of it, which absorbs clock skew between the Gateway and the backend's telemetry. " +
+	"A request that more than one Task could have issued is listed under ambiguous_turns with those Tasks; " +
+	"one near no window is listed under unmatched_turns."
+
+// CorrelateTasks matches each backend turn to the one Task whose run window
+// contains the turn's start or, failing that, to the one window within
+// matchSlack of it. A turn with several such Tasks is ambiguous and a turn
+// with none is unmatched; neither is assigned.
 func CorrelateTasks(tasks []frontendgateway.TaskSnapshot, turns []BackendTurn) TaskCorrelation {
 	result := TaskCorrelation{SchemaVersion: 1, Method: correlationMethod, Tasks: []TaskTurns{}}
 	type window struct {
@@ -82,9 +91,7 @@ func CorrelateTasks(tasks []frontendgateway.TaskSnapshot, turns []BackendTurn) T
 	sorted := slices.Clone(turns)
 	slices.SortFunc(sorted, func(a, b BackendTurn) int { return a.Start.Compare(b.Start) })
 	for _, turn := range sorted {
-		best := -1
-		var bestStart time.Time
-		var bestGap time.Duration
+		var exact, near []int
 		for _, w := range windows {
 			var gap time.Duration
 			switch {
@@ -93,18 +100,28 @@ func CorrelateTasks(tasks []frontendgateway.TaskSnapshot, turns []BackendTurn) T
 			case !w.end.IsZero() && turn.Start.After(w.end):
 				gap = turn.Start.Sub(w.end)
 			}
-			if gap > matchSlack {
-				continue
-			}
-			if best < 0 || gap < bestGap || (gap == bestGap && w.start.After(bestStart)) {
-				best, bestStart, bestGap = w.index, w.start, gap
+			if gap == 0 {
+				exact = append(exact, w.index)
+			} else if gap <= matchSlack {
+				near = append(near, w.index)
 			}
 		}
-		if best < 0 {
+		candidates := exact
+		if len(candidates) == 0 {
+			candidates = near
+		}
+		switch len(candidates) {
+		case 0:
 			result.Unmatched = append(result.Unmatched, turn)
-			continue
+		case 1:
+			result.Tasks[candidates[0]].Turns = append(result.Tasks[candidates[0]].Turns, turn)
+		default:
+			ambiguous := AmbiguousTurn{BackendTurn: turn}
+			for _, index := range candidates {
+				ambiguous.Candidates = append(ambiguous.Candidates, result.Tasks[index].TaskID)
+			}
+			result.Ambiguous = append(result.Ambiguous, ambiguous)
 		}
-		result.Tasks[best].Turns = append(result.Tasks[best].Turns, turn)
 	}
 	return result
 }

@@ -131,11 +131,15 @@ func hermesDotenv(environment []string) ([]byte, error) {
 // 1.2.2, which expands ${NAME} even inside single quotes and has no escape
 // for it, so such a value, like a quote or line break, cannot be carried.
 func dotenvLiteral(value []byte) bool {
+	// Keep dotenvRule in step with these checks.
 	// Inside single quotes python-dotenv also turns \\ into \, and a final
 	// backslash escapes the closing quote.
 	return !bytes.ContainsAny(value, "'\x00\r\n") && !bytes.Contains(value, []byte("${")) &&
 		!bytes.Contains(value, []byte(`\\`)) && !bytes.HasSuffix(value, []byte(`\`))
 }
+
+// dotenvRule names what dotenvLiteral refuses, for error messages.
+const dotenvRule = "must not contain quotes, NUL, line breaks, ${, a doubled backslash or a trailing backslash"
 
 // dotenvLauncherLines installs Hermes's .env: the rendered settings, then each
 // staged secret (name -> file). Values were checked with dotenvLiteral at
@@ -216,15 +220,19 @@ func (manager *Manager) runVoiceFrontend(ctx context.Context, active *session, i
 		FallbackInputRate: active.frontendInputRate, CleanupTimeout: manager.runtime.Options.CleanupTimeout,
 	})
 	result := outcome.Result
-	// A session that failed before input began has no stream start; the
-	// attempt's start bounds it instead.
-	sessionStart := result.StreamStart
+	// A session that failed before input began has no stream start, and one
+	// that failed before the user ran (speech synthesis, the connection) has
+	// no end either: the attempt's start and Run's return bound it instead.
+	sessionStart, sessionEnd := result.StreamStart, result.Ended
 	if sessionStart.IsZero() {
 		sessionStart = started
 	}
+	if sessionEnd.IsZero() {
+		sessionEnd = time.Now()
+	}
 	runOutcome := runOutcome{Status: outcome.Status(), EndReason: result.EndReason,
-		StartedAt: sessionStart.UTC().Format(time.RFC3339Nano), EndedAt: result.Ended.UTC().Format(time.RFC3339Nano),
-		DurationMS: result.Ended.Sub(sessionStart).Milliseconds()}
+		StartedAt: sessionStart.UTC().Format(time.RFC3339Nano), EndedAt: sessionEnd.UTC().Format(time.RFC3339Nano),
+		DurationMS: sessionEnd.Sub(sessionStart).Milliseconds()}
 	errs := outcome.Errs
 	artifactCtx, artifactCancel := context.WithTimeout(context.WithoutCancel(ctx), manager.runtime.Options.CleanupTimeout)
 	if err := manager.collectArtifacts(artifactCtx, active, outcome.FinalText, runOutcome); err != nil {

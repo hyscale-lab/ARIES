@@ -272,6 +272,35 @@ func TestVoiceFrontendReportsAnUncompletedTaskAsAFailureButKeepsTheResponse(t *t
 	_ = manager.Stop(context.Background())
 }
 
+func TestVoiceFrontendRecordsTheAttemptTimesWhenTheSessionNeverStarted(t *testing.T) {
+	fake := newFrontendDeployment(t)
+	manager := voiceFrontendManager(t, fake, qwenaudio.Delegated)
+	request := testRequest(t)
+	request.Audio = &core.AudioInput{Path: filepath.Join(t.TempDir(), "missing.wav")}
+	if err := manager.Start(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Run(context.Background(), ""); err == nil {
+		t.Fatal("a session without its recording succeeded")
+	}
+	_ = manager.Stop(context.Background())
+	content, err := os.ReadFile(filepath.Join(manager.runtime.Options.OutputDir, request.TaskID, "harness", "session-outcome.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outcome struct {
+		StartedAt  time.Time `json:"started_at"`
+		EndedAt    time.Time `json:"ended_at"`
+		DurationMS int64     `json:"duration_ms"`
+	}
+	if err := json.Unmarshal(content, &outcome); err != nil {
+		t.Fatal(err)
+	}
+	if outcome.StartedAt.Year() < 2000 || outcome.EndedAt.Year() < 2000 || outcome.DurationMS < 0 {
+		t.Fatalf("outcome times %s", content)
+	}
+}
+
 func TestVoiceFrontendFailsStartWhenTheBackendCannotStart(t *testing.T) {
 	fake := newFrontendDeployment(t)
 	fake.backendCode = "START_FAILED"

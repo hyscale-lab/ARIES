@@ -57,15 +57,29 @@ func TestCorrelateTasksPrefersTheWindowAroundATurnOverClockSlack(t *testing.T) {
 		{ID: "task_b", WorkState: "completed", StartedAt: millis(0.5), CompletedAt: millis(1)},
 	}
 	turns := []BackendTurn{
-		{Method: "session/prompt", Start: at(0.01), End: at(0.29), SpanID: "a"},
-		{Method: "session/prompt", Start: at(0.4), End: at(0.9), SpanID: "b"}, // nearer task_b's start than task_a's end
+		{Method: "session/prompt", Start: at(0.01), End: at(0.29), SpanID: "a"},     // inside A, within 1 s of B
+		{Method: "session/prompt", Start: at(0.4), End: at(0.9), SpanID: "between"}, // inside neither, near both
 	}
 	got := CorrelateTasks(tasks, turns)
-	if len(got.Tasks[0].Turns) != 1 || got.Tasks[0].Turns[0].SpanID != "a" {
-		t.Fatalf("task_a turns = %#v, want [a]", got.Tasks[0].Turns)
+	if len(got.Tasks[0].Turns) != 1 || got.Tasks[0].Turns[0].SpanID != "a" || len(got.Tasks[1].Turns) != 0 {
+		t.Fatalf("task_a turns = %#v, task_b turns = %#v", got.Tasks[0].Turns, got.Tasks[1].Turns)
 	}
-	if len(got.Tasks[1].Turns) != 1 || got.Tasks[1].Turns[0].SpanID != "b" {
-		t.Fatalf("task_b turns = %#v, want [b]", got.Tasks[1].Turns)
+	if len(got.Ambiguous) != 1 || got.Ambiguous[0].SpanID != "between" || !equal(got.Ambiguous[0].Candidates, []string{"task_a", "task_b"}) {
+		t.Fatalf("ambiguous = %#v", got.Ambiguous)
+	}
+}
+
+func TestCorrelateTasksLeavesATurnInOverlappingWindowsUnassigned(t *testing.T) {
+	tasks := []frontendgateway.TaskSnapshot{
+		{ID: "task_a", WorkState: "completed", StartedAt: millis(0), CompletedAt: millis(10)},
+		{ID: "task_b", WorkState: "working", StartedAt: millis(5)},
+	}
+	got := CorrelateTasks(tasks, []BackendTurn{{Method: "session/prompt", Start: at(6), SpanID: "both"}})
+	if len(got.Tasks[0].Turns) != 0 || len(got.Tasks[1].Turns) != 0 || len(got.Unmatched) != 0 {
+		t.Fatalf("an ambiguous turn was assigned: %#v", got)
+	}
+	if len(got.Ambiguous) != 1 || !equal(got.Ambiguous[0].Candidates, []string{"task_a", "task_b"}) {
+		t.Fatalf("ambiguous = %#v", got.Ambiguous)
 	}
 }
 
