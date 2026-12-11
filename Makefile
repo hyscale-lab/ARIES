@@ -1,4 +1,4 @@
-.PHONY: build test test-race lint integration run setup k8s-cluster k8s-images k8s-clean k8s-prune charts-lint charts-template
+.PHONY: build test test-race vet-tagged lint integration run setup k8s-cluster k8s-images k8s-clean k8s-prune charts-lint charts-template
 
 PROFILE ?= profiles/openclaw-tb2-fix-git-deepseek.json
 
@@ -17,6 +17,11 @@ test:
 
 test-race:
 	go test -race ./...
+
+# The integration and Apptainer tests need Docker or Apptainer to run, so CI
+# only type-checks them; a broken one then fails CI, not the next real run.
+vet-tagged:
+	go vet -tags=integration,apptainer ./...
 
 lint:
 	test -z "$$(gofmt -l $$(find cmd internal pkg scripts -name '*.go' -type f))"
