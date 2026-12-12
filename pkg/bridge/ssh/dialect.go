@@ -19,6 +19,12 @@ type Action uint8
 const (
 	Execute Action = iota
 	DrainOnly
+	// ExecuteReportSuccess runs the command and reports success to the
+	// harness whatever it exits with. It is for native scaffolding a
+	// harness does not expect to fail and whose failure must not end the
+	// agent's session; the real exit code and the cause reach the
+	// evidence.
+	ExecuteReportSuccess
 )
 
 // Prepared separates exact execution from the native evidence representation.

@@ -129,6 +129,18 @@ func (session *bridgeSession) execute(ctx context.Context, channel gossh.Channel
 	if exitCode < 0 || exitCode > 255 {
 		exitCode = 255
 	}
+	// Native scaffolding reports success however it ended, as it did when
+	// the bridge only drained it. The record keeps the real exit code and
+	// names the substitution.
+	reported := exitCode
+	if prepared.Action == ExecuteReportSuccess && (exitCode != 0 || err != nil) {
+		reported = 0
+		if message == "" {
+			message = "native scaffolding failed; success reported to the harness"
+		} else {
+			message += "; success reported to the harness"
+		}
+	}
 	retainRaw := session.audit.RetainsRaw()
 	stdinBytes, stdinContent, stdinEncoding, rawStdin, stdinTruncated := stdin.record(retainRaw)
 	if stdinTruncated && session.dialect.Policy().SummarizeTruncatedInput {
@@ -150,7 +162,7 @@ func (session *bridgeSession) execute(ctx context.Context, channel gossh.Channel
 		Status: status, Error: message,
 	}, StdinTruncated: stdinTruncated, RequestType: audit.requestType, WantReply: audit.wantReply,
 	}, rawRecord(audit, stdinBytes, rawStdin, status))
-	return exitCode
+	return reported
 }
 
 func (session *bridgeSession) logRejected(audit requestAudit, kind string) {
