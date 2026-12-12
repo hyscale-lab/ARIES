@@ -15,7 +15,9 @@ Harness, sandbox and bridge all select `apptainer` with one shared
 configuration. A normal user cannot give an Apptainer instance its own network,
 so `aries PROFILE` first re-executes itself in a new user and network namespace
 that maps the invoking user to itself. `slirp4netns` gives the namespace
-internet access but no route to the host's loopback. Runner, the bridge and
+internet access but no route to the host's loopback. It exits with the `aries`
+process outside the namespace, which alone holds its exit pipe, even when that
+process is killed. Runner, the bridge and
 every instance share the loopback of the namespace; nothing in it can be reached from
 outside, which keeps the unauthenticated control and SSH ports private on a host
 shared with other users. Services are addressed at `127.0.0.1`, so a run
@@ -165,11 +167,35 @@ record. An instance with no record, or whose PID differs from its record, is
 never stopped. The bridge process is stopped by process group and its directory
 removed. The namespace ends with the run's last process.
 
-As on the other backends, a Runner that crashes leaves its runtimes for an
-operator to clean up, and the bridge process keeps running, which also keeps the
-namespace. Every runtime's `Stop` works from its record on disk, so a later process
-that calls it does remove them; a PID that now names another process is not
-signaled. ARIES has no command that does this yet.
+As on the other backends, a Runner that crashes leaves its runtimes behind, and
+the bridge process keeps running, which also keeps the namespace. Every
+runtime's `Stop` works from its record on disk, so a later process removes them;
+a PID that now names another process is not signaled. The bridge's record is
+written before the process starts and gains its PID once it is up, so a Runner
+killed in between leaves a record that names no process: `Stop` then looks for
+a live process of this user running the recorded command in that run's own
+workdir, which `/proc` gives resolved, in a process group of its own, and ends
+that. Finding none, the process is gone and its files go; the removal is not
+reported until one of the two holds. What the search cannot settle is an error
+rather than an absence. A record written before ARIES kept that command names
+nothing it started, so `Stop` refuses while any process holds its workdir and
+says which. Linux refuses a process's working directory to anyone who may not
+trace it, its own user included, so an entry it will not show stops the search
+once the process is already running the recorded command. With no command
+recorded nothing points at such a process, and what Linux protects this way, a
+service the host hardened, a login session's own process, a program running as
+another user, is not one this runtime started: it starts the bridge as a plain process of the
+user running ARIES. A process running the command there that
+leads no process group of its own is not what the runtime started, and its
+group is not signaled. Apptainer has no daemon
+to hold labels, so each record carries the `aries.managed` and `aries.run`
+labels that Docker keeps on a container. `aries cleanup` finds the run's
+instances and bridge, or with `--all` every run's, by the labels in their
+records in `state_dir` and stops them, the bridge last. With `--all` it also
+lists the instances `apptainer instance list` reports under an `aries-` name
+that no record names, since Apptainer keeps that listing itself; they carry no
+run, so cleanup reports them and removes them only with `--force` (see
+[after a crash](../run-results.md#after-a-crash)).
 
 ## Running on a PBS cluster
 

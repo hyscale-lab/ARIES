@@ -28,7 +28,7 @@ func TestSGLangProcessPreservesArgvAndStopsProcessGroup(t *testing.T) {
 	executable := helper(t, `printf '%s\n' "$@" > "$ARGS_OUT"; sleep 60 & wait`)
 	t.Setenv("ARGS_OUT", args)
 	configPath := filepath.Join(t.TempDir(), "native config.yaml")
-	runtime, err := New(Options{Executable: executable, ConfigPath: configPath, OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: executable, ConfigPath: configPath, OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestSGLangProcessPreservesArgvAndStopsProcessGroup(t *testing.T) {
 
 func TestStartCreatesPrivateExclusiveArtifactsAndRejectsSecondStart(t *testing.T) {
 	output := t.TempDir()
-	runtime, err := New(Options{Executable: helper(t, "sleep 60"), ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: helper(t, "sleep 60"), ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestStartCreatesPrivateExclusiveArtifactsAndRejectsSecondStart(t *testing.T
 		t.Fatal(err)
 	}
 
-	second, err := New(Options{Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1"})
+	second, err := New(Options{RunID: testRunID, Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestStartCreatesPrivateExclusiveArtifactsAndRejectsSecondStart(t *testing.T
 
 func TestStartFailureClosesPartialArtifactsAndCanceledStartHasNoEffects(t *testing.T) {
 	output := t.TempDir()
-	canceled, err := New(Options{Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1"})
+	canceled, err := New(Options{RunID: testRunID, Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestStartFailureClosesPartialArtifactsAndCanceledStartHasNoEffects(t *testi
 	if err := os.WriteFile(invalid, []byte("not an executable format"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	failed, err := New(Options{Executable: invalid, ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1"})
+	failed, err := New(Options{RunID: testRunID, Executable: invalid, ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestStartFailureClosesPartialArtifactsAndCanceledStartHasNoEffects(t *testi
 }
 
 func TestIntentionalStopIsNotUnexpectedExit(t *testing.T) {
-	runtime, err := New(Options{Executable: helper(t, "sleep 60"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: helper(t, "sleep 60"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestIntentionalStopIsNotUnexpectedExit(t *testing.T) {
 }
 
 func TestStopRetryNeverSignalsAfterDone(t *testing.T) {
-	runtime, err := New(Options{Executable: helper(t, "sleep 60"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: helper(t, "sleep 60"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestCompletedStopAttemptWinsOverCanceledJoiningContext(t *testing.T) {
 }
 
 func TestCanceledStopEscalatesAndConfirmsAbsence(t *testing.T) {
-	runtime, err := New(Options{Executable: helper(t, "trap '' TERM; while :; do sleep 60; done"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: helper(t, "trap '' TERM; while :; do sleep 60; done"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestCanceledStopEscalatesAndConfirmsAbsence(t *testing.T) {
 }
 
 func TestUnexpectedExitPublishesErrorBeforeDone(t *testing.T) {
-	runtime, err := New(Options{Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestUnexpectedExitPublishesErrorBeforeDone(t *testing.T) {
 }
 
 func TestExitObserverKillsResidualGroupBeforeReapAndStopDoesNotSignalObservedProcess(t *testing.T) {
-	runtime, err := New(Options{Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestLeaderExitKillsTermIgnoringDescendantBeforeReap(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
 	executable := helper(t, `trap 'exit 0' TERM; sh -c 'trap "" TERM; touch "$READY"; while :; do sleep 60; done' & wait`)
 	t.Setenv("READY", ready)
-	runtime, err := New(Options{Executable: executable, ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: executable, ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestLeaderExitKillsTermIgnoringDescendantBeforeReap(t *testing.T) {
 }
 
 func TestFinalResidualKillErrorIsSurfaced(t *testing.T) {
-	runtime, err := New(Options{Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
+	runtime, err := New(Options{RunID: testRunID, Executable: helper(t, "exit 0"), ConfigPath: "config", OutputDir: t.TempDir(), BaseURL: "http://127.0.0.1:30000/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestChildEnvironmentRemovesOnlyCredentialAndPreservesPathNeighbors(t *testi
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("CUDA_VISIBLE_DEVICES", "7")
 	output := t.TempDir()
-	runtime, err := New(Options{Executable: executable, ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1", CredentialEnv: "ARIES_RUNTIME_KEY", GPUIndices: []int{2, 4}})
+	runtime, err := New(Options{RunID: testRunID, Executable: executable, ConfigPath: "config", OutputDir: output, BaseURL: "http://127.0.0.1:30000/v1", CredentialEnv: "ARIES_RUNTIME_KEY", GPUIndices: []int{2, 4}})
 	if err != nil {
 		t.Fatal(err)
 	}

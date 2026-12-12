@@ -234,12 +234,16 @@ type processFile struct {
 	Workdir string            `json:"workdir"`
 	PID     int               `json:"pid"`
 	Start   uint64            `json:"start"`
+	// Command is the program and its arguments, which name the process in
+	// /proc while the record has no PID. Records written before ARIES kept it
+	// have none.
+	Command []string `json:"command,omitempty"`
 }
 
 // bridges reads the run's process runtimes. Their own time and memory count;
 // the commands a bridge runs count for the sandboxes that run them.
 func (source *ResourceSource) bridges(table processTable) ([]core.ResourceReading, error) {
-	paths, err := filepath.Glob(filepath.Join(source.options.StateDir, "*"+processRecordSuffix))
+	paths, err := processRecordPaths(source.options.StateDir)
 	if err != nil {
 		return nil, err
 	}
