@@ -31,3 +31,16 @@ type NativeServer interface {
 	StartTarget(context.Context, target.Executor) (core.ToolEndpoint, error)
 	Stop(context.Context) error
 }
+
+// SandboxCleaner is implemented by a native server that has to reach the
+// sandbox through its borrowed authority before admission closes: the OpenClaw
+// bridge takes back the one entry it adds to the task's working directory, so
+// the controller evaluates the tree the task image left. Serve calls
+// CleanSandbox immediately before it revokes, since every later command is
+// refused, and reports a failure with the release, which leaves the entry
+// unreleased rather than presenting a tree that still holds a bridge entry as
+// a clean one. Cleanup touches what the bridge itself placed there, never the
+// sandbox lifecycle.
+type SandboxCleaner interface {
+	CleanSandbox(context.Context) error
+}
