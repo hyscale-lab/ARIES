@@ -506,9 +506,109 @@ func TestBridgePreservesShellDataAndNativeCwdAsNonRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertWorkspaceAlias(t, ctx, sandbox, "after non-root execution and revocation")
-	after, err := sandbox.Exec(ctx, core.Command{Path: remoteShell, Args: []string{"-c", `test "$(cat "$1/literal")" = "$2" && test ! -e /work/.openclaw`, "verify-candidate", virtualWorkspace, literal}})
+	// The candidate keeps its own files, and the only entry the bridge adds to
+	// them is the link to its own directory, which outlives revocation with the
+	// alias. Nothing of the skills copy itself is in the task's files.
+	verify := `test "$(cat "$1/literal")" = "$2" && test -L /work/.openclaw && test "$(readlink /work/.openclaw)" = "$3" && test ! -e /work/sandbox-skills`
+	after, err := sandbox.Exec(ctx, core.Command{Path: remoteShell, Args: []string{"-c", verify, "verify-candidate", virtualWorkspace, literal, skillsHomeDirectory}})
 	if err != nil || after.ExitCode != 0 {
 		t.Fatalf("candidate after revocation: %#v %v", after, err)
+	}
+}
+
+// TestBridgeCopiesNativeSkillsOutsideTheTaskFiles drives OpenClaw's own
+// skills clear and upload through the bridge, byte for byte as OpenClaw
+// sends them, and checks what the agent then finds in a non-root sandbox:
+// the skill body at the location OpenClaw lists, no write permission on
+// it, and the task's own files holding nothing but the link to the copy.
+func TestBridgeCopiesNativeSkillsOutsideTheTaskFiles(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	outputDir := t.TempDir()
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	if err := dockerdeployment.PullImages(ctx, "", []string{bridgeFixtureImage}); err != nil {
+		t.Fatalf("prepare pinned bridge fixture image: %v", err)
+	}
+	sandboxes, err := tasksandbox.New(tasksandbox.Options{Deployment: integrationDeployment(t), NewEnvironment: dockerroute.Environment(t, "bridge-skills").NewTaskEnvironment, OutputDir: outputDir, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := sandboxes.Start(ctx, core.SandboxRequest{RunID: "bridge-skills", TaskID: "skills-copy", Environment: core.Environment{Image: bridgeFixtureImage, Workdir: "/work", ExecUser: "1000:1000", MemoryMB: 64}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandbox := live.(*tasksandbox.Sandbox)
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 20*time.Second)
+		defer done()
+		if err := sandboxes.Stop(cleanup, live); err != nil {
+			t.Errorf("sandbox cleanup: %v", err)
+		}
+	})
+	setup, err := sandbox.Exec(ctx, core.Command{Path: remoteShell, Args: []string{"-c", "printf task-content > /work/task-file && chmod 777 /work"}, User: "0:0"})
+	if err != nil || setup.ExitCode != 0 {
+		t.Fatalf("fixture setup: %#v %v", setup, err)
+	}
+	bridge := newIntegrationBridge(t, outputDir, logger, sandbox.Connectivity().Placement.AttachmentID)
+	endpoint, err := bridge.StartTarget(ctx, sandboxTarget{sandbox})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := dialIntegrationBridge(t, endpoint)
+	defer client.Close()
+	run := func(remote string, stdin []byte) (string, error) {
+		session, err := client.NewSession()
+		if err != nil {
+			return "", err
+		}
+		defer session.Close()
+		if stdin != nil {
+			session.Stdin = bytes.NewReader(stdin)
+		}
+		output, err := session.CombinedOutput(remote)
+		return string(output), err
+	}
+	const phrase = "ARIES-SKILL-PHRASE-6Q2V-TANGERINE"
+	archive := skillArchive(t, phrase)
+	if output, err := run(encodeCanonicalTokens(nativeSkillsArgv(false)), nil); err != nil {
+		t.Fatalf("native skills clear = %q, %v", output, err)
+	}
+	if output, err := run(encodeCanonicalTokens(nativeSkillsArgv(true)), archive); err != nil {
+		t.Fatalf("native skills upload = %q, %v", output, err)
+	}
+	listed := virtualSkillsWorkspace + "/skills/probe/SKILL.md"
+	body, err := run(encodeCanonicalTokens(generatedArgv("cat '"+listed+"'")), nil)
+	if err != nil || !strings.Contains(body, phrase) {
+		t.Fatalf("agent read of the listed skill = %q, %v", body, err)
+	}
+	if output, err := run(encodeCanonicalTokens(generatedArgv("printf edited > '"+listed+"'")), nil); err == nil {
+		t.Fatalf("agent changed the read-only copy: %q", output)
+	}
+	state, err := run(encodeCanonicalTokens(generatedArgv("cat task-file && ls -A . && readlink .openclaw")), nil)
+	if err != nil || !strings.Contains(state, "task-content") || !strings.Contains(state, skillsHomeDirectory) {
+		t.Fatalf("task files after the copy = %q, %v", state, err)
+	}
+	for _, unwanted := range []string{"sandbox-skills", "SKILL.md"} {
+		if strings.Contains(state, unwanted) {
+			t.Fatalf("the copy reached the task's own files: %q", state)
+		}
+	}
+	if err := bridge.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	uploads := 0
+	for _, record := range readIntegrationJSONL(t, endpoint.LogPaths[0]) {
+		if record["operation_class"] != "workspace_upload" {
+			continue
+		}
+		uploads++
+		if record["exit_code"] != float64(0) || record["stdin_bytes"] != float64(len(archive)) {
+			t.Fatalf("upload evidence = %#v", record)
+		}
+	}
+	if uploads != 1 {
+		t.Fatalf("upload records = %d, want one", uploads)
 	}
 }
 

@@ -579,11 +579,14 @@ The harnesses expose the same package differently:
   - ARIES's sessions run in sandbox mode, where the location is OpenClaw's
     copy of the skill under `.openclaw/sandbox-skills/` in the sandbox
     workspace, which stands for the task's working directory. The bridge
-    drains OpenClaw's commands that clear and upload that copy, so the file
-    does not exist; `read` is denied and `exec` runs in the task sandbox. The
-    agent therefore sees the skill's name and description but cannot open its
-    body.
-  - OpenClaw's own bundled skills are listed the same way.
+    runs OpenClaw's own commands that clear and upload that copy at a
+    directory it prepares outside the task's files, which the sandbox's
+    `<workdir>/.openclaw` links to, and leaves the copy read-only. The agent
+    opens a skill's body with `exec`, which runs in the task sandbox, since
+    `read` is denied. A task that owns `.openclaw` keeps it; the copy then
+    has no place, the two commands stay drained, and the agent sees each
+    skill's name and description only.
+  - OpenClaw's own bundled skills are listed, and copied, the same way.
 - **Hermes** holds MCP tools behind its tool search (`tools.tool_search`,
   default `auto` at the pinned version).
   - The model sees `tool_search`, `tool_describe` and `tool_call`, and the

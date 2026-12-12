@@ -129,7 +129,7 @@ func TestWorkdirValidationMapsOnlyPositionalPaths(t *testing.T) {
 	for _, root := range []string{"/app/personal site", "/"} {
 		for _, suffix := range []string{"", "/subdir", "/sub dir", "/missing", "/../escape"} {
 			argv := []string{remoteShell, "-c", workdirValidationScript, workdirValidationLabel, virtualWorkspace + suffix, virtualWorkspace}
-			plan := prepareRemoteCommand(remoteCommand{argv: argv}, root)
+			plan := prepareRemoteCommand(remoteCommand{argv: argv}, root, skillsHomeDirectory)
 			wantTarget := strings.TrimSuffix(root, "/") + suffix
 			if wantTarget == "" {
 				wantTarget = "/"
@@ -142,27 +142,41 @@ func TestWorkdirValidationMapsOnlyPositionalPaths(t *testing.T) {
 	}
 }
 
+// TestTransportControlsAreSuppressedOnlyOnExactArgv pins which native
+// controls the bridge still drains. With a prepared copy the skills clear
+// and upload run at that copy; without one they stay drained, as they were
+// before, and OpenClaw's removal of its runtime root is always drained so
+// background sandbox processes keep the workspace alias.
 func TestTransportControlsAreSuppressedOnlyOnExactArgv(t *testing.T) {
-	for _, argv := range [][]string{
-		{remoteShell, "-c", directoryClearScript, directoryClearLabel, virtualSkillsWorkspace, virtualRuntimeRoot},
-		{remoteShell, "-c", directoryUploadScript, directoryUploadLabel, virtualSkillsWorkspace, virtualRuntimeRoot},
-		{remoteShell, "-c", runtimeRemoveScript, runtimeRemoveLabel, virtualRuntimeRoot},
-	} {
-		plan := prepareRemoteCommand(remoteCommand{argv: argv}, "/workspace")
-		if !plan.suppressed {
-			t.Fatalf("control was not suppressed: %#v", plan)
-		}
-		for index := range argv {
-			near := append([]string(nil), argv...)
-			near[index] += "-near"
-			// The decoder rejects invalid executable/shell flags; path/script
-			// near matches must not be mistaken for native transport controls.
-			if index < 2 {
-				continue
+	for _, home := range []string{"", skillsHomeDirectory} {
+		for _, argv := range [][]string{
+			{remoteShell, "-c", directoryClearScript, directoryClearLabel, virtualSkillsWorkspace, virtualRuntimeRoot},
+			{remoteShell, "-c", directoryUploadScript, directoryUploadLabel, virtualSkillsWorkspace, virtualRuntimeRoot},
+			{remoteShell, "-c", runtimeRemoveScript, runtimeRemoveLabel, virtualRuntimeRoot},
+		} {
+			skills := argv[3] != runtimeRemoveLabel
+			plan := prepareRemoteCommand(remoteCommand{argv: argv}, "/workspace", home)
+			if want := home == "" || !skills; plan.suppressed != want {
+				t.Fatalf("control suppressed = %v with home %q: %#v", plan.suppressed, home, plan)
 			}
-			plan := prepareRemoteCommand(remoteCommand{argv: near}, "/workspace")
-			if plan.suppressed {
-				t.Fatalf("near control suppressed: %#v", near)
+			if !skills && plan.reportSuccess {
+				t.Fatalf("runtime removal ran: %#v", plan)
+			}
+			for index := range argv {
+				near := append([]string(nil), argv...)
+				near[index] += "-near"
+				// The decoder rejects invalid executable/shell flags; path/script
+				// near matches must not be mistaken for native transport controls.
+				if index < 2 {
+					continue
+				}
+				plan := prepareRemoteCommand(remoteCommand{argv: near}, "/workspace", home)
+				if plan.suppressed || plan.reportSuccess {
+					t.Fatalf("near control taken for a native control: %#v", near)
+				}
+				if got := append([]string{plan.command.Path}, plan.command.Args...); !reflect.DeepEqual(got, near) {
+					t.Fatalf("near control argv changed: %#v", got)
+				}
 			}
 		}
 	}
@@ -182,14 +196,14 @@ func TestOrdinaryCommandsPreserveBodiesAndEnvironment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			plan := prepareRemoteCommand(remote, "/app")
+			plan := prepareRemoteCommand(remote, "/app", skillsHomeDirectory)
 			if plan.command.Args[1] != body || plan.command.Env["HOME"] != home || plan.command.Env["EXTRA"] != "value" || plan.encoded != encodeCanonicalTokens(argv) {
 				t.Fatalf("command changed: %#v", plan)
 			}
 		}
 	}
 	probe := []string{remoteShell, "-c", runtimeProbeScript, runtimeProbeSentinel, virtualRuntimeRoot}
-	plan := prepareRemoteCommand(remoteCommand{argv: probe}, "/app")
+	plan := prepareRemoteCommand(remoteCommand{argv: probe}, "/app", skillsHomeDirectory)
 	if got := append([]string{plan.command.Path}, plan.command.Args...); !reflect.DeepEqual(got, probe) {
 		t.Fatalf("probe changed: %#v", got)
 	}

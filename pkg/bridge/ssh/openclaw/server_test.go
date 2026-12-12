@@ -20,17 +20,17 @@ import (
 // exercise the real startup script without writing outside their temp directory.
 type workspaceExecutor struct {
 	recordingExecutor
-	workdir, alias string
-	calls          int
+	workdir, alias, skills string
+	calls                  int
 }
 
 func (s *workspaceExecutor) Workdir() string { return s.workdir }
 func (s *workspaceExecutor) ExecStream(ctx context.Context, c core.Command, input io.Reader, stdout, stderr io.Writer) (core.CommandResult, error) {
 	s.calls++
-	if c.Path != remoteShell || c.User != "0:0" || c.Dir != "/" || !matchesExactArgv(c.Args, "-c", prepareWorkspaceScript, "aries-openclaw-workspace", s.workdir, virtualWorkspace) {
+	if c.Path != remoteShell || c.User != "0:0" || c.Dir != "/" || !matchesExactArgv(c.Args, "-c", prepareWorkspaceScript, "aries-openclaw-workspace", s.workdir, virtualWorkspace, skillsHomeDirectory) {
 		return core.CommandResult{}, errors.New("unexpected workspace setup command")
 	}
-	command := exec.CommandContext(ctx, c.Path, "-c", prepareWorkspaceScript, "aries-openclaw-workspace", s.workdir, s.alias)
+	command := exec.CommandContext(ctx, c.Path, "-c", prepareWorkspaceScript, "aries-openclaw-workspace", s.workdir, s.alias, s.skills)
 	command.Stdin, command.Stdout, command.Stderr = input, stdout, stderr
 	err := command.Run()
 	var exit *exec.ExitError
@@ -50,7 +50,7 @@ func TestWorkspaceStartupAndRevocation(t *testing.T) {
 	if err := os.Symlink(workdir, logical); err != nil {
 		t.Fatal(err)
 	}
-	executor := &workspaceExecutor{workdir: logical, alias: filepath.Join(base, "aries", "runtime", "workspace")}
+	executor := &workspaceExecutor{workdir: logical, alias: filepath.Join(base, "aries", "runtime", "workspace"), skills: filepath.Join(base, "aries", "runtime", "aries-skills-home")}
 	dialect := &Dialect{}
 	fixture := testfixture.New(t, bridgessh.Options{Dialect: dialect, OutputDir: t.TempDir()})
 	server := &Server{manager: fixture.Manager, dialect: dialect}
@@ -59,6 +59,20 @@ func TestWorkspaceStartupAndRevocation(t *testing.T) {
 	}
 	if dialect.validationRoot != workdir {
 		t.Fatalf("canonical root = %q", dialect.validationRoot)
+	}
+	// The copy of the skills belongs to the bridge, outside the task's
+	// files, and the link makes the location OpenClaw lists reach it.
+	if dialect.skillsHome != executor.skills {
+		t.Fatalf("skills copy = %q, want %q", dialect.skillsHome, executor.skills)
+	}
+	if target, err := os.Readlink(filepath.Join(workdir, ".openclaw")); err != nil || target != executor.skills {
+		t.Fatalf(".openclaw link = %q, %v", target, err)
+	}
+	if info, err := os.Stat(filepath.Join(executor.skills, "sandbox-skills")); err != nil || !info.IsDir() {
+		t.Fatalf("copy directory = %v, %v", info, err)
+	}
+	if entries, err := os.ReadDir(workdir); err != nil || len(entries) != 1 {
+		t.Fatalf("task directory gained more than the link: %#v, %v", entries, err)
 	}
 	validation, refusal := dialect.Prepare(encodeCanonicalTokens([]string{remoteShell, "-c", workdirValidationScript, workdirValidationLabel, virtualWorkspace, virtualWorkspace}), logical)
 	if refusal != nil || validation.Command.Dir != logical || validation.Command.Args[3] != workdir || validation.Command.Args[4] != workdir {
@@ -133,7 +147,7 @@ func TestWorkspaceStartupRefusesCollisionsBeforeListening(t *testing.T) {
 				return core.BridgeListen{BindHost: "127.0.0.1"}, nil
 			}})
 			server := &Server{manager: fixture.Manager, dialect: dialect}
-			_, err = server.StartTarget(context.Background(), &workspaceExecutor{workdir: workdir, alias: alias})
+			_, err = server.StartTarget(context.Background(), &workspaceExecutor{workdir: workdir, alias: alias, skills: filepath.Join(base, "skills-home")})
 			if err == nil || listened {
 				t.Fatalf("collision start = %v; listened %v", err, listened)
 			}
@@ -151,6 +165,39 @@ func TestWorkspaceStartupRefusesCollisionsBeforeListening(t *testing.T) {
 	}
 }
 
+// TestWorkspaceStartupKeepsAnExistingDotOpenClaw pins that a task owning
+// .openclaw keeps it: the copy then has no place, and the native skills
+// commands stay drained rather than writing into the task's files.
+func TestWorkspaceStartupKeepsAnExistingDotOpenClaw(t *testing.T) {
+	base := t.TempDir()
+	workdir := filepath.Join(base, "task")
+	if err := os.MkdirAll(filepath.Join(workdir, ".openclaw"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, ".openclaw", "task-file"), []byte("task-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dialect := &Dialect{}
+	fixture := testfixture.New(t, bridgessh.Options{Dialect: dialect, OutputDir: t.TempDir()})
+	server := &Server{manager: fixture.Manager, dialect: dialect}
+	executor := &workspaceExecutor{workdir: workdir, alias: filepath.Join(base, "runtime", "workspace"), skills: filepath.Join(base, "runtime", "aries-skills-home")}
+	if _, err := server.StartTarget(context.Background(), executor); err != nil {
+		t.Fatal(err)
+	}
+	if dialect.skillsHome != "" {
+		t.Fatalf("skills copy = %q, want none", dialect.skillsHome)
+	}
+	data, err := os.ReadFile(filepath.Join(workdir, ".openclaw", "task-file"))
+	if err != nil || string(data) != "task-content" {
+		t.Fatalf("task file under .openclaw = %q, %v", data, err)
+	}
+	upload := encodeCanonicalTokens([]string{remoteShell, "-c", directoryUploadScript, directoryUploadLabel, virtualSkillsWorkspace, virtualRuntimeRoot})
+	prepared, refusal := dialect.Prepare(upload, workdir)
+	if refusal != nil || prepared.Action != bridgessh.DrainOnly {
+		t.Fatalf("native upload without a copy = %#v, %#v", prepared, refusal)
+	}
+}
+
 func TestMappedValidationRunsNativeDirectoryChecks(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "sub dir"), 0o755); err != nil {
@@ -163,7 +210,7 @@ func TestMappedValidationRunsNativeDirectoryChecks(t *testing.T) {
 		suffix string
 		valid  bool
 	}{{"", true}, {"/sub dir", true}, {"/missing", false}, {"/link", false}, {"/../escape", false}} {
-		plan := prepareRemoteCommand(remoteCommand{argv: []string{remoteShell, "-c", workdirValidationScript, workdirValidationLabel, virtualWorkspace + tc.suffix, virtualWorkspace}}, root)
+		plan := prepareRemoteCommand(remoteCommand{argv: []string{remoteShell, "-c", workdirValidationScript, workdirValidationLabel, virtualWorkspace + tc.suffix, virtualWorkspace}}, root, skillsHomeDirectory)
 		command := exec.Command(plan.command.Path, plan.command.Args...)
 		output, err := command.Output()
 		if (err == nil) != tc.valid {

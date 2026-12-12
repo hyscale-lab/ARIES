@@ -14,7 +14,15 @@ import (
 // It owns no transport or execution lifecycle.
 type Dialect struct {
 	validationRoot string
+	// skillsHome is the prepared directory, outside the task's files, that
+	// holds OpenClaw's copy of the skills. It is empty when the sandbox
+	// gave the copy no place, and the native skills commands are then
+	// drained, as they were before.
+	skillsHome string
 }
+
+// workspaceUploadClass is the native class of OpenClaw's skills upload.
+const workspaceUploadClass = "workspace_upload"
 
 var _ ssh.Dialect = Dialect{}
 
@@ -34,16 +42,19 @@ func (dialect Dialect) Prepare(encoded, workdir string) (ssh.Prepared, *ssh.Refu
 	if dialect.validationRoot != "" {
 		validationRoot = dialect.validationRoot
 	}
-	prepared := prepareRemoteCommand(remote, validationRoot)
+	prepared := prepareRemoteCommand(remote, validationRoot, dialect.skillsHome)
 	prepared.command.Dir = workdir
 	action := ssh.Execute
-	if prepared.suppressed {
+	switch {
+	case prepared.suppressed:
 		action = ssh.DrainOnly
+	case prepared.reportSuccess:
+		action = ssh.ExecuteReportSuccess
 	}
 	return ssh.Prepared{
 		Command: prepared.command, Action: action,
-		HashInput: prepared.encoded, Display: replayDisplayCommand(prepared.command),
-		OperationClass: operationClass(prepared.command), RefusalClass: "exec",
+		HashInput: prepared.encoded, Display: replayDisplayCommand(prepared.command, prepared.operationClass),
+		OperationClass: prepared.operationClass, RefusalClass: "exec",
 		WorkspaceHome: prepared.workspaceHome,
 		Environment:   slices.Sorted(maps.Keys(prepared.command.Env)),
 	}, nil
@@ -70,8 +81,8 @@ func (remote remoteCommand) command(workdir string) core.Command {
 	return core.Command{Path: remote.argv[index], Args: append([]string(nil), remote.argv[index+1:]...), Dir: workdir, Env: environment}
 }
 
-func replayDisplayCommand(command core.Command) string {
-	if operationClass(command) != "exec" {
+func replayDisplayCommand(command core.Command, class string) string {
+	if class != "exec" {
 		return ""
 	}
 	if command.Path == remoteShell && len(command.Args) >= 2 && command.Args[0] == "-c" {
@@ -82,7 +93,7 @@ func replayDisplayCommand(command core.Command) string {
 
 func operationClass(command core.Command) string {
 	if command.Path == remoteShell && matchesExactArgv(command.Args, "-c", directoryUploadScript, directoryUploadLabel, virtualSkillsWorkspace, virtualRuntimeRoot) {
-		return "workspace_upload"
+		return workspaceUploadClass
 	}
 	return "exec"
 }

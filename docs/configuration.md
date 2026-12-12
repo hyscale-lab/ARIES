@@ -959,11 +959,11 @@ neither belongs in profile JSON.
 packages in the [Agent Plugins 1.0.0](https://agent-plugins.org) format: a
 `plugin.json` manifest, Agent Skills under `skills/<name>/SKILL.md`, and MCP
 servers in `mcp.json`. The same entries work with OpenClaw and Hermes; each
-harness receives the skills and servers in its own configuration. On OpenClaw,
-which ARIES runs in sandbox mode, the agent sees each skill's name and
-description but cannot open its body; Hermes reads skill bodies with its skill
-tools. The version catalog pins each package, and the profile selects it by
-name:
+harness receives the skills and servers in its own configuration. The agent
+reads a skill's body on both: OpenClaw, which ARIES runs in sandbox mode,
+reads its own copy in the sandbox, which the bridge prepares read-only
+outside the task's working directory, and Hermes uses its skill tools. The
+version catalog pins each package, and the profile selects it by name:
 
 ```json
 "plugins": {

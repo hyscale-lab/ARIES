@@ -192,7 +192,7 @@ func (session *bridgeSession) handleSession(ctx context.Context, channel gossh.C
 			session.logRequestFailure(audit, refusal.OperationClass, refusal.Status, refusal.Message)
 			return
 		}
-		if prepared.Action != Execute && prepared.Action != DrainOnly {
+		if prepared.Action != Execute && prepared.Action != DrainOnly && prepared.Action != ExecuteReportSuccess {
 			_ = session.reply(request, false)
 			session.logRejected(audit, policy.InvalidOperationClass)
 			return

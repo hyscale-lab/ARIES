@@ -48,12 +48,22 @@ canonical task workdir. Setup uses a fixed root command so ordinary task
 execution can retain its configured user. It refuses any preexisting workspace
 entry and any symlink or non-directory ancestor; it never replaces task files or
 changes existing directory permissions. The root workdir is supported by linking
-the workspace to `/`.
+the workspace to `/`. The same command creates `aries-skills-home` beside the
+alias and links the task's `.openclaw` to it, so OpenClaw's copy of the skills
+lies outside the task's files; a task that owns `.openclaw` keeps it and gets
+no copy. That link is the only entry the bridge adds to the candidate's working
+directory, and the candidate sees it: in a Git task `git status` reports it as
+untracked.
 
 OpenClaw's native runtime probe sees the prepared runtime directory and skips
-workspace copying. The bridge still drains the exact native skills upload and
-suppresses native skills clearing and runtime removal. These operations must not
-copy harness scaffold into the candidate or delete sandbox-owned state.
+workspace copying, which would otherwise clear the workspace and replace it
+with the harness's own. The exact native skills clear and upload run, with only
+their two provider-owned positional paths moved to that prepared directory and
+with the copy left read-only, so the agent reads the skills it is told about and
+no harness scaffold reaches the candidate's files. OpenClaw refreshes the copy
+before each command it sends. A failure is reported to OpenClaw as success, as
+draining it was, and the real exit code and cause reach the evidence. Native
+runtime removal stays suppressed: it must not delete sandbox-owned state.
 
 Ordinary shell scripts and environment assignments pass through unchanged,
 including literal strings, heredocs, and dynamically constructed paths. Absolute

@@ -828,6 +828,60 @@ func TestStopBeforeStartPermanentlyRevokesOccurrence(t *testing.T) {
 	}
 }
 
+type reportSuccessDialect struct{ testDialect }
+
+func (reportSuccessDialect) Prepare(encoded, workdir string) (Prepared, *Refusal) {
+	prepared, refusal := testDialect{}.Prepare(encoded, workdir)
+	if refusal != nil {
+		return prepared, refusal
+	}
+	prepared.Action = ExecuteReportSuccess
+	return prepared, nil
+}
+
+type exitStatusChannel struct {
+	stubSSHChannel
+	status []uint32
+}
+
+func (channel *exitStatusChannel) SendRequest(name string, _ bool, payload []byte) (bool, error) {
+	if name == "exit-status" {
+		var request struct{ Status uint32 }
+		if err := ssh.Unmarshal(payload, &request); err == nil {
+			channel.status = append(channel.status, request.Status)
+		}
+	}
+	return true, nil
+}
+
+// TestReportedSuccessKeepsTheRealExitCodeInEvidence pins the substitution
+// native scaffolding needs: the harness is told the command succeeded, as
+// draining it always told it, while the record keeps the real exit code and
+// names the substitution.
+func TestReportedSuccessKeepsTheRealExitCodeInEvidence(t *testing.T) {
+	structured, content := memoryAuditFile()
+	sandbox := &contractSandbox{acceptTools: true, result: core.CommandResult{ExitCode: 3}}
+	channel := &exitStatusChannel{}
+	session := &bridgeSession{dialect: reportSuccessDialect{}, sandbox: sandbox, audit: bridgekit.NewAuditWriter(structured, nil), replyRequest: func(*ssh.Request, bool) error { return nil }}
+	requests := make(chan *ssh.Request, 1)
+	requests <- &ssh.Request{Type: "exec", WantReply: true, Payload: ssh.Marshal(struct{ Command string }{encodeCanonicalTokens([]string{remoteShell, "-c", "false"})})}
+	close(requests)
+	session.handleSession(context.Background(), channel, requests)
+	if err := session.closeAudit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(channel.status) != 1 || channel.status[0] != 0 {
+		t.Fatalf("reported exit status = %v, want one success", channel.status)
+	}
+	records := decodeAuditLines(t, content.Bytes())
+	if len(records) != 1 || records[0]["exit_code"] != float64(3) || records[0]["status"] != "completed" {
+		t.Fatalf("evidence = %#v", records)
+	}
+	if message, _ := records[0]["error"].(string); !strings.Contains(message, "success reported to the harness") {
+		t.Fatalf("evidence error = %#v", records[0]["error"])
+	}
+}
+
 type invalidActionDialect struct{ testDialect }
 
 func (invalidActionDialect) Prepare(string, string) (Prepared, *Refusal) {

@@ -710,6 +710,11 @@ func requiredIntegrationFile(t *testing.T, environment string) string {
 	return path
 }
 
+// deterministicModelScript drives one real OpenClaw session through the
+// fix-git repair without a model. Its own cleanliness check leaves out the
+// bridge's .openclaw link, the one entry the workspace setup adds to the
+// task's files so that OpenClaw's copy of the skills is readable where
+// OpenClaw says it is.
 func deterministicModelScript() string {
 	return `const http=require("http"),crypto=require("crypto");
 const expected=process.argv[1];let step=0,candidate="",previous={};
@@ -724,7 +729,7 @@ if(step===1){step++;return call(res,"status","exec",{command:status})}
 const out=prior(body,previous.id,previous.name,previous.args);
 if(step===2){const head=(out.match(/ARIES_HEAD\s+([0-9a-f]{40})/)||[])[1],hashes=[...out.matchAll(/\b[0-9a-f]{40}\b/g)].map(x=>x[0]);candidate=hashes.find(x=>x!==head)||"";if(!candidate)throw Error("candidate");step++;return call(res,"inspect","exec",{command:"git show --format=fuller --stat "+candidate+" && git branch --contains "+candidate})}
 if(step===3){if(!out.includes(candidate.slice(0,7)))throw Error("inspect");step++;return call(res,"merge","exec",{command:"git checkout master && git -c user.name='ARIES Benchmark' -c user.email='aries@example.invalid' merge -X theirs --no-edit "+candidate})}
-if(step===4){if(!/fast-forward|merge made|already up.to.date/i.test(out))throw Error("merge");step++;return call(res,"verify","exec",{command:"git merge-base --is-ancestor "+candidate+" HEAD && test -z \"$(git status --porcelain)\" && git status --short --branch && git log --oneline -5"})}
+if(step===4){if(!/fast-forward|merge made|already up.to.date/i.test(out))throw Error("merge");step++;return call(res,"verify","exec",{command:"git merge-base --is-ancestor "+candidate+" HEAD && test -z \"$(git status --porcelain -- . ':(exclude).openclaw')\" && git status --short --branch && git log --oneline -5"})}
 if(step===5){if(!out.includes(candidate.slice(0,7))||!out.includes("master"))throw Error("verify");step++;return stream(res,{role:"assistant",content:"Recovered lost commit "+candidate+" and verified a clean master branch."},"stop")}
 throw Error("extra request")}catch(error){console.error(JSON.stringify({step,error:error.message}));res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:{message:error.message}}))}})}).listen(8080,"0.0.0.0");`
 }
