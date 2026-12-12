@@ -34,9 +34,13 @@
 ## Task lifecycle
 
 Load → start/sanitize sandbox → register bridge → start/run harness → confirm
-harness stop → confirm bridge revocation → evaluate → remove evaluation sandboxes
-→ remove task sandbox → release attachment. Record every task failure in
-`TaskResult.Error`.
+harness stop → clean bridge-owned sandbox state → confirm bridge revocation →
+evaluate → remove evaluation sandboxes → remove task sandbox → release
+attachment. Record every task failure in `TaskResult.Error`. A bridge that put
+state of its own in the sandbox takes it back while borrowed admission is still
+open, since every command after revocation is refused; that cleanup is reported
+with the release, so a failure leaves the entry unreleased, revocation
+unconfirmed and the occurrence unevaluated.
 
 The app owns one shared bridge and network per run; Runner receives per-sandbox
 sessions. Start shared infrastructure after model preflight, before task admission.

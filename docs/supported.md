@@ -83,8 +83,9 @@ guides above.
 - Portable plugins (Agent Plugins 1.0.0: skills and MCP servers) work with
   OpenClaw and Hermes. Native harness plugins are not configurable. An MCP
   command must be an executable file in the package or resolve on the server's
-  `PATH`. In ARIES's OpenClaw sessions,
-  which run in sandbox mode, a skill is listed but its body cannot be opened. See
+  `PATH`. In ARIES's OpenClaw sessions, which run in sandbox mode, the bridge
+  prepares OpenClaw's own read-only copy of the skills outside the task's
+  files, so the agent can open a skill's body. See
   [portable plugins](implementation/harnesses.md#portable-plugins).
 - Voice-frontend mode is Hermes, OpenClaw, and Codex only, Docker-only, and needs a realtime-frontend
   credential; with the OpenAI provider it accepts only `gpt-realtime-2.1`. It is
