@@ -8,7 +8,8 @@
   `make vet-tagged`, `make integration`. Unit/race tests require neither Docker
   nor paid APIs; integration uses real containers and a deterministic fake model
   endpoint. CI runs `make test` and `make vet-tagged`, which type-checks the
-  integration and Apptainer tests without running them.
+  integration and Apptainer tests without running them. Prepare FDB-v3's root
+  before `make integration`; see [its integration tests](../docs/benchmarks/full-duplex-bench-v3.md#integration-tests).
 - When changing `pkg/deployment/apptainer`, also run `make integration-apptainer`
   on a host with Apptainer; see [its tests](../docs/implementation/apptainer.md#tests).
 - Make configures local Go caches; direct Go commands may need
