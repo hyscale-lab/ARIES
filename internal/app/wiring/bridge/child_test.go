@@ -19,7 +19,8 @@ import (
 )
 
 // childTarget accepts every command. OpenClaw reads the canonical workspace
-// root from its setup command before it starts SSH.
+// root and the home of its copy of the skills from its setup command before it
+// starts SSH; this one reports the root and no home for the copy.
 type childTarget struct {
 	target.Executor // file operations are unused by SSH
 }
@@ -30,7 +31,7 @@ func (childTarget) RunID() string         { return "run" }
 func (childTarget) TaskID() string        { return "task" }
 func (childTarget) Workdir() string       { return "/work" }
 func (childTarget) ExecStream(_ context.Context, _ core.Command, _ io.Reader, stdout, _ io.Writer) (core.CommandResult, error) {
-	_, err := io.WriteString(stdout, "/work\n")
+	_, err := io.WriteString(stdout, "/work\n\n")
 	return core.CommandResult{}, err
 }
 
