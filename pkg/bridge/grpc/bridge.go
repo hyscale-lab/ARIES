@@ -4,7 +4,6 @@
 package grpc
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,9 +22,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 )
 
 const (
@@ -34,30 +31,9 @@ const (
 	// lockedUsername is the endpoint user the run service requires, as on SSH.
 	lockedUsername = "aries"
 
-	// defaultOutputLimit truncates each of stdout and stderr. Unary Exec holds a
-	// whole reply in this process — the handler's buffer plus the marshalled
-	// copy — where the SSH bridge streamed to the channel and accumulated
-	// nothing, so this bound covers memory the gRPC design newly puts at risk.
-	// It matters because the bridge is shared across tasks: if it dies, Stop
-	// never runs, so revocation is unconfirmed and the audit unsealed for every
-	// concurrent task, not just the one that produced the output.
-	//
-	// 16 MiB is far above anything measured — a Terminal-Bench run peaked at
-	// 5.6 KB — and a high bound costs nothing until it fires. Erring high is
-	// deliberate: truncation is not free either, because the agent stops seeing
-	// the output it asked for, which can change a task's outcome.
-	//
-	// With the Docker or Kubernetes backend this bound does not fire: the
-	// backend fails an exec whose stdout or stderr passes its own 16 MiB
-	// maxExecOutput first.
+	// Bound each output source independently. Start can carry 16 MiB of stdin.
 	defaultOutputLimit = 16 << 20
-
-	// maxMessageBytes is a backstop and must never be the binding constraint.
-	// If the transport cap fired first, a command would run to completion and
-	// then have its reply rejected — the exact failure mode truncation exists to
-	// avoid, and the one grpc-go's 4 MiB receive default would have caused. Two
-	// fully truncated streams plus framing must fit well inside it.
-	maxMessageBytes = 64 << 20
+	maxMessageBytes    = 64 << 20
 
 	// refusedExitCode marks a record for a call that never ran, as Hermes's SSH
 	// dialect does.
@@ -343,88 +319,6 @@ func (session *bridgeSession) callContext(ctx context.Context) (context.Context,
 type service struct {
 	sandboxv1.UnimplementedSandboxServer
 	session *bridgeSession
-}
-
-func (svc *service) Exec(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
-	session := svc.session
-	script, input := request.GetScript(), request.GetStdin()
-	args := []string{"-c", script}
-	if request.GetLogin() {
-		args = []string{"-l", "-c", script}
-	}
-	command := core.Command{Path: bridgekit.RemoteShellPath, Args: args, Dir: session.sandbox.Workdir()}
-	raw := rawGRPCRecord{OperationClass: kindExec, Script: script, Login: request.GetLogin()}
-	toolCallID, validID := incomingToolCallID(ctx)
-	refuse := func(code codes.Code, message string) (*sandboxv1.ExecResponse, error) {
-		session.writeRecord(toolCallRecord{ToolCallRecord: bridgekit.ToolCallRecord{
-			OperationClass: kindExec, CommandHash: bridgekit.CommandHash(script), Command: script,
-			StdinEncoding: "utf-8", ExitCode: refusedExitCode, StartedAt: bridgekit.FormatTime(time.Now()),
-			Status: "rejected", Error: message, ToolCallID: toolCallID,
-		}}, raw)
-		return nil, status.Error(code, message)
-	}
-	if session.revoked.Load() {
-		return refuse(codes.Unavailable, "session revoked")
-	}
-	if session.audit.Err() != nil {
-		return refuse(codes.Unavailable, auditFailed)
-	}
-	if !validID {
-		return refuse(codes.InvalidArgument, invalidToolCallID)
-	}
-	// The whole input is in hand, so the call is refused before anything runs
-	// and the refusal is the evidence.
-	if len(input) > bridgekit.MaxRecordedInputBytes {
-		return refuse(codes.ResourceExhausted, "stdin exceeds the retained bound")
-	}
-	if !bridgekit.ValidWorkdir(command.Dir) {
-		return refuse(codes.FailedPrecondition, "sandbox workdir is not shell-neutral")
-	}
-
-	callCtx, cancel := session.callContext(ctx)
-	defer cancel()
-	started := time.Now()
-	var stdoutBuffer, stderrBuffer bytes.Buffer
-	stdout := newBoundedWriter(&stdoutBuffer, defaultOutputLimit)
-	stderr := newBoundedWriter(&stderrBuffer, defaultOutputLimit)
-	result, err := session.sandbox.ExecStream(callCtx, command, bytes.NewReader(input), stdout, stderr)
-
-	exitCode := result.ExitCode
-	reason := sandboxv1.Reason_REASON_COMPLETED
-	statusText, message := "completed", ""
-	if err != nil {
-		exitCode = 255
-		reason = sandboxv1.Reason_REASON_SANDBOX_ERROR
-		statusText, message = "failed", "sandbox execution failed"
-		if bridgekit.HasCancellationCause(err) {
-			reason = sandboxv1.Reason_REASON_CANCELED
-			statusText, message = "canceled", "session canceled"
-			if errors.Is(err, context.DeadlineExceeded) {
-				reason = sandboxv1.Reason_REASON_TIMED_OUT
-			}
-		}
-	}
-	if exitCode < 0 || exitCode > 255 {
-		exitCode = 255
-	}
-	// The command itself completed; only the retained output was cut, so the
-	// reason is left alone and truncation is reported in its own field.
-	truncated := stdout.truncated() || stderr.truncated()
-	stdinContent, stdinEncoding := session.describeInput(input, int64(len(input)))
-	raw.Stdin, raw.StdinBytes = input, int64(len(input))
-	session.writeRecord(toolCallRecord{ToolCallRecord: bridgekit.ToolCallRecord{
-		OperationClass: kindExec, Path: command.Path, Workdir: command.Dir,
-		CommandHash: bridgekit.CommandHash(script), Command: script,
-		Argv:  append([]string{command.Path}, command.Args...),
-		Stdin: stdinContent, StdinEncoding: stdinEncoding, StdinBytes: int64(len(input)),
-		StdoutBytes: stdout.count(), StderrBytes: stderr.count(),
-		ExitCode: exitCode, StartedAt: bridgekit.FormatTime(started), DurationMS: time.Since(started).Milliseconds(),
-		Status: statusText, Error: message, ToolCallID: toolCallID,
-	}, Truncated: truncated}, raw)
-	return &sandboxv1.ExecResponse{
-		ExitCode: int32(exitCode), Reason: reason,
-		Stdout: stdoutBuffer.Bytes(), Stderr: stderrBuffer.Bytes(), Truncated: truncated,
-	}, nil
 }
 
 // incomingToolCallID returns the tool call id the client sent, or "" when it

@@ -64,6 +64,7 @@ type Command struct {
 	Dir              string            `json:"dir,omitempty"`
 	Env              map[string]string `json:"env,omitempty"`
 	Stdin            []byte            `json:"-"`
+	PTY              bool              `json:"-"` // Request a native terminal instead of separate pipes.
 	Timeout          time.Duration     `json:"timeout,omitempty"`
 	User             string            `json:"-"`
 	OutputLimitBytes int               `json:"-"`

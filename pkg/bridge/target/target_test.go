@@ -53,6 +53,23 @@ func (b *backendStub) WriteFile(_ context.Context, id, path string, _ io.Reader,
 func validDescriptor() core.BridgeTarget {
 	return core.BridgeTarget{RunID: "run", TaskID: "task", SandboxID: "occurrence", Backend: "docker", RuntimeID: "immutable-id", Workdir: "/app", ExecUser: "1000:1000"}
 }
+func TestBorrowedCommandRejectsUnsupportedAndRevokedTargets(t *testing.T) {
+	backend := &backendStub{}
+	b, err := New(t.Context(), validDescriptor(), backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.SupportsPTY() {
+		t.Fatal("unsupported PTY advertised")
+	}
+	b.Revoke()
+	if _, err := b.ExecStream(t.Context(), core.Command{Path: "/bin/true"}, nil, nil, nil); err == nil {
+		t.Fatal("revoked command succeeded")
+	}
+	if backend.calls != 0 {
+		t.Fatal("unsupported or revoked command reached the backend")
+	}
+}
 func TestBorrowedPreservesDefaultsAndRejectsInvalidCommands(t *testing.T) {
 	backend := &backendStub{}
 	b, err := New(context.Background(), validDescriptor(), backend)

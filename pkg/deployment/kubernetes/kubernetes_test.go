@@ -529,3 +529,86 @@ func TestNewRejectsInvalidOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestKubectlReturnsWithOpenCommandInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		wantErr    bool
+	}{{"exited", "/bin/true", false}, {"failed dispatch", filepath.Join(t.TempDir(), "missing-kubectl"), true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			manager, err := New(Options{KubectlPath: tc.path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader, writer := io.Pipe()
+			defer writer.Close()
+			defer reader.Close()
+			result, err := manager.ExecStream(ctx, "pod", core.Command{Path: "/bin/true"}, reader, nil, nil)
+			if (err != nil) != tc.wantErr || ctx.Err() != nil {
+				t.Fatal(result, err)
+			}
+			done := make(chan error, 1)
+			go func() { _, err := writer.Write([]byte("late")); done <- err }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, io.ErrClosedPipe) {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("input pipe was not released")
+			}
+
+		})
+	}
+}
+
+func TestKubectlReturnsLiveInputFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kubectl")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec cat\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := New(Options{KubectlPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w := io.Pipe()
+	defer r.Close()
+	cause := errors.New("upstream failed")
+	go func() { _, _ = io.WriteString(w, "partial"); w.CloseWithError(cause) }()
+	result, err := manager.ExecStream(t.Context(), "pod", core.Command{Path: "cat"}, r, io.Discard, io.Discard)
+	if result.ExitCode != -1 || !errors.Is(err, cause) {
+		t.Fatal(result, err)
+	}
+}
+
+func TestKubectlExitBeforeConsumingInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kubectl")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 7\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := New(Options{KubectlPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	done := make(chan error, 1)
+	go func() { _, err := w.Write(make([]byte, 1<<20)); done <- err }()
+	result, err := manager.ExecStream(ctx, "pod", core.Command{Path: "true"}, r, nil, nil)
+	if err != nil || result.ExitCode != 7 {
+		t.Fatal(result, err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("input writer remained blocked")
+	}
+}

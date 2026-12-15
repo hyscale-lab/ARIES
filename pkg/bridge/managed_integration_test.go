@@ -19,6 +19,7 @@ import (
 	bridgewiring "github.com/hyscale-lab/aries/internal/app/wiring/bridge"
 	deploymentwiring "github.com/hyscale-lab/aries/internal/app/wiring/deployment"
 	"github.com/hyscale-lab/aries/internal/testutil/dockerroute"
+	"github.com/hyscale-lab/aries/internal/testutil/grpcexec"
 	managed "github.com/hyscale-lab/aries/pkg/bridge"
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/config"
@@ -242,11 +243,11 @@ func (f *managedFixture) connect(t *testing.T, s *managedSession) (managedRun, s
 	return func(script string, input []byte) ([]byte, []byte, int, error) {
 		ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
 		defer cancel()
-		response, err := client.Exec(ctx, &sandboxv1.ExecRequest{Script: script, Stdin: input})
+		response, err := grpcexec.Run(ctx, client, &sandboxv1.Start{Script: script, InitialStdin: input})
 		if err != nil {
 			return nil, nil, 0, err
 		}
-		return response.GetStdout(), response.GetStderr(), int(response.GetExitCode()), nil
+		return response.Stdout, response.Stderr, int(response.GetExitCode()), nil
 	}, ""
 }
 func TestManagedBridgeRuntimeMatrix(t *testing.T) {

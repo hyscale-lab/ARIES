@@ -24,18 +24,25 @@ class Sandbox(sandbox_pb2_grpc.SandboxServicer):
     def record(self, context, operation, **fields):
         self.calls.append((operation, dict(context.invocation_metadata()).get("aries-tool-call-id"), fields))
 
-    def Exec(self, request, context):
-        self.record(context, "exec", script=request.script, stdin=request.stdin, login=request.login)
+    def Exec(self, requests, context):
+        first, = requests  # Hermes must half-close after Start.
+        assert first.WhichOneof("part") == "start"
+        request = first.start
+        self.record(context, "exec", script=request.script, stdin=request.initial_stdin, login=request.login)
         if self.refusal is not None:
             context.abort(self.refusal, "bridge refused the call")
+        yield pb.ExecEvent(accepted=pb.Accepted())
         if self.response is not None:
-            return self.response
+            yield from self.response
+            return
         command = ["bash", "-l" if request.login else "--norc", "-c", request.script]
         proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         context.add_callback(lambda: (self.cancelled.set(), proc.kill()) if proc.poll() is None else None)
         self.running.set()
-        stdout, stderr = proc.communicate(request.stdin)
-        return pb.ExecResponse(stdout=stdout, stderr=stderr, exit_code=proc.returncode, reason=pb.REASON_COMPLETED)
+        stdout, stderr = proc.communicate(request.initial_stdin)
+        yield pb.ExecEvent(output=pb.Output(source=pb.OUTPUT_SOURCE_STDOUT, data=stdout))
+        yield pb.ExecEvent(output=pb.Output(source=pb.OUTPUT_SOURCE_STDERR, data=stderr))
+        yield pb.ExecEvent(finished=pb.Finished(exit_code=proc.returncode, reason=pb.REASON_COMPLETED))
 
     def Stat(self, request, context):
         self.record(context, "stat", path=request.path)

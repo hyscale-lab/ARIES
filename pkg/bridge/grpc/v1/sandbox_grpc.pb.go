@@ -40,7 +40,9 @@ const (
 // paths before the call. Every procedure is refused with UNAVAILABLE once the
 // session is revoked.
 type SandboxClient interface {
-	Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResponse, error)
+	// One stream per command. Client half-close ends pipe input, not output.
+	// In PTY mode half-close does not close the terminal or inject input.
+	Exec(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ExecInput, ExecEvent], error)
 	// Stat reports what is at a path without reading it. Absence is a normal
 	// answer (exists=false), not an error, so callers can probe cheaply.
 	Stat(ctx context.Context, in *StatRequest, opts ...grpc.CallOption) (*StatResponse, error)
@@ -71,15 +73,18 @@ func NewSandboxClient(cc grpc.ClientConnInterface) SandboxClient {
 	return &sandboxClient{cc}
 }
 
-func (c *sandboxClient) Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResponse, error) {
+func (c *sandboxClient) Exec(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ExecInput, ExecEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ExecResponse)
-	err := c.cc.Invoke(ctx, Sandbox_Exec_FullMethodName, in, out, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Sandbox_ServiceDesc.Streams[0], Sandbox_Exec_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	x := &grpc.GenericClientStream[ExecInput, ExecEvent]{ClientStream: stream}
+	return x, nil
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sandbox_ExecClient = grpc.BidiStreamingClient[ExecInput, ExecEvent]
 
 func (c *sandboxClient) Stat(ctx context.Context, in *StatRequest, opts ...grpc.CallOption) (*StatResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -93,7 +98,7 @@ func (c *sandboxClient) Stat(ctx context.Context, in *StatRequest, opts ...grpc.
 
 func (c *sandboxClient) ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadFileResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Sandbox_ServiceDesc.Streams[0], Sandbox_ReadFile_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Sandbox_ServiceDesc.Streams[1], Sandbox_ReadFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +117,7 @@ type Sandbox_ReadFileClient = grpc.ServerStreamingClient[ReadFileResponse]
 
 func (c *sandboxClient) ReadLines(ctx context.Context, in *ReadLinesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadLinesResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Sandbox_ServiceDesc.Streams[1], Sandbox_ReadLines_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Sandbox_ServiceDesc.Streams[2], Sandbox_ReadLines_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +136,7 @@ type Sandbox_ReadLinesClient = grpc.ServerStreamingClient[ReadLinesResponse]
 
 func (c *sandboxClient) WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileRequest, WriteFileResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Sandbox_ServiceDesc.Streams[2], Sandbox_WriteFile_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Sandbox_ServiceDesc.Streams[3], Sandbox_WriteFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +157,9 @@ type Sandbox_WriteFileClient = grpc.ClientStreamingClient[WriteFileRequest, Writ
 // paths before the call. Every procedure is refused with UNAVAILABLE once the
 // session is revoked.
 type SandboxServer interface {
-	Exec(context.Context, *ExecRequest) (*ExecResponse, error)
+	// One stream per command. Client half-close ends pipe input, not output.
+	// In PTY mode half-close does not close the terminal or inject input.
+	Exec(grpc.BidiStreamingServer[ExecInput, ExecEvent]) error
 	// Stat reports what is at a path without reading it. Absence is a normal
 	// answer (exists=false), not an error, so callers can probe cheaply.
 	Stat(context.Context, *StatRequest) (*StatResponse, error)
@@ -183,8 +190,8 @@ type SandboxServer interface {
 // pointer dereference when methods are called.
 type UnimplementedSandboxServer struct{}
 
-func (UnimplementedSandboxServer) Exec(context.Context, *ExecRequest) (*ExecResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Exec not implemented")
+func (UnimplementedSandboxServer) Exec(grpc.BidiStreamingServer[ExecInput, ExecEvent]) error {
+	return status.Errorf(codes.Unimplemented, "method Exec not implemented")
 }
 func (UnimplementedSandboxServer) Stat(context.Context, *StatRequest) (*StatResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Stat not implemented")
@@ -219,23 +226,12 @@ func RegisterSandboxServer(s grpc.ServiceRegistrar, srv SandboxServer) {
 	s.RegisterService(&Sandbox_ServiceDesc, srv)
 }
 
-func _Sandbox_Exec_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ExecRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SandboxServer).Exec(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Sandbox_Exec_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SandboxServer).Exec(ctx, req.(*ExecRequest))
-	}
-	return interceptor(ctx, in, info, handler)
+func _Sandbox_Exec_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(SandboxServer).Exec(&grpc.GenericServerStream[ExecInput, ExecEvent]{ServerStream: stream})
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sandbox_ExecServer = grpc.BidiStreamingServer[ExecInput, ExecEvent]
 
 func _Sandbox_Stat_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(StatRequest)
@@ -292,15 +288,17 @@ var Sandbox_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*SandboxServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
-			MethodName: "Exec",
-			Handler:    _Sandbox_Exec_Handler,
-		},
-		{
 			MethodName: "Stat",
 			Handler:    _Sandbox_Stat_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Exec",
+			Handler:       _Sandbox_Exec_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
 		{
 			StreamName:    "ReadFile",
 			Handler:       _Sandbox_ReadFile_Handler,

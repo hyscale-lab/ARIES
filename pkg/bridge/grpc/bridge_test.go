@@ -14,6 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/hyscale-lab/aries/internal/testutil/grpcexec"
 	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"google.golang.org/grpc/codes"
@@ -32,15 +33,15 @@ func TestExecRunsBashInTheSandboxWorkdir(t *testing.T) {
 		t.Fatalf("endpoint = %#v", endpoint)
 	}
 	for _, login := range []bool{false, true} {
-		response, err := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "echo hi", Login: login})
+		response, err := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "echo hi", Login: login})
 		if err != nil {
 			t.Fatalf("Exec(login=%v) error = %v", login, err)
 		}
 		if response.GetExitCode() != 7 || response.GetReason() != sandboxv1.Reason_REASON_COMPLETED {
 			t.Fatalf("response = %#v", response)
 		}
-		if string(response.GetStdout()) != "out" || string(response.GetStderr()) != "err" {
-			t.Fatalf("stdout = %q, stderr = %q", response.GetStdout(), response.GetStderr())
+		if string(response.Stdout) != "out" || string(response.Stderr) != "err" {
+			t.Fatalf("stdout = %q, stderr = %q", response.Stdout, response.Stderr)
 		}
 	}
 	commands, _, _ := executor.snapshot()
@@ -85,7 +86,7 @@ func TestExecRunsBashInTheSandboxWorkdir(t *testing.T) {
 func TestExecPassesStdinThrough(t *testing.T) {
 	executor := newFakeExecutor(nil)
 	_, client, _ := startBridge(t, executor, Options{})
-	if _, err := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "cat", Stdin: []byte("piped-input")}); err != nil {
+	if _, err := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "cat", InitialStdin: []byte("piped-input")}); err != nil {
 		t.Fatalf("Exec() error = %v", err)
 	}
 	if _, stdins, _ := executor.snapshot(); len(stdins) != 1 || string(stdins[0]) != "piped-input" {
@@ -99,7 +100,7 @@ func TestNonZeroExitIsNotAnRPCError(t *testing.T) {
 	executor := newFakeExecutor(nil)
 	executor.exitCode = 42
 	_, client, _ := startBridge(t, executor, Options{})
-	response, err := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "false"})
+	response, err := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "false"})
 	if err != nil {
 		t.Fatalf("non-zero exit surfaced as an RPC error: %v", err)
 	}
@@ -113,7 +114,7 @@ func TestNonZeroExitIsNotAnRPCError(t *testing.T) {
 func TestOversizedStdinIsRefusedBeforeExecution(t *testing.T) {
 	executor := newFakeExecutor(nil)
 	manager, client, endpoint := startBridge(t, executor, Options{})
-	_, err := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "cat", Stdin: make([]byte, bridgekit.MaxRecordedInputBytes+1)})
+	_, err := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "cat", InitialStdin: make([]byte, bridgekit.MaxRecordedInputBytes+1)})
 	if status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("oversized stdin = %v, want ResourceExhausted", err)
 	}
@@ -134,7 +135,7 @@ func TestExecRefusesAWorkdirThatIsNotShellNeutral(t *testing.T) {
 	executor := newFakeExecutor(nil)
 	executor.workdir = "/app dir"
 	manager, client, endpoint := startBridge(t, executor, Options{})
-	if _, err := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "true"}); status.Code(err) != codes.FailedPrecondition {
+	if _, err := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "true"}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("Exec() = %v, want FailedPrecondition", err)
 	}
 	if commands, _, _ := executor.snapshot(); len(commands) != 0 {
@@ -153,26 +154,17 @@ func TestOutputBeyondTheLimitTruncates(t *testing.T) {
 	executor.stdout = bytes.Repeat([]byte{'o'}, defaultOutputLimit+1)
 	executor.stderr = []byte("err")
 	manager, client, endpoint := startBridge(t, executor, Options{})
-	response, err := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "yes"})
+	response, err := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "yes"})
 	if err != nil {
 		t.Fatalf("output past the bound failed the RPC instead of truncating: %v", err)
 	}
-	if !response.GetTruncated() || len(response.GetStdout()) != defaultOutputLimit || string(response.GetStderr()) != "err" {
-		t.Fatalf("truncated = %v, stdout = %d bytes, stderr = %q", response.GetTruncated(), len(response.GetStdout()), response.GetStderr())
+	if !response.GetTruncated() || len(response.Stdout) != defaultOutputLimit || string(response.Stderr) != "err" {
+		t.Fatalf("truncated = %v, stdout = %d bytes, stderr = %q", response.GetTruncated(), len(response.Stdout), response.Stderr)
 	}
 	stop(t, manager)
 	records := readToolCalls(t, endpoint.LogPaths[0])
 	if records[0]["stdout_bytes"] != float64(defaultOutputLimit+1) || records[0]["truncated"] != true {
 		t.Fatalf("record = %#v", records[0])
-	}
-}
-
-// The transport cap must never fire before truncation does. Both streams can
-// be full at once, so the cap has to clear twice the bound plus framing.
-func TestTruncationBindsBeforeTheTransportCap(t *testing.T) {
-	worstCaseReply := 2 * defaultOutputLimit
-	if margin := maxMessageBytes - worstCaseReply; margin < defaultOutputLimit {
-		t.Fatalf("maxMessageBytes = %d leaves only %d bytes above two truncated streams", maxMessageBytes, margin)
 	}
 }
 
@@ -309,7 +301,7 @@ func TestStoppedTransportIsRefused(t *testing.T) {
 	executor := newFakeExecutor(nil)
 	manager, client, endpoint := startBridge(t, executor, Options{})
 	stop(t, manager)
-	if _, err := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "true"}); status.Code(err) != codes.Unavailable {
+	if _, err := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "true"}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("Exec() after Stop = %v, want Unavailable", err)
 	}
 	if connection, err := net.DialTimeout("tcp", endpoint.Address, time.Second); err == nil {
@@ -321,29 +313,21 @@ func TestStoppedTransportIsRefused(t *testing.T) {
 	}
 }
 
-// A call that passes its deadline ends on the client with DeadlineExceeded,
-// or the server deadline fires first and the server answers OK with
-// REASON_TIMED_OUT and exit code 255. In both cases the call is recorded as
-// canceled, as any canceled call.
+// A deadline ends access without an observed exit code.
 func TestExecPastItsDeadlineIsRecordedAsCanceled(t *testing.T) {
 	const deadline = 50 * time.Millisecond
-	// canceledExitCode is the exit code the bridge gives a call that did not complete.
-	const canceledExitCode = 255
 	executor := newFakeExecutor(nil)
 	executor.block = true
 	manager, client, endpoint := startBridge(t, executor, Options{})
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
-	// gRPC sends the deadline to the server, so the server timer can fire first.
-	// Then the server sees DeadlineExceeded and returns REASON_TIMED_OUT before the client timer fires.
-	response, err := client.Exec(ctx, &sandboxv1.ExecRequest{Script: "sleep infinity"})
-	serverTimedOut := err == nil && response.GetReason() == sandboxv1.Reason_REASON_TIMED_OUT && response.GetExitCode() == canceledExitCode
-	if status.Code(err) != codes.DeadlineExceeded && !serverTimedOut {
-		t.Fatalf("Exec = %v, %v, want DeadlineExceeded or REASON_TIMED_OUT with exit code %d", response, err, canceledExitCode)
+	_, err := grpcexec.Run(ctx, client, &sandboxv1.Start{Script: "sleep infinity"})
+	if status.Code(err) != codes.DeadlineExceeded {
+		t.Fatal(err)
 	}
 	stop(t, manager)
 	records := readToolCalls(t, endpoint.LogPaths[0])
-	if len(records) != 1 || records[0]["status"] != "canceled" || records[0]["exit_code"] != float64(255) {
+	if len(records) != 1 || records[0]["status"] != "canceled" || records[0]["exit_code"] != float64(-1) {
 		t.Fatalf("records = %#v", records)
 	}
 }
@@ -364,7 +348,7 @@ func TestStopCancelsInFlightCallAndRecordsIt(t *testing.T) {
 
 	callDone := make(chan error, 1)
 	go func() {
-		_, err := client.Exec(context.Background(), &sandboxv1.ExecRequest{Script: "sleep infinity"})
+		_, err := grpcexec.Run(context.Background(), client, &sandboxv1.Start{Script: "sleep infinity"})
 		callDone <- err
 	}()
 	for {
@@ -380,7 +364,7 @@ func TestStopCancelsInFlightCallAndRecordsIt(t *testing.T) {
 		t.Fatal("in-flight call was awaited rather than terminated")
 	}
 	records := readToolCalls(t, endpoint.LogPaths[0])
-	if len(records) != 1 || records[0]["status"] != "canceled" || records[0]["exit_code"] != float64(255) {
+	if len(records) != 1 || records[0]["status"] != "canceled" || records[0]["exit_code"] != float64(-1) {
 		t.Fatalf("records = %#v", records)
 	}
 }
@@ -435,7 +419,7 @@ func TestRawLogIsRetainedOnlyWhenAsked(t *testing.T) {
 		executor := newFakeExecutor(nil)
 		manager, client, endpoint := startBridge(t, executor, Options{OmitRawLog: omit})
 		ctx := context.Background()
-		if _, err := client.Exec(ctx, &sandboxv1.ExecRequest{Script: "cat > /tmp/x", Stdin: []byte("exec-stdin"), Login: true}); err != nil {
+		if _, err := grpcexec.Run(ctx, client, &sandboxv1.Start{Script: "cat > /tmp/x", InitialStdin: []byte("exec-stdin"), Login: true}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := writeFile(client, "/app/f", int64(len("written-content")), []byte("written-content")); err != nil {

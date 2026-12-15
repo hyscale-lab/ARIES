@@ -21,6 +21,7 @@ if grpc is not None:
     from . import sandbox_pb2_grpc
 
 FILE_CHUNK_BYTES = 64 << 10
+MAX_EXEC_OUTPUT_BYTES = 16 << 20
 MAX_MESSAGE_BYTES = 64 << 20
 TRANSPORT_FAILURE_EXIT = 255
 # A typed file call has a timeout of the Hermes terminal timeout multiplied by
@@ -275,28 +276,45 @@ def register(ctx):
 
         def _run_bash(self, cmd_string, *, login=False, timeout=120, stdin_data=None):
             # Hermes bounds the call and kills this handle when the command times out.
-            request = pb.ExecRequest(script=cmd_string,
-                                     stdin=stdin_data.encode("utf-8", "surrogateescape") if stdin_data is not None else b"",
-                                     login=login)
+            initial = stdin_data.encode("utf-8", "surrogateescape") if stdin_data is not None else b""
+            start = pb.ExecInput(start=pb.Start(script=cmd_string, initial_stdin=initial, login=login))
             try:
-                call = self._client().Exec.future(request, metadata=call_metadata())
+                call = self._client().Exec(iter((start,)), metadata=call_metadata())
             except Exception as error:
                 message = f"aries: {error}\n"
                 return _ThreadedProcessHandle(lambda: (message, TRANSPORT_FAILURE_EXIT))
 
             def execute():
+                stdout, stderr = bytearray(), bytearray()
+                streams = {pb.OUTPUT_SOURCE_STDOUT: stdout, pb.OUTPUT_SOURCE_STDERR: stderr}
+                accepted, finished = False, None
                 try:
-                    reply = call.result()
-                except grpc.FutureCancelledError:
-                    return "aries: rpc error: code = Canceled desc = context canceled\n", TRANSPORT_FAILURE_EXIT
+                    for event in call:
+                        part = event.WhichOneof("part")
+                        if not accepted and part == "accepted":
+                            accepted = True
+                        elif accepted and finished is None and part == "output":
+                            dest = streams.get(event.output.source)
+                            if dest is None or len(dest) + len(event.output.data) > MAX_EXEC_OUTPUT_BYTES:
+                                raise ValueError("invalid command output")
+                            dest.extend(event.output.data)
+                        elif accepted and finished is None and part == "finished":
+                            finished = event.finished
+                        else:
+                            raise ValueError("unexpected command event")
+                    if finished is None:
+                        raise ValueError("stream ended without Finished")
                 except grpc.RpcError as error:
                     return rpc_error(error), TRANSPORT_FAILURE_EXIT
-                output = reply.stdout + reply.stderr
-                if reply.truncated:
+                except ValueError as error:
+                    call.cancel()
+                    return f"aries: {error}\n", TRANSPORT_FAILURE_EXIT
+                output = stdout + stderr
+                if finished.truncated:
                     output += b"aries: output truncated at the bridge's limit\n"
-                if reply.reason != pb.REASON_COMPLETED:
-                    output += f"aries: {pb.Reason.Name(reply.reason)}\n".encode()
-                return output.decode("utf-8", "replace"), reply.exit_code
+                if finished.reason != pb.REASON_COMPLETED:
+                    output += f"aries: {pb.Reason.Name(finished.reason)}\n".encode()
+                return output.decode("utf-8", "replace"), finished.exit_code
 
             return _ThreadedProcessHandle(execute, cancel_fn=call.cancel)
 

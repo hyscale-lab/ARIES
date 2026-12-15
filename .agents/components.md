@@ -31,7 +31,8 @@ and [lifecycle](architecture.md#task-lifecycle).
   keyed by a stable sandbox ID. Native tool execution must not call Runner or own
   sandbox lifecycle. Use plaintext unauthenticated gRPC and unauthenticated SSH,
   one in-memory service host key, and no client-key staging; preserve
-  target/ownership checks.
+  target/ownership checks. Follow the [streaming Exec protocol](../pkg/bridge/grpc/v1/sandbox.proto):
+  admission precedes dispatch and never confirms launch.
 - Retain tool-operation deadlines and bounded evidence collection. Refuse new
   sandbox requests after audit failure, including SSH stream-local channels;
   evidence must distinguish retained and omitted input. Revocation

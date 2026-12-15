@@ -182,18 +182,32 @@ sandbox.stall = False
 
 # The process handle preserves bytes, login, exit codes, and bridge notices.
 from aries_plugin import sandbox_pb2 as pb
-sandbox.response = pb.ExecResponse(stdout=b"out", stderr=b"err", exit_code=7,
-                                   reason=pb.REASON_COMPLETED)
+outputs = [pb.ExecEvent(output=pb.Output(source=pb.OUTPUT_SOURCE_STDERR, data=b"err")),
+           pb.ExecEvent(output=pb.Output(source=pb.OUTPUT_SOURCE_STDOUT, data=b"out"))]
+sandbox.response = outputs + [pb.ExecEvent(finished=pb.Finished(exit_code=7, reason=pb.REASON_COMPLETED))]
 handle = env._run_bash("exit 7", login=True, stdin_data="piped")
 assert handle.wait(10) == 7, handle.returncode
 assert handle.stdout.read() == "outerr"
 assert sandbox.calls[-1][2] == {"script": "exit 7", "stdin": b"piped", "login": True}, sandbox.calls[-1]
-sandbox.response = pb.ExecResponse(stdout=b"out", stderr=b"err", exit_code=255,
-                                   reason=pb.REASON_SANDBOX_ERROR, truncated=True)
+sandbox.response = outputs + [pb.ExecEvent(finished=pb.Finished(reason=pb.REASON_COMPLETED, truncated=True))]
+handle = env._run_bash("true")
+assert handle.wait(10) == 0
+assert handle.stdout.read() == "outerraries: output truncated at the bridge's limit\n"
+sandbox.response = outputs
 handle = env._run_bash("true")
 assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT
-assert handle.stdout.read() == "outerraries: output truncated at the bridge's limit\naries: REASON_SANDBOX_ERROR\n"
+assert "without Finished" in handle.stdout.read()
 sandbox.response = None
+
+# Hermes owns the background session. Its launcher and poller use normal calls.
+from tools.process_registry import ProcessRegistry
+registry = ProcessRegistry()
+session = registry.spawn_via_env(env, "printf background-output; exit 7", cwd=env.cwd)
+assert session.pid is not None, session.output_buffer
+registry.wait(session.id, timeout=15)
+polled = registry.poll(session.id)
+assert polled["status"] == "exited" and polled["exit_code"] == 7, polled
+assert "background-output" in polled["output_preview"], polled
 
 # A bridge refusal is a transport failure, not a sandbox exit code.
 import grpc
@@ -215,6 +229,12 @@ handle.kill()
 assert sandbox.cancelled.wait(10), "server did not receive cancellation"
 assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.returncode
 assert "aries:" in handle.stdout.read()
+
+# The foreground timeout keeps Hermes's result and cancels the command stream.
+sandbox.cancelled.clear()
+timed = env.execute("sleep 5", timeout=1)
+assert timed["returncode"] == 124 and "timed out" in timed["output"], timed
+assert sandbox.cancelled.wait(5), "Hermes timeout did not cancel Exec"
 
 # A revoked bridge returns 255 rather than a command exit code.
 server.stop(0).wait()

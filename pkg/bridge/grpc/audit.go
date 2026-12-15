@@ -3,8 +3,6 @@ package grpc
 import (
 	"bytes"
 	"fmt"
-	"io"
-	"sync"
 
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 )
@@ -92,57 +90,4 @@ func (session *bridgeSession) describeInput(content []byte, count int64) (string
 
 func sizeOmitted(count int64) string {
 	return fmt.Sprintf("[input omitted; %d bytes exceed the retained bound]", count)
-}
-
-// boundedWriter retains at most limit bytes while reporting everything the
-// sandbox produced, so a truncated call still records its true output volume.
-type boundedWriter struct {
-	writer io.Writer
-	limit  int64
-
-	mu      sync.Mutex
-	total   int64
-	written int64
-	cut     bool
-}
-
-func newBoundedWriter(writer io.Writer, limit int64) *boundedWriter {
-	return &boundedWriter{writer: writer, limit: limit}
-}
-
-func (writer *boundedWriter) Write(content []byte) (int, error) {
-	writer.mu.Lock()
-	defer writer.mu.Unlock()
-	offered := len(content)
-	writer.total += int64(offered)
-	remaining := writer.limit - writer.written
-	if remaining <= 0 {
-		writer.cut = true
-		return offered, nil
-	}
-	if int64(offered) > remaining {
-		content = content[:remaining]
-		writer.cut = true
-	}
-	n, err := writer.writer.Write(content)
-	writer.written += int64(n)
-	if err != nil {
-		return n, err
-	}
-	// Report every offered byte as accepted. A short write would look to the
-	// sandbox like a failed copy, when the only thing that happened is that
-	// ARIES stopped retaining output.
-	return offered, nil
-}
-
-func (writer *boundedWriter) count() int64 {
-	writer.mu.Lock()
-	defer writer.mu.Unlock()
-	return writer.total
-}
-
-func (writer *boundedWriter) truncated() bool {
-	writer.mu.Lock()
-	defer writer.mu.Unlock()
-	return writer.cut
 }

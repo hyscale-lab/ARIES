@@ -30,6 +30,17 @@ type Deployment interface {
 	ExecStream(context.Context, string, core.Command, io.Reader, io.Writer, io.Writer) (core.CommandResult, error)
 }
 
+// WriteCommandOutput lets a blocking destination observe the backend's own
+// deadline or cancellation, which can occur before the caller context ends.
+func WriteCommandOutput(ctx context.Context, dst io.Writer, data []byte) (int, error) {
+	if writer, ok := dst.(interface {
+		WriteContext(context.Context, []byte) (int, error)
+	}); ok {
+		return writer.WriteContext(ctx, data)
+	}
+	return dst.Write(data)
+}
+
 // Runtime manages lifecycle, private transfers and runner-facing control addresses.
 // It deliberately does not require sandbox execution capabilities.
 type Runtime interface {
