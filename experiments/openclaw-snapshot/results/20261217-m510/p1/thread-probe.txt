@@ -1,0 +1,33 @@
+{
+ "cgroup_cpu_s": 17.83,
+ "cpu_by_thread_name": {
+  "openclaw-gatewa": 7.27,
+  "V8Worker": 4.96
+ },
+ "threads_before": 13,
+ "threads_after": 13,
+ "threads_seen": 14,
+ "new_thread_names": [],
+ "short_lived_thread_names": [
+  "WorkerThread"
+ ],
+ "cpu_per_second": [
+  0.7,
+  2.8,
+  4.8,
+  6.9,
+  8.9,
+  11.0,
+  13.1,
+  15.2,
+  11.3,
+  12.2,
+  12.2,
+  12.2,
+  12.2,
+  12.2,
+  12.2
+ ]
+}
+2026-12-17T09:03:29.934+00:00 [reload] config change detected; evaluating reload (models.providers.aries.baseUrl, models.providers.aries.apiKey.id, models.providers.aries.models, agents.defaults.model
+2026-12-17T09:03:30.180+00:00 [reload] config hot reload applied (models.providers.aries.baseUrl, models.providers.aries.apiKey.id, models.providers.aries.models, agents.defaults.model.primary)

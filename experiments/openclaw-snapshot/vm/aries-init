@@ -1,0 +1,36 @@
+#!/bin/sh
+# PID 1 in the OpenClaw guest. Mounts what the image's processes expect,
+# copies the configuration drive to /run/aries (as ARIES's runtime archive
+# would), and starts the gateway as the image's user, the way ARIES's launcher
+# runs it. The kernel's ip= argument has already configured eth0 and lo.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+mount -t tmpfs -o mode=755 tmpfs /run
+mkdir -p /run/aries /aries/cfg
+mount -o ro /dev/vdb /aries/cfg
+cp /aries/cfg/* /run/aries/
+chown -R 1000:1000 /run/aries
+chmod 600 /run/aries/*
+hostname openclaw
+
+# The image's own environment (ENV, WORKDIR), captured by build-rootfs.sh.
+set -a
+. /aries/image.env
+set +a
+cd "${ARIES_WORKDIR:-/}"
+echo "aries-init: gateway starting at uptime $(cut -d' ' -f1 /proc/uptime)" >/dev/console
+setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/home/node \
+  OPENCLAW_CONFIG_PATH=/run/aries/openclaw.json \
+  openclaw gateway run --port 18789 --bind lan >/dev/console 2>&1 &
+
+# Reap children forever; PID 1 must not exit.
+while true; do
+  wait
+  sleep 1
+done

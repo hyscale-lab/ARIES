@@ -1,0 +1,11 @@
+harness,cpus,memory_mib,repetition,exit,harness_prepare_s,harness_start_s,cpu_seconds,peak_memory_mib,run
+openclaw,2.0,4096,1,0,3.203899,18.069261,6.434198,732.94140625,20261217T073758.250024304Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,2,0,3.645414,17.535869,27.529125,710.94140625,20261217T073848.779322650Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,3,0,3.657243,17.299467,27.712988,719.3828125,20261217T073939.007871588Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,4,0,3.176149,19.124473,29.479288,717.0078125,20261217T074028.262429642Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,5,0,3.18511,17.441812,7.777082,774.91015625,20261217T074119.512145558Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,6,0,3.62797,17.846499,27.95215,700.21875,20261217T074209.755182579Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,7,0,2.682582,17.280428,27.29717,717.9921875,20261217T074259.988823500Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,8,0,3.166859,16.865037,27.313763,717.09375,20261217T074349.228301547Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,9,0,2.649353,18.03287,6.193028,761.10546875,20261217T074439.476823338Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib
+openclaw,2.0,4096,10,0,3.149862,17.213637,7.081376,720.48828125,20261217T074528.705042805Z-openclaw-microbench-k8s-replay-cold-parallel-h2cpu-4096mib

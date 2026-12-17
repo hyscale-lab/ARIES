@@ -1,0 +1,206 @@
+# OpenClaw snapshot: P0 and P1 results
+
+2026-12-17, CloudLab Utah m510: Xeon D-1548 (8 cores, 2.0 GHz), SMT and
+turbo off, clock pinned at 2.0 GHz. OpenClaw 2026.7.1 with the DeepSeek
+provider plugin preinstalled (the derived image ARIES runs), 2 CPUs and
+4 GiB throughout.
+
+## P0: baselines
+
+### Fresh start through ARIES (Kubernetes)
+
+`mb-noop`, replayed and cold, 10 runs on `node-002`, all solved
+(`p0-fresh/sweep.tsv`; raw runs not committed).
+
+| Phase | Mean ± sd (s) |
+| --- | --- |
+| `harness_prepare` (pod created, idle) | 3.45 ± 0.41 |
+| `harness_start` (files in, launcher, `/readyz`) | **17.67 ± 0.64** |
+| `harness_run` (`mb-noop`'s single request) | 5.18 ± 0.17 |
+| `sandbox_start` (alongside the harness) | 2.83 ± 0.45 |
+
+Start-up to the first request is about 21 s, against about 18 s on the d430
+nodes (`../../harness-start`). Peak harness memory is 727 ± 23 MiB.
+
+### CRIU checkpoint and restore (Kubernetes)
+
+`p0/criu_cycles.sh`, 10 cycles on `node-002`: a standalone gateway pod with
+the configuration of one of the runs above, the `RuntimeDefault` seccomp
+profile and CRIU's `file-locks` (`p0-criu/criu.tsv`).
+
+| Step | Mean ± sd | Median |
+| --- | --- | --- |
+| Fresh pod to gateway `ready` | 16.06 ± 0.47 s | 15.98 s |
+| Checkpoint call | 30.82 ± 1.59 s | 31.18 s |
+| Archive | 664 ± 59 MB | 682 MB |
+| Package as an image (buildah) | 50.36 ± 4.15 s | 51.61 s |
+| Import into containerd | 12.31 ± 0.89 s | 12.52 s |
+| **Restored pod Ready** | **4.92 ± 0.42 s** | 5.00 s |
+| Restored `/readyz` ready | 5.49 ± 0.47 s | 5.52 s |
+
+- **Snapshot cost:** about 93 s to make one snapshot (checkpoint, package,
+  import), which saves about 10.5 s per restore.
+- **Archive size:** the archives are more than twice the 291 MB of the
+  earlier test on d430 (`../../harness-start/report.md`). That test's pod had
+  a different history before its checkpoint; the cause is not investigated.
+  One cycle here, at 495 MB, was also faster to checkpoint and package.
+
+## P1: configuration after start (Docker, `node-004`)
+
+`p1/reload_test.py` starts a gateway from a neutral configuration, then
+rewrites `openclaw.json` with one change. The model server is
+`p1/fake_model.py`, which answers at once and records each request's
+endpoint, key and model, so the timings are the gateway's own.
+
+- **Cold start in Docker:** 13.99 ± 0.14 s to `/readyz`, using
+  21.3 ± 0.2 CPU-seconds (n=27).
+- **Requests:** the first request after ready takes 3.52 ± 0.16 s, and later
+  requests 1.36 ± 0.06 s. Even a request whose model answers instantly costs
+  the gateway about 1.3 s and 1.5 CPU-seconds.
+
+### What follows a change (idle mode)
+
+The clone sends nothing until the gateway logs that it has applied the
+change (`idle.jsonl`, `idle-token-sandbox.jsonl`):
+
+| Change | n | Applied after | CPU-s in the next 15 s | First request | It went to |
+| --- | --- | --- | --- | --- | --- |
+| None (control) | 6 | — | 2.5 | 1.61 s | neutral |
+| Tool deny list | 5 | not logged: read when used | 0.0 | 1.74 s | neutral |
+| Sandbox SSH target | 5 | not logged: read when used | 0.1 | no requests | — |
+| Model endpoint, model and key | 6 | 1.03 ± 0.08 s | **16.4 ± 0.5** | 1.50 s | task |
+| Models and tools | 5 | 0.98 ± 0.05 s | **16.8 ± 0.9** | 1.62 s | task |
+| Gateway token (in-process restart) | 5 | 2.10 ± 0.25 s | 2.9 | 1.75 s | — |
+| Everything, token included (one restart) | 5 | 2.22 ± 0.24 s | 2.5 | 1.77 s | task |
+
+- **"Applied after":** for a hot reload, until the gateway logs "config hot
+  reload applied"; for the token, until it logs `ready` again after its
+  in-process restart.
+- **Tool deny list and sandbox target:** the gateway logs only "config change
+  detected" and nothing more. Neither reloads anything.
+- **Verifying the sandbox target:** no request reached a sandbox here, so
+  whether the next session uses the new target is checked in P4.
+
+### With requests in flight (loop mode)
+
+Requests are sent back to back while the change lands (`loop.jsonl`):
+
+| Change | n | Task endpoint reached | Slowest request |
+| --- | --- | --- | --- |
+| Model endpoint, model and key | 5 | 11.5 ± 0.6 s | 10.1 ± 0.6 s |
+| Models and tools | 5 | 11.5 ± 0.3 s | 10.1 ± 0.3 s |
+| Everything, token included | 5 | in 1 of 5 runs | 1.7 ± 0.2 s |
+
+- **The request in flight during a models reload:** it stalls for about
+  10 s and is then answered from the old endpoint.
+- **A restart with requests in flight:** OpenClaw defers it "until N
+  operation(s) complete", and a steady stream of requests starves it.
+
+### Why a models change costs so much
+
+From OpenClaw's reload handler and `p1/thread_probe.py` (`thread-probe.txt`),
+a models change does three things after "applied":
+- **Rebuilds the context-window cache and model catalog:** 7.3 CPU-seconds
+  on the gateway's main thread, which also stalls requests.
+- **Re-warms provider authentication in a new worker thread:** about
+  5.5 CPU-seconds. A worker is a fresh V8 isolate, so it loads its modules
+  again.
+- **Keeps V8's helper threads busy:** garbage collection and compilation, 5.0
+  CPU-seconds.
+
+That is 17.8 CPU-seconds in all, about 8 s on both cores. The catalog rebuild
+runs only for changes under `models.*`, `agents`, `agents.defaults` itself,
+`agents.list.*` and the workspace path. A sandbox target change under
+`agents.defaults.sandbox` doesn't trigger it.
+
+### What ARIES changes per task
+
+Two ARIES runs' `harness/openclaw.json` files differ only in
+`agents.defaults.sandbox.ssh.target` (the task's sandbox through the
+bridge). The rest of the per-task difference is secrets: the gateway
+token, which ARIES passes in `OPENCLAW_GATEWAY_TOKEN`, and the task's
+keys. The model endpoint, model, key and tool policy are the same for every
+task of a run.
+
+### What the gateway writes
+
+| Path under `/home/node/.openclaw` | When | Class |
+| --- | --- | --- |
+| Image files, `node_modules`, the DeepSeek plugin | In the image | Shared, read-only |
+| `agents/main/agent/models.json` | Start-up | Shared within a run (the model configuration) |
+| `workspace/` (`git init`; `AGENTS.md`, `SOUL.md`, `BOOTSTRAP.md` and others) | First request | Shared: the same for every task. It's why the first request takes 3.5 s and later ones 1.35 s |
+| `agents/main/sessions/*` (transcript, trajectory, index) | Each request | Per task, created fresh |
+| `state/openclaw.sqlite*` | Start-up and each request | Per task |
+| `identity/device.json` | Start-up | A per-gateway identity. Clones of one snapshot would share it; P3 must check what it is used for |
+
+### What this means for the snapshot point
+
+- **S1, warm with the run's model configuration:** take the snapshot after
+  start-up and one warm-up request, with the run's model configuration
+  already in place, so the catalog and the provider-auth warm-up are done
+  before it.
+  - **After the fork:** write the task's sandbox target (read when used,
+    nothing reloads) and the task's token, which needs a restart, about 2.1 s
+    and 2.9 CPU-seconds.
+  - **Don't change models after the fork:** a models change sets off about
+    8 s of work on both cores and stalls requests.
+- **The restart keeps the warm state:** the first request after it took
+  1.75 s, not the 3.5 s of a gateway's first request, because the workspace
+  and caches survive it.
+- **What still needs testing:**
+  - that the warm-up request's session is not visible to the task;
+  - whether the gateway token can be replaced without a restart, for
+    example with OpenClaw's `secrets.reload`.
+- **Restart against reload:** a gateway restart is far cheaper than a
+  models hot reload, because the restart keeps Node's loaded modules while
+  the reload reloads modules in a worker.
+- **Plain model hot reload as the alternative:** it would make the snapshot
+  reusable across runs, at the cost of the 8 s re-warm.
+
+## P2: OpenClaw in a Firecracker VM (`node-001`)
+
+Setup:
+- **Firecracker:** v1.18.0 on `node-001`, with the Firecracker CI guest
+  kernel 6.1.155.
+- **Guest:** 2 vCPUs and 4 GiB. Its root filesystem is the derived image
+  exported to ext4 (`vm/build-rootfs.sh`), and `vm/aries-init` is PID 1.
+- **Configuration:** the neutral configuration on a separate read-only
+  drive.
+- **Network and model:** the gateway is reached through a tap device;
+  `fake_model.py` runs on the host.
+- **Measurement:** `vm/fcbench.py`, with `/readyz` polled over HTTP every
+  5–20 ms and CPU from the Firecracker process, vCPU threads included
+  (`p2/fcbench.jsonl`).
+
+| | Ready | CPU-s to ready | First request | Second request | Firecracker RSS |
+| --- | --- | --- | --- | --- | --- |
+| Fresh boot (n=5) | 23.80 ± 0.67 s | 29.4 | 3.59 s | 1.48 s | 862 MiB |
+| **Restore from S1**, snapshot files in the host's page cache (n=5) | **0.138 ± 0.051 s** | 0.11 | 2.24 s | 1.90 s | 420 MiB |
+| Restore from S1, page cache dropped (n=5) | 0.772 ± 0.041 s | 0.53 | 3.72 s | 2.25 s | 384 MiB |
+
+The S1 snapshot:
+- **When:** after ready, two warm-up requests and 30 s idle.
+- **Pause:** 0.02 s. **Writing it:** 10.3 s.
+- **Memory file:** 4096 MiB, the whole guest memory.
+- **Disk:** 1.4 GB allocated.
+- **Loading and resuming:** 32 ms.
+
+- **Fresh boot is slower than the container** (23.8 s, against 14.0 s in
+  Docker). The guest kernel reaches init in 1.5 s, but the gateway then
+  needs about 20 s to log its first line, against 9–11 s in a container.
+  Node reads thousands of small module files through virtio-blk into an
+  empty guest page cache, where a container reads them from the host's page
+  cache.
+- **Restore removes the start entirely.** `/readyz` answered 0.14 s after
+  the Firecracker process started, and the restore used 0.1 CPU-seconds.
+- **Requests after a restore are slower at first:** the first two took
+  2.2 s and 1.9 s, against 1.48 s warm in the original VM. Guest memory is
+  mapped from the snapshot file and faulted in on use: Firecracker's RSS is
+  420 MiB after two requests, against 862 MiB for the booted VM. With the
+  page cache dropped, those faults read from disk, and the first request
+  took 3.7 s.
+- **Start to the first answered request:**
+  - fresh container: about 17.5 s (14.0 s plus 3.5 s);
+  - CRIU restore: about 9 s (5.5 s to ready plus a first request; that
+    request wasn't timed in P0);
+  - VM restore: **about 2.4 s** (0.14 s plus 2.24 s).

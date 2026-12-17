@@ -1,0 +1,47 @@
+# What criu_cycles.sh needs, and no more: the kubelet's checkpoint API, reached
+# through the API server's node proxy, and pods, their logs and exec, and
+# ConfigMaps in namespace aries-probe. Apply with cluster-admin, then make a
+# kubeconfig for ServiceAccount criu-probe (see the README); delete all of it
+# when the measurements are done. Create on nodes/proxy reaches every kubelet
+# API, so keep the kubeconfig on the testbed only.
+apiVersion: v1
+kind: Namespace
+metadata: {name: aries-probe}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: criu-probe, namespace: aries-probe}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: criu-probe-checkpoint}
+rules:
+- apiGroups: [""]
+  resources: [nodes/proxy]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: criu-probe-checkpoint}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: criu-probe-checkpoint}
+subjects: [{kind: ServiceAccount, name: criu-probe, namespace: aries-probe}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: criu-probe, namespace: aries-probe}
+rules:
+- apiGroups: [""]
+  resources: [pods, configmaps]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [""]
+  resources: [pods/log]
+  verbs: [get]
+- apiGroups: [""]
+  resources: [pods/exec]
+  verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: criu-probe, namespace: aries-probe}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: criu-probe}
+subjects: [{kind: ServiceAccount, name: criu-probe, namespace: aries-probe}]
