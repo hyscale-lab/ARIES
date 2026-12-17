@@ -86,6 +86,25 @@ sudo python3 vm/fcbench.py --work work snapshot --settle 30
 sudo python3 vm/fcbench.py --work work restore --reps 5 [--drop-caches]
 ```
 
+## P4: a task's configuration in a restored VM
+
+[`vm/guest-agent.js`](vm/guest-agent.js) runs in the guest next to the
+gateway. Over the guest's private network, it:
+- sets the guest clock;
+- writes files into `/run/aries`;
+- calls `secrets.reload` through OpenClaw's own gateway client.
+
+`inject` restores a clone and gives it a sandbox target (`target`). It can
+also give the clone its own gateway token:
+- `target-secret`: replaces the token's secret value and calls
+  `secrets.reload`, with no restart;
+- `target-token`: switches to a new secret id, which restarts the gateway.
+
+```sh
+sudo python3 vm/fcbench.py --work work --name s1aries --config aries snapshot --settle 30
+sudo python3 vm/fcbench.py --work work --name s1aries inject --variant target-secret --reps 5
+```
+
 ## Results
 
 `results/20261217-m510/` holds each phase's data and notes; raw runs are not

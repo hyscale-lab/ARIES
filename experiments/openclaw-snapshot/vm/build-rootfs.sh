@@ -42,6 +42,7 @@ mkfs.ext4 -q -F "$rootfs"
 mount -o loop "$rootfs" "$mnt"
 docker export "$container" | tar -x -C "$mnt"
 install -D -m 755 "$here/aries-init" "$mnt/aries/init"
+install -m 644 "$here/guest-agent.js" "$mnt/aries/guest-agent.js"
 {
   docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$image" | sed '/^$/d; s/=\(.*\)/="\1"/'
   echo "ARIES_WORKDIR=\"$(docker image inspect -f '{{.Config.WorkingDir}}' "$image")\""

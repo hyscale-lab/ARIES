@@ -204,3 +204,71 @@ The S1 snapshot:
   - CRIU restore: about 9 s (5.5 s to ready plus a first request; that
     request wasn't timed in P0);
   - VM restore: **about 2.4 s** (0.14 s plus 2.24 s).
+
+## P4: a task's configuration in a restored VM (`node-001`)
+
+The S1 snapshot for P4 boots with the run's configuration as ARIES writes it:
+- **Model and tools:** the run's model, its tool policy and an SSH sandbox.
+- **Placeholder values:** a sandbox target that answers nothing, and a
+  gateway token held as a file SecretRef (`/tokenA` in
+  `/run/aries/secrets.json`).
+- **Guest agent:** `vm/guest-agent.js` starts with the gateway, so it is
+  warm in the snapshot too.
+
+Per repetition, a clone is restored and given its task's values over the
+agent:
+1. set the guest clock;
+2. write `secrets.json`, then `openclaw.json`;
+3. for the token variants, wait until the task's token is accepted and the
+   snapshot's token is refused (401);
+4. send two requests.
+
+Times are from the Firecracker process's start, n=5 each
+(`p4/inject.jsonl`). The CPU column covers the whole run, two requests
+included.
+
+| What the clone is given | Applied | First request | **First answer** | Second request | CPU-s | RSS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Nothing: plain restore | n/a | 2.62 s | **2.75 s** | 1.95 s | n/a | n/a |
+| Sandbox target only (the snapshot's token is kept) | read at use | 2.96 s | **3.38 s** | 1.89 s | 7.1 | 436 MiB |
+| Target, and its token as the new value of the snapshot's secret id, reloaded by the agent's warm gateway client (`secrets.reload`) | 1.52 s | 2.07 s | **3.84 s** | 1.64 s | 7.5 | 481 MiB |
+| The same, reloaded by `openclaw secrets reload` | 6.64 s | 2.10 s | 8.75 s | 1.46 s | 13.8 | 768 MiB |
+| Target, and its token under a new secret id (in-process restart) | 4.29 s | 2.18 s | 6.47 s | 1.44 s | 10.7 | 597 MiB |
+
+- **The sandbox target needs no reload.** The gateway logs "config change
+  detected" and nothing more, as in P1: it reads the target when a sandbox
+  is made.
+- **The token can change without a restart.** Rewrite the value behind the
+  token's secret id, then call `secrets.reload`. The swap is atomic:
+  - the old token is refused right after, and the task's token accepted;
+  - the RPC took 0.2 s in the gateway, and 0.75–0.94 s including the
+    client's connect;
+  - the call itself fails with "gateway closed (4001): gateway auth
+    changed", because the gateway closes every connection when its auth
+    changes, the caller's included;
+  - the agent loads OpenClaw's own gateway client (`callGateway` from
+    `/app/dist`) when it starts, so the client is warm in the snapshot.
+- **The CLI and the restart are both slower.** Running `openclaw secrets
+  reload` starts a fresh Node process in the guest: 6.4 s and 6 CPU-s.
+  Changing the token's secret id restarts the gateway in process: 4.3 s to
+  apply, with 2 s of it in shutdown.
+- **The guest clock must be set after restore.** It still reads the
+  snapshot's time: it ran 14–114 s behind the host, behind by however long
+  the snapshot had been on disk.
+  - The agent sets it from the host's time (`date -s`).
+  - After that, the guest was 45–81 ms behind the host, about the request's
+    own round trip.
+  - Production would want the kernel to do this, through VMGenID or
+    VMClock, or the guest to run NTP or PTP.
+- **The host's ARP entry for the guest must be permanent.** When a VM
+  exits, the host's entry for its address fails. Without a permanent entry,
+  1 in 2 to 4 of 5 restores waited about 1 s for ARP to retry before the
+  guest answered. With a permanent entry (`ip neigh replace … nud
+  permanent`), 5 of 5 answered within 0.2 s. An orchestrator knows each
+  clone's MAC.
+- **Every clone carries the snapshot's warm-up sessions.** It holds 4
+  session transcripts after two requests: the snapshot's two warm-up
+  requests plus its own. A task's requests start new sessions, so the
+  warm-up isn't in the task's context. But the warm-up transcripts are in
+  every clone's state directory and in the run's output, unless they are
+  removed before the snapshot or excluded from what is collected.

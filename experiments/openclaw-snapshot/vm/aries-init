@@ -24,6 +24,11 @@ set -a
 . /aries/image.env
 set +a
 cd "${ARIES_WORKDIR:-/}"
+if [ -f /aries/cfg/agent.token ]; then
+  # The configuration agent (vm/guest-agent.js): runs as root, to write
+  # /run/aries for the gateway's user.
+  node /aries/guest-agent.js >/dev/console 2>&1 &
+fi
 echo "aries-init: gateway starting at uptime $(cut -d' ' -f1 /proc/uptime)" >/dev/console
 setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/home/node \
   OPENCLAW_CONFIG_PATH=/run/aries/openclaw.json \
