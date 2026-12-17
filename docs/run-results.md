@@ -210,6 +210,70 @@ private `harness/voice-instruction.txt`, `harness/voice-instruction.wav`, its
 metadata, and `harness/realtime-result.json`. These mode-specific harness and
 bridge artifacts may contain task or model content; review them before sharing.
 
+## After a crash
+
+A run removes its runtimes and networks as it ends. If its `aries` process stops
+without doing so, as after `kill -9`, an out-of-memory kill or a lost node, they
+keep running. Remove them with the run's profile and its ID, which is the name
+of its run directory in the profile's `output_dir` (`runs/` by default):
+
+```sh
+./bin/aries cleanup --dry-run profiles/openclaw-tb2-fix-git-deepseek.json RUN_ID
+./bin/aries cleanup profiles/openclaw-tb2-fix-git-deepseek.json RUN_ID
+```
+
+`--dry-run` lists what would be removed. Cleanup finds what the run left by the
+marks ARIES puts on it, not from the run directory: containers and networks on
+Docker by their `aries.managed` and `aries.run` labels; instances and the bridge
+process on Apptainer by the same labels in their records in `state_dir`, since
+Apptainer has no daemon to hold labels; and a managed SGLang server by
+`ARIES_MANAGED=true` and `ARIES_RUN=<run ID>` in its environment. Linux shows a
+process's environment only to its own user, so run cleanup as the user that ran
+ARIES: as another user, it does not see the server at all. It reads this host's
+`/proc` and this host's `state_dir`, so run it on the host that ran ARIES. From
+another host it finds none of those processes, and `--force` there reports
+nothing to remove while the run's server and instances keep running. Where
+hosts share a `state_dir`, as on a cluster filesystem, it does find the bridge
+records there: no process on this host holds them, so it removes the files and
+reports the bridge removed while it still runs on the host that started it. It removes each with
+the operation the run itself uses at its end, allowing a server `stop_timeout`
+before it forces it to stop. It reports every removal and fails if anything it
+found is left; running it again is safe. It leaves alone what ARIES did not start, such as the SGLang server
+that [`scripts/apptainer-example.pbs`](../scripts/apptainer-example.pbs) starts
+itself for a profile with an external runtime. The one exception is below:
+`--all --force` stops an Apptainer instance whose name begins with `aries-`
+and which no record names, and the name alone does not prove ARIES started it. Kubernetes is not supported yet:
+there, the run's pods, Service and network policies carry its `aries.run`
+annotation.
+
+To start clean after something went wrong, `--all` takes the place of the run
+ID and does the same for every run that left something on the profile's backend
+(the Docker daemon it selects, or its Apptainer `state_dir`) or a managed SGLang
+server of this user. On Apptainer it also lists the instances Apptainer itself
+reports under an `aries-` name with no record in `state_dir`. A run writes that
+record before it starts the instance, so a crash between the two does not leave
+one; what does is a `state_dir` that was removed or is not the one the run used,
+another ARIES on this host that keeps its records elsewhere, or an instance
+someone else named `aries-...`. Nothing says which run those belong to, so they
+are reported, and `--force` stops them whether or not ARIES started them. Leftovers on another backend, or under
+another `state_dir`, need a cleanup with a profile that uses it:
+
+```sh
+./bin/aries cleanup --dry-run --all profiles/openclaw-tb2-fix-git-deepseek.json
+./bin/aries cleanup --all profiles/openclaw-tb2-fix-git-deepseek.json
+```
+
+Each run writes `runner.json` to its directory with the host, PID and start time
+of its `aries` process, and cleanup refuses while that process is still running.
+Without that file, or from another host, it cannot tell, so it refuses unless
+`--force` is given; check that the run has stopped first. With `--all` it checks
+each run in the profile's `output_dir`, skips and reports a run that it cannot
+confirm has stopped, removes the rest, and fails if it skipped any. A run whose
+directory is elsewhere, or a leftover without a run label, is skipped the same
+way. With `--force` it checks nothing and removes everything it finds, a live
+run's included. A crashed run's results stay incomplete: cleanup only removes
+what the run left running.
+
 ## Troubleshooting
 
 - **Docker permission or socket error:** run `docker info` against the configured
@@ -258,7 +322,8 @@ bridge artifacts may contain task or model content; review them before sharing.
   network and the harness can reach the bridge container's advertised address
   and port. Tool traffic uses that container address; control uses host loopback.
 - **Suspected leak:** inspect `docker ps -a --filter label=aries.managed=true`
-  and `docker network ls --filter label=aries.managed=true`.
+  and `docker network ls --filter label=aries.managed=true`. To remove what a
+  crashed run left, see [after a crash](#after-a-crash).
 
 For architecture and security boundaries, see [the architecture guide](design.md).
 For the exact implementation matrix and configuration pointers, see

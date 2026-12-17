@@ -66,7 +66,7 @@ func TestConcreteManagedRuntimeWrapsPreflightAndTaskLifecycle(t *testing.T) {
 				return PreparedBackend{}, err
 			}
 			var err error
-			concrete, err = runtimesglang.New(runtimesglang.Options{Executable: cfg.Runtime.Config.Executable, ConfigPath: cfg.Runtime.Config.ResolvedFile, OutputDir: outputDir, BaseURL: cfg.Model.BaseURL})
+			concrete, err = runtimesglang.New(runtimesglang.Options{Executable: cfg.Runtime.Config.Executable, ConfigPath: cfg.Runtime.Config.ResolvedFile, RunID: filepath.Base(outputDir), OutputDir: outputDir, BaseURL: cfg.Model.BaseURL})
 			return PreparedBackend{Model: cfg.CoreModel(), Runtime: concrete}, err
 		},
 		SetupBenchmark: func(context.Context, config.Config) error { record("prepare"); return nil },
@@ -157,7 +157,7 @@ func TestConcreteManagedRuntimeNaturalExitLogsStoppedAfterUnexpectedExit(t *test
 		ValidateComponents: func(config.Config) error { return nil },
 		PrepareBackend: func(cfg config.Config, outputDir string) (PreparedBackend, error) {
 			var err error
-			concrete, err = runtimesglang.New(runtimesglang.Options{Executable: cfg.Runtime.Config.Executable, ConfigPath: cfg.Runtime.Config.ResolvedFile, OutputDir: outputDir, BaseURL: cfg.Model.BaseURL, CredentialEnv: cfg.Model.APIKeyEnv})
+			concrete, err = runtimesglang.New(runtimesglang.Options{Executable: cfg.Runtime.Config.Executable, ConfigPath: cfg.Runtime.Config.ResolvedFile, RunID: filepath.Base(outputDir), OutputDir: outputDir, BaseURL: cfg.Model.BaseURL, CredentialEnv: cfg.Model.APIKeyEnv})
 			return PreparedBackend{Model: cfg.CoreModel(), Runtime: concrete}, err
 		},
 		SetupBenchmark: func(context.Context, config.Config) error { return nil },
