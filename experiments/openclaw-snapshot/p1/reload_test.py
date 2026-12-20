@@ -27,7 +27,7 @@ Two modes measure what follows the write:
         background work, then three requests.
 
 Each request records when it started, how long it took, and which endpoint and
-model the fake model server saw. The container's cgroup gives CPU-seconds for
+model the fake model server saw. The container's cgroup gives CPU-seconds and memory for
 the cold start and for each phase.
 
 Run on a Docker host with fake_model.py listening on the two model ports:
@@ -146,6 +146,23 @@ def cpu_usec(container_id):
     return 0
 
 
+def memory_mib(container_id):
+    """The container's memory now and at its peak, and the anonymous and file parts now."""
+    base = f"/sys/fs/cgroup/system.slice/docker-{container_id}.scope/"
+    with open(base + "memory.current") as handle:
+        now = int(handle.read())
+    with open(base + "memory.peak") as handle:
+        peak = int(handle.read())
+    stat = {}
+    with open(base + "memory.stat") as handle:
+        for line in handle:
+            key, value = line.split()
+            stat[key] = int(value)
+    mib = 1 << 20
+    return {"current": round(now / mib), "peak": round(peak / mib),
+            "anon": round(stat["anon"] / mib), "file": round(stat["file"] / mib)}
+
+
 def model_hits(log_path, since, until):
     with open(log_path) as handle:
         entries = [json.loads(line) for line in handle if line.strip()]
@@ -250,6 +267,7 @@ def one_rep(args, variant, rep):
             raise RuntimeError("gateway never became ready")
         result["cold_s"] = round(time.time() - started, 3)
         result["cold_cpu_s"] = cpu_usec(container) / 1e6
+        result["cold_mem_mib"] = memory_mib(container)
 
         warmup = []
         for _ in range(0 if variant == "sandbox" else 3):
@@ -257,6 +275,7 @@ def one_rep(args, variant, rep):
             chat(secrets["tokenA"])
             warmup.append(round(time.time() - begin, 3))
         result["warmup_s"] = warmup
+        result["warm_mem_mib"] = memory_mib(container)
         time.sleep(args.settle)
 
         cpu_before = cpu_usec(container)

@@ -342,6 +342,7 @@ def inject(args):
             loaded = time.time()
             ok = wait_ready(timeout=60, step=0.005)
             readyz = time.time()
+            ready_cpu = vm.cpu()
             clock = None
             if args.set_clock:
                 clock = agent("POST", "/clock", agent_token, {"epoch_ms": int(time.time() * 1000)})
@@ -360,6 +361,7 @@ def inject(args):
 
             applied_ok = wait_until_ok(accepted, 60)
             applied = time.time()
+            applied_cpu = vm.cpu()
             if args.variant != "target":
                 # The restart is not instant: wait until the old token is refused too.
                 wait_until_ok(lambda: http("GET", "/v1/models", SNAPSHOT_TOKEN, timeout=2)[0] == 401, 10)
@@ -370,6 +372,7 @@ def inject(args):
                       "load_resume_s": round(loaded - begin, 3), "ready_s": round(readyz - begin, 3),
                       "clock_s": round(clocked - readyz, 3), "inject_s": round(written - clocked, 3),
                       "applied_s": round(applied - begin, 3), "secrets_reload": reload,
+                      "ready_cpu_s": ready_cpu, "applied_cpu_s": applied_cpu,
                       "guest_clock_behind_s": round((clocked - clock["before"] / 1000) if clock else (written - done["at"] / 1000), 1),
                       "guest_clock_after_s": round(done["at"] / 1000 - written, 3),
                       "first_request": first, "first_answer_s": round(answered - begin, 3), "second_request": second,

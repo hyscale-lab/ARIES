@@ -7,6 +7,9 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
+# Snapshot-safe OpenSSL (vm/snapsafe.Dockerfile) maps this counter, which changes
+# on a restore, and aborts if the device exists but cannot be opened.
+[ -e /dev/sysgenid ] && chmod 444 /dev/sysgenid
 mkdir -p /dev/pts /dev/shm
 mount -t devpts devpts /dev/pts
 mount -t tmpfs -o mode=1777 tmpfs /dev/shm

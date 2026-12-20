@@ -26,6 +26,11 @@
 #   import_s          importing that image into the node's containerd
 #   restore_ready_s   restored pod applied until Kubernetes reports it Ready
 #   restore_readyz_s  until /readyz answers ready inside it
+#   fresh_cpu_s, fresh_mem_mib, fresh_peak_mib, restore_cpu_s, restore_mem_mib,
+#   restore_peak_mib  the container's own cgroup when each pod became ready:
+#                     CPU-seconds, memory now and at its peak. A restored
+#                     container's cgroup is new, so it counts only the restore
+#                     and what ran after it.
 # Each cycle removes its archive and images afterwards.
 set -euo pipefail
 
@@ -74,6 +79,11 @@ EOF
 }
 readyz='require("http").get({host:"127.0.0.1",port:18790,path:"/readyz",timeout:1000},r=>{let b="";r.on("data",c=>b+=c);r.on("end",()=>{try{process.exit(r.statusCode===200&&JSON.parse(b).ready===true?0:1)}catch{process.exit(1)}})}).on("error",()=>process.exit(1))'
 
+cgroup() { # pod: "cpu_s mem_mib peak_mib" from the container's own cgroup
+  "${K[@]}" exec "$1" -- sh -c 'c=/sys/fs/cgroup; echo $(awk "/^usage_usec/ {print \$2}" $c/cpu.stat) $(cat $c/memory.current) $(cat $c/memory.peak)' |
+    awk '{ printf "%.2f\t%d\t%d", $1 / 1e6, $2 / 1048576, $3 / 1048576 }'
+}
+
 cleanup() { # tag
   "${K[@]}" delete pod oc-probe oc-restored --ignore-not-found --wait >/dev/null
   sudo sh -c "rm -f $checkpoints/*oc-probe*"
@@ -82,7 +92,7 @@ cleanup() { # tag
   sudo buildah rmi "localhost/aries-ckpt/openclaw:$1" >/dev/null 2>&1 || true
 }
 
-printf 'cycle\tfresh_ready_s\tcheckpoint_s\tarchive_mb\tpackage_s\timport_s\trestore_ready_s\trestore_readyz_s\n'
+printf 'cycle\tfresh_ready_s\tcheckpoint_s\tarchive_mb\tpackage_s\timport_s\trestore_ready_s\trestore_readyz_s\tfresh_cpu_s\tfresh_mem_mib\tfresh_peak_mib\trestore_cpu_s\trestore_mem_mib\trestore_peak_mib\n'
 for cycle in $(seq "$reps"); do
   tag=cycle$cycle
   cleanup "$tag"
@@ -92,6 +102,7 @@ for cycle in $(seq "$reps"); do
     sleep 0.2; [ $(( $(ms) - t0 )) -lt 180000 ] || { echo "cycle $cycle: gateway never ready" >&2; exit 1; }
   done
   fresh=$(( $(ms) - t0 ))
+  fresh_cg=$(cgroup oc-probe)
   sleep 5
 
   t0=$(ms); kubectl create --raw "/api/v1/nodes/$node/proxy/checkpoint/$namespace/oc-probe/harness" -f /dev/null >/dev/null
@@ -114,7 +125,9 @@ for cycle in $(seq "$reps"); do
     sleep 0.1; [ $(( $(ms) - t0 )) -lt 120000 ] || break
   done
   t2=$(ms)
+  restore_cg=$(cgroup oc-restored)
   awk -v c="$cycle" -v f="$fresh" -v k="$checkpoint" -v a="$archive_mb" -v p="$package" -v i="$import" -v r="$(( t1 - t0 ))" -v z="$(( t2 - t0 ))" \
-    'BEGIN { printf "%d\t%.2f\t%.2f\t%d\t%.2f\t%.2f\t%.2f\t%.2f\n", c, f/1000, k/1000, a, p/1000, i/1000, r/1000, z/1000 }'
+    'BEGIN { printf "%d\t%.2f\t%.2f\t%d\t%.2f\t%.2f\t%.2f\t%.2f\t", c, f/1000, k/1000, a, p/1000, i/1000, r/1000, z/1000 }'
+  printf '%s\t%s\n' "$fresh_cg" "$restore_cg"
   cleanup "$tag"
 done

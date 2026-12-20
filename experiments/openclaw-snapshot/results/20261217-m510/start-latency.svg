@@ -1,0 +1,50 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='820' height='398' viewBox='0 0 820 398' font-family='-apple-system, Segoe UI, Helvetica, Arial, sans-serif'>
+<rect width='100%' height='100%' fill='#ffffff'/>
+<text x='16' y='28' font-size='17' fill='#1f2328' text-anchor='start' font-weight='bold'>Time until an OpenClaw harness answers its first request</text>
+<text x='16' y='50' font-size='13' fill='#59636e' text-anchor='start' font-weight='normal'>Means on m510 nodes; replay or fake model. Lower is better.</text>
+<rect x='16' y='62' width='12' height='12' rx='2' fill='#0072B2'/>
+<text x='34' y='73' font-size='12' fill='#59636e' text-anchor='start' font-weight='normal'>Starting until ready</text>
+<rect x='186.0' y='62' width='12' height='12' rx='2' fill='#E69F00'/>
+<text x='204.0' y='73' font-size='12' fill='#59636e' text-anchor='start' font-weight='normal'>Applying the task&#x27;s config</text>
+<rect x='399.20000000000005' y='62' width='12' height='12' rx='2' fill='#56B4E9'/>
+<text x='417.20000000000005' y='73' font-size='12' fill='#59636e' text-anchor='start' font-weight='normal'>First request</text>
+<line x1='300.0' y1='86' x2='300.0' y2='332' stroke='#d1d9e0' stroke-width='1'/>
+<text x='300.0' y='350' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>0 s</text>
+<line x1='368.3333333333333' y1='86' x2='368.3333333333333' y2='332' stroke='#d1d9e0' stroke-width='1'/>
+<text x='368.3333333333333' y='350' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>5 s</text>
+<line x1='436.66666666666663' y1='86' x2='436.66666666666663' y2='332' stroke='#d1d9e0' stroke-width='1'/>
+<text x='436.66666666666663' y='350' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>10 s</text>
+<line x1='505.0' y1='86' x2='505.0' y2='332' stroke='#d1d9e0' stroke-width='1'/>
+<text x='505.0' y='350' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>15 s</text>
+<line x1='573.3333333333333' y1='86' x2='573.3333333333333' y2='332' stroke='#d1d9e0' stroke-width='1'/>
+<text x='573.3333333333333' y='350' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>20 s</text>
+<line x1='641.6666666666666' y1='86' x2='641.6666666666666' y2='332' stroke='#d1d9e0' stroke-width='1'/>
+<text x='641.6666666666666' y='350' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>25 s</text>
+<line x1='710.0' y1='86' x2='710.0' y2='332' stroke='#d1d9e0' stroke-width='1'/>
+<text x='710.0' y='350' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>30 s</text>
+<text x='288' y='117.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='normal'>Fresh start via ARIES on Kubernetes (today)</text>
+<rect x='300.0' y='102.0' width='239.9' height='20' rx='3' fill='#0072B2'><title>17.7 s</title></rect>
+<rect x='541.9' y='102.0' width='45.1' height='20' rx='3' fill='#56B4E9'><title>3.3 s</title></rect>
+<text x='595.0' y='117.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>≈ 21 s</text>
+<text x='288' y='157.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='normal'>Fresh container (Docker)</text>
+<rect x='300.0' y='142.0' width='189.3' height='20' rx='3' fill='#0072B2'><title>14 s</title></rect>
+<rect x='491.3' y='142.0' width='47.8' height='20' rx='3' fill='#56B4E9'><title>3.5 s</title></rect>
+<text x='547.1666666666666' y='157.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>17.5 s</text>
+<text x='288' y='197.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='normal'>Fresh Firecracker VM boot</text>
+<rect x='300.0' y='182.0' width='323.3' height='20' rx='3' fill='#0072B2'><title>23.8 s</title></rect>
+<rect x='625.3' y='182.0' width='49.2' height='20' rx='3' fill='#56B4E9'><title>3.6 s</title></rect>
+<text x='682.4666666666667' y='197.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>27.4 s</text>
+<text x='288' y='237.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='normal'>CRIU container restore</text>
+<rect x='300.0' y='222.0' width='75.2' height='20' rx='3' fill='#0072B2'><title>5.5 s</title></rect>
+<text x='383.16666666666663' y='237.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>5.5 s to ready*</text>
+<text x='288' y='277.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='bold'>Firecracker snapshot restore</text>
+<rect x='300.0' y='262.0' width='1.5' height='20' rx='3' fill='#0072B2'><title>0.14 s</title></rect>
+<rect x='301.9' y='262.0' width='30.6' height='20' rx='3' fill='#56B4E9'><title>2.24 s</title></rect>
+<text x='340.5266666666667' y='277.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='bold'>2.4 s</text>
+<text x='288' y='317.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='bold'>Snapshot restore + task&#x27;s target &amp; token</text>
+<rect x='300.0' y='302.0' width='1.5' height='20' rx='3' fill='#0072B2'><title>0.12 s</title></rect>
+<rect x='301.6' y='302.0' width='17.1' height='20' rx='3' fill='#E69F00'><title>1.4 s</title></rect>
+<rect x='320.8' y='302.0' width='31.7' height='20' rx='3' fill='#56B4E9'><title>2.32 s</title></rect>
+<text x='360.47999999999996' y='317.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='bold'>3.8 s</text>
+<text x='16' y='386' font-size='11' fill='#59636e' text-anchor='start' font-weight='normal'>* CRIU: first request not measured; making each checkpoint takes about 93 s.</text>
+</svg>

@@ -272,3 +272,113 @@ included.
   warm-up isn't in the task's context. But the warm-up transcripts are in
   every clone's state directory and in the run's output, unless they are
   removed before the snapshot or excluded from what is collected.
+
+## P3: many clones from one snapshot (`node-001`)
+
+How the clones were run (`vm/clones.py`, P4's S1 snapshot):
+- **Starting together:** 1, 2, 4, 8 and 16 clones restored at the same
+  time, 3 repetitions per count (`p3/clones.jsonl`).
+- **Same guest network, separate namespaces:** every clone keeps the
+  snapshot's guest network (172.16.0.2 behind `tap0`) inside its own network
+  namespace. A veth pair and NAT reach its gateway and agent, and carry its
+  model traffic to the host.
+- **Own disk, shared memory file:** each clone has its own copy of the disk.
+  All map the same memory file, kept in the host's page cache.
+- **Task given as in P4:** clock, sandbox target, then its own token through
+  `secrets.reload`. Then two requests.
+
+The node has 8 cores and each clone has 2 vCPUs, so 8 clones give 16 vCPUs
+and 16 clones give 32.
+
+| Clones | Ready | Token applied | First answer (mean / max) | Second request | Firecracker RSS | PSS | Shared with other clones | Host memory per clone |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0.16 s | 2.02 s | 3.98 / 4.29 s | 1.57 s | 493 MiB | 493 MiB | 0 | 220 MiB |
+| 2 | 0.13 s | 1.94 s | 3.94 / 4.16 s | 1.52 s | 487 MiB | 349 MiB | 277 MiB | 192 MiB |
+| 4 | 0.13 s | 1.85 s | 4.04 / 4.41 s | 1.68 s | 486 MiB | 274 MiB | 284 MiB | 204 MiB |
+| 8 | 0.17 s | 1.74 s | 4.28 / 4.48 s | 1.94 s | 487 MiB | 239 MiB | 283 MiB | 203 MiB |
+| 16 | 0.28 s | 3.73 s | 8.82 / 9.77 s | 3.89 s | 487 MiB | 222 MiB | 283 MiB | 211 MiB |
+
+"Host memory per clone" is the growth in the host's used memory, page cache
+excluded, divided by the number of clones.
+
+- **Every clone worked:** 93 clones across 15 rounds, all 186 requests
+  answered.
+- **Ready time barely grows:** 0.13–0.28 s even with 16 clones started at
+  once.
+- **Clones are cheap in memory:**
+  - each clone adds about 200 MiB of private memory: the guest pages it
+    writes (`Private_Dirty`);
+  - about 283 MiB of each clone's resident memory is snapshot pages shared
+    through the page cache;
+  - 16 clones used 3.3 GiB in all, against 862 MiB for one fresh boot, so
+    16 booted VMs would need about 13.8 GiB.
+- **Up to 8 clones, latency holds:** first answers took 3.9–4.3 s. That is
+  16 vCPUs on 8 cores.
+- **At 16 clones, everything takes twice as long:** 8.8 s to the first
+  answer, with requests at 5.1 s and 3.9 s. The node is CPU-bound: each
+  clone uses about 6–7.5 CPU-seconds for its restore, its configuration and
+  two requests.
+- **A 9 s stall, found and fixed:** each namespace's tap must have the MAC
+  of the tap the snapshot was taken behind. The restored guest has that MAC
+  in its ARP cache, and with any other MAC it got no replies until the entry
+  expired, about 9 s. With the MAC copied, the stall is gone.
+
+### Clone safety: what every clone shares
+
+`p3/random.jsonl`: 4 clones, 2 rounds, read through the guest agent after the
+task's two requests.
+
+| Value | Distinct across 8 clones |
+| --- | --- |
+| Kernel: `boot_id`, `/proc/sys/kernel/random/uuid` | 8 (different) |
+| Gateway's chat completion ids (`chatcmpl_…`) | **1 (same in every clone)** |
+| Node `crypto.randomUUID()` | **1** |
+| Node `crypto.randomUUID({disableEntropyCache: true})` | **1** |
+| Node `crypto.randomBytes(16)` (OpenSSL's generator) | **1** |
+| Gateway device identity (`identity/device.json`) | **1** |
+
+- **The kernel is fine.** It gives every clone fresh randomness: the guest
+  kernel has VMGenID support, and Firecracker provides the device.
+- **User-space random state is copied, though:** Node's random-byte cache
+  and OpenSSL's generator are in the snapshot's memory, and nothing reseeds
+  them after a restore. Every clone, in every round, produced the same
+  "random" values.
+- **The consequences:**
+  - **Identifiers:** run, session and completion ids repeat across clones,
+    and so across the runs whose results ARIES collects.
+  - **Cryptography:** worse, the same OpenSSL state means the same TLS
+    client randoms and key shares, so clones open their TLS connections to
+    a real model provider with identical secrets.
+  - **Device identity:** every clone also has the same gateway device key
+    pair.
+- **The fix has to be one of these:**
+  - reseed user space after restore, which neither Node nor OpenSSL exposes
+    a hook for;
+  - snapshot before the gateway's process starts, which gives up the warm
+    start;
+  - restart only the parts that hold the state;
+  - or accept the risk with TLS terminated outside the VM.
+
+## CPU and memory of each start, measured alike
+
+Reruns that fill the gaps in one comparison: CPU-seconds until the harness is
+ready, and one instance's memory. All use replays or the fake model.
+
+| How the harness starts | CPU-s to ready | Memory | Source |
+| --- | --- | --- | --- |
+| Gateway pod with an ARIES run's configuration (Kubernetes, `node-002`) | 21.97 ± 0.29 | 693 MiB at ready | `p0-criu/criu-cgroup.tsv`, n=5 |
+| Fresh container (Docker, `node-004`) | 21.3 | 693 MiB at ready, 763 MiB after 3 requests (peak 775) | `p1/memory.jsonl`, n=5 |
+| CRIU restore of that pod | 1.40 ± 0.06 | 703 MiB at ready | `p0-criu/criu-cgroup.tsv`, n=5 |
+| Restore + target and token (agent, `secrets.reload`) | 0.11 at ready, 2.72 ± 0.13 when the token is in force | 481 MiB after 2 requests | `p4/inject-cpu.jsonl`, n=5 |
+
+- **Where the numbers come from:**
+  - Containers: the container's own cgroup (`cpu.stat`, `memory.current`,
+    `memory.peak`).
+  - Firecracker: its process, vCPU threads included, and its resident memory.
+- **CRIU's CPU:** the restored container's cgroup is new, so it counts only
+  what ran in the container after the restore began. CRIU's own work outside
+  the cgroup is not included.
+- **Restore with a token:** in this rerun, the token was in force 1.92 s
+  after the restore began and the first answer came at 3.99 s. P4 measured
+  1.52 s and 3.84 s; the agent's `secrets.reload` call took about 1.5 s here,
+  against 0.9 s in P4.

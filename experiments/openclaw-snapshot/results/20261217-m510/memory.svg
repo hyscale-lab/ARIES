@@ -1,0 +1,30 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='820' height='318' viewBox='0 0 820 318' font-family='-apple-system, Segoe UI, Helvetica, Arial, sans-serif'>
+<rect width='100%' height='100%' fill='#ffffff'/>
+<text x='16' y='28' font-size='17' fill='#1f2328' text-anchor='start' font-weight='bold'>Host memory per OpenClaw harness</text>
+<text x='16' y='50' font-size='13' fill='#59636e' text-anchor='start' font-weight='normal'>Fresh: memory of one harness. Clones: host memory each one adds. Lower is better.</text>
+<line x1='300.0' y1='86' x2='300.0' y2='252' stroke='#d1d9e0' stroke-width='1'/>
+<text x='300.0' y='270' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>0 MiB</text>
+<line x1='382.0' y1='86' x2='382.0' y2='252' stroke='#d1d9e0' stroke-width='1'/>
+<text x='382.0' y='270' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>200 MiB</text>
+<line x1='464.0' y1='86' x2='464.0' y2='252' stroke='#d1d9e0' stroke-width='1'/>
+<text x='464.0' y='270' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>400 MiB</text>
+<line x1='546.0' y1='86' x2='546.0' y2='252' stroke='#d1d9e0' stroke-width='1'/>
+<text x='546.0' y='270' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>600 MiB</text>
+<line x1='628.0' y1='86' x2='628.0' y2='252' stroke='#d1d9e0' stroke-width='1'/>
+<text x='628.0' y='270' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>800 MiB</text>
+<line x1='710.0' y1='86' x2='710.0' y2='252' stroke='#d1d9e0' stroke-width='1'/>
+<text x='710.0' y='270' font-size='11' fill='#59636e' text-anchor='middle' font-weight='normal'>1000 MiB</text>
+<text x='288' y='117.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='normal'>Fresh start via ARIES on Kubernetes</text>
+<rect x='300.0' y='102.0' width='298.1' height='20' rx='3' fill='#0072B2'><title>727 MiB</title></rect>
+<text x='606.0699999999999' y='117.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>727 MiB</text>
+<text x='288' y='157.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='normal'>Fresh Firecracker VM boot</text>
+<rect x='300.0' y='142.0' width='353.4' height='20' rx='3' fill='#0072B2'><title>862 MiB</title></rect>
+<text x='661.42' y='157.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>862 MiB</text>
+<text x='288' y='197.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='bold'>Snapshot clone (8 at once)</text>
+<rect x='300.0' y='182.0' width='83.2' height='20' rx='3' fill='#0072B2'><title>203 MiB</title></rect>
+<text x='391.23' y='197.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='bold'>203 MiB</text>
+<text x='288' y='237.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='bold'>Snapshot clone (16 at once)</text>
+<rect x='300.0' y='222.0' width='86.5' height='20' rx='3' fill='#0072B2'><title>211 MiB</title></rect>
+<text x='394.51' y='237.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='bold'>211 MiB</text>
+<text x='16' y='306' font-size='11' fill='#59636e' text-anchor='start' font-weight='normal'>Clones also share about 283 MiB of snapshot memory through the host&#x27;s page cache, counted once for all.</text>
+</svg>

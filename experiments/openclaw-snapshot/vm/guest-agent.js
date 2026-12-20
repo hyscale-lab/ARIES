@@ -12,11 +12,21 @@
 //   POST /clock  {"epoch_ms": <host time>}
 //                sets the guest's wall clock: a restored guest's clock still
 //                reads the time its snapshot was taken
+//   POST /reseed
+//                raises /dev/sysgenid's counter, so that snapshot-safe OpenSSL
+//                reseeds in every process; to be called first after a restore
 //   POST /secrets-reload  {"token": "<the gateway's current token>"}
 //                asks the running gateway to re-resolve its secret references
 //                (the secrets.reload RPC) through OpenClaw's own gateway
 //                client; with "cli": true, runs `openclaw secrets reload` as
 //                the gateway's user instead
+//   POST /read  {"paths": [...]}
+//                returns a few fixed files that should differ between clones
+//                (boot id, a kernel UUID, the gateway's device identity) and
+//                random values from this Node process
+//   POST /tls-hello  {"host": "<address>", "port": <port>}
+//                starts a TLS connection from this Node process, so the host
+//                can compare the clones' ClientHello messages
 //   GET  /ls?dir=<path under /home/node/.openclaw>
 //                lists files with sizes, for checks after a task
 // Every request must carry the agent token from the configuration drive
@@ -31,6 +41,8 @@ const PORT = 18800;
 const RUNTIME = "/run/aries";
 const STATE = "/home/node/.openclaw";
 const UID = 1000;
+const READABLE = new Set(["/proc/sys/kernel/random/boot_id", "/proc/sys/kernel/random/uuid",
+  "/home/node/.openclaw/identity/device.json"]);
 const token = fs.readFileSync("/aries/cfg/agent.token", "utf8").trim();
 
 // OpenClaw's gateway client reads configuration and state as the gateway's
@@ -143,10 +155,62 @@ http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/reseed") {
+    try {
+      return reply(res, 200, JSON.parse(execFileSync("/usr/local/sbin/sysgenid-bump", {encoding: "utf8"})));
+    } catch (error) {
+      return reply(res, 500, {error: String(error.message || error)});
+    }
+  }
   if (req.method === "POST" && url.pathname === "/secrets-reload") {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => secretsReload(body ? JSON.parse(body) : {}).then((result) => reply(res, 200, result)));
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/read") {
+    // For clone checks: a few files that should differ between clones, and
+    // a UUID from this (snapshotted) Node process.
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const files = {};
+      for (const p of JSON.parse(body).paths || []) {
+        if (!READABLE.has(p)) continue;
+        try {
+          files[p] = fs.readFileSync(p, "utf8");
+        } catch (error) {
+          files[p] = "";
+        }
+      }
+      const crypto = require("crypto");
+      // randomUUID() draws from Node's cache of random bytes; the other two
+      // come straight from OpenSSL's generator.
+      reply(res, 200, {files, node_uuid: crypto.randomUUID(),
+        node_uuid_uncached: crypto.randomUUID({disableEntropyCache: true}),
+        openssl_bytes: crypto.randomBytes(16).toString("hex"),
+        math_random: Math.random()});
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/tls-hello") {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const {host, port} = JSON.parse(body);
+      // The listener only reads the ClientHello and hangs up.
+      const socket = require("tls").connect({host, port, rejectUnauthorized: false, timeout: 10000});
+      let replied = false;
+      const done = (how) => {
+        if (replied) return;
+        replied = true;
+        socket.destroy();
+        reply(res, 200, {ended: String(how)});
+      };
+      socket.on("error", (error) => done(error.code || error.message));
+      socket.on("timeout", () => done("timeout"));
+      socket.on("close", () => done("closed"));
+    });
     return;
   }
   if (req.method === "GET" && url.pathname === "/ls") {
