@@ -36,7 +36,8 @@ and [lifecycle](architecture.md#task-lifecycle).
   identity at registration. Reject conflicting users and unsupported operations
   before dispatch. Keep the process attachment with the grant, not an observer.
   Drain output without observers and never replay it. Neither observer loss
-  nor revocation proves child exit. Confirm loss of guest control before evaluation.
+  nor revocation proves child exit. Confirm loss of guest control and disposal
+  of all grant watchers before evaluation. Transport loss proves neither.
 - Retain tool-operation deadlines and bounded evidence collection. Refuse new
   sandbox requests after audit failure, including SSH stream-local channels;
   evidence must distinguish retained and omitted input. Revocation

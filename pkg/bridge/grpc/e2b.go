@@ -33,11 +33,13 @@ type e2bService struct {
 	workers     sync.WaitGroup
 	mu          sync.Mutex
 	processes   map[*child]bool
+	watchMu     sync.Mutex
+	watchers    map[string]*watcher
 	unconfirmed bool
 }
 
 func (session *bridgeSession) registerE2B(grant *target.Borrowed, user target.GuestIdentity) {
-	s := &e2bService{session: session, grant: grant, user: user, processes: make(map[*child]bool)}
+	s := &e2bService{session: session, grant: grant, user: user, processes: make(map[*child]bool), watchers: make(map[string]*watcher)}
 	session.e2b = s
 	process.RegisterProcessServer(session.server, s)
 	filesystem.RegisterFilesystemServer(session.server, s)
@@ -172,47 +174,11 @@ func (s *e2bService) CloseStdin(ctx context.Context, _ *process.CloseStdinReques
 	return nil, s.unsupported(ctx, "")
 }
 
-func (s *e2bService) Stat(ctx context.Context, req *filesystem.StatRequest) (*filesystem.StatResponse, error) {
-	return nil, s.unsupported(ctx, "", req.Path)
-}
-
-func (s *e2bService) MakeDir(ctx context.Context, req *filesystem.MakeDirRequest) (*filesystem.MakeDirResponse, error) {
-	return nil, s.unsupported(ctx, "", req.Path)
-}
-
-func (s *e2bService) Move(ctx context.Context, req *filesystem.MoveRequest) (*filesystem.MoveResponse, error) {
-	return nil, s.unsupported(ctx, "", req.Source, req.Destination)
-}
-
-func (s *e2bService) ListDir(ctx context.Context, req *filesystem.ListDirRequest) (*filesystem.ListDirResponse, error) {
-	return nil, s.unsupported(ctx, "", req.Path)
-}
-
-func (s *e2bService) Remove(ctx context.Context, req *filesystem.RemoveRequest) (*filesystem.RemoveResponse, error) {
-	return nil, s.unsupported(ctx, "", req.Path)
-}
-
 func watchMode(recursive bool) string {
 	if recursive {
 		return "recursive"
 	}
 	return ""
-}
-
-func (s *e2bService) WatchDir(req *filesystem.WatchDirRequest, stream filesystem.Filesystem_WatchDirServer) error {
-	return s.unsupported(stream.Context(), watchMode(req.Recursive), req.Path)
-}
-
-func (s *e2bService) CreateWatcher(ctx context.Context, req *filesystem.CreateWatcherRequest) (*filesystem.CreateWatcherResponse, error) {
-	return nil, s.unsupported(ctx, watchMode(req.Recursive), req.Path)
-}
-
-func (s *e2bService) GetWatcherEvents(ctx context.Context, _ *filesystem.GetWatcherEventsRequest) (*filesystem.GetWatcherEventsResponse, error) {
-	return nil, s.unsupported(ctx, "")
-}
-
-func (s *e2bService) RemoveWatcher(ctx context.Context, _ *filesystem.RemoveWatcherRequest) (*filesystem.RemoveWatcherResponse, error) {
-	return nil, s.unsupported(ctx, "")
 }
 
 func (s *e2bService) ReadFile(req *transfer.RangeReadRequest, stream transfer.FileTransfer_ReadFileServer) error {

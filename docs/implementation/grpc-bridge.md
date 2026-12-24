@@ -24,7 +24,8 @@ The [grant listener](../../pkg/bridge/grpc/e2b.go) also registers `process.Proce
 `filesystem.Filesystem` and `aries.sandbox.v1.FileTransfer`. The control listener
 does not. Hermes still uses `aries.sandbox.v1.Sandbox`.
 
-Docker supports `Start` with pipes, `List` and `Connect`. Other operations,
+Docker supports `Start` with pipes, `List`, `Connect` and the
+[filesystem service](#docker-filesystem). Other operations,
 including PTY and input control, are not available. Kubernetes does not
 support these new services yet. The bridge rejects unsupported operations
 before dispatch with `UNIMPLEMENTED` and `google.rpc.ErrorInfo` reason `UNSUPPORTED`.
@@ -58,7 +59,7 @@ Closing a connection does not confirm that a guest process exited.
 ### Docker process lifetime
 
 The [process service](../../pkg/bridge/grpc/process.go) keeps one Docker
-attachment per command. The first launch stages the static
+attachment per command. The first process or filesystem operation stages the static
 [guest executable](../../cmd/aries-guest/main.go) from the bridge image
 at a random root-owned path directly below `/`. The sandbox must allow
 upload and execution there. The grant owns one bounded upload. Canceling
@@ -96,6 +97,45 @@ wait for the child. The bridge removes the staged file with `/bin/rm`
 as root and verifies absence. An ambiguous launch is not retried. If
 the attachment fails without an exit or release confirmation, the bridge
 cannot confirm revocation. Evaluation must not start.
+
+### Docker filesystem
+
+The [filesystem service](../../pkg/bridge/grpc/filesystem.go) runs the
+[guest helper](../../internal/guestfs/files_linux.go) as the grant user.
+It sees the live sandbox, including mounted paths. Absolute paths stay
+absolute. Relative paths and `~/` use the verified home. Another user's
+home prefix is invalid. The helper resolves links in the sandbox.
+
+- `Stat` returns the entry's size, modification time, permission string
+  and ownership. It reports names when available and numeric IDs otherwise.
+  A link has its own identity and takes its type and mode from its target.
+  A dangling link has unspecified type. Extended attributes under `user.e2b.`
+  supply optional metadata without the prefix.
+- `MakeDir` creates parents. It reports `ALREADY_EXISTS` for an existing
+  directory and `INVALID_ARGUMENT` for a file. `ListDir` excludes the root.
+  Depth zero means one level. The walk follows a root link but does not
+  descend through links below it.
+- `Move` creates destination parents before the rename, even if the source
+  is missing. `Remove` removes a tree and succeeds if it is already absent.
+
+The [watch methods](../../pkg/bridge/grpc/watch.go) use Linux `inotify`.
+`WatchDir` sends `start` only after installation, then relative names and
+idle keepalives. Cancellation stops only that stream's watcher. `CreateWatcher`
+returns a grant-local ID after installation. Its watcher outlives that RPC.
+`GetWatcherEvents` drains the queue without replay. A terminal error, including
+kernel queue overflow, takes priority over queued events. `RemoveWatcher`
+invalidates the ID. Unknown IDs return `NOT_FOUND`.
+
+Recursive watches cover existing directories and add new subtrees as the
+helper receives notifications. A change before installation can be missed.
+Entry data is optional and can be absent after a concurrent change. The
+helper rejects detected network mounts by default. Allowing them does not
+guarantee delivery.
+
+On release the bridge closes input to each watcher and drains its output.
+It must receive confirmation that the descriptor closed and verify a successful
+helper exit. A lost attachment alone cannot confirm disposal. Unconfirmed
+disposal blocks evaluation.
 
 ## Origin
 

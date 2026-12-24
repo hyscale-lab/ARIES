@@ -132,7 +132,8 @@ harness an endpoint with that transport as its protocol
   share the listener and reject unsupported operations before dispatch.
   On Docker the grant owns each process attachment. Ending an observer
   does not release that attachment. Release must confirm that the guest
-  parent can only drain output and wait for exit. See
+  parent can only drain output and wait for exit. The grant also owns each
+  filesystem watcher. Release must confirm disposal of every watcher. See
   [gRPC bridge](../implementation/grpc-bridge.md) and
   [Hermes over gRPC](../implementation/harnesses.md#hermes-over-grpc). For the
   E2B origin of its typed calls and a comparison, see

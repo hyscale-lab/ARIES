@@ -50,7 +50,8 @@ guides above.
 ## Current limitations
 
 - The [gRPC grant services](implementation/grpc-bridge.md#grant-services)
-  support `Start` with pipes, `List` and `Connect` on Docker only.
+  support `Start` with pipes, `List`, `Connect` and the
+  [filesystem operations](implementation/grpc-bridge.md#docker-filesystem) on Docker only.
   Hermes still uses the separate `Sandbox` service.
 - Each bridge type supports its corresponding harness: OpenClaw uses
   `openclaw-ssh`, Codex uses `codex-ssh` (Docker only), and Hermes uses `hermes-ssh` or `hermes-grpc`. Crossed pairs
@@ -121,7 +122,7 @@ transports are unauthenticated; one service host key is retained for the SSH han
 
 The [gRPC grant listener](implementation/grpc-bridge.md#grant-services)
 registers the E2B process and filesystem services and an ARIES file transfer
-service. All their operations are unsupported. Harness tool traffic still
+service. The transfer service is not available yet. Harness tool traffic still
 uses SSH or the ARIES `Sandbox` service. The separate control API
 registers, looks up and releases borrowed sandbox access.
 

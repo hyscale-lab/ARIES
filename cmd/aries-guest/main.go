@@ -12,13 +12,24 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hyscale-lab/aries/internal/guestfs"
 	"github.com/hyscale-lab/aries/internal/guestprocess"
 	"golang.org/x/sys/unix"
 )
 
 func main() {
 	const commandArgs = 2
-	if len(os.Args) != commandArgs || os.Args[1] != "process" {
+	if len(os.Args) != commandArgs {
+		os.Exit(1)
+	}
+	switch os.Args[1] {
+	case "filesystem":
+		if err := guestfs.Run(os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	case "process":
+	default:
 		os.Exit(1)
 	}
 	var launch guestprocess.Launch
