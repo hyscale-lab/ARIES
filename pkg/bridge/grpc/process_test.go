@@ -391,15 +391,23 @@ func TestProcessReusedSelectors(t *testing.T) {
 }
 
 func TestProcessLostAttachment(t *testing.T) {
-	for _, phase := range []string{"dispatch", "running"} {
+	for _, phase := range []string{"dispatch", "running", "signal"} {
 		t.Run(phase, func(t *testing.T) {
 			var attempts atomic.Int32
+			var signal atomic.Int32
 			b := &processBackend{run: func(ctx context.Context, launch guestprocess.Launch, in io.Reader, out *json.Encoder) error {
 				attempts.Add(1)
-				if phase == "running" {
+				if phase != "dispatch" {
 					if err := out.Encode(guestprocess.Event{PID: fixturePID}); err != nil {
 						return err
 					}
+				}
+				if phase == "signal" {
+					var c guestprocess.Control
+					if err := json.NewDecoder(in).Decode(&c); err != nil {
+						return err
+					}
+					signal.Store(int32(c.Signal))
 				}
 				return io.ErrUnexpectedEOF
 			}}
@@ -410,9 +418,16 @@ func TestProcessLostAttachment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if phase == "running" {
+			if phase != "dispatch" {
 				if e, err := a.Recv(); err != nil || e.GetEvent().GetStart() == nil {
 					t.Fatal(e, err)
+				}
+			}
+			if phase == "signal" {
+				const sig = pb.Signal_SIGNAL_SIGTERM
+				sel := &pb.ProcessSelector{Selector: &pb.ProcessSelector_Pid{Pid: fixturePID}}
+				if _, err := client.SendSignal(ctx, &pb.SendSignalRequest{Process: sel, Signal: sig}); status.Code(err) != codes.Unavailable || signal.Load() != int32(sig) {
+					t.Fatal(signal.Load(), err)
 				}
 			}
 			if _, err := a.Recv(); status.Code(err) != codes.Unavailable {
@@ -429,6 +444,80 @@ func TestProcessLostAttachment(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProcessCanceledInput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), defaultBridgeCleanup)
+	defer cancel()
+	writing, interrupt := context.WithCancel(ctx)
+	defer interrupt()
+	const first, second = "private first", "private second"
+	canceled := make(chan struct{})
+	b := &processBackend{run: func(ctx context.Context, _ guestprocess.Launch, in io.Reader, out *json.Encoder) error {
+		if err := out.Encode(guestprocess.Event{PID: fixturePID}); err != nil {
+			return err
+		}
+		decoder := json.NewDecoder(in)
+		for _, text := range []string{first, second} {
+			var c guestprocess.Control
+			if err := decoder.Decode(&c); err != nil {
+				return err
+			}
+			if string(c.Data) != text {
+				return errors.New("unexpected control")
+			}
+			if text == first {
+				interrupt()
+				select {
+				case <-canceled:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			if err := out.Encode(guestprocess.Event{Ack: &guestprocess.Ack{Input: true, Failed: text == first}}); err != nil {
+				return err
+			}
+		}
+		return out.Encode(guestprocess.Event{End: &guestprocess.Exit{Exited: true}})
+	}}
+	m, _, client, ep := processBridge(t, b)
+	defer stop(t, m)
+	stream, err := client.Start(ctx, &pb.StartRequest{Process: &pb.ProcessConfig{Cmd: "task"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, err := stream.Recv(); err != nil || e.GetEvent().GetStart().GetPid() != fixturePID {
+		t.Fatal(e, err)
+	}
+	send := func(ctx context.Context, text string) error {
+		sel := &pb.ProcessSelector{Selector: &pb.ProcessSelector_Pid{Pid: fixturePID}}
+		_, err := client.SendInput(ctx, &pb.SendInputRequest{Process: sel, Input: &pb.ProcessInput{Input: &pb.ProcessInput_Stdin{Stdin: []byte(text)}}})
+		return err
+	}
+	err = send(writing, first)
+	close(canceled)
+	if status.Code(err) != codes.Canceled {
+		t.Fatal(err)
+	}
+	if err := send(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := stream.Recv(); err != nil || !e.GetEvent().GetEnd().GetExited() {
+		t.Fatal(e, err)
+	}
+	stop(t, m)
+	var count int
+	for _, r := range readToolCalls(t, ep.LogPaths[0]) {
+		if r["operation_class"] == "SendInput" {
+			count += int(r["stdin_bytes"].(float64))
+			if r["stdin"] != "" || r["stdin_encoding"] != "omitted" {
+				t.Fatal(r)
+			}
+		}
+	}
+	if count != len(first)+len(second) {
+		t.Fatal(count)
 	}
 }
 

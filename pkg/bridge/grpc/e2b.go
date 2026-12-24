@@ -64,10 +64,6 @@ func (s *e2bService) matchesUser(ctx context.Context) bool {
 	return err == nil && ok && name != "" && (name == s.user.UID || name == s.user.Name)
 }
 
-func (s *e2bService) unsupported(ctx context.Context, mode string, paths ...string) (outcome error) {
-	return s.call(ctx, mode, paths, nil)
-}
-
 func (s *e2bService) call(ctx context.Context, mode string, paths []string, serve func(context.Context, *toolCallRecord) error) (outcome error) {
 	method, _ := grpc.Method(ctx)
 	operation := path.Base(method)
@@ -141,37 +137,6 @@ func unsupportedStatus(backend, operation, mode string) error {
 		return status.Error(codes.Internal, "cannot encode unsupported operation")
 	}
 	return st.Err()
-}
-
-func (s *e2bService) Update(ctx context.Context, req *process.UpdateRequest) (*process.UpdateResponse, error) {
-	mode := "noop"
-	if req.Pty != nil {
-		mode = "pty"
-	}
-	return nil, s.unsupported(ctx, mode)
-}
-
-func (s *e2bService) StreamInput(stream process.Process_StreamInputServer) error {
-	return s.unsupported(stream.Context(), "")
-}
-
-func (s *e2bService) SendInput(ctx context.Context, req *process.SendInputRequest) (*process.SendInputResponse, error) {
-	var mode string
-	switch req.GetInput().GetInput().(type) {
-	case *process.ProcessInput_Pty:
-		mode = "pty"
-	case *process.ProcessInput_Stdin:
-		mode = "pipes"
-	}
-	return nil, s.unsupported(ctx, mode)
-}
-
-func (s *e2bService) SendSignal(ctx context.Context, _ *process.SendSignalRequest) (*process.SendSignalResponse, error) {
-	return nil, s.unsupported(ctx, "")
-}
-
-func (s *e2bService) CloseStdin(ctx context.Context, _ *process.CloseStdinRequest) (*process.CloseStdinResponse, error) {
-	return nil, s.unsupported(ctx, "")
 }
 
 func watchMode(recursive bool) string {

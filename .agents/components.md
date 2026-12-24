@@ -35,9 +35,10 @@ and [lifecycle](architecture.md#task-lifecycle).
   and their resources on one grant, never on the control listener. Bind guest
   identity at registration. Reject conflicting users and unsupported operations
   before dispatch. Keep the process attachment with the grant, not an observer.
-  Drain output without observers and never replay it. Neither observer loss
-  nor revocation proves child exit. Confirm loss of guest control and disposal
-  of all grant watchers before evaluation. Transport loss proves neither.
+  Drain output without observers and never replay it. Signal only the selected
+  child through its stable handle. Do not retry an ambiguous launch or signal.
+  Only an observed exit proves child termination. Confirm loss of guest control
+  and disposal of all grant watchers before evaluation. Transport loss proves neither.
 - Publish typed transfers atomically per file. Discard unfinished stages on
   cancellation. A lost reply does not prove that publication failed.
 - Retain tool-operation deadlines and bounded evidence collection. Refuse new

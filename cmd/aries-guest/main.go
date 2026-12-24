@@ -60,10 +60,17 @@ func (out *events) send(event guestprocess.Event) {
 type output struct {
 	events *events
 	stderr bool
+	pty    bool
 }
 
+const terminalChunk = 16 << 10
+
 func (w output) Write(p []byte) (int, error) {
-	if w.stderr {
+	if w.pty {
+		for offset := 0; offset < len(p); offset += terminalChunk {
+			w.events.send(guestprocess.Event{PTY: p[offset:min(offset+terminalChunk, len(p))]})
+		}
+	} else if w.stderr {
 		w.events.send(guestprocess.Event{Stderr: p})
 	} else {
 		w.events.send(guestprocess.Event{Stdout: p})
@@ -75,11 +82,18 @@ func (w output) Write(p []byte) (int, error) {
 // Only this reader consumes the remaining bytes, even if a descendant writes more.
 func (w output) forward(r *os.File) error {
 	_, err := io.Copy(w, r)
+	// Linux returns EIO when the last terminal slave closes.
+	if w.pty && errors.Is(err, unix.EIO) {
+		return nil
+	}
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		return err
 	}
 	if err := r.SetReadDeadline(time.Time{}); err != nil {
 		return err
+	}
+	if w.pty {
+		return w.terminalTail(r)
 	}
 	pending, err := unix.IoctlGetInt(int(r.Fd()), unix.TIOCINQ)
 	if err != nil {
@@ -101,25 +115,49 @@ func run(launch guestprocess.Launch, out *events) error {
 		// With a nil environment, os/exec replaces PWD with cmd.Dir.
 		cmd.Env = os.Environ()
 	}
-	stdout, writeOut, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	defer stdout.Close()
-	defer writeOut.Close()
-	stderr, writeErr, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	defer stderr.Close()
-	defer writeErr.Close()
-	cmd.Stdout, cmd.Stderr = writeOut, writeErr
+	pidfd := -1
+	cmd.SysProcAttr = &syscall.SysProcAttr{PidFD: &pidfd}
 	var stdin io.WriteCloser
-	if launch.Stdin {
+	var outputs []*os.File
+	var writeOut, writeErr *os.File
+	var master *os.File
+	if launch.PTY != nil {
 		var err error
-		stdin, err = cmd.StdinPipe()
+		master, err = os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
 		if err != nil {
 			return err
+		}
+		defer master.Close()
+		writeOut, err = terminal(master, launch.PTY)
+		if err != nil {
+			return err
+		}
+		defer writeOut.Close()
+		cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty = true, true
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = writeOut, writeOut, writeOut
+		stdin, outputs = master, []*os.File{master}
+	} else {
+		var stdout, stderr *os.File
+		var err error
+		stdout, writeOut, err = os.Pipe()
+		if err != nil {
+			return err
+		}
+		defer stdout.Close()
+		defer writeOut.Close()
+		stderr, writeErr, err = os.Pipe()
+		if err != nil {
+			return err
+		}
+		defer stderr.Close()
+		defer writeErr.Close()
+		cmd.Stdout, cmd.Stderr = writeOut, writeErr
+		outputs = []*os.File{stdout, stderr}
+		if launch.Stdin {
+			stdin, err = cmd.StdinPipe()
+			if err != nil {
+				return err
+			}
 		}
 	}
 	// Hold both pipe readers until the child has passed exec.
@@ -127,32 +165,69 @@ func run(launch guestprocess.Launch, out *events) error {
 		return err
 	}
 	writeOut.Close()
-	writeErr.Close()
+	if writeErr != nil {
+		writeErr.Close()
+	}
 	signal.Ignore(syscall.SIGPIPE)
+	// Neither output nor a control acknowledgement can delay the child timer.
+	var timer *time.Timer
+	var timeout chan struct{}
+	if launch.Timeout > 0 {
+		timeout = make(chan struct{})
+		timer = time.AfterFunc(launch.Timeout, func() {
+			defer close(timeout)
+			_ = cmd.Process.Kill()
+		})
+	}
 	out.send(guestprocess.Event{PID: cmd.Process.Pid})
 	var drains sync.WaitGroup
 	defer drains.Wait()
-	outputs := []*os.File{stdout, stderr}
 	forwarded := make(chan error, len(outputs))
-	for _, r := range outputs {
+	for i, r := range outputs {
 		drains.Go(func() {
-			forwarded <- (output{events: out, stderr: r == stderr}).forward(r)
+			forwarded <- (output{events: out, stderr: i != 0, pty: master != nil}).forward(r)
 			// A descendant may keep writing after the terminal event.
 			_, _ = io.Copy(io.Discard, r)
 		})
 	}
 
-	var deadline <-chan time.Time
-	if launch.Timeout > 0 {
-		timer := time.NewTimer(launch.Timeout)
-		defer timer.Stop()
-		deadline = timer.C
-	}
-	lost := make(chan struct{})
+	controls := make(chan guestprocess.Control)
+	stop := make(chan struct{})
+	defer close(stop)
 	go func() {
-		_, _ = io.Copy(io.Discard, os.Stdin)
-		close(lost)
+		defer close(controls)
+		decoder := json.NewDecoder(os.Stdin)
+		for {
+			var c guestprocess.Control
+			if decoder.Decode(&c) != nil {
+				return
+			}
+			select {
+			case controls <- c:
+			case <-stop:
+				return
+			}
+		}
 	}()
+	var writes sync.WaitGroup
+	release := func() error {
+		if timer != nil && !timer.Stop() {
+			<-timeout
+		}
+		_ = unix.Close(pidfd)
+		var err error
+		if master != nil {
+			// Stop writes without hanging up the terminal. The parent still drains it.
+			err = master.SetWriteDeadline(time.Now())
+		} else if stdin != nil {
+			err = stdin.Close()
+			if errors.Is(err, os.ErrClosed) {
+				err = nil
+			}
+		}
+		writes.Wait()
+		return err
+	}
 	done := make(chan error, 1)
 	go func() {
 		waitErr := cmd.Wait()
@@ -168,9 +243,10 @@ func run(launch guestprocess.Launch, out *events) error {
 	}()
 	for {
 		select {
-		case <-deadline:
-			_ = cmd.Process.Kill()
-		case err = <-done:
+		case err := <-done:
+			if releaseErr := release(); releaseErr != nil {
+				return releaseErr
+			}
 			end := &guestprocess.Exit{Exited: cmd.ProcessState.Exited(), Code: cmd.ProcessState.ExitCode(), Status: cmd.ProcessState.String()}
 			if err != nil {
 				message := err.Error()
@@ -178,11 +254,35 @@ func run(launch guestprocess.Launch, out *events) error {
 			}
 			out.send(guestprocess.Event{End: end})
 			return nil
-		case <-lost:
-			if stdin != nil {
-				if err := stdin.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-					return err
+		case c, ok := <-controls:
+			if ok {
+				switch {
+				case c.Resize != nil:
+					err := resize(master, c.Resize)
+					out.send(guestprocess.Event{Ack: &guestprocess.Ack{Failed: err != nil}})
+				case c.Signal != 0:
+					err := unix.PidfdSendSignal(pidfd, syscall.Signal(c.Signal), nil, 0)
+					out.send(guestprocess.Event{Ack: &guestprocess.Ack{Failed: err != nil}})
+				case c.Close:
+					var err error
+					if stdin != nil {
+						err = stdin.Close()
+						stdin = nil
+					}
+					out.send(guestprocess.Event{Ack: &guestprocess.Ack{Failed: err != nil && !errors.Is(err, os.ErrClosed)}})
+				case stdin == nil:
+					out.send(guestprocess.Event{Ack: &guestprocess.Ack{Input: true, Closed: true}})
+				default:
+					writer := stdin
+					writes.Go(func() {
+						_, err := writer.Write(c.Data)
+						out.send(guestprocess.Event{Ack: &guestprocess.Ack{Input: true, Closed: errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed), Failed: err != nil}})
+					})
 				}
+				continue
+			}
+			if err := release(); err != nil {
+				return err
 			}
 			out.send(guestprocess.Event{Released: true})
 			<-done

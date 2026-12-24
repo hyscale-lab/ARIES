@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"math"
 	"strconv"
@@ -18,6 +19,9 @@ import (
 )
 
 type child struct {
+	pty                      bool
+	send                     *io.PipeWriter
+	input, commands          chan chan error
 	info                     *pb.ProcessInfo
 	stdoutBytes, stderrBytes int64
 	observers                map[chan *pb.ProcessEvent]context.Context
@@ -51,26 +55,7 @@ func (s *e2bService) Connect(req *pb.ConnectRequest, stream pb.Process_ConnectSe
 		}
 		events := make(chan *pb.ProcessEvent)
 		s.mu.Lock()
-		var found *child
-		for p := range s.processes {
-			if p.end != nil && !time.Now().Before(p.until) {
-				continue
-			}
-			switch selector := req.Process.Selector.(type) {
-			case *pb.ProcessSelector_Pid:
-				if selector.Pid != p.info.Pid || p.reusedPID {
-					continue
-				}
-			case *pb.ProcessSelector_Tag:
-				if p.info.Tag == nil || selector.Tag != *p.info.Tag || p.end != nil && p.reusedTag {
-					continue
-				}
-			}
-			found = p
-			if p.end == nil {
-				break
-			}
-		}
+		found := s.lookup(req.Process, true)
 		if found != nil {
 			found.observers[events] = ctx
 			r.PID = found.info.Pid
@@ -84,19 +69,48 @@ func (s *e2bService) Connect(req *pb.ConnectRequest, stream pb.Process_ConnectSe
 	})
 }
 
+// The caller holds s.mu. Only Connect can select a retained exit.
+func (s *e2bService) lookup(sel *pb.ProcessSelector, retained bool) *child {
+	var found *child
+	for p := range s.processes {
+		if p.end != nil && (!retained || !time.Now().Before(p.until)) {
+			continue
+		}
+		switch selector := sel.Selector.(type) {
+		case *pb.ProcessSelector_Pid:
+			if selector.Pid != p.info.Pid || p.reusedPID {
+				continue
+			}
+		case *pb.ProcessSelector_Tag:
+			if p.info.Tag == nil || selector.Tag != *p.info.Tag || p.end != nil && p.reusedTag {
+				continue
+			}
+		}
+		found = p
+		if p.end == nil {
+			break
+		}
+	}
+	return found
+}
+
 func (s *e2bService) Start(req *pb.StartRequest, stream pb.Process_StartServer) error {
+	mode := "pipes"
 	if req.Pty != nil {
-		return s.unsupported(stream.Context(), "pty")
+		mode = "pty"
 	}
 	var paths []string
 	if dir := req.Process.GetCwd(); dir != "" {
 		paths = []string{dir}
 	}
-	return s.call(stream.Context(), "pipes", paths, func(ctx context.Context, r *toolCallRecord) error {
+	return s.call(stream.Context(), mode, paths, func(ctx context.Context, r *toolCallRecord) error {
 		if req.Process.GetCmd() == "" || strings.ContainsRune(req.Process.Cmd, 0) {
 			return status.Error(codes.InvalidArgument, "missing executable")
 		}
 		launch := guestprocess.Launch{Cmd: req.Process.Cmd, Args: req.Process.Args, Env: req.Process.Envs, Dir: s.grant.Workdir(), Stdin: req.Stdin == nil || *req.Stdin}
+		if req.Pty != nil {
+			launch.PTY = terminalSize(req.Pty)
+		}
 		if dir := req.Process.GetCwd(); dir != "" {
 			var ok bool
 			if launch.Dir, ok = s.user.ResolvePath(dir); !ok {

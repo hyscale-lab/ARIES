@@ -160,6 +160,17 @@ func (f *managedFixture) newSession(t *testing.T, index string) *managedSession 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A failed start or binding check leaves no session for the caller to stop.
+	var ready bool
+	defer func() {
+		if !ready {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := bridge.Stop(ctx); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
 	endpoint, err := bridge.Start(f.ctx, live)
 	if err != nil {
 		t.Fatal(err)
@@ -180,6 +191,7 @@ func (f *managedFixture) newSession(t *testing.T, index string) *managedSession 
 	if json.Unmarshal(data, &record) != nil || record.RuntimeID != f.service.RuntimeID() || record.SandboxID != d.SandboxID || record.TargetRuntimeID != sandbox.ContainerID() {
 		t.Fatalf("wrong session binding %s", data)
 	}
+	ready = true
 	return &managedSession{sandbox: sandbox, session: bridge, endpoint: endpoint, root: root, id: d.SandboxID}
 }
 func (f *managedFixture) wire(script string) string {

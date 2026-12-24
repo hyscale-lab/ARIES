@@ -71,6 +71,9 @@ func (s *e2bService) attach(admitted context.Context, p *child, launch guestproc
 	ctx, disconnect := context.WithCancel(context.WithoutCancel(admitted))
 	defer disconnect()
 	in, send := io.Pipe()
+	p.send, p.input = send, make(chan chan error, 1)
+	p.commands = make(chan chan error, 1)
+	p.pty = launch.PTY != nil
 	receive, out := io.Pipe()
 	done := make(chan struct{})
 	go func() {
@@ -111,16 +114,23 @@ func (s *e2bService) attach(admitted context.Context, p *child, launch guestproc
 			s.publish(p, startEvent(uint32(event.PID)))
 		case p.info.Pid == 0:
 			goto lost
+		case event.Ack != nil:
+			if !p.ack(event.Ack) {
+				goto lost
+			}
 		case event.Released && admitted.Err() != nil:
 			return nil, status.Error(codes.Unavailable, "session revoked")
 		case event.End != nil:
 			end := event.End
 			return &pb.ProcessEvent{Event: &pb.ProcessEvent_End{End: &pb.ProcessEvent_EndEvent{ExitCode: int32(end.Code), Exited: end.Exited, Status: end.Status, Error: end.Error}}}, nil
-		case event.Stdout != nil || event.Stderr != nil:
+		case event.Stdout != nil || event.Stderr != nil || event.PTY != nil:
 			p.stdoutBytes += int64(len(event.Stdout))
 			p.stderrBytes += int64(len(event.Stderr))
 			data := &pb.ProcessEvent_DataEvent{}
-			if event.Stdout != nil {
+			if event.PTY != nil {
+				p.stdoutBytes += int64(len(event.PTY))
+				data.Output = &pb.ProcessEvent_DataEvent_Pty{Pty: event.PTY}
+			} else if event.Stdout != nil {
 				data.Output = &pb.ProcessEvent_DataEvent_Stdout{Stdout: event.Stdout}
 			} else {
 				data.Output = &pb.ProcessEvent_DataEvent_Stderr{Stderr: event.Stderr}
