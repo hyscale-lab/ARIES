@@ -1,0 +1,3 @@
+# Keep the exact upstream file bytes in Git.
+process/process.proto -text whitespace=-blank-at-eol
+filesystem/filesystem.proto -text

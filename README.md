@@ -208,5 +208,7 @@ the issue tracker so the discussion remains available to the community.
 ## License
 
 ARIES code base is licensed under the [MIT License](LICENSE-CODE).
+The [E2B schemas](pkg/bridge/grpc/e2b/README.md) and their derived files use the
+[Apache License 2.0](pkg/bridge/grpc/e2b/LICENSE).
 
 The trace from Ant Group is under the [CC-BY-4.0](LICENSE).

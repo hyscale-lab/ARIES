@@ -48,6 +48,10 @@ PROTOC_GEN_GO_GRPC_VERSION := v1.5.1
 GRPCIO_TOOLS_VERSION := 1.81.1
 PROTOBUF_PYTHON_VERSION := 6.33.5
 PROTO_PYTHON := $(CURDIR)/.cache/protobuf/python/bin/python
+E2B_PROTO_DIR := pkg/bridge/grpc/e2b
+E2B_UPSTREAM_PROTOS := process/process.proto filesystem/filesystem.proto
+# Set Go imports without changing the pinned E2B sources.
+E2B_GO_IMPORTS := $(foreach path,$(E2B_UPSTREAM_PROTOS),M$(path)=github.com/hyscale-lab/aries/$(E2B_PROTO_DIR)/$(patsubst %/,%,$(dir $(path))))
 .PHONY: proto-tools proto
 proto-tools:
 	mkdir -p .cache/protobuf
@@ -64,6 +68,10 @@ proto:
 	test "$$($(CURDIR)/.cache/protobuf/bin/protoc-gen-go-grpc --version)" = 'protoc-gen-go-grpc $(patsubst v%,%,$(PROTOC_GEN_GO_GRPC_VERSION))'
 	test "$$($(PROTOC) --version)" = 'libprotoc $(PROTOC_VERSION)'
 	PATH=$(CURDIR)/.cache/protobuf/bin:$$PATH $(PROTOC) --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=paths=source_relative pkg/bridge/control/v1/control.proto pkg/bridge/grpc/v1/sandbox.proto
+	PATH=$(CURDIR)/.cache/protobuf/bin:$$PATH $(PROTOC) -I $(E2B_PROTO_DIR) \
+		--go_out=$(E2B_PROTO_DIR) --go_opt=paths=source_relative $(addprefix --go_opt=,$(E2B_GO_IMPORTS)) \
+		--go-grpc_out=$(E2B_PROTO_DIR) --go-grpc_opt=paths=source_relative $(addprefix --go-grpc_opt=,$(E2B_GO_IMPORTS)) \
+		$(E2B_UPSTREAM_PROTOS) transfer/transfer.proto
 	test "$$($(PROTO_PYTHON) -c 'from importlib.metadata import version; print(version("grpcio-tools"))')" = '$(GRPCIO_TOOLS_VERSION)'
 	test "$$($(PROTO_PYTHON) -c 'from importlib.metadata import version; print(version("grpcio"))')" = '$(GRPCIO_TOOLS_VERSION)'
 	test "$$($(PROTO_PYTHON) -c 'from importlib.metadata import version; print(version("protobuf"))')" = '$(PROTOBUF_PYTHON_VERSION)'

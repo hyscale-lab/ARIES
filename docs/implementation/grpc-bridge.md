@@ -397,6 +397,11 @@ column is this transport.
 
 ## Tests
 
+The [E2B schema tests](../../pkg/bridge/grpc/e2b/README.md) check the pinned
+process and filesystem descriptors and the separate ARIES transfer service.
+They call all 20 RPC paths on a local fixture. The three services have bindings,
+but the production bridge does not yet serve them.
+
 [Server tests](../../pkg/bridge/grpc/bridge_test.go),
 [file tests](../../pkg/bridge/grpc/files_test.go) use a fake executor.
 The [plugin checks](../../pkg/harness/hermes/testdata/plugin_check.py) use a
