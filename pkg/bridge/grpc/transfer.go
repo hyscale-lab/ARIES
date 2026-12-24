@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -135,7 +136,7 @@ type transferPipe struct {
 	ctx                context.Context
 	backend, operation string
 	send               *io.PipeWriter
-	receive            *json.Decoder
+	receive            *bufio.Reader
 	sent, pending      bool
 }
 
@@ -186,7 +187,8 @@ func (s *e2bService) transfer(ctx context.Context, operation string, run func(*t
 	go func() {
 		err := s.runGuest(guest, filesystemMode, in, out)
 		in.Close()
-		out.CloseWithError(err)
+		// Report guest exit separately from EOF in an incomplete frame.
+		out.Close()
 		done <- err
 	}()
 	// Input EOF aborts an unfinished stage. Keep output open for its cleanup.
@@ -204,7 +206,7 @@ func (s *e2bService) transfer(ctx context.Context, operation string, run func(*t
 		}
 	})
 	defer stop()
-	p := &transferPipe{ctx: ctx, backend: s.grant.Backend(), operation: operation, send: send, receive: json.NewDecoder(receive)}
+	p := &transferPipe{ctx: ctx, backend: s.grant.Backend(), operation: operation, send: send, receive: bufio.NewReader(receive)}
 	err := run(p)
 	send.Close()
 	defer receive.Close()
@@ -213,17 +215,17 @@ func (s *e2bService) transfer(ctx context.Context, operation string, run func(*t
 		receive.Close()
 		drained <- true
 	} else {
-		// The decoder may already hold the guest's cleanup reply after cancellation.
+		// The reader may already hold the guest's cleanup reply after cancellation.
 		go func() {
 			disposed := !p.pending
 			for {
 				var reply guestfs.Reply
-				if p.receive.Decode(&reply) != nil {
-					break
+				if err := guestfs.ReadFrame(p.receive, &reply); err != nil {
+					drained <- disposed && err == io.EOF
+					return
 				}
 				disposed = reply.Disposed
 			}
-			drained <- disposed
 		}()
 	}
 	select {
@@ -274,7 +276,7 @@ func (p *transferPipe) exchange(req *guestfs.Request) (guestfs.Reply, error) {
 		err = json.NewEncoder(p).Encode(req)
 	}
 	if err == nil {
-		err = p.receive.Decode(&reply)
+		err = guestfs.ReadFrame(p.receive, &reply)
 		if err == nil && reply.Disposed {
 			p.pending = false
 		}

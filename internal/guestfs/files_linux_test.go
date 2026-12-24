@@ -18,6 +18,26 @@ import (
 
 const fileMode = 0o640
 
+func TestWriteFilesTruncatedEnd(t *testing.T) {
+	root := t.TempDir()
+	var in, out bytes.Buffer
+	check(t, json.NewEncoder(&in).Encode(Request{Operation: "WriteFiles", Path: root + "/data"}))
+	in.WriteString(`{"Operation":"End"}`)
+	check(t, Run(&in, &out))
+	dec := json.NewDecoder(&out)
+	var ready, reply Reply
+	check(t, dec.Decode(&ready))
+	check(t, dec.Decode(&reply))
+	if !ready.Ready || reply.Code == codes.OK || !reply.Disposed {
+		t.Fatal(ready, reply)
+	}
+	files, err := os.ReadDir(root)
+	check(t, err)
+	if len(files) != 0 {
+		t.Fatal(files)
+	}
+}
+
 func TestVirtualCgroup(t *testing.T) {
 	for _, mount := range []unix.Statfs_t{{Type: unix.CGROUP_SUPER_MAGIC}, {Type: unix.CGROUP2_SUPER_MAGIC}} {
 		if !virtual(mount) {

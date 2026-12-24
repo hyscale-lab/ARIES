@@ -1,6 +1,7 @@
 package guestfs
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"io"
@@ -141,14 +142,14 @@ func (s *stage) prepare(req Request, seen []os.FileInfo) Reply {
 	return Reply{}
 }
 
-func (req Request) compose(in *json.Decoder, out *json.Encoder) (reply Reply) {
+func (req Request) compose(in *bufio.Reader, out *json.Encoder) (reply Reply) {
 	var s stage
 	defer s.finish(&reply)
 	// Input EOF cancels copying. The bridge sends End only after Ready.
 	commit := make(chan bool, 1)
 	go func() {
 		var frame Request
-		commit <- in.Decode(&frame) == nil && frame.Operation == "End"
+		commit <- ReadFrame(in, &frame) == nil && frame.Operation == "End"
 	}()
 	canceled := Reply{Code: codes.Canceled, Message: "compose canceled"}
 	// Check virtual inputs before creating a directory or a stage.
@@ -305,7 +306,7 @@ func (s *stage) publish(display string) Reply {
 	return Reply{Entry: entry}
 }
 
-func (req Request) writeFiles(in *json.Decoder, out *json.Encoder) error {
+func (req Request) writeFiles(in *bufio.Reader, out *json.Encoder) error {
 	var seen []os.FileInfo
 	for {
 		var s stage
@@ -322,7 +323,7 @@ func (req Request) writeFiles(in *json.Decoder, out *json.Encoder) error {
 		}
 		seen = append(seen, s.published)
 		req = Request{}
-		if err := in.Decode(&req); err != nil {
+		if err := ReadFrame(in, &req); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
@@ -331,13 +332,13 @@ func (req Request) writeFiles(in *json.Decoder, out *json.Encoder) error {
 	}
 }
 
-func (s *stage) receive(path string, in *json.Decoder, out *json.Encoder) Reply {
+func (s *stage) receive(path string, in *bufio.Reader, out *json.Encoder) Reply {
 	for {
 		if err := out.Encode(Reply{Ready: true}); err != nil {
 			return transferFailure(err)
 		}
 		var frame Request
-		if err := in.Decode(&frame); err != nil {
+		if err := ReadFrame(in, &frame); err != nil {
 			return transferFailure(err)
 		}
 		if frame.Operation == "End" {

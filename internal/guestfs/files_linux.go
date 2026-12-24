@@ -2,6 +2,7 @@
 package guestfs
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -57,10 +58,23 @@ func failure(err error) Reply {
 	return Reply{Code: code, Message: err.Error()}
 }
 
+// ReadFrame consumes the newline before the peer can wait for a response.
+// Otherwise both ends of a synchronous pipe exchange can block on writes.
+func ReadFrame(in *bufio.Reader, dst any) error {
+	frame, err := in.ReadBytes('\n')
+	if err == io.EOF && len(frame) != 0 {
+		return io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(frame, dst)
+}
+
 func Run(in io.Reader, out io.Writer) error {
 	var req Request
-	decoder := json.NewDecoder(in)
-	if err := decoder.Decode(&req); err != nil {
+	decoder := bufio.NewReader(in)
+	if err := ReadFrame(decoder, &req); err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(out)
@@ -75,7 +89,7 @@ func Run(in io.Reader, out io.Writer) error {
 	case "Compose":
 		return encoder.Encode(req.compose(decoder, encoder))
 	case "WatchDir", "CreateWatcher":
-		return req.watch(in, encoder)
+		return req.watch(decoder, encoder)
 	}
 	return encoder.Encode(req.execute())
 }

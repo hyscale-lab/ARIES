@@ -1,6 +1,8 @@
 package grpc
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/hyscale-lab/aries/internal/guestfs"
@@ -50,7 +53,19 @@ func TestTransferLostReply(t *testing.T) {
 	defer expectTransferReleaseFailure(t, m)
 	c := pb.NewFileTransferClient(dialConnection(t, ep))
 	const value = "committed"
-	sendBatch(t, t.Context(), c, codes.Unavailable, header("data", int64(len(value))), chunk(value), endFile())
+	w, err := c.WriteFiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, frame := range []*pb.WriteFilesRequest{header("data", int64(len(value))), chunk(value), endFile()} {
+		if err := w.Send(frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = w.CloseAndRecv()
+	if status.Code(err) != codes.Unavailable || status.Convert(err).Message() != "publication confirmed; guest exit not confirmed" {
+		t.Fatal(err)
+	}
 	if data, err := os.ReadFile(home + "/data"); err != nil || string(data) != value {
 		t.Fatal(data, err)
 	}
@@ -66,20 +81,24 @@ func expectTransferReleaseFailure(t *testing.T, m *Manager) {
 }
 
 func TestTransferLoss(t *testing.T) {
-	for _, loss := range []string{"commit", "cancel", "missing disposal"} {
+	for _, loss := range []string{"commit", "cancel", "missing disposal", "truncated disposal"} {
 		t.Run(loss, func(t *testing.T) {
 			ready := make(chan struct{})
 			m, _, ep := fileEndpoint(t, &filesystemBackend{home: t.TempDir(), run: func(in io.Reader, out io.Writer) error {
 				var req guestfs.Request
-				dec := json.NewDecoder(in)
-				if err := dec.Decode(&req); err != nil {
+				reader := bufio.NewReader(iotest.OneByteReader(in))
+				if err := guestfs.ReadFrame(reader, &req); err != nil {
 					return err
 				}
 				if err := json.NewEncoder(out).Encode(guestfs.Reply{Ready: true}); err != nil {
 					return err
 				}
 				close(ready)
-				_ = dec.Decode(&req)
+				_ = guestfs.ReadFrame(reader, &req)
+				if loss == "truncated disposal" {
+					_, err := io.WriteString(out, `{"Disposed":true}`)
+					return err
+				}
 				if loss == "missing disposal" {
 					return nil
 				}
@@ -191,6 +210,56 @@ func TestTransferPartialDelivery(t *testing.T) {
 func TestTransferCancelAfterCommit(t *testing.T) {
 	home := t.TempDir()
 	c, _ := transferBridge(t, home)
+	cancelAfterCommit(t, home, c)
+}
+
+type splitPublication struct{ io.Writer }
+
+func (w splitPublication) Write(p []byte) (int, error) {
+	if !bytes.Contains(p, []byte(`"Entry":`)) || !bytes.HasSuffix(p, []byte("\n")) {
+		return w.Writer.Write(p)
+	}
+	n, err := w.Writer.Write(p[:len(p)-1])
+	if err != nil {
+		return n, err
+	}
+	m, err := w.Writer.Write(p[n:])
+	return n + m, err
+}
+
+func TestTransferSplitFrame(t *testing.T) {
+	for _, direction := range []string{"request", "reply"} {
+		t.Run(direction, func(t *testing.T) {
+			home := t.TempDir()
+			m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: func(in io.Reader, out io.Writer) error {
+				if direction == "request" {
+					in = iotest.OneByteReader(in)
+				} else {
+					out = splitPublication{out}
+				}
+				return guestfs.Run(in, out)
+			}})
+			defer stop(t, m)
+			cancelAfterCommit(t, home, pb.NewFileTransferClient(dialConnection(t, ep)))
+		})
+	}
+}
+
+func TestTransferTruncatedDisposal(t *testing.T) {
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: t.TempDir(), run: func(in io.Reader, out io.Writer) error {
+		if _, err := bufio.NewReader(in).ReadBytes('\n'); err != nil {
+			return err
+		}
+		_, err := io.WriteString(out, `{"Disposed":true}`)
+		return err
+	}})
+	defer expectTransferReleaseFailure(t, m)
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	sendBatch(t, t.Context(), c, codes.Unavailable, header("data", 0))
+}
+
+func cancelAfterCommit(t *testing.T, home string, c pb.FileTransferClient) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	w, err := c.WriteFiles(ctx)
@@ -281,6 +350,14 @@ func sendBatch(t *testing.T, ctx context.Context, c pb.FileTransferClient, code 
 		t.Fatalf("write: %v, want %v", err, code)
 	}
 	return reply
+}
+
+func TestTransferLargeFrames(t *testing.T) {
+	c, _ := transferBridge(t, t.TempDir())
+	data := strings.Repeat("x", chunkBytes) + "tail"
+	size := int64(len(data))
+	sendBatch(t, t.Context(), c, codes.OK, header("data", size), chunk(data), endFile())
+	checkRange(t, t.Context(), c, &pb.RangeReadRequest{Path: "data"}, size, data, codes.OK)
 }
 
 func TestTransferWrite(t *testing.T) {
