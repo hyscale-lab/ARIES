@@ -24,8 +24,8 @@ The [grant listener](../../pkg/bridge/grpc/e2b.go) also registers `process.Proce
 `filesystem.Filesystem` and `aries.sandbox.v1.FileTransfer`. The control listener
 does not. Hermes still uses `aries.sandbox.v1.Sandbox`.
 
-Docker supports `Start` with pipes, `List` and `Connect`. Other operations,
-including PTY and input control, are not available. Kubernetes does not
+Docker supports the process service with pipes and terminals. The filesystem
+and transfer services are not available yet. Kubernetes does not
 support these new services yet. The bridge rejects unsupported operations
 before dispatch with `UNIMPLEMENTED` and `google.rpc.ErrorInfo` reason `UNSUPPORTED`.
 The message and detail metadata identify the backend, operation and applicable
@@ -67,35 +67,67 @@ The helper uses the grant user and no listener.
 It starts the executable with the supplied argument vector, not a shell
 command string. Request environment entries replace inherited values.
 The default directory is the task workdir. Relative `cwd` values use the
-verified home. Omitted `stdin` opens a pipe. `false` selects `/dev/null`.
+verified home. Without a terminal, omitted `stdin` opens a pipe.
+`false` selects `/dev/null`.
 
 Only successful launch produces `start` with the guest PID. A positive
 `connect-timeout-ms` on `Start` sets a timer for that child, not its
-descendants. An observer deadline does not set this timer. `List` returns
+descendants. A blocked observer or control reply cannot delay the timer.
+An observer deadline does not set this timer. `List` returns
 live commands with the original configuration and optional tag. `Connect`
 selects one command by PID or tag in the same grant. A live tag need not
 be unique. An unknown selector returns `NOT_FOUND`. An absent selector
 returns `UNIMPLEMENTED`.
 
-The bridge sends stdout and stderr separately. Each current observer
+Pipes send stdout and stderr separately. A terminal merges both in `pty`
+events. Each current observer
 can slow the producer. With no observers, the bridge drains and discards
 output. It never replays bytes. An idle stream sends a keepalive after
 90 seconds by default. A positive `keepalive-ping-interval` selects the
 interval in seconds. When the direct child exits, the helper forwards the
-bytes still in both pipes. Observers receive `end` and the RPC completes.
-If a descendant keeps a pipe open, the helper drains and discards later
+bytes still in both pipes. For a terminal it reads the remaining queued
+bytes without waiting for a descendant to close the terminal. The
+[terminal drain](../../cmd/aries-guest/terminal.go) bounds this final read
+by the Linux terminal buffer sizes. Observers receive `end` and the RPC completes.
+If a descendant keeps an output open, the helper drains and discards later
 bytes without delaying the exit event or release.
 For 30 seconds a late observer receives only `start` and `end`. Reuse of
 a PID or tag replaces the corresponding lookup. Release clears both.
 `Start` and `Connect` each record one observation. `ProcessExit` records
 the observed exit separately, with the original tool call ID and guest PID.
 
-Release closes the attachment input. The guest parent closes child input,
-stops the child timer and confirms release. It can still drain output and
+Release closes the attachment input. The guest parent stops the child timer,
+closes the signal handle and stops input before it confirms release. It
+closes the pipe or interrupts terminal writes without closing the terminal.
+It can still drain output and
 wait for the child. The bridge removes the staged file with `/bin/rm`
 as root and verifies absence. An ambiguous launch is not retried. If
 the attachment fails without an exit or release confirmation, the bridge
 cannot confirm revocation. Evaluation must not start.
+
+### Docker process controls
+
+The [controls](../../pkg/bridge/grpc/controls.go) select only live commands.
+`SendInput` writes bytes to the selected pipe or terminal. `StreamInput`
+selects a command with `start`, writes `data` in order and ignores keepalives.
+Another `start` selects a new command. After observed exit, a new input
+frame returns `NOT_FOUND` even if a new child has the same tag.
+Closing the stream leaves input open.
+Cancellation cannot undo a write. `CloseStdin` sends pipe EOF. It also
+succeeds on a closed or disabled pipe while the command is live.
+Writing to the wrong or closed channel or closing terminal input returns
+`FAILED_PRECONDITION`. Send terminal control bytes as `pty` input.
+
+With `pty` present, `Start` opens a controlling terminal through `/dev/ptmx`
+and `/dev/pts`. `Update` sets its size. Dimensions use the low 16 bits
+and default to zero. A pipe resize returns `INTERNAL`. Without `pty`,
+`Update` only checks the live selector.
+
+`SendSignal` accepts `SIGTERM` and `SIGKILL`. The guest uses a Linux
+`pidfd` from launch, never a numeric PID lookup or a process group.
+Success confirms the signal call, not exit. The bridge does not retry
+an ambiguous signal. A blocked input write does not prevent a signal
+or release. The child's wait result supplies the separate `end` event.
 
 ## Origin
 
@@ -347,7 +379,9 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
 
 - For `Sandbox`, `operation_class` is an [E2B operation class](#e2b-operation-classes):
   `exec`, `stat`, `read`, or `write`. The other services record the RPC name,
-  such as `Start` or `Stat`, and the refusal without request data.
+  such as `Start` or `Stat`, without request content. Process input records
+  count submitted bytes with `stdin_encoding` set to `omitted`. The count
+  does not prove delivery. Terminal output counts toward `stdout_bytes`.
 - An `Exec` record has `path` `/bin/bash`, the exact `argv`, the script as
   `command`, and the SHA-256 of the script as `command_hash`. For a PTY,
   `stdout_bytes` counts all merged terminal output. A failed or canceled Exec

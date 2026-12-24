@@ -50,7 +50,8 @@ guides above.
 ## Current limitations
 
 - The [gRPC grant services](implementation/grpc-bridge.md#grant-services)
-  support `Start` with pipes, `List` and `Connect` on Docker only.
+  support the process API on Docker only. This includes pipes, terminal
+  input and resize, and signals to the selected child.
   Hermes still uses the separate `Sandbox` service.
 - Each bridge type supports its corresponding harness: OpenClaw uses
   `openclaw-ssh`, Codex uses `codex-ssh` (Docker only), and Hermes uses `hermes-ssh` or `hermes-grpc`. Crossed pairs

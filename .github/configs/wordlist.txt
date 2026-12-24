@@ -272,6 +272,10 @@ microvms
 envd
 getent
 pty
+pidfd
+ptmx
+sigkill
+sigterm
 protobuf
 reattach
 e2b
