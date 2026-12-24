@@ -54,6 +54,48 @@ type Borrowed struct {
 	streams    map[context.Context]context.CancelFunc
 	descriptor core.BridgeTarget
 	backend    Backend
+	guestMu    sync.Mutex
+	guestPath  string
+	guestErr   error
+}
+
+type guestBackend interface {
+	PrepareGuest(context.Context, string) (string, error)
+	RemoveGuest(context.Context, string, string) error
+}
+
+func (b *Borrowed) SupportsGuest() bool {
+	_, ok := b.backend.(guestBackend)
+	return ok && b.Backend() == "docker"
+}
+
+// PrepareGuest is called under grant admission. Never repeat an ambiguous upload.
+func (b *Borrowed) PrepareGuest(ctx context.Context) (string, error) {
+	b.guestMu.Lock()
+	defer b.guestMu.Unlock()
+	if b.admissionClosed() {
+		return "", ErrRevoked
+	}
+	if !b.SupportsGuest() {
+		return "", errors.ErrUnsupported
+	}
+	if b.guestPath == "" && b.guestErr == nil {
+		b.guestPath, b.guestErr = b.backend.(guestBackend).PrepareGuest(ctx, b.ContainerID())
+	}
+	return b.guestPath, b.guestErr
+}
+
+func (b *Borrowed) RemoveGuest(ctx context.Context) error {
+	b.guestMu.Lock()
+	defer b.guestMu.Unlock()
+	if b.guestPath == "" {
+		return nil
+	}
+	if err := b.backend.(guestBackend).RemoveGuest(ctx, b.ContainerID(), b.guestPath); err != nil {
+		return err
+	}
+	b.guestPath = ""
+	return nil
 }
 
 // ErrRevoked means the grant refused a new operation.

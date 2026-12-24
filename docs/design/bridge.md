@@ -129,7 +129,10 @@ harness an endpoint with that transport as its protocol
   each `Exec` stream admits one command, carries its input and output, and
   reports its result. Four independent file procedures serve paths and bytes. The ARIES Hermes plugin calls the gRPC transport
   in the Hermes process. The [additional grant services](../implementation/grpc-bridge.md#grant-services)
-  share the listener and reject unsupported operations before dispatch. See
+  share the listener and reject unsupported operations before dispatch.
+  On Docker the grant owns each process attachment. Ending an observer
+  does not release that attachment. Release must confirm that the guest
+  parent can only drain output and wait for exit. See
   [gRPC bridge](../implementation/grpc-bridge.md) and
   [Hermes over gRPC](../implementation/harnesses.md#hermes-over-grpc). For the
   E2B origin of its typed calls and a comparison, see

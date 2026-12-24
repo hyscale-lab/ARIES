@@ -11,6 +11,7 @@ build:
 	CGO_ENABLED=0 go build -o bin/aries-ssh-client ./cmd/aries-ssh-client
 	CGO_ENABLED=0 go build -o bin/aries-codex-ssh ./cmd/aries-codex-ssh
 	CGO_ENABLED=0 go build -o bin/aries-bridge ./cmd/aries-bridge
+	CGO_ENABLED=0 go build -o bin/aries-guest ./cmd/aries-guest
 
 test:
 	go test -v ./...

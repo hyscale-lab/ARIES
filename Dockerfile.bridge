@@ -2,4 +2,5 @@
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 COPY bin/aries-bridge /usr/local/bin/aries-bridge
+COPY bin/aries-guest /usr/local/bin/aries-guest
 ENTRYPOINT ["/usr/local/bin/aries-bridge"]

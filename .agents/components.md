@@ -34,7 +34,9 @@ and [lifecycle](architecture.md#task-lifecycle).
   admission precedes dispatch and never confirms launch. Keep tool services
   and their resources on one grant, never on the control listener. Bind guest
   identity at registration. Reject conflicting users and unsupported operations
-  before dispatch. Neither observer loss nor revocation proves child exit.
+  before dispatch. Keep the process attachment with the grant, not an observer.
+  Drain output without observers and never replay it. Neither observer loss
+  nor revocation proves child exit. Confirm loss of guest control before evaluation.
 - Retain tool-operation deadlines and bounded evidence collection. Refuse new
   sandbox requests after audit failure, including SSH stream-local channels;
   evidence must distinguish retained and omitted input. Revocation

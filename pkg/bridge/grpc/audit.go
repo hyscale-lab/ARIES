@@ -10,6 +10,7 @@ import (
 // toolCallRecord is the gRPC line of tool-calls.jsonl.
 type toolCallRecord struct {
 	bridgekit.ToolCallRecord
+	PID uint32 `json:"pid,omitempty"`
 	// SHA256 is the hex digest of the content a file call moved.
 	SHA256 string `json:"sha256,omitempty"`
 	// Truncated reports that the reply holds less than the sandbox produced.

@@ -115,8 +115,8 @@ make bridge-image
 ./bin/aries profiles/openclaw-tb2-fix-git-deepseek.json
 ```
 
-`make bridge-image` builds `bin/aries`, `bin/aries-bridge`, and
-`bin/aries-ssh-client`, then builds the bridge image. Keep
+`make bridge-image` builds `bin/aries`, `bin/aries-bridge`, `bin/aries-guest`,
+`bin/aries-codex-ssh` and `bin/aries-ssh-client`, then builds the bridge image. Keep
 `bin/aries-ssh-client` beside `bin/aries` for OpenClaw. Hermes uses the
 ARIES Hermes image for both SSH and its in-process gRPC plugin.
 

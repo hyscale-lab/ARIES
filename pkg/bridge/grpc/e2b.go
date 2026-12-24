@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/filesystem"
@@ -26,13 +27,18 @@ type e2bService struct {
 	process.UnimplementedProcessServer
 	filesystem.UnimplementedFilesystemServer
 	transfer.UnimplementedFileTransferServer
-	session *bridgeSession
-	grant   *target.Borrowed
-	user    target.GuestIdentity
+	session     *bridgeSession
+	grant       *target.Borrowed
+	user        target.GuestIdentity
+	workers     sync.WaitGroup
+	mu          sync.Mutex
+	processes   map[*child]bool
+	unconfirmed bool
 }
 
 func (session *bridgeSession) registerE2B(grant *target.Borrowed, user target.GuestIdentity) {
-	s := &e2bService{session: session, grant: grant, user: user}
+	s := &e2bService{session: session, grant: grant, user: user, processes: make(map[*child]bool)}
+	session.e2b = s
 	process.RegisterProcessServer(session.server, s)
 	filesystem.RegisterFilesystemServer(session.server, s)
 	transfer.RegisterFileTransferServer(session.server, s)
@@ -57,16 +63,29 @@ func (s *e2bService) matchesUser(ctx context.Context) bool {
 }
 
 func (s *e2bService) unsupported(ctx context.Context, mode string, paths ...string) (outcome error) {
+	return s.call(ctx, mode, paths, nil)
+}
+
+func (s *e2bService) call(ctx context.Context, mode string, paths []string, serve func(context.Context, *toolCallRecord) error) (outcome error) {
 	method, _ := grpc.Method(ctx)
 	operation := path.Base(method)
 	id, valid := incomingToolCallID(ctx)
 	started := time.Now()
+	record := toolCallRecord{ToolCallRecord: bridgekit.ToolCallRecord{
+		OperationClass: operation, ToolCallID: id, Status: "rejected", ExitCode: refusedExitCode,
+		StartedAt: bridgekit.FormatTime(started),
+	}}
 	defer func() {
-		s.session.writeRecord(toolCallRecord{ToolCallRecord: bridgekit.ToolCallRecord{
-			OperationClass: operation, ToolCallID: id, Status: "rejected", ExitCode: refusedExitCode,
-			StartedAt: bridgekit.FormatTime(started), DurationMS: time.Since(started).Milliseconds(),
-			Error: status.Convert(outcome).Message(),
-		}}, rawGRPCRecord{OperationClass: operation})
+		record.DurationMS = time.Since(started).Milliseconds()
+		if outcome == nil {
+			record.Status = "completed"
+		} else {
+			record.Error = status.Convert(outcome).Message()
+			if status.Code(outcome) == codes.Canceled || status.Code(outcome) == codes.DeadlineExceeded {
+				record.Status = "canceled"
+			}
+		}
+		s.session.writeRecord(record, rawGRPCRecord{OperationClass: operation})
 	}()
 	if s.session.revoked.Load() {
 		return status.Error(codes.Unavailable, "session revoked")
@@ -92,10 +111,13 @@ func (s *e2bService) unsupported(ctx context.Context, mode string, paths ...stri
 					mode += ","
 				}
 				mode += "relative-home"
-				break
+				return unsupportedStatus(s.grant.Backend(), operation, mode)
 			}
 		}
-		return unsupportedStatus(s.grant.Backend(), operation, mode)
+		if serve == nil || !s.grant.SupportsGuest() {
+			return unsupportedStatus(s.grant.Backend(), operation, mode)
+		}
+		return serve(ctx, &record)
 	})
 	if errors.Is(err, target.ErrRevoked) {
 		return status.Error(codes.Unavailable, "session revoked")
@@ -117,22 +139,6 @@ func unsupportedStatus(backend, operation, mode string) error {
 		return status.Error(codes.Internal, "cannot encode unsupported operation")
 	}
 	return st.Err()
-}
-
-func (s *e2bService) List(ctx context.Context, _ *process.ListRequest) (*process.ListResponse, error) {
-	return nil, s.unsupported(ctx, "")
-}
-
-func (s *e2bService) Connect(_ *process.ConnectRequest, stream process.Process_ConnectServer) error {
-	return s.unsupported(stream.Context(), "")
-}
-
-func (s *e2bService) Start(req *process.StartRequest, stream process.Process_StartServer) error {
-	mode := "pipes"
-	if req.Pty != nil {
-		mode = "pty"
-	}
-	return s.unsupported(stream.Context(), mode)
 }
 
 func (s *e2bService) Update(ctx context.Context, req *process.UpdateRequest) (*process.UpdateResponse, error) {

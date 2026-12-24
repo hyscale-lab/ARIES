@@ -1,0 +1,144 @@
+package grpc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"time"
+
+	"github.com/hyscale-lab/aries/internal/guestprocess"
+	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/process"
+	"github.com/hyscale-lab/aries/pkg/bridge/target"
+	"github.com/hyscale-lab/aries/pkg/core"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// The first upload belongs to the grant, not the observer that requested it.
+func (s *e2bService) prepareGuest(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	stage, cancel := context.WithTimeout(s.session.serveCtx, defaultBridgeCleanup)
+	defer cancel()
+	var path string
+	err := s.grant.WithAdmission(stage, func(admitted context.Context) error {
+		var err error
+		path, err = s.grant.PrepareGuest(admitted)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return path, ctx.Err()
+}
+
+// The caller owns the admitted lifetime and the input half-close. Cancellation
+// of ctx closes the attachment, not the command that runs in the sandbox.
+func (s *e2bService) runGuest(ctx context.Context, mode string, in io.Reader, out io.Writer) error {
+	path, err := s.prepareGuest(ctx)
+	if err != nil {
+		return err
+	}
+	result, err := s.grant.ExecStream(ctx, core.Command{Path: path, Args: []string{mode}, StreamProtocol: true}, in, out, io.Discard)
+	if err != nil {
+		return err
+	}
+	if result.ExitCode != 0 {
+		return errors.New("guest executable failed")
+	}
+	return nil
+}
+
+func (s *e2bService) launch(p *child, launch guestprocess.Launch, id string) {
+	started := time.Now()
+	var end *pb.ProcessEvent
+	err := s.grant.WithAdmission(s.session.serveCtx, func(admitted context.Context) error {
+		var err error
+		end, err = s.attach(admitted, p, launch)
+		return err
+	})
+	if errors.Is(err, target.ErrRevoked) {
+		err = status.Error(codes.Unavailable, "session revoked")
+	}
+	s.finish(p, end, err, id, started)
+}
+
+func (s *e2bService) attach(admitted context.Context, p *child, launch guestprocess.Launch) (*pb.ProcessEvent, error) {
+	ctx, disconnect := context.WithCancel(context.WithoutCancel(admitted))
+	defer disconnect()
+	in, send := io.Pipe()
+	receive, out := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err := s.runGuest(ctx, "process", in, out)
+		in.Close()
+		out.CloseWithError(err)
+	}()
+	defer func() {
+		disconnect()
+		send.Close()
+		receive.Close()
+		<-done
+	}()
+	// On release, wait for the guest to close child input before disconnecting.
+	stop := context.AfterFunc(admitted, func() {
+		send.Close()
+		timer := time.NewTimer(defaultBridgeCleanup)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			disconnect()
+		case <-done:
+		}
+	})
+	defer stop()
+	_ = json.NewEncoder(send).Encode(launch)
+	scanner := bufio.NewScanner(receive)
+	for scanner.Scan() {
+		var event guestprocess.Event
+		if json.Unmarshal(scanner.Bytes(), &event) != nil {
+			break
+		}
+		switch {
+		case event.Failure && p.info.Pid == 0:
+			return nil, status.Error(codes.InvalidArgument, "guest launch failed")
+		case event.PID > 0 && event.PID <= math.MaxInt32 && p.info.Pid == 0:
+			s.publish(p, startEvent(uint32(event.PID)))
+		case p.info.Pid == 0:
+			goto lost
+		case event.Released && admitted.Err() != nil:
+			return nil, status.Error(codes.Unavailable, "session revoked")
+		case event.End != nil:
+			end := event.End
+			return &pb.ProcessEvent{Event: &pb.ProcessEvent_End{End: &pb.ProcessEvent_EndEvent{ExitCode: int32(end.Code), Exited: end.Exited, Status: end.Status, Error: end.Error}}}, nil
+		case event.Stdout != nil || event.Stderr != nil:
+			p.stdoutBytes += int64(len(event.Stdout))
+			p.stderrBytes += int64(len(event.Stderr))
+			data := &pb.ProcessEvent_DataEvent{}
+			if event.Stdout != nil {
+				data.Output = &pb.ProcessEvent_DataEvent_Stdout{Stdout: event.Stdout}
+			} else {
+				data.Output = &pb.ProcessEvent_DataEvent_Stderr{Stderr: event.Stderr}
+			}
+			s.publish(p, &pb.ProcessEvent{Event: &pb.ProcessEvent_Data{Data: data}})
+		default:
+			goto lost
+		}
+	}
+lost:
+	if !errors.Is(scanner.Err(), target.ErrRevoked) {
+		s.unconfirmedRelease()
+	}
+	return nil, status.Error(codes.Unavailable, "guest attachment lost")
+}
+
+func (s *e2bService) unconfirmedRelease() {
+	s.mu.Lock()
+	s.unconfirmed = true
+	s.mu.Unlock()
+}

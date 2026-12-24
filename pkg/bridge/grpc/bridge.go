@@ -93,6 +93,7 @@ type bridgeSession struct {
 	toolLogPath  string
 	rawLogPath   string
 	audit        *bridgekit.AuditWriter
+	e2b          *e2bService
 	partialStart bool
 
 	// revoked is set before the transport is touched, so a call arriving
@@ -286,6 +287,9 @@ func (session *bridgeSession) revoke() {
 			go func() {
 				defer session.wait.Done()
 				session.server.Stop()
+				if session.e2b != nil {
+					session.e2b.workers.Wait()
+				}
 			}()
 		} else if session.listener != nil {
 			_ = session.listener.Close()
@@ -314,6 +318,9 @@ func (session *bridgeSession) finalize(ctx context.Context) error {
 		return auditErr
 	}
 	cleanupErr := auditErr
+	if session.e2b != nil {
+		cleanupErr = errors.Join(cleanupErr, session.e2b.cleanup(ctx))
+	}
 	if session.partialStart && cleanupErr == nil {
 		cleanupErr = os.RemoveAll(session.artifactDir)
 	}
