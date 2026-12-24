@@ -20,11 +20,17 @@ import (
 )
 
 const (
+	prefix        = "user.e2b."
 	directoryMode = 0o755
 	decimal       = 10
 )
 
 type Request struct {
+	Sources                                     []string          `json:",omitempty"`
+	Metadata                                    map[string]string `json:",omitempty"`
+	Chunk                                       []byte            `json:",omitempty"`
+	Offset                                      int64
+	Length                                      *int64
 	Operation                                   string
 	Path                                        string
 	Destination                                 string
@@ -33,6 +39,7 @@ type Request struct {
 }
 
 type Reply struct {
+	Chunk    []byte `json:",omitempty"`
 	Code     codes.Code
 	Message  string              `json:",omitempty"`
 	Entry    *fs.EntryInfo       `json:",omitempty"`
@@ -52,14 +59,22 @@ func failure(err error) Reply {
 
 func Run(in io.Reader, out io.Writer) error {
 	var req Request
-	if err := json.NewDecoder(in).Decode(&req); err != nil {
+	decoder := json.NewDecoder(in)
+	if err := decoder.Decode(&req); err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(out)
 	if !filepath.IsAbs(req.Path) {
 		return encoder.Encode(Reply{Code: codes.InvalidArgument, Message: "expected an absolute guest path"})
 	}
-	if req.Operation == "WatchDir" || req.Operation == "CreateWatcher" {
+	switch req.Operation {
+	case "ReadFile":
+		return req.readFile(encoder)
+	case "WriteFiles":
+		return req.writeFiles(decoder, encoder)
+	case "Compose":
+		return encoder.Encode(req.compose(decoder, encoder))
+	case "WatchDir", "CreateWatcher":
 		return req.watch(in, encoder)
 	}
 	return encoder.Encode(req.execute())
@@ -171,6 +186,10 @@ func stat(path string) (*fs.EntryInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	return entryInfo(path, info), nil
+}
+
+func entryInfo(path string, info os.FileInfo) *fs.EntryInfo {
 	raw := info.Sys().(*syscall.Stat_t)
 	entry := &fs.EntryInfo{
 		Name: info.Name(), Path: path, Size: info.Size(), Permissions: info.Mode().String(),
@@ -198,18 +217,17 @@ func stat(path string) (*fs.EntryInfo, error) {
 		}
 	}
 	if info == nil {
-		return entry, nil
+		return entry
 	}
 	entry.Mode = uint32(info.Mode().Perm())
 	entry.Type = fs.FileType_FILE_TYPE_FILE
 	if info.IsDir() {
 		entry.Type = fs.FileType_FILE_TYPE_DIRECTORY
 	}
-	return entry, nil
+	return entry
 }
 
 func metadata(path string) map[string]string {
-	const prefix = "user.e2b."
 	size, err := unix.Listxattr(path, nil)
 	if err != nil || size == 0 {
 		return nil

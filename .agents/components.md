@@ -38,6 +38,8 @@ and [lifecycle](architecture.md#task-lifecycle).
   Drain output without observers and never replay it. Neither observer loss
   nor revocation proves child exit. Confirm loss of guest control and disposal
   of all grant watchers before evaluation. Transport loss proves neither.
+- Publish typed transfers atomically per file. Discard unfinished stages on
+  cancellation. A lost reply does not prove that publication failed.
 - Retain tool-operation deadlines and bounded evidence collection. Refuse new
   sandbox requests after audit failure, including SSH stream-local channels;
   evidence must distinguish retained and omitted input. Revocation

@@ -296,3 +296,5 @@ cgroup
 cgroup's
 init
 inotify
+procfs
+sysfs

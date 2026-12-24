@@ -122,7 +122,8 @@ transports are unauthenticated; one service host key is retained for the SSH han
 
 The [gRPC grant listener](implementation/grpc-bridge.md#grant-services)
 registers the E2B process and filesystem services and an ARIES file transfer
-service. The transfer service is not available yet. Harness tool traffic still
+service. Docker supports [typed file transfers](implementation/grpc-bridge.md#docker-file-transfers).
+Kubernetes does not support the additional services. Harness tool traffic still
 uses SSH or the ARIES `Sandbox` service. The separate control API
 registers, looks up and releases borrowed sandbox access.
 

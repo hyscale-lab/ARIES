@@ -441,6 +441,11 @@ func (b *filesystemBackend) ExecStream(_ context.Context, id string, c core.Comm
 }
 
 func fileBridge(t *testing.T, b *filesystemBackend) (*Manager, *target.Borrowed, fs.FilesystemClient) {
+	m, g, ep := fileEndpoint(t, b)
+	return m, g, fs.NewFilesystemClient(dialConnection(t, ep))
+}
+
+func fileEndpoint(t *testing.T, b *filesystemBackend) (*Manager, *target.Borrowed, core.ToolEndpoint) {
 	t.Helper()
 	g, err := target.New(t.Context(), core.BridgeTarget{RunID: "run", TaskID: "task", SandboxID: "one", RuntimeID: "one", Backend: "docker", Workdir: "/work", ExecUser: "33:33"}, b)
 	if err != nil {
@@ -451,7 +456,7 @@ func fileBridge(t *testing.T, b *filesystemBackend) (*Manager, *target.Borrowed,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m, g, fs.NewFilesystemClient(dialConnection(t, ep))
+	return m, g, ep
 }
 
 func TestFilesystemEntries(t *testing.T) {

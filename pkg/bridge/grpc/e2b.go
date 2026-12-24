@@ -180,19 +180,3 @@ func watchMode(recursive bool) string {
 	}
 	return ""
 }
-
-func (s *e2bService) ReadFile(req *transfer.RangeReadRequest, stream transfer.FileTransfer_ReadFileServer) error {
-	var mode string
-	if req.Offset != 0 || req.Length != nil {
-		mode = "range"
-	}
-	return s.unsupported(stream.Context(), mode, req.Path)
-}
-
-func (s *e2bService) WriteFiles(stream transfer.FileTransfer_WriteFilesServer) error {
-	return s.unsupported(stream.Context(), "")
-}
-
-func (s *e2bService) Compose(ctx context.Context, req *transfer.ComposeRequest) (*transfer.ComposeResponse, error) {
-	return nil, s.unsupported(ctx, "", append(req.SourcePaths, req.Destination)...)
-}

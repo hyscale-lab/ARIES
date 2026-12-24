@@ -24,8 +24,8 @@ The [grant listener](../../pkg/bridge/grpc/e2b.go) also registers `process.Proce
 `filesystem.Filesystem` and `aries.sandbox.v1.FileTransfer`. The control listener
 does not. Hermes still uses `aries.sandbox.v1.Sandbox`.
 
-Docker supports `Start` with pipes, `List`, `Connect` and the
-[filesystem service](#docker-filesystem). Other operations,
+Docker supports `Start` with pipes, `List`, `Connect`, the
+[filesystem service](#docker-filesystem) and [file transfers](#docker-file-transfers). Other operations,
 including PTY and input control, are not available. Kubernetes does not
 support these new services yet. The bridge rejects unsupported operations
 before dispatch with `UNIMPLEMENTED` and `google.rpc.ErrorInfo` reason `UNSUPPORTED`.
@@ -136,6 +136,48 @@ On release the bridge closes input to each watcher and drains its output.
 It must receive confirmation that the descriptor closed and verify a successful
 helper exit. A lost attachment alone cannot confirm disposal. Unconfirmed
 disposal blocks evaluation.
+
+### Docker file transfers
+
+The [transfer service](../../pkg/bridge/grpc/transfer.go) uses the same guest
+account and path rules as the filesystem service. The
+[wire contract](../../pkg/bridge/grpc/e2b/transfer/transfer.proto) defines
+the frames, metadata limits and error codes. The
+[guest helper](../../internal/guestfs/transfer_linux.go) streams file bytes.
+It rejects virtual files on procfs, sysfs and cgroup v1 and v2 mounts with
+`UNIMPLEMENTED` and mode `virtual-file`. It does not detect every virtual
+filesystem. A directory is not a regular file (`FAILED_PRECONDITION`).
+
+- `ReadFile` returns the full file size and entry before the requested bytes.
+  Omit length to read through EOF. Zero length returns only the header.
+  A positive length at EOF or any offset past EOF returns `OUT_OF_RANGE`.
+- `WriteFiles` requires a header, the declared byte count and an end frame
+  per file. Each end frame publishes one file. Close the request stream
+  between files to receive the ordered entries. The helper creates parents,
+  follows an existing link to its regular target and preserves permission bits.
+  Each file replaces the full metadata map. The helper rejects aliases of
+  earlier destinations, including links to the old and new files.
+- `Compose` copies regular sources in order, including repeated sources.
+  It rejects aliases to the destination and does not copy source metadata.
+  Only after publication does it try to remove the source entries.
+  A removal failure does not undo publication.
+
+The helper stages each file beside its destination and publishes it by
+rename. Open descriptors and hard links keep the old bytes. Cancellation
+discards unfinished stages, not earlier publications. A lost reply does not
+prove that a rename failed. Check the destination before retrying.
+
+The helper checks the stage and destination identities again before rename.
+It does not overwrite a new entry at an initially absent destination. It
+checks ownership before removing an unpublished stage. These checks do not
+lock directory entries. A concurrent change can occur between a check and
+the rename or removal. Avoid concurrent changes to the same paths.
+
+Compose checks for input closure between bounded copies. A blocked kernel
+operation can delay cancellation. After a possible mutation, release requires
+confirmation of stage disposal and helper exit. A lost guest attachment or
+failed stage removal can block evaluation. An application error with confirmed
+cleanup does not block evaluation.
 
 ## Origin
 

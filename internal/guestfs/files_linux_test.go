@@ -3,11 +3,13 @@ package guestfs
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/user"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	fs "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/filesystem"
 	"golang.org/x/sys/unix"
@@ -15,6 +17,82 @@ import (
 )
 
 const fileMode = 0o640
+
+func TestVirtualCgroup(t *testing.T) {
+	for _, mount := range []unix.Statfs_t{{Type: unix.CGROUP_SUPER_MAGIC}, {Type: unix.CGROUP2_SUPER_MAGIC}} {
+		if !virtual(mount) {
+			t.Errorf("accepted virtual mount %x", mount.Type)
+		}
+	}
+}
+
+func TestComposeCancel(t *testing.T) {
+	const sourceBytes = 1 << 20
+	const copies = 128
+	const timeout = 10 * time.Second
+	root := t.TempDir()
+	src, dest := root+"/source", root+"/out"
+	check(t, os.WriteFile(src, make([]byte, sourceBytes), fileMode))
+	check(t, os.WriteFile(dest, []byte("old"), fileMode))
+	in, send := io.Pipe()
+	defer send.Close()
+	done := make(chan error, 1)
+	var out bytes.Buffer
+	go func() { done <- Run(in, &out) }()
+	req := Request{Operation: "Compose", Path: dest, Sources: slices.Repeat([]string{src}, copies)}
+	check(t, json.NewEncoder(send).Encode(req))
+	deadline := time.Now().Add(timeout)
+	var stage *os.File
+	for time.Now().Before(deadline) {
+		files, err := os.ReadDir(root)
+		check(t, err)
+		for _, file := range files {
+			if file.Name() == "source" || file.Name() == "out" {
+				continue
+			}
+			info, err := file.Info()
+			check(t, err)
+			if info.Size() > 0 {
+				stage, err = os.Open(root + "/" + file.Name())
+				check(t, err)
+				break
+			}
+		}
+		if stage != nil {
+			break
+		}
+	}
+	if stage == nil {
+		t.Fatal("no active stage")
+	}
+	defer stage.Close()
+	check(t, send.Close())
+	select {
+	case err := <-done:
+		check(t, err)
+	case <-time.After(timeout):
+		t.Fatal("compose did not stop")
+	}
+	info, err := stage.Stat()
+	check(t, err)
+	if info.Size() >= sourceBytes*copies {
+		t.Fatal("copied all bytes after cancellation", info.Size())
+	}
+	if _, err := os.Stat(stage.Name()); !os.IsNotExist(err) {
+		t.Fatal("stage remains", err)
+	}
+	if data, err := os.ReadFile(dest); err != nil || string(data) != "old" {
+		t.Fatal(data, err)
+	}
+	if info, err := os.Stat(src); err != nil || info.Size() != sourceBytes {
+		t.Fatal(info, err)
+	}
+	var reply Reply
+	check(t, json.NewDecoder(&out).Decode(&reply))
+	if reply.Code != codes.Canceled || !reply.Disposed {
+		t.Fatal(reply)
+	}
+}
 
 func TestMoveTrailingSlash(t *testing.T) {
 	root := t.TempDir()
