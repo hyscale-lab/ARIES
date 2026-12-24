@@ -21,7 +21,10 @@ type admissionBackend struct {
 }
 
 func (*admissionBackend) ValidateBridgeTarget(context.Context, core.BridgeTarget) error { return nil }
-func (b *admissionBackend) ExecStream(ctx context.Context, _ string, _ core.Command, input io.Reader, _, _ io.Writer) (core.CommandResult, error) {
+func (b *admissionBackend) ExecStream(ctx context.Context, _ string, command core.Command, input io.Reader, _, _ io.Writer) (core.CommandResult, error) {
+	if command.Path == "/usr/bin/id" {
+		return core.CommandResult{}, errors.ErrUnsupported
+	}
 	return b.dispatch(ctx, input)
 }
 

@@ -99,6 +99,7 @@ func (b *Borrowed) ContainerName() string { return b.descriptor.SandboxID }
 func (b *Borrowed) RunID() string         { return b.descriptor.RunID }
 func (b *Borrowed) TaskID() string        { return b.descriptor.TaskID }
 func (b *Borrowed) Workdir() string       { return b.descriptor.Workdir }
+func (b *Borrowed) Backend() string       { return b.descriptor.Backend }
 func (b *Borrowed) admissionClosed() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -133,6 +134,25 @@ type CommandAdmission interface {
 // each stream under the revocation lock. Revocation either refuses the request
 // or cancels the registered stream. Never hold the lock across I/O.
 func (b *Borrowed) WithAdmittedExec(ctx context.Context, command core.Command, serve func(context.Context, CommandExec) error) error {
+	return b.WithAdmission(ctx, func(admitted context.Context) error {
+		prepared, err := sandbox.PrepareCommand(command, b.descriptor.Workdir, b.descriptor.ExecUser)
+		if err != nil {
+			return err
+		}
+		return serve(admitted, func(ctx context.Context, in io.Reader, out, stderr io.Writer) (core.CommandResult, error) {
+			if err := admitted.Err(); err != nil {
+				return core.CommandResult{ExitCode: -1}, err
+			}
+			if err := ctx.Err(); err != nil {
+				return core.CommandResult{ExitCode: -1}, err
+			}
+			return b.backend.ExecStream(ctx, b.descriptor.RuntimeID, prepared, in, out, stderr)
+		})
+	})
+}
+
+// WithAdmission registers a call for cancellation before it can use the grant.
+func (b *Borrowed) WithAdmission(ctx context.Context, serve func(context.Context) error) error {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -142,19 +162,7 @@ func (b *Borrowed) WithAdmittedExec(ctx context.Context, command core.Command, s
 	b.streams[admitted] = cancel
 	b.mu.Unlock()
 	defer func() { cancel(); b.mu.Lock(); delete(b.streams, admitted); b.mu.Unlock() }()
-	prepared, err := sandbox.PrepareCommand(command, b.descriptor.Workdir, b.descriptor.ExecUser)
-	if err != nil {
-		return err
-	}
-	return serve(admitted, func(ctx context.Context, in io.Reader, out, stderr io.Writer) (core.CommandResult, error) {
-		if err := admitted.Err(); err != nil {
-			return core.CommandResult{ExitCode: -1}, err
-		}
-		if err := ctx.Err(); err != nil {
-			return core.CommandResult{ExitCode: -1}, err
-		}
-		return b.backend.ExecStream(ctx, b.descriptor.RuntimeID, prepared, in, out, stderr)
-	})
+	return serve(admitted)
 }
 
 func (b *Borrowed) SupportsPTY() bool {

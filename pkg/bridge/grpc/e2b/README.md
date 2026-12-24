@@ -13,8 +13,8 @@ the [Apache License 2.0](LICENSE).
 
 `make proto` sets their Go import paths without changing the source files.
 The [transfer schema](transfer/transfer.proto) is an ARIES extension under the
-[MIT License](../../../../LICENSE-CODE). The production bridge does not yet
-serve these three services.
+[MIT License](../../../../LICENSE-CODE). The [grant listener](../../../../docs/implementation/grpc-bridge.md#grant-services)
+registers all three services but rejects their operations before dispatch.
 
 The [test descriptor set](testdata/upstream.pb) comes from the two original
 schemas, not the generated Go files. To reproduce it, verify both source

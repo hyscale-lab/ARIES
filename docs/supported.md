@@ -116,10 +116,10 @@ The [bridge service](design/bridge.md) hosts independent sessions with one sandb
 ID each and deployment-resolved endpoints. gRPC control and the SSH and gRPC
 transports are unauthenticated; one service host key is retained for the SSH handshake.
 
-E2B lifecycle semantics and a future E2B-compatible harness protocol are separate
-from the internal gRPC control plane. No E2B wire compatibility is implemented
-or verified. Harness tool traffic uses SSH or the ARIES gRPC transport, whose
-messages have the ARIES shape, not the E2B shape. The existing control API
+The [gRPC grant listener](implementation/grpc-bridge.md#grant-services)
+registers the E2B process and filesystem services and an ARIES file transfer
+service. All their operations are unsupported. Harness tool traffic still
+uses SSH or the ARIES `Sandbox` service. The separate control API
 registers, looks up and releases borrowed sandbox access.
 
 See the [deployment contract](design/deployment.md),

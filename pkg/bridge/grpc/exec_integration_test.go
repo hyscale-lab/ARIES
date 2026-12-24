@@ -49,6 +49,21 @@ func TestDockerExecStream(t *testing.T) {
 	if err := backend.Start(ctx, grant.RuntimeID); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("guest homes", func(t *testing.T) {
+		for user, want := range map[string]string{"": "/root/marker", "33:33": "/var/www/marker"} {
+			d := grant
+			d.ExecUser = user
+			g, err := target.New(ctx, d, backend)
+			if err != nil {
+				t.Fatal(err)
+			}
+			identity := g.GuestIdentity(ctx)
+			g.Revoke()
+			if got, ok := identity.ResolvePath("marker"); !ok || got != want {
+				t.Errorf("user %q: got %q, want %q", user, got, want)
+			}
+		}
+	})
 	borrowed, err := target.New(ctx, grant, backend)
 	if err != nil {
 		t.Fatal(err)

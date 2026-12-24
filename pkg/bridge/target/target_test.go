@@ -53,6 +53,46 @@ func (b *backendStub) WriteFile(_ context.Context, id, path string, _ io.Reader,
 func validDescriptor() core.BridgeTarget {
 	return core.BridgeTarget{RunID: "run", TaskID: "task", SandboxID: "occurrence", Backend: "docker", RuntimeID: "immutable-id", Workdir: "/app", ExecUser: "1000:1000"}
 }
+
+type accountBackend struct{ backendStub }
+
+func (b *accountBackend) ExecStream(_ context.Context, id string, c core.Command, _ io.Reader, out, _ io.Writer) (core.CommandResult, error) {
+	b.id, b.command = id, c
+	uid, _, _ := strings.Cut(c.User, ":")
+	if c.Path != "/usr/bin/getent" || !reflect.DeepEqual(c.Args, []string{"passwd", uid}) {
+		return core.CommandResult{}, errors.New("unexpected account lookup")
+	}
+	_, err := io.WriteString(out, "guest:x:"+uid+":"+uid+"::/guest/"+uid+":/bin/sh\n")
+	return core.CommandResult{}, err
+}
+
+func TestGuestIdentityResolvesConfiguredHome(t *testing.T) {
+	t.Setenv("HOME", "/host")
+	for _, uid := range []string{"26001", "26002"} {
+		d := validDescriptor()
+		d.ExecUser = uid + ":" + uid
+		backend := &accountBackend{}
+		b, err := New(t.Context(), d, backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user := b.GuestIdentity(t.Context())
+		if backend.id != d.RuntimeID || backend.command.Dir != d.Workdir || backend.command.User != d.ExecUser || user.UID != uid || user.Name != "guest" {
+			t.Fatal(user, backend.command)
+		}
+		for _, name := range []string{"identity-marker", "~/identity-marker"} {
+			if got, ok := user.ResolvePath(name); !ok || got != "/guest/"+uid+"/identity-marker" {
+				t.Fatal(got, ok)
+			}
+		}
+		if got, ok := user.ResolvePath("/absolute"); !ok || got != "/absolute" {
+			t.Fatal(got, ok)
+		}
+		if _, ok := user.ResolvePath("~other/path"); ok {
+			t.Fatal("resolved another user's home")
+		}
+	}
+}
 func TestBorrowedCommandRejectsUnsupportedAndRevokedTargets(t *testing.T) {
 	backend := &backendStub{}
 	b, err := New(t.Context(), validDescriptor(), backend)

@@ -189,6 +189,16 @@ func (manager *Manager) StartTarget(ctx context.Context, sandbox target.Executor
 		}
 	}
 	session.audit = bridgekit.NewAuditWriter(structured, raw)
+	grant, _ := sandbox.(*target.Borrowed)
+	var user target.GuestIdentity
+	if grant != nil {
+		lookup, cancel := context.WithTimeout(ctx, manager.cleanupTimeout)
+		user = grant.GuestIdentity(lookup)
+		cancel()
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+	}
 	session.serveCtx, session.cancel = context.WithCancel(context.Background())
 	session.server = grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxMessageBytes), grpc.MaxSendMsgSize(maxMessageBytes),
@@ -196,6 +206,9 @@ func (manager *Manager) StartTarget(ctx context.Context, sandbox target.Executor
 		// see revoke.
 		grpc.WaitForHandlers(true))
 	sandboxv1.RegisterSandboxServer(session.server, &service{session: session})
+	if grant != nil {
+		session.registerE2B(grant, user)
+	}
 	session.wait.Add(1)
 	go func() {
 		defer session.wait.Done()

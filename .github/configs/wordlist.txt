@@ -270,6 +270,7 @@ firecracker
 microvm
 microvms
 envd
+getent
 pty
 protobuf
 reattach

@@ -27,7 +27,7 @@ service, not the topology at that earlier revision.
   calls.
 - **Tool-call record.** One structured line of `tool-calls.jsonl` per sandbox
   call. A gRPC record also has an _E2B operation class_.
-- **E2B operation class.** The operation class of a gRPC tool-call record:
+- **E2B operation class.** The operation class of a `Sandbox` tool-call record:
   `exec`, `stat`, `read` or `write`. Each one maps to one E2B envd call. It is
   a label, not E2B wire or log compatibility. _Avoid_: E2B-compatible log.
 - **ARIES Hermes image.** The Hermes image that ARIES builds from the pinned
@@ -128,7 +128,8 @@ harness an endpoint with that transport as its protocol
 - **gRPC.** The `aries.sandbox.v1` service has typed calls and no dialect:
   each `Exec` stream admits one command, carries its input and output, and
   reports its result. Four independent file procedures serve paths and bytes. The ARIES Hermes plugin calls the gRPC transport
-  in the Hermes process. See
+  in the Hermes process. The [additional grant services](../implementation/grpc-bridge.md#grant-services)
+  share the listener and reject unsupported operations before dispatch. See
   [gRPC bridge](../implementation/grpc-bridge.md) and
   [Hermes over gRPC](../implementation/harnesses.md#hermes-over-grpc). For the
   E2B origin of its typed calls and a comparison, see

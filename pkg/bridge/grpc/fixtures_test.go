@@ -183,6 +183,11 @@ func newTestManager(t *testing.T, options Options) *Manager {
 // proxy is skipped so a host proxy setting cannot divert a loopback dial.
 func dial(t *testing.T, endpoint core.ToolEndpoint, options ...grpc.DialOption) sandboxv1.SandboxClient {
 	t.Helper()
+	return sandboxv1.NewSandboxClient(dialConnection(t, endpoint, options...))
+}
+
+func dialConnection(t *testing.T, endpoint core.ToolEndpoint, options ...grpc.DialOption) *grpc.ClientConn {
+	t.Helper()
 	options = append(options, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessageBytes)))
 	connection, err := grpc.NewClient(endpoint.Address, options...)
@@ -190,7 +195,7 @@ func dial(t *testing.T, endpoint core.ToolEndpoint, options ...grpc.DialOption) 
 		t.Fatalf("dial bridge: %v", err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
-	return sandboxv1.NewSandboxClient(connection)
+	return connection
 }
 
 // withToolCallID makes every call of a client carry values as its tool call

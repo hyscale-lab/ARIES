@@ -31,7 +31,10 @@ and [lifecycle](architecture.md#task-lifecycle).
   sandbox lifecycle. Use plaintext unauthenticated gRPC and unauthenticated SSH,
   one in-memory service host key, and no client-key staging; preserve
   target/ownership checks. Follow the [streaming Exec protocol](../pkg/bridge/grpc/v1/sandbox.proto):
-  admission precedes dispatch and never confirms launch.
+  admission precedes dispatch and never confirms launch. Keep tool services
+  and their resources on one grant, never on the control listener. Bind guest
+  identity at registration. Reject conflicting users and unsupported operations
+  before dispatch. Neither observer loss nor revocation proves child exit.
 - Retain tool-operation deadlines and bounded evidence collection. Refuse new
   sandbox requests after audit failure, including SSH stream-local channels;
   evidence must distinguish retained and omitted input. Revocation

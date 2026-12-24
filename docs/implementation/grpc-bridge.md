@@ -18,13 +18,49 @@ reaches it through the execution backend of the run, the Docker Engine API or
 transport in the Hermes process; see
 [Hermes over gRPC](harnesses.md#hermes-over-grpc).
 
+## Grant services
+
+The [grant listener](../../pkg/bridge/grpc/e2b.go) also registers `process.Process`,
+`filesystem.Filesystem` and `aries.sandbox.v1.FileTransfer`. The control listener
+does not. Hermes still uses `aries.sandbox.v1.Sandbox`.
+
+All 20 new RPCs refuse operations before dispatch on both Docker and Kubernetes.
+They return `UNIMPLEMENTED` with `google.rpc.ErrorInfo` reason `UNSUPPORTED`.
+The message and detail metadata identify the backend, operation and applicable
+mode, such as `pipes`, `pty`, `range` or `recursive`. A comma separates
+concurrent modes, such as `recursive,relative-home`. The bridge does not read client
+stream contents to identify modes when the entire operation is unavailable.
+It creates no process or watcher handles.
+
+At registration the [borrowed target](../../pkg/bridge/target/identity.go)
+uses the configured numeric UID. For an image default, it runs `/usr/bin/id -u`
+with the grant's execution settings. Kubernetes also uses the image user
+for `0:0`. The bridge verifies UID zero with the same probe in that case.
+If verification fails, the grant has no verified identity.
+The bridge runs `/usr/bin/getent passwd UID` for a known UID
+to verify the guest account name and absolute home. Neither backend guarantees
+these tools or an account entry. Missing information does not prevent legacy
+registration. Relative file paths use only the verified guest home, never
+the task workdir, host account or inherited `HOME`. Without a home, requests
+with a visible relative path report mode `relative-home`.
+
+On the new services, `Authorization: Basic` selects a user, not a credential.
+The password has no effect. Omit selection or supply the grant's decimal UID
+or verified guest name. Conflicting or unverifiable selections return
+`PERMISSION_DENIED`. No caller selection triggers a guest lookup.
+
+The services share admission, cancellation and evidence with `Sandbox`.
+Release closes admission, joins handlers and seals the grant's evidence.
+An incomplete stop or audit failure prevents confirmed revocation.
+Closing a connection does not confirm that a guest process exited.
+
 ## Origin
 
 The typed operations of this transport are modeled on the process and
 filesystem services of E2B. E2B runs a daemon, `envd`, inside each sandbox, and
 its SDK gives an agent typed calls to run a command, stat a path, and read or
 write a file. ARIES keeps the idea of typed sandbox calls. It serves them from
-outside the sandbox, from the bridge. The messages are not the E2B messages;
+outside the sandbox, from the bridge. The Hermes messages are not the E2B messages;
 see [Comparison with E2B](#comparison-with-e2b).
 
 ### E2B design
@@ -266,8 +302,9 @@ through the shared [audit writer](../../pkg/bridge/internal/bridgekit/audit.go);
 see [bridge evidence](../run-results.md#bridge-evidence). The
 [gRPC records](../../pkg/bridge/grpc/audit.go) have these differences:
 
-- `operation_class` is an [E2B operation class](#e2b-operation-classes): `exec`,
-  `stat`, `read`, or `write`.
+- For `Sandbox`, `operation_class` is an [E2B operation class](#e2b-operation-classes):
+  `exec`, `stat`, `read`, or `write`. The other services record the RPC name,
+  such as `Start` or `Stat`, and the refusal without request data.
 - An `Exec` record has `path` `/bin/bash`, the exact `argv`, the script as
   `command`, and the SHA-256 of the script as `command_hash`. For a PTY,
   `stdout_bytes` counts all merged terminal output. A failed or canceled Exec
@@ -303,7 +340,7 @@ holds output or read content.
 
 ### E2B operation classes
 
-Each gRPC record names the E2B operation of its call in `operation_class`.
+Each `Sandbox` record names the E2B operation of its call in `operation_class`.
 The mapping is one-to-one:
 
 | `operation_class` | ARIES procedure | E2B `envd` call |
@@ -375,8 +412,8 @@ column is this transport.
   owns the access to the sandbox, so it can revoke the access before
   evaluation; see
   [lifecycle](../design/bridge.md#lifecycle-cancellation-and-failure).
-- **ARIES messages, not E2B messages.** No E2B wire compatibility is
-  implemented or verified; see [supported](../supported.md) and
+- **ARIES messages for Hermes.** The separate [grant services](#grant-services)
+  do not implement E2B operations; see [supported](../supported.md) and
   [deployment](../design/deployment.md).
 - **A narrow request.** `Exec` carries only the fields that ARIES honours. It
   has no directory, environment, or reattach.
@@ -399,8 +436,9 @@ column is this transport.
 
 The [E2B schema tests](../../pkg/bridge/grpc/e2b/README.md) check the pinned
 process and filesystem descriptors and the separate ARIES transfer service.
-They call all 20 RPC paths on a local fixture. The three services have bindings,
-but the production bridge does not yet serve them.
+They call all 20 RPC paths on a local fixture. The
+[grant tests](../../pkg/bridge/grpc/e2b_test.go) check the same routes on
+the tool listener, including refusal details, user selection and release.
 
 [Server tests](../../pkg/bridge/grpc/bridge_test.go),
 [file tests](../../pkg/bridge/grpc/files_test.go) use a fake executor.
