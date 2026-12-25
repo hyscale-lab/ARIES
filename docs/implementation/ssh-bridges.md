@@ -48,12 +48,34 @@ canonical task workdir. Setup uses a fixed root command so ordinary task
 execution can retain its configured user. It refuses any preexisting workspace
 entry and any symlink or non-directory ancestor; it never replaces task files or
 changes existing directory permissions. The root workdir is supported by linking
-the workspace to `/`.
+the workspace to `/`. The same command creates `aries-skills-home` beside the
+alias and links the task's `.openclaw` to it, so OpenClaw's copy of the skills
+lies outside the task's files. It creates that directory rather than reusing
+one, as it does the alias: a task that owns `.openclaw`, or an image that owns
+the copy's own directory, keeps what it has and gets no copy. That link is the
+only entry the bridge adds to the candidate's working directory, and while the
+agent works the candidate sees it: in a Git task `git status` reports it as
+untracked. Release removes it again while borrowed admission is still open,
+before revocation and before the runner evaluates anything, so a benchmark that
+captures the candidate's tree captures the working directory the task image
+left. Only the link the bridge made is removed: an entry the candidate put at
+that path is the candidate's own and stays. A removal the sandbox refuses is
+reported rather than logged, which leaves the control entry unreleased and the
+occurrence out of evaluation. The alias and the copy stay with the sandbox.
 
 OpenClaw's native runtime probe sees the prepared runtime directory and skips
-workspace copying. The bridge still drains the exact native skills upload and
-suppresses native skills clearing and runtime removal. These operations must not
-copy harness scaffold into the candidate or delete sandbox-owned state.
+workspace copying, which would otherwise clear the workspace and replace it
+with the harness's own. The exact native skills clear and upload run, with only
+their two provider-owned positional paths moved to that prepared directory and
+with the copy left root-owned and read-only, so the agent reads the skills it is
+told about and no harness scaffold reaches the candidate's files. Ownership
+comes first because tar run by the superuser keeps each archive entry's own
+owner, and both run whether or not the extraction succeeded: an upload that
+fails partway must not leave the copy writable, since restoring write
+permission is what lets OpenClaw's own script run at all. OpenClaw refreshes the
+copy before each command it sends. A failure is reported to OpenClaw as success, as
+draining it was, and the real exit code and cause reach the evidence. Native
+runtime removal stays suppressed: it must not delete sandbox-owned state.
 
 Ordinary shell scripts and environment assignments pass through unchanged,
 including literal strings, heredocs, and dynamically constructed paths. Absolute

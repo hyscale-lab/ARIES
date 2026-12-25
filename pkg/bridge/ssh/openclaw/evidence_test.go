@@ -31,11 +31,20 @@ func TestOperationClassUsesOnlyKnownOpenClawLabels(t *testing.T) {
 
 func TestReplayDisplayCommandOmitsDuplicatedUploadScript(t *testing.T) {
 	execCommand := core.Command{Path: remoteShell, Args: []string{"-c", "git status"}}
-	if got := replayDisplayCommand(execCommand); got != "git status" {
+	if got := replayDisplayCommand(execCommand, operationClass(execCommand)); got != "git status" {
 		t.Fatalf("exec display command = %q", got)
 	}
 	uploadCommand := core.Command{Path: remoteShell, Args: []string{"-c", directoryUploadScript, directoryUploadLabel, virtualSkillsWorkspace, virtualRuntimeRoot}}
-	if got := replayDisplayCommand(uploadCommand); got != "" {
+	if got := replayDisplayCommand(uploadCommand, operationClass(uploadCommand)); got != "" {
 		t.Fatalf("upload display command duplicated argv: %q", got)
+	}
+	// The upload the bridge runs at the prepared copy keeps the native
+	// class, so its tar is not duplicated into the evidence either.
+	mapped := prepareRemoteCommand(remoteCommand{argv: []string{remoteShell, "-c", directoryUploadScript, directoryUploadLabel, virtualSkillsWorkspace, virtualRuntimeRoot}}, "/work", skillsHomeDirectory)
+	if mapped.operationClass != workspaceUploadClass {
+		t.Fatalf("mapped upload class = %q", mapped.operationClass)
+	}
+	if got := replayDisplayCommand(mapped.command, mapped.operationClass); got != "" {
+		t.Fatalf("mapped upload display command = %q", got)
 	}
 }
