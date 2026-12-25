@@ -2,9 +2,11 @@ package grpc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"time"
@@ -13,8 +15,17 @@ import (
 	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/process"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+)
+
+// A shell or a runtime exits with these codes when it cannot run a program:
+// 126 when the file is not executable, 127 when the file is absent. The helper
+// itself exits with 0 or 1.
+const (
+	notExecutableExit = 126
+	notFoundExit      = 127
 )
 
 // The first upload belongs to the grant, not the observer that requested it.
@@ -38,19 +49,70 @@ func (s *e2bService) prepareGuest(ctx context.Context) (string, error) {
 
 // The caller owns the admitted lifetime and the input half-close. Cancellation
 // of ctx closes the attachment, not the command that runs in the sandbox.
+// A helper that did not start is a placement refusal.
 func (s *e2bService) runGuest(ctx context.Context, mode string, in io.Reader, out io.Writer) error {
 	path, err := s.prepareGuest(ctx)
 	if err != nil {
 		return err
 	}
-	result, err := s.grant.ExecStream(ctx, core.Command{Path: path, Args: []string{mode}, StreamProtocol: true}, in, out, io.Discard)
-	if err != nil {
+	stream := &helperOutput{dst: out}
+	result, runErr := s.grant.ExecStream(ctx, core.Command{Path: path, Args: []string{mode}, StreamProtocol: true}, in, stream, io.Discard)
+	if runErr == nil && (result.ExitCode == notExecutableExit || result.ExitCode == notFoundExit) {
+		// The text that the stream holds is that of the runtime. It stays dropped.
+		return fmt.Errorf("%w: guest executable did not start: exit %d", deployment.ErrGuestPlacement, result.ExitCode)
+	}
+	if err := errors.Join(runErr, stream.flush()); err != nil {
 		return err
 	}
 	if result.ExitCode != 0 {
 		return errors.New("guest executable failed")
 	}
 	return nil
+}
+
+// helperOutput withholds each complete line that is not a record, until the
+// first record. Docker writes the text of a start failure to stdout before it
+// reports the exit. That text must not read as a lost attachment.
+type helperOutput struct {
+	dst  io.Writer
+	held []byte
+	open bool
+}
+
+func (o *helperOutput) Write(p []byte) (int, error) {
+	if o.open {
+		return o.dst.Write(p)
+	}
+	o.held = append(o.held, p...)
+	for !o.open {
+		line, rest, found := bytes.Cut(o.held, newlineByte)
+		if !found {
+			break
+		}
+		o.open = json.Valid(line)
+		if !o.open {
+			o.held = rest
+		}
+	}
+	// A first line with no end can be a record that is still on its way. Past
+	// one message chunk, it is not.
+	if !o.open && len(o.held) <= chunkBytes {
+		return len(p), nil
+	}
+	o.open = true
+	return len(p), o.flush()
+}
+
+// flush gives the held bytes to the destination. It writes nothing when it
+// holds nothing: an empty write on a pipe waits for a reader.
+func (o *helperOutput) flush() error {
+	if len(o.held) == 0 {
+		return nil
+	}
+	held := o.held
+	o.held = nil
+	_, err := o.dst.Write(held)
+	return err
 }
 
 func (s *e2bService) launch(p *child, launch guestprocess.Launch, id string) {
@@ -141,6 +203,10 @@ func (s *e2bService) attach(admitted context.Context, p *child, launch guestproc
 		}
 	}
 lost:
+	if refusal := scanner.Err(); errors.Is(refusal, deployment.ErrGuestPlacement) {
+		// The helper did not start, so there is no attachment to lose.
+		return nil, refusal
+	}
 	if !errors.Is(scanner.Err(), target.ErrRevoked) {
 		s.unconfirmedRelease()
 	}

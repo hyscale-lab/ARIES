@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -208,7 +209,8 @@ func TestProcessLaunchSettings(t *testing.T) {
 func (*processBackend) PrepareGuest(context.Context, string) (string, error) { return "/guest", nil }
 func (*processBackend) RemoveGuest(context.Context, string, string) error    { return nil }
 func (b *processBackend) ExecStream(ctx context.Context, id string, c core.Command, in io.Reader, out, _ io.Writer) (core.CommandResult, error) {
-	if c.Path != "/guest" || c.User != "33:33" || c.Dir != "/work" || id != "one" || !c.StreamProtocol {
+	// The helper opens a terminal itself; the transport never gets a PTY request.
+	if c.Path != "/guest" || c.User != "33:33" || c.Dir != "/work" || id != "one" || !c.StreamProtocol || c.PTY {
 		return core.CommandResult{}, errors.ErrUnsupported
 	}
 	var launch guestprocess.Launch
@@ -220,7 +222,13 @@ func (b *processBackend) ExecStream(ctx context.Context, id string, c core.Comma
 
 func processBridge(t *testing.T, b target.Backend) (*Manager, *target.Borrowed, pb.ProcessClient, core.ToolEndpoint) {
 	t.Helper()
-	g, err := target.New(t.Context(), core.BridgeTarget{RunID: "run", TaskID: "task", SandboxID: "one", RuntimeID: "one", Backend: "docker", Workdir: "/work", ExecUser: "33:33"}, b)
+	return processBridgeOn(t, "docker", b)
+}
+
+// processBridgeOn is processBridge for a grant whose backend reports name.
+func processBridgeOn(t *testing.T, name string, b target.Backend) (*Manager, *target.Borrowed, pb.ProcessClient, core.ToolEndpoint) {
+	t.Helper()
+	g, err := target.New(t.Context(), core.BridgeTarget{RunID: "run", TaskID: "task", SandboxID: "one", RuntimeID: "one", Backend: name, Workdir: "/work", ExecUser: "33:33"}, b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,6 +238,73 @@ func processBridge(t *testing.T, b target.Backend) (*Manager, *target.Borrowed, 
 		t.Fatal(err)
 	}
 	return m, g, pb.NewProcessClient(dialConnection(t, ep)), ep
+}
+
+// The helper opens the terminal inside the sandbox. The transport needs none,
+// so a terminal request on a guest backend is not refused in mode pty.
+func TestProcessTerminalOnAGuestBackend(t *testing.T) {
+	b := &processBackend{run: func(_ context.Context, launch guestprocess.Launch, _ io.Reader, out *json.Encoder) error {
+		if launch.PTY == nil {
+			return errors.New("the helper received no terminal request")
+		}
+		if err := out.Encode(guestprocess.Event{PID: fixturePID}); err != nil {
+			return err
+		}
+		if err := out.Encode(guestprocess.Event{PTY: []byte("ready")}); err != nil {
+			return err
+		}
+		return out.Encode(guestprocess.Event{End: &guestprocess.Exit{Exited: true}})
+	}}
+	m, _, client, _ := processBridgeOn(t, "kubernetes", b)
+	defer stop(t, m)
+	stream, err := client.Start(t.Context(), &pb.StartRequest{Pty: &pb.PTY{}, Process: &pb.ProcessConfig{Cmd: "task"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []*pb.ProcessEvent{
+		{Event: &pb.ProcessEvent_Start{Start: &pb.ProcessEvent_StartEvent{Pid: fixturePID}}},
+		{Event: &pb.ProcessEvent_Data{Data: &pb.ProcessEvent_DataEvent{Output: &pb.ProcessEvent_DataEvent_Pty{Pty: []byte("ready")}}}},
+		{Event: &pb.ProcessEvent_End{End: &pb.ProcessEvent_EndEvent{Exited: true}}},
+	}
+	for i := range want {
+		event, err := stream.Recv()
+		if status.Code(err) == codes.Unimplemented {
+			t.Fatalf("terminal request refused: %v", err)
+		}
+		if err != nil || !proto.Equal(event.GetEvent(), want[i]) {
+			t.Fatalf("event %d = %v, %v; want %v", i, event.GetEvent(), err, want[i])
+		}
+	}
+	if _, err := stream.Recv(); err != io.EOF {
+		t.Fatal(err)
+	}
+}
+
+// The drop of a line that is not a record ends at the first record. A bad
+// line after the first record is a lost attachment, as before.
+func TestProcessBadRecordAfterStart(t *testing.T) {
+	b := &guestRoutes{start: func(_ core.Command, stdout io.Writer) (core.CommandResult, error) {
+		first, _ := json.Marshal(guestprocess.Event{PID: fixturePID})
+		last, _ := json.Marshal(guestprocess.Event{End: &guestprocess.Exit{Exited: true}})
+		_, err := io.WriteString(stdout, string(first)+"\nnot a record\n"+string(last)+"\n")
+		return core.CommandResult{}, err
+	}}
+	m, _, client, _ := processBridgeOn(t, "docker", b)
+	ctx, cancel := context.WithTimeout(t.Context(), defaultBridgeCleanup)
+	defer cancel()
+	stream, err := client.Start(ctx, &pb.StartRequest{Process: &pb.ProcessConfig{Cmd: "task"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, err := stream.Recv(); err != nil || e.GetEvent().GetStart() == nil {
+		t.Fatalf("start event = %v, %v", e, err)
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.Unavailable {
+		t.Fatalf("bad record = %v, want a lost attachment", err)
+	}
+	if err := m.Stop(ctx); err == nil || !strings.Contains(err.Error(), "guest release not confirmed") {
+		t.Fatalf("Stop() = %v, want an unconfirmed release", err)
+	}
 }
 
 func TestProcessObservers(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -297,115 +299,383 @@ func TestE2BRootIdentity(t *testing.T) {
 	}
 }
 
+// guestPrepares lists the procedures that start the guest helper. The other
+// procedures select or poll a process or watcher that the grant holds.
+var guestPrepares = map[string]bool{
+	"Start": true, "Stat": true, "MakeDir": true, "Move": true, "ListDir": true, "Remove": true,
+	"WatchDir": true, "CreateWatcher": true, "ReadFile": true, "WriteFiles": true, "Compose": true,
+}
+
+// guestRoutes implements the guest seam and refuses on demand. placement is
+// the error of the placement; nil places the helper at /guest. start answers
+// the run of the helper; nil lets it fail. streams counts each command that
+// the grant ran, staged each placement.
+type guestRoutes struct {
+	admissionBackend
+	placement error
+	start     func(core.Command, io.Writer) (core.CommandResult, error)
+	streams   atomic.Int32
+	staged    atomic.Int32
+}
+
+func (b *guestRoutes) PrepareGuest(context.Context, string) (string, error) {
+	b.staged.Add(1)
+	return "/guest", b.placement
+}
+func (*guestRoutes) RemoveGuest(context.Context, string, string) error { return nil }
+func (b *guestRoutes) ExecStream(_ context.Context, _ string, c core.Command, stdin io.Reader, stdout, _ io.Writer) (core.CommandResult, error) {
+	b.streams.Add(1)
+	if c.Path == "/guest" && b.start != nil {
+		// A backend copies stdin while its command runs, also when it did not start.
+		go func() { _, _ = io.Copy(io.Discard, stdin) }()
+		return b.start(c, stdout)
+	}
+	return core.CommandResult{}, errors.ErrUnsupported
+}
+
+// unsupportedDetail returns the UNSUPPORTED detail of err, or nil when err is
+// not that refusal.
+func unsupportedDetail(err error) *errdetails.ErrorInfo {
+	st := status.Convert(err)
+	if st.Code() != codes.Unimplemented || len(st.Details()) != 1 {
+		return nil
+	}
+	d, _ := st.Details()[0].(*errdetails.ErrorInfo)
+	if d == nil || d.Reason != "UNSUPPORTED" {
+		return nil
+	}
+	return d
+}
+
+// Each backend refuses the procedures that it cannot serve, with the backend,
+// the operation and the mode in one detail. A refusal starts no helper and
+// runs no command.
+// refusalMode puts the refusal mode after the mode of the operation.
+func refusalMode(mode, refusal string) string {
+	if mode != "" {
+		return mode + "," + refusal
+	}
+	return refusal
+}
+
 func TestE2BGrantRoutes(t *testing.T) {
-	m, _, ep := admissionBridge(t, &admissionBackend{})
-	conn := dialConnection(t, ep, withToolCallID(testToolCallID)...)
-	p := process.NewProcessClient(conn)
-	f := filesystem.NewFilesystemClient(conn)
-	files := transfer.NewFileTransferClient(conn)
-	ctx := t.Context()
-	var calls []string
-	check := func(operation, mode string, err error) {
-		t.Helper()
-		calls = append(calls, operation)
-		st := status.Convert(err)
-		if st == nil || st.Code() != codes.Unimplemented || len(st.Details()) != 1 {
-			t.Errorf("%s: missing unsupported detail: %v", operation, err)
-			return
-		}
-		d, ok := st.Details()[0].(*errdetails.ErrorInfo)
-		if !ok || d.Reason != "UNSUPPORTED" {
-			t.Errorf("%s: %v", operation, st.Details())
-			return
-		}
-		for key, want := range map[string]string{"backend": "test", "operation": operation, "mode": mode} {
-			if d.Metadata[key] != want || !strings.Contains(st.Message(), want) {
-				t.Errorf("%s: want %s=%q, got %v %v", operation, key, want, st.Message(), d)
+	refusal := fmt.Errorf("place guest executable: %w", deployment.ErrGuestPlacement)
+	for name, test := range map[string]struct {
+		// reported is the backend name of the grant.
+		reported string
+		backend  target.Backend
+		// want gives the mode of the refusal of one operation, and whether
+		// the backend refuses that operation.
+		want func(operation, mode string) (string, bool)
+		// placements is the number of placements that the grant attempts.
+		placements int32
+	}{
+		"backend without the seam": {
+			"test", &admissionBackend{},
+			func(_, mode string) (string, bool) { return mode, true }, 0,
+		},
+		"guest placement refused": {
+			"kubernetes", &guestRoutes{placement: refusal},
+			func(operation, mode string) (string, bool) {
+				return refusalMode(mode, "guest-placement"), guestPrepares[operation]
+			}, 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, ep := namedBridge(t, test.reported, test.backend)
+			guest, _ := test.backend.(*guestRoutes)
+			// Registration already ran the identity lookup.
+			streams := int32(0)
+			if guest != nil {
+				streams = guest.streams.Load()
 			}
-		}
+			conn := dialConnection(t, ep, withToolCallID(testToolCallID)...)
+			p := process.NewProcessClient(conn)
+			f := filesystem.NewFilesystemClient(conn)
+			files := transfer.NewFileTransferClient(conn)
+			ctx := t.Context()
+			var calls []string
+			check := func(operation, mode string, err error) {
+				t.Helper()
+				calls = append(calls, operation)
+				wantMode, refused := test.want(operation, mode)
+				// A relative path without a home is refused before the backend.
+				if strings.Contains(mode, "relative-home") {
+					wantMode, refused = mode, true
+				}
+				d := unsupportedDetail(err)
+				if (d != nil) != refused {
+					t.Errorf("%s: unsupported %v, want %v: %v", operation, d != nil, refused, err)
+					return
+				}
+				if !refused {
+					return
+				}
+				for key, want := range map[string]string{"backend": test.reported, "operation": operation, "mode": wantMode} {
+					if d.Metadata[key] != want || !strings.Contains(status.Convert(err).Message(), want) {
+						t.Errorf("%s: want %s=%q, got %v %v", operation, key, want, status.Convert(err).Message(), d)
+					}
+				}
+			}
+			_, err := p.List(ctx, &process.ListRequest{})
+			check("List", "", err)
+			connect, err := p.Connect(ctx, &process.ConnectRequest{})
+			if err == nil {
+				_, err = connect.Recv()
+			}
+			check("Connect", "", err)
+			for mode, pty := range map[string]*process.PTY{"pipes": nil, "pty": {}} {
+				start, err := p.Start(ctx, &process.StartRequest{Pty: pty, Process: &process.ProcessConfig{Cmd: "true"}})
+				if err == nil {
+					_, err = start.Recv()
+				}
+				check("Start", mode, err)
+			}
+			_, err = p.Update(ctx, &process.UpdateRequest{Pty: &process.PTY{}})
+			check("Update", "pty", err)
+			_, err = p.Update(ctx, &process.UpdateRequest{})
+			check("Update", "noop", err)
+			input, err := p.StreamInput(ctx)
+			if err == nil {
+				_, err = input.CloseAndRecv()
+			}
+			check("StreamInput", "", err)
+			_, err = p.SendInput(ctx, &process.SendInputRequest{Input: &process.ProcessInput{Input: &process.ProcessInput_Pty{}}})
+			check("SendInput", "pty", err)
+			_, err = p.SendInput(ctx, &process.SendInputRequest{Input: &process.ProcessInput{Input: &process.ProcessInput_Stdin{}}})
+			check("SendInput", "pipes", err)
+			_, err = p.SendSignal(ctx, &process.SendSignalRequest{})
+			check("SendSignal", "", err)
+			_, err = p.CloseStdin(ctx, &process.CloseStdinRequest{})
+			check("CloseStdin", "", err)
+			_, err = f.Stat(ctx, &filesystem.StatRequest{Path: "/file"})
+			check("Stat", "", err)
+			_, err = f.MakeDir(ctx, &filesystem.MakeDirRequest{Path: "/dir"})
+			check("MakeDir", "", err)
+			_, err = f.Move(ctx, &filesystem.MoveRequest{Source: "/file", Destination: "/new"})
+			check("Move", "", err)
+			_, err = f.ListDir(ctx, &filesystem.ListDirRequest{Path: "/dir"})
+			check("ListDir", "", err)
+			_, err = f.Remove(ctx, &filesystem.RemoveRequest{Path: "/file"})
+			check("Remove", "", err)
+			watch, err := f.WatchDir(ctx, &filesystem.WatchDirRequest{Path: "/dir"})
+			if err == nil {
+				_, err = watch.Recv()
+			}
+			check("WatchDir", "", err)
+			_, err = f.CreateWatcher(ctx, &filesystem.CreateWatcherRequest{Path: "/dir"})
+			check("CreateWatcher", "", err)
+			for dir, mode := range map[string]string{"/dir": "recursive", "dir": "recursive,relative-home"} {
+				watch, err := f.WatchDir(ctx, &filesystem.WatchDirRequest{Path: dir, Recursive: true})
+				if err == nil {
+					_, err = watch.Recv()
+				}
+				check("WatchDir", mode, err)
+				_, err = f.CreateWatcher(ctx, &filesystem.CreateWatcherRequest{Path: dir, Recursive: true})
+				check("CreateWatcher", mode, err)
+			}
+			_, err = f.GetWatcherEvents(ctx, &filesystem.GetWatcherEventsRequest{})
+			check("GetWatcherEvents", "", err)
+			_, err = f.RemoveWatcher(ctx, &filesystem.RemoveWatcherRequest{})
+			check("RemoveWatcher", "", err)
+			var zero int64
+			read, err := files.ReadFile(ctx, &transfer.RangeReadRequest{Path: "/file", Length: &zero})
+			if err == nil {
+				_, err = read.Recv()
+			}
+			check("ReadFile", "range", err)
+			// A valid header brings the write past the validation of the handler.
+			write, err := files.WriteFiles(ctx)
+			if err == nil {
+				err = write.Send(&transfer.WriteFilesRequest{Part: &transfer.WriteFilesRequest_Header{Header: &transfer.WriteFilesHeader{Path: "/file"}}})
+			}
+			if err == nil {
+				_, err = write.CloseAndRecv()
+			}
+			check("WriteFiles", "", err)
+			_, err = files.Compose(ctx, &transfer.ComposeRequest{SourcePaths: []string{"/file"}, Destination: "/new"})
+			check("Compose", "", err)
+			stop(t, m)
+			records := readToolCalls(t, ep.LogPaths[0])
+			if len(records) != len(calls) {
+				t.Fatalf("got %d records for %d calls", len(records), len(calls))
+			}
+			for i, r := range records {
+				if _, refused := test.want(r["operation_class"].(string), ""); !refused {
+					continue
+				}
+				if r["operation_class"] != calls[i] || r["status"] != "rejected" || r["tool_call_id"] != testToolCallID || r["container_id"] != "one" {
+					t.Errorf("call %s: %v", calls[i], r)
+				}
+			}
+			if guest != nil {
+				if guest.streams.Load() != streams {
+					t.Error("a refusal ran a command")
+				}
+				if guest.staged.Load() != test.placements {
+					t.Errorf("placements = %d, want %d", guest.staged.Load(), test.placements)
+				}
+			}
+		})
 	}
-	_, err := p.List(ctx, &process.ListRequest{})
-	check("List", "", err)
-	connect, err := p.Connect(ctx, &process.ConnectRequest{})
-	if err == nil {
-		_, err = connect.Recv()
-	}
-	check("Connect", "", err)
+}
+
+// callHelperStarters calls each procedure that starts the helper. It gives
+// each result to check with the operation and the mode of the operation.
+func callHelperStarters(ctx context.Context, p process.ProcessClient, f filesystem.FilesystemClient, files transfer.FileTransferClient, check func(operation, mode string, err error)) {
 	for mode, pty := range map[string]*process.PTY{"pipes": nil, "pty": {}} {
-		start, err := p.Start(ctx, &process.StartRequest{Pty: pty})
+		start, err := p.Start(ctx, &process.StartRequest{Pty: pty, Process: &process.ProcessConfig{Cmd: "true"}})
 		if err == nil {
+			// No start event comes before a refusal.
 			_, err = start.Recv()
 		}
 		check("Start", mode, err)
 	}
-	_, err = p.Update(ctx, &process.UpdateRequest{Pty: &process.PTY{}})
-	check("Update", "pty", err)
-	_, err = p.Update(ctx, &process.UpdateRequest{})
-	check("Update", "noop", err)
-	input, err := p.StreamInput(ctx)
-	if err == nil {
-		_, err = input.CloseAndRecv()
-	}
-	check("StreamInput", "", err)
-	_, err = p.SendInput(ctx, &process.SendInputRequest{Input: &process.ProcessInput{Input: &process.ProcessInput_Pty{}}})
-	check("SendInput", "pty", err)
-	_, err = p.SendInput(ctx, &process.SendInputRequest{Input: &process.ProcessInput{Input: &process.ProcessInput_Stdin{}}})
-	check("SendInput", "pipes", err)
-	_, err = p.SendSignal(ctx, &process.SendSignalRequest{})
-	check("SendSignal", "", err)
-	_, err = p.CloseStdin(ctx, &process.CloseStdinRequest{})
-	check("CloseStdin", "", err)
-	_, err = f.Stat(ctx, &filesystem.StatRequest{Path: "/file"})
+	_, err := f.Stat(ctx, &filesystem.StatRequest{Path: "/file"})
 	check("Stat", "", err)
-	_, err = f.MakeDir(ctx, &filesystem.MakeDirRequest{Path: "/dir"})
-	check("MakeDir", "", err)
-	_, err = f.Move(ctx, &filesystem.MoveRequest{Source: "/file", Destination: "/new"})
-	check("Move", "", err)
-	_, err = f.ListDir(ctx, &filesystem.ListDirRequest{Path: "/dir"})
-	check("ListDir", "", err)
-	_, err = f.Remove(ctx, &filesystem.RemoveRequest{Path: "/file"})
-	check("Remove", "", err)
-	watch, err := f.WatchDir(ctx, &filesystem.WatchDirRequest{Path: "/dir"})
-	if err == nil {
-		_, err = watch.Recv()
-	}
-	check("WatchDir", "", err)
-	_, err = f.CreateWatcher(ctx, &filesystem.CreateWatcherRequest{Path: "/dir"})
-	check("CreateWatcher", "", err)
-	for dir, mode := range map[string]string{"/dir": "recursive", "dir": "recursive,relative-home"} {
-		watch, err := f.WatchDir(ctx, &filesystem.WatchDirRequest{Path: dir, Recursive: true})
+	for recursive, mode := range map[bool]string{false: "", true: "recursive"} {
+		watch, err := f.WatchDir(ctx, &filesystem.WatchDirRequest{Path: "/dir", Recursive: recursive})
 		if err == nil {
 			_, err = watch.Recv()
 		}
 		check("WatchDir", mode, err)
-		_, err = f.CreateWatcher(ctx, &filesystem.CreateWatcherRequest{Path: dir, Recursive: true})
-		check("CreateWatcher", mode, err)
 	}
-	_, err = f.GetWatcherEvents(ctx, &filesystem.GetWatcherEventsRequest{})
-	check("GetWatcherEvents", "", err)
-	_, err = f.RemoveWatcher(ctx, &filesystem.RemoveWatcherRequest{})
-	check("RemoveWatcher", "", err)
+	_, err = f.CreateWatcher(ctx, &filesystem.CreateWatcherRequest{Path: "/dir"})
+	check("CreateWatcher", "", err)
+	read, err := files.ReadFile(ctx, &transfer.RangeReadRequest{Path: "/file"})
+	if err == nil {
+		_, err = read.Recv()
+	}
+	check("ReadFile", "", err)
 	var zero int64
-	read, err := files.ReadFile(ctx, &transfer.RangeReadRequest{Path: "/file", Length: &zero})
+	read, err = files.ReadFile(ctx, &transfer.RangeReadRequest{Path: "/file", Length: &zero})
 	if err == nil {
 		_, err = read.Recv()
 	}
 	check("ReadFile", "range", err)
 	write, err := files.WriteFiles(ctx)
 	if err == nil {
+		err = write.Send(&transfer.WriteFilesRequest{Part: &transfer.WriteFilesRequest_Header{Header: &transfer.WriteFilesHeader{Path: "/file"}}})
+	}
+	if err == nil {
 		_, err = write.CloseAndRecv()
 	}
 	check("WriteFiles", "", err)
-	_, err = files.Compose(ctx, &transfer.ComposeRequest{Destination: "/file"})
+	_, err = files.Compose(ctx, &transfer.ComposeRequest{SourcePaths: []string{"/file"}, Destination: "/new"})
 	check("Compose", "", err)
-	stop(t, m)
-	records := readToolCalls(t, ep.LogPaths[0])
-	if len(records) != len(calls) {
-		t.Fatalf("got %d records for %d calls", len(records), len(calls))
+}
+
+// A helper that did not start exits with 126 or 127 and gives no transport
+// error. The helper itself exits with 0 or 1. Docker first writes the text of
+// its runtime to stdout. kubectl writes to stderr, which the bridge discards.
+// The bridge answers with mode guest-placement, records the call as rejected
+// and confirms the release.
+func TestE2BGuestDidNotStart(t *testing.T) {
+	const (
+		notExecutable = 126
+		absent        = 127
+		runtimeText   = "OCI runtime exec failed: exec failed: unable to start container process: exec: \"/guest\": permission denied\r\n"
+	)
+	for name, launch := range map[string]struct {
+		reported string
+		code     int
+		text     string
+	}{
+		"docker, not executable":     {"docker", notExecutable, runtimeText},
+		"docker, absent":             {"docker", absent, runtimeText},
+		"kubernetes, not executable": {"kubernetes", notExecutable, ""},
+		"kubernetes, absent":         {"kubernetes", absent, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &guestRoutes{start: func(_ core.Command, stdout io.Writer) (core.CommandResult, error) {
+				_, _ = io.WriteString(stdout, launch.text)
+				return core.CommandResult{ExitCode: launch.code}, nil
+			}}
+			m, _, ep := namedBridge(t, launch.reported, b)
+			conn := dialConnection(t, ep, withToolCallID(testToolCallID)...)
+			p, f, files := process.NewProcessClient(conn), filesystem.NewFilesystemClient(conn), transfer.NewFileTransferClient(conn)
+			ctx := t.Context()
+			var calls []string
+			check := func(operation, mode string, err error) {
+				t.Helper()
+				calls = append(calls, operation)
+				d := unsupportedDetail(err)
+				if d == nil {
+					t.Errorf("%s: want a refusal, got %v", operation, err)
+					return
+				}
+				for key, want := range map[string]string{"backend": launch.reported, "operation": operation, "mode": refusalMode(mode, "guest-placement")} {
+					if d.Metadata[key] != want || !strings.Contains(status.Convert(err).Message(), want) {
+						t.Errorf("%s: want %s=%q, got %v %v", operation, key, want, status.Convert(err).Message(), d)
+					}
+				}
+			}
+			callHelperStarters(ctx, p, f, files, check)
+			// No attachment stayed open, so the release is confirmed.
+			stop(t, m)
+			records := readToolCalls(t, ep.LogPaths[0])
+			if len(records) != len(calls) {
+				t.Fatalf("got %d records for %d calls", len(records), len(calls))
+			}
+			for i, r := range records {
+				if r["operation_class"] != calls[i] || r["status"] != "rejected" {
+					t.Errorf("call %s: %v", calls[i], r)
+				}
+			}
+		})
 	}
-	for i, r := range records {
-		if r["operation_class"] != calls[i] || r["status"] != "rejected" || r["tool_call_id"] != testToolCallID || r["container_id"] != "one" {
-			t.Errorf("call %s: %v", calls[i], r)
-		}
+}
+
+// A launch that is not provably dead keeps its old result. Exit 1 with no
+// transport error is how kubectl reports its own failure, and the helper gives
+// it for a wrong argument count. Exit 127 with a transport error proves
+// nothing. Each case leaves the release unconfirmed.
+func TestE2BGuestLaunchLost(t *testing.T) {
+	const (
+		usageExit = 1
+		absent    = 127
+	)
+	transport := errors.New("connection reset")
+	for name, launch := range map[string]struct {
+		result core.CommandResult
+		err    error
+	}{
+		"exit 1, no error":          {core.CommandResult{ExitCode: usageExit}, nil},
+		"exit 127, transport error": {core.CommandResult{ExitCode: absent}, transport},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &guestRoutes{start: func(core.Command, io.Writer) (core.CommandResult, error) {
+				return launch.result, launch.err
+			}}
+			m, _, ep := namedBridge(t, "kubernetes", b)
+			conn := dialConnection(t, ep, withToolCallID(testToolCallID)...)
+			p, f, files := process.NewProcessClient(conn), filesystem.NewFilesystemClient(conn), transfer.NewFileTransferClient(conn)
+			ctx := t.Context()
+			var calls []string
+			check := func(operation, mode string, err error) {
+				t.Helper()
+				calls = append(calls, operation)
+				want := codes.Unavailable
+				if operation == "Stat" {
+					want = codes.Internal
+				}
+				if status.Code(err) != want || unsupportedDetail(err) != nil {
+					t.Errorf("%s: got %v, want %s with no UNSUPPORTED detail", operation, err, want)
+				}
+			}
+			callHelperStarters(ctx, p, f, files, check)
+			if err := m.Stop(context.Background()); err == nil || !strings.Contains(err.Error(), "guest release not confirmed") {
+				t.Errorf("Stop() = %v, want an unconfirmed release", err)
+			}
+			records := readToolCalls(t, ep.LogPaths[0])
+			if len(records) != len(calls) {
+				t.Fatalf("got %d records for %d calls", len(records), len(calls))
+			}
+			for i, r := range records {
+				if r["operation_class"] != calls[i] || r["status"] != "failed" {
+					t.Errorf("call %s: %v", calls[i], r)
+				}
+			}
+		})
 	}
 }

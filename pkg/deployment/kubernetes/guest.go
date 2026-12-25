@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 )
 
 const (
@@ -29,6 +30,9 @@ const (
 	// guestUsageExit is how aries-guest answers a wrong argument count. The
 	// marker shows that the shell wrapper ran past its first command.
 	guestUsageExit = 1
+	// kubectlFailureExit is the exit of kubectl when kubectl itself fails. The
+	// upload script also ends with it, so that exit alone proves no refusal.
+	kubectlFailureExit = 1
 	// homeDirectory marks the candidate that podHome replaces.
 	homeDirectory = "$HOME"
 )
@@ -76,15 +80,22 @@ func (manager *Manager) PrepareGuest(ctx context.Context, id string) (string, er
 
 // StageGuest places binary in the first directory of guestDirectories that
 // takes it and runs it. It returns the path of the file. Each directory gets
-// one upload: the bridge keeps the path or the error of this call.
+// one upload: the bridge keeps the path or the error of this call. The error
+// wraps deployment.ErrGuestPlacement only when the sandbox alone answered each
+// directory.
 func (manager *Manager) StageGuest(ctx context.Context, id string, binary []byte) (string, error) {
 	name := guestPrefix + rand.Text()
 	var failures []error
+	// sandboxAnswered stays true while the sandbox alone answered each candidate.
+	// A transport failure, an unconfirmed discard or the exit of kubectl ends
+	// that, and the error stays a plain failure.
+	sandboxAnswered := true
 	for _, directory := range guestDirectories {
 		if directory == homeDirectory {
 			home, err := manager.podHome(ctx, id)
 			if err != nil {
 				failures = append(failures, err)
+				sandboxAnswered = false
 				break
 			}
 			if directory = guestHomeDirectory(home); directory == "" {
@@ -104,8 +115,10 @@ func (manager *Manager) StageGuest(ctx context.Context, id string, binary []byte
 			// The script failed after it created the file, or kubectl gave its
 			// own status.
 			err = fmt.Errorf("%s: upload: exit %d: %s", target, result.ExitCode, strings.TrimSpace(stderr.String()))
+			sandboxAnswered = sandboxAnswered && result.ExitCode != kubectlFailureExit
 			if removal := manager.discardGuest(ctx, id, target); removal != nil {
 				failures = append(failures, err, removal)
+				sandboxAnswered = false
 				break
 			}
 			failures = append(failures, err)
@@ -114,6 +127,7 @@ func (manager *Manager) StageGuest(ctx context.Context, id string, binary []byte
 		if err != nil {
 			// kubectl can fail after the pod received bytes.
 			failures = append(failures, fmt.Errorf("%s: upload: %w", target, err), manager.discardGuest(ctx, id, target))
+			sandboxAnswered = false
 			break
 		}
 		var probe bytes.Buffer
@@ -132,9 +146,15 @@ func (manager *Manager) StageGuest(ctx context.Context, id string, binary []byte
 		// Remove the rejected file before the next directory is tried.
 		removal := manager.discardGuest(ctx, id, target)
 		failures = append(failures, rejection, removal)
+		if err != nil || removal != nil || !markerPrinted {
+			sandboxAnswered = false
+		}
 		if err != nil || removal != nil {
 			break
 		}
+	}
+	if sandboxAnswered {
+		return "", fmt.Errorf("%w: place guest executable: %w", deployment.ErrGuestPlacement, errors.Join(failures...))
 	}
 	return "", fmt.Errorf("place guest executable: %w", errors.Join(failures...))
 }

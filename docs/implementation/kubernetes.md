@@ -108,7 +108,10 @@ Three consequences are explicit provider constraints:
   operations. GNU coreutils and BusyBox both supply them. A write through a
   dangling symlink needs a `readlink -f` that resolves a missing last
   component: GNU coreutils, or BusyBox 1.32 or later. Per-command user
-  switching requires `setpriv` from `util-linux`.
+  switching requires `setpriv` from `util-linux`. The grant services of the
+  gRPC bridge need `/bin/sh` and `cat` to place their
+  [guest helper](#guest-helper-of-the-grant-services), and the same `setpriv`
+  when the execution user is not `0:0`.
 - **An unset entrypoint is not preserved.** The cluster API does not report an
   image's entrypoint, so a request without one runs its arguments directly.
   OpenClaw relies on this and its launcher does not need the image entrypoint.
@@ -134,6 +137,11 @@ therefore also indicate a kubectl transport failure. Cancellation stops the loca
 kubectl process and may leave the command running in the pod. There is no PID
 bookkeeping or remote process-group cleanup; runtime removal remains responsible
 for removing remaining processes.
+
+A command with `StreamProtocol` set has no output limit. Its stdin takes
+writes after the command started, and it closes when the reader ends. The
+grant services of the gRPC bridge use this for their
+[guest helper](#guest-helper-of-the-grant-services).
 
 `kubectl exec` cannot select a user; a command always starts as the container's
 own user. SWE-bench Pro runs the agent's commands as UID 65532 and ARIES's own
@@ -170,6 +178,52 @@ through `setpriv`: one exec checks access and creates the missing parents, one
 streams the content into a dot-named temporary file, and one renames it into
 place only when the file has exactly the expected size. Cancellation and the
 remaining parents behave as on Docker.
+
+## Guest helper of the grant services
+
+The [grant services](grpc-bridge.md#grant-services) of the gRPC bridge run
+the guest helper `aries-guest` in the sandbox pod. It is the same static
+binary as on Docker, and the bridge pod places it with `kubectl exec`.
+
+[`StageGuest`](../../pkg/deployment/kubernetes/guest.go) tries three
+directories in this order: `/`, then `$HOME` of the image user when it is
+absolute and not another candidate, then `/tmp`. The container root is
+read-only for most non-root pods. `/tmp` is world-writable and often mounted
+`noexec`, so it comes last. Each directory gets one upload with the binary on
+the stdin of the pod. Then the backend runs the file with no arguments. It
+accepts the candidate only when the exit code is 1 and stdout ends with the
+marker `aries-guest`, which is how the helper answers a wrong argument count.
+Any other result rejects the candidate: the backend removes the file and
+confirms its absence before the next directory.
+
+| Step | Remote command | Tools of the task image |
+| --- | --- | --- |
+| `$HOME` lookup, after a refused root | `/bin/sh -c 'printf %s "$HOME"'` | `/bin/sh` |
+| Upload | `/bin/sh -c '<script>' sh <path>`, with the binary on stdin | `/bin/sh`, `cat`, `chmod` |
+| Self-check | `/bin/sh -c '"$1"; code=$?; printf aries-guest; exit "$code"' sh <path>` | `/bin/sh` |
+| Removal at release | `rm -f -- <path>`, then `stat -L -c '%s %f' -- <path>` | `rm`, `stat`, `/bin/sh` |
+
+The helper runs as the execution user of the grant, as a legacy command does:
+through `setpriv` for a user other than `0:0`, and as the image user for `0:0`
+and for an empty user. The image user places the file with mode `0555`, so
+the execution user can run it.
+
+The grant services return `UNSUPPORTED` with mode `guest-placement` in two
+cases, and the operation of the call does not run:
+
+- The sandbox refused the file in each directory. The backend then reports
+  `deployment.ErrGuestPlacement`.
+- The process of the helper did not start. The helper itself exits with 0 or
+  1, so an exit of 126 or 127 comes from the runtime: the task image has no
+  `setpriv` for a non-root execution user, the container user cannot change
+  the user, or the task workdir is absent. The last case gives 126, because
+  the command of the bridge changes directory first.
+
+A transport failure and each other error keep their own status. See
+[Guest helper](grpc-bridge.md#guest-helper) in the guide of the gRPC bridge.
+
+The grant services have unit tests with a fake `kubectl` only. No test ran
+them on a live cluster; see [Tests](grpc-bridge.md#tests).
 
 ## Addresses
 

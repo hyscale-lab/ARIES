@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	fs "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/filesystem"
 	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/process"
+	tr "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/transfer"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
@@ -50,6 +52,73 @@ func dockerProcessClient(t *testing.T, ctx context.Context) (*docker.Manager, co
 	}
 	t.Cleanup(func() { stop(t, m) })
 	return backend, d, g, m, pb.NewProcessClient(dialConnection(t, ep))
+}
+
+// A helper that cannot start gives the exit of the runtime, 126 or 127, and
+// the text of the runtime on stdout. The bridge refuses with mode
+// guest-placement before any event, records each call as rejected and
+// confirms the release.
+func TestDockerHelperThatDoesNotStart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), defaultBridgeCleanup)
+	defer cancel()
+	backend, d := processSandbox(t)
+	g, err := target.New(ctx, d, guestDocker{backend})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTestManager(t, Options{})
+	ep, err := m.StartTarget(ctx, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := dialConnection(t, ep, withToolCallID(testToolCallID)...)
+	p, f, files := pb.NewProcessClient(conn), fs.NewFilesystemClient(conn), tr.NewFileTransferClient(conn)
+	path, err := g.PrepareGuest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The helper belongs to root, so only root can change it.
+	const rootUser = "0:0"
+	var calls []string
+	check := func(operation, mode string, err error) {
+		t.Helper()
+		calls = append(calls, operation)
+		detail := unsupportedDetail(err)
+		if detail == nil {
+			t.Errorf("%s: want a refusal, got %v", operation, err)
+			return
+		}
+		for key, want := range map[string]string{"backend": "docker", "operation": operation, "mode": refusalMode(mode, "guest-placement")} {
+			if detail.Metadata[key] != want {
+				t.Errorf("%s: want %s=%q, got %v", operation, key, want, detail)
+			}
+		}
+	}
+	// The order matters: a file that is gone cannot lose its executable bit.
+	for _, change := range []struct {
+		name string
+		argv []string
+	}{
+		{"not executable", []string{"/bin/chmod", "644", path}},
+		{"absent", []string{"/bin/rm", "-f", "--", path}},
+	} {
+		result, err := backend.Exec(ctx, d.RuntimeID, core.Command{Path: change.argv[0], Args: change.argv[1:], User: rootUser})
+		if err != nil || result.ExitCode != 0 {
+			t.Fatalf("%s: %+v, %v", change.name, result, err)
+		}
+		callHelperStarters(ctx, p, f, files, check)
+	}
+	// No attachment stayed open, so the release is confirmed.
+	stop(t, m)
+	records := readToolCalls(t, ep.LogPaths[0])
+	if len(records) != len(calls) {
+		t.Fatalf("got %d records for %d calls", len(records), len(calls))
+	}
+	for i, r := range records {
+		if r["operation_class"] != calls[i] || r["status"] != "rejected" {
+			t.Errorf("call %s: %v", calls[i], r)
+		}
+	}
 }
 
 func TestDockerProcessDescendant(t *testing.T) {

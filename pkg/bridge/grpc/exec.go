@@ -12,6 +12,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/hyscale-lab/aries/pkg/runner"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -233,6 +234,10 @@ func (session *bridgeSession) execReceiver(ctx context.Context, cancel context.C
 }
 
 func execStatus(err error) error {
+	// A placement refusal keeps its cause. call turns it into UNSUPPORTED.
+	if errors.Is(err, deployment.ErrGuestPlacement) {
+		return err
+	}
 	if _, ok := status.FromError(err); ok {
 		return err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/transfer"
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -105,11 +106,7 @@ func (s *e2bService) call(ctx context.Context, mode string, paths []string, serv
 		}
 		for _, name := range paths {
 			if !path.IsAbs(name) && s.user.Home == "" {
-				if mode != "" {
-					mode += ","
-				}
-				mode += "relative-home"
-				return unsupportedStatus(s.grant.Backend(), operation, mode)
+				return unsupportedStatus(s.grant.Backend(), operation, withMode(mode, "relative-home"))
 			}
 		}
 		if serve == nil || !s.grant.SupportsGuest() {
@@ -119,6 +116,10 @@ func (s *e2bService) call(ctx context.Context, mode string, paths []string, serv
 	})
 	if errors.Is(err, target.ErrRevoked) {
 		return status.Error(codes.Unavailable, "session revoked")
+	}
+	if errors.Is(err, deployment.ErrGuestPlacement) {
+		record.Status = "rejected"
+		return unsupportedStatus(s.grant.Backend(), operation, withMode(mode, "guest-placement"))
 	}
 	return err
 }
@@ -137,6 +138,14 @@ func unsupportedStatus(backend, operation, mode string) error {
 		return status.Error(codes.Internal, "cannot encode unsupported operation")
 	}
 	return st.Err()
+}
+
+// withMode puts a concurrent mode after the mode of the operation.
+func withMode(mode, concurrent string) string {
+	if mode != "" {
+		return mode + "," + concurrent
+	}
+	return concurrent
 }
 
 func watchMode(recursive bool) string {

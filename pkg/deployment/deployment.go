@@ -15,6 +15,12 @@ import (
 // when Create returns this error without an identity.
 var ErrAllocationUnconfirmed = errors.New("deployment allocation unconfirmed")
 
+// ErrGuestPlacement means a runtime cannot hold or execute the guest helper
+// that a bridge stages in it. A provider wraps it only when the runtime itself
+// refused each placement. A bridge wraps it when the process of the helper did
+// not start. A transport failure keeps its own error.
+var ErrGuestPlacement = errors.New("deployment cannot place the guest helper")
+
 // Deployment is infrastructure shared by harnesses and tool sandboxes, not a Runner component.
 // Create preserves known cleanup identities and reports unresolved allocations.
 // Stop succeeds only after positively confirming absence. Archive operations

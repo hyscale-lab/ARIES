@@ -28,9 +28,15 @@ func (b *admissionBackend) ExecStream(ctx context.Context, _ string, command cor
 	return b.dispatch(ctx, input)
 }
 
-func admissionBridge(t *testing.T, b *admissionBackend) (*Manager, *target.Borrowed, core.ToolEndpoint) {
+func admissionBridge(t *testing.T, b target.Backend) (*Manager, *target.Borrowed, core.ToolEndpoint) {
 	t.Helper()
-	grant, err := target.New(t.Context(), core.BridgeTarget{RunID: "run", TaskID: "task", SandboxID: "sandbox", Backend: "test", RuntimeID: "one", Workdir: "/work"}, b)
+	return namedBridge(t, "test", b)
+}
+
+// namedBridge is admissionBridge for a grant whose backend reports name.
+func namedBridge(t *testing.T, name string, b target.Backend) (*Manager, *target.Borrowed, core.ToolEndpoint) {
+	t.Helper()
+	grant, err := target.New(t.Context(), core.BridgeTarget{RunID: "run", TaskID: "task", SandboxID: "sandbox", Backend: name, RuntimeID: "one", Workdir: "/work"}, b)
 	if err != nil {
 		t.Fatal(err)
 	}

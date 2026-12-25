@@ -66,7 +66,7 @@ type guestBackend interface {
 
 func (b *Borrowed) SupportsGuest() bool {
 	_, ok := b.backend.(guestBackend)
-	return ok && b.Backend() == "docker"
+	return ok
 }
 
 // PrepareGuest is called under grant admission. Never repeat an ambiguous upload.

@@ -11,6 +11,7 @@ import (
 	"github.com/hyscale-lab/aries/internal/guestfs"
 	fs "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/filesystem"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -111,7 +112,8 @@ func (s *e2bService) runWatch(admitted context.Context, w *watcher, req guestfs.
 				w.confirmed = true
 				return outcome
 			}
-			if !ready && errors.Is(exitErr, target.ErrRevoked) {
+			// A revoked grant or a helper that did not start leaves nothing to dispose.
+			if !ready && (errors.Is(exitErr, target.ErrRevoked) || errors.Is(exitErr, deployment.ErrGuestPlacement)) {
 				return exitErr
 			}
 			break

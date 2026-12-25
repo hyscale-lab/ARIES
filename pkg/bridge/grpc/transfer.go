@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"path"
 	"time"
 
 	"github.com/hyscale-lab/aries/internal/guestfs"
 	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/transfer"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -230,6 +232,10 @@ func (s *e2bService) transfer(ctx context.Context, operation string, run func(*t
 	}
 	select {
 	case exit := <-done:
+		// A refused placement or launch comes before a stage can exist.
+		if errors.Is(exit, deployment.ErrGuestPlacement) {
+			return exit
+		}
 		if disposed := <-drained; p.sent && (!disposed || exit != nil) {
 			s.unconfirmedRelease()
 			if err == nil && disposed {

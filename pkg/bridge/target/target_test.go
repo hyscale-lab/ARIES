@@ -66,6 +66,53 @@ func (b *accountBackend) ExecStream(_ context.Context, id string, c core.Command
 	return core.CommandResult{}, err
 }
 
+// guestStub implements the guest seam and counts the placements.
+type guestStub struct {
+	backendStub
+	err    error
+	staged int
+}
+
+func (b *guestStub) PrepareGuest(context.Context, string) (string, error) {
+	b.staged++
+	return "", b.err
+}
+func (*guestStub) RemoveGuest(context.Context, string, string) error { return nil }
+
+// The gate follows the guest seam, not the name of the backend. The grant
+// keeps a failed placement and asks the backend once.
+func TestSupportsGuestFollowsTheSeam(t *testing.T) {
+	d := validDescriptor()
+	d.Backend = "kubernetes"
+	staging := &guestStub{err: errors.New("sandbox refused the helper")}
+	b, err := New(t.Context(), d, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.SupportsGuest() {
+		t.Fatal("a backend with the guest seam is refused")
+	}
+	for range 2 {
+		if path, err := b.PrepareGuest(t.Context()); path != "" || !errors.Is(err, staging.err) {
+			t.Fatalf("PrepareGuest = %q, %v", path, err)
+		}
+	}
+	if staging.staged != 1 {
+		t.Fatalf("placements = %d, want one attempt for the grant", staging.staged)
+	}
+	plain := &backendStub{}
+	b, err = New(t.Context(), validDescriptor(), plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.SupportsGuest() {
+		t.Fatal("a backend without the guest seam passes the gate")
+	}
+	if path, err := b.PrepareGuest(t.Context()); path != "" || !errors.Is(err, errors.ErrUnsupported) || plain.calls != 0 {
+		t.Fatalf("PrepareGuest = %q, %v, backend calls %d", path, err, plain.calls)
+	}
+}
+
 func TestGuestIdentityResolvesConfiguredHome(t *testing.T) {
 	t.Setenv("HOME", "/host")
 	for _, uid := range []string{"26001", "26002"} {

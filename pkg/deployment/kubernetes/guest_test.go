@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hyscale-lab/aries/pkg/deployment"
 )
 
 // wrongArgumentExit is how aries-guest answers a wrong argument count.
@@ -378,7 +380,8 @@ func TestStageGuestStopsAfterATransportFailure(t *testing.T) {
 			}
 			manager, fake := newGuestManager(t, pod)
 			placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
-			if placed != "" || !errors.Is(err, failure) {
+			// A transport failure is not an answer of the sandbox.
+			if placed != "" || !errors.Is(err, failure) || errors.Is(err, deployment.ErrGuestPlacement) {
 				t.Fatalf("StageGuest = %q, %v", placed, err)
 			}
 			tried := uploads(fake)
@@ -408,13 +411,14 @@ func TestStageGuestStopsAfterATransportFailure(t *testing.T) {
 	}
 }
 
-// Every directory refuses the file. The error names each directory, and no
-// directory receives a second upload.
+// Every directory refuses the file. The error names each directory, no
+// directory receives a second upload, and the error is the refusal of the
+// sandbox.
 func TestStageGuestNamesEachRefusedDirectory(t *testing.T) {
 	manager, fake := newGuestManager(t, &guestPod{home: "/home/agent", uploadExit: refusedEverywhere})
 	placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
 	tried := uploads(fake)
-	if placed != "" || err == nil || len(tried) != len(guestDirectories) {
+	if placed != "" || err == nil || len(tried) != len(guestDirectories) || !errors.Is(err, deployment.ErrGuestPlacement) {
 		t.Fatalf("StageGuest = %q, %v; uploads = %q", placed, err, tried)
 	}
 	name := path.Base(tried[0])
@@ -456,6 +460,77 @@ func TestStageGuestUsesAnAbsoluteDistinctHome(t *testing.T) {
 				if path.Dir(target) != directories[index] {
 					t.Errorf("upload %d = %q, want directory %s", index, target, directories[index])
 				}
+			}
+		})
+	}
+}
+
+// A refusal of the sandbox is an answer of the sandbox alone: each directory
+// refused the file, or the file did not run there. Exit 1 is not an answer:
+// kubectl gives it on its own failure, and the upload script ends with it.
+func TestStageGuestNamesOnlyAnAnswerOfTheSandbox(t *testing.T) {
+	const (
+		notExecutable = 126
+		notStarted    = 127
+	)
+	for name, test := range map[string]struct {
+		pod     *guestPod
+		refused bool
+	}{
+		"the file does not run": {&guestPod{home: "/home/agent", selfExit: func(string) int { return notExecutable }}, true},
+		"each directory refuses in its own way": {&guestPod{home: "/home/agent", uploadExit: func(target string) int {
+			switch path.Dir(target) {
+			case "/":
+				return cantCreate
+			case "/tmp":
+				return notStarted
+			}
+			return 0
+		}, selfExit: func(target string) int {
+			if path.Dir(target) == "/home/agent" {
+				return notExecutable
+			}
+			return wrongArgumentExit
+		}}, true},
+		"the upload exits 1 in each directory": {&guestPod{home: "/home/agent", uploadExit: func(string) int { return failedUpload }}, false},
+		"kubectl fails before each self-check": {&guestPod{home: "/home/agent", fail: func(kind, _ string) error {
+			if kind == "check" {
+				return exitError(kubectlFailure)
+			}
+			return nil
+		}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, fake := newGuestManager(t, test.pod)
+			placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
+			tried := uploads(fake)
+			if placed != "" || err == nil || len(tried) != len(guestDirectories) {
+				t.Fatalf("StageGuest = %q, %v; uploads = %q", placed, err, tried)
+			}
+			if errors.Is(err, deployment.ErrGuestPlacement) != test.refused {
+				t.Fatalf("refusal of the sandbox = %v, want %v: %v", errors.Is(err, deployment.ErrGuestPlacement), test.refused, err)
+			}
+		})
+	}
+}
+
+// The guide of the gRPC bridge states the number of the kubectl calls of the
+// longest placement. This test counts them for the two longest paths.
+func TestStageGuestCountsItsCalls(t *testing.T) {
+	const noExec = 126
+	for name, test := range map[string]struct {
+		uploadExit func(string) int
+		calls      int
+	}{
+		"the root takes the file and each self-check refuses": {func(string) int { return 0 }, 13},
+		"the root refuses the file with exit 73":              {refusedRoot, 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pod := &guestPod{home: "/home/agent", uploadExit: test.uploadExit, selfExit: func(string) int { return noExec }}
+			manager, fake := newGuestManager(t, pod)
+			placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
+			if placed != "" || err == nil || len(fake.calls) != test.calls || len(uploads(fake)) != len(guestDirectories) {
+				t.Fatalf("StageGuest = %q, %v; %d calls, want %d; uploads = %q", placed, err, len(fake.calls), test.calls, uploads(fake))
 			}
 		})
 	}
@@ -549,7 +624,8 @@ func TestStageGuestStopsWhenADiscardIsNotConfirmed(t *testing.T) {
 			manager, fake := newGuestManager(t, pod)
 			placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
 			tried := uploads(fake)
-			if placed != "" || err == nil || len(tried) != 1 {
+			// A file that can stay in the sandbox is not a clean refusal.
+			if placed != "" || err == nil || len(tried) != 1 || errors.Is(err, deployment.ErrGuestPlacement) {
 				t.Fatalf("StageGuest = %q, %v; uploads = %q", placed, err, tried)
 			}
 			assertCalls(t, fake, [][]string{

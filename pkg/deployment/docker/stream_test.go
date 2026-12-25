@@ -341,6 +341,26 @@ func TestExecStreamCarriesNativeProtocolBeyondCommandCaps(t *testing.T) {
 	}
 }
 
+// An exec that cannot start gives exit 126 or 127 and no transport error. The
+// daemon writes the text of its runtime to stdout before. The gRPC bridge reads
+// the exit code as a helper that did not start.
+func TestExecStreamReportsAStartFailure(t *testing.T) {
+	for name, code := range map[string]int{"not executable": 126, "absent": 127} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeClient{execExit: code}
+			fake.attach = func(conn net.Conn) {
+				writeFrame(conn, stdcopy.Stdout, []byte("OCI runtime exec failed: exec failed: unable to start container process\r\n"))
+			}
+			sandbox := startSandbox(t, fake)
+			var stdout bytes.Buffer
+			result, err := sandbox.ExecStream(t.Context(), core.Command{Path: "/.aries-guest-x", Args: []string{"process"}, StreamProtocol: true}, strings.NewReader(""), &stdout, io.Discard)
+			if err != nil || result.ExitCode != code || !strings.HasPrefix(stdout.String(), "OCI runtime exec failed") {
+				t.Fatalf("ExecStream = %+v, %v, stdout %q", result, err, stdout.String())
+			}
+		})
+	}
+}
+
 func TestCommandOutputLimitValidation(t *testing.T) {
 	for _, limit := range []int{-1, maxConfiguredOutput + 1} {
 		if err := validateCommand(core.Command{Path: "/bin/true", OutputLimitBytes: limit}); err == nil {

@@ -5,12 +5,15 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/containerd/errdefs"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 )
 
 const guestPrefix = ".aries-guest-"
@@ -28,7 +31,9 @@ func (manager *Manager) PrepareGuest(ctx context.Context, id string) (string, er
 }
 
 // StageGuest places a root-owned executable directly under the container root.
-// Return the path even on an ambiguous upload so release can remove it.
+// Return the path even on an ambiguous upload so release can remove it. The
+// error wraps deployment.ErrGuestPlacement when the daemon reports that the
+// container refused the upload.
 func (manager *Manager) StageGuest(ctx context.Context, id string, binary []byte) (string, error) {
 	const executable = 0o555
 	name := guestPrefix + rand.Text()
@@ -36,7 +41,12 @@ func (manager *Manager) StageGuest(ctx context.Context, id string, binary []byte
 	if err != nil {
 		return "", err
 	}
-	return "/" + name, manager.UploadArchive(ctx, id, "/", bytes.NewReader(archive))
+	path := "/" + name
+	err = manager.UploadArchive(ctx, id, "/", bytes.NewReader(archive))
+	if errdefs.IsInvalidArgument(err) {
+		return path, fmt.Errorf("%w: upload guest executable %s: %w", deployment.ErrGuestPlacement, path, err)
+	}
+	return path, err
 }
 
 // RemoveGuest removes only the single root-owned staging file, not a task tree.

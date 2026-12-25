@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,6 +92,26 @@ func TestExecStreamProtocolKeepsFlagsInputAndExitCode(t *testing.T) {
 	if !slices.Equal(fake.calls[0], want) {
 		t.Fatalf("kubectl args = %q, want %q", fake.calls[0], want)
 	}
+	// The bridge runs the helper as the execution user in the task workdir.
+	// kubectl gets no -t: the helper opens a terminal in the sandbox, and a
+	// command that asks the transport for one is refused before kubectl runs.
+	asUser := core.Command{Path: "/guest", Args: []string{"process"}, Dir: "/work", User: "33:33", StreamProtocol: true}
+	fake.calls = nil
+	// The bridge always supplies the stdin of the helper, also when it is empty.
+	if _, err := manager.ExecStream(t.Context(), "aries-sandbox-abc123", asUser, strings.NewReader(""), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"exec", "-n", "aries", "aries-sandbox-abc123", "-c", containerName, "-i", "--",
+		"/bin/sh", "-c", `cd "$1" || exit 126; shift; exec "$@"`, "aries-exec", "/work",
+		"env", "HOME=/", "setpriv", "--reuid=33", "--regid=33", "--clear-groups", "--", "/guest", "process"}
+	if !slices.Equal(fake.calls[0], want) {
+		t.Fatalf("kubectl args as user = %q, want %q", fake.calls[0], want)
+	}
+	asUser.PTY = true
+	fake.calls = nil
+	if result, err := manager.ExecStream(t.Context(), "aries-sandbox-abc123", asUser, nil, io.Discard, io.Discard); !errors.Is(err, errors.ErrUnsupported) || result.ExitCode != -1 || len(fake.calls) != 0 {
+		t.Fatalf("transport PTY = %+v, %v, calls %q", result, err, fake.calls)
+	}
 
 	failure := errors.New("unable to connect to the cluster")
 	fake.respond = func(_ context.Context, _ []string, _ []byte, _, _ io.Writer) error {
@@ -98,6 +119,49 @@ func TestExecStreamProtocolKeepsFlagsInputAndExitCode(t *testing.T) {
 	}
 	if result, err := manager.ExecStream(t.Context(), "aries-sandbox-abc123", command, nil, io.Discard, io.Discard); !errors.Is(err, failure) || result.ExitCode != -1 {
 		t.Fatalf("transport failure = %+v, %v", result, err)
+	}
+}
+
+// An exec that cannot start in the pod gives its exit code and no transport
+// error, as on Docker: 127 when the file is absent, 126 when the file is not
+// executable or the workdir is absent. The stand-in kubectl runs the remote
+// argv on this host, so the codes are those of the host sh. The gRPC bridge
+// reads them as a helper that did not start.
+func TestKubectlReportsAnExecThatCannotStart(t *testing.T) {
+	const (
+		notExecutable             = 126
+		absent                    = 127
+		usageExit                 = 1
+		notExecutableMode, staged = 0o644, 0o555
+	)
+	if os.Geteuid() == 0 {
+		t.Skip("root executes a file without the executable bit")
+	}
+	manager := localKubectl(t)
+	dir := t.TempDir()
+	helper := filepath.Join(dir, guestPrefix+"helper")
+	noexec := filepath.Join(dir, guestPrefix+"noexec")
+	for file, mode := range map[string]fs.FileMode{helper: staged, noexec: notExecutableMode} {
+		if err := os.WriteFile(file, []byte("#!/bin/sh\nexit 1\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, test := range map[string]struct {
+		file, workdir string
+		exit          int
+	}{
+		"absent":         {filepath.Join(dir, guestPrefix+"absent"), dir, absent},
+		"not executable": {noexec, dir, notExecutable},
+		"workdir absent": {helper, filepath.Join(dir, "no-such-dir"), notExecutable},
+		"control":        {helper, dir, usageExit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			command := core.Command{Path: test.file, Args: []string{"process"}, Dir: test.workdir, StreamProtocol: true}
+			result, err := manager.ExecStream(t.Context(), testPod, command, strings.NewReader(""), io.Discard, io.Discard)
+			if err != nil || result.ExitCode != test.exit {
+				t.Fatalf("ExecStream = %+v, %v, want exit %d", result, err, test.exit)
+			}
+		})
 	}
 }
 

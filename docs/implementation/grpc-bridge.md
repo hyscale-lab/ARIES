@@ -54,10 +54,10 @@ The ownership rule puts each concern in one place:
   bridge and the helper share.
 - **The seam.** A backend that can place the helper in the sandbox implements
   `guestBackend` in [target.go](../../pkg/bridge/target/target.go):
-  `PrepareGuest` and `RemoveGuest`. Only Docker implements it.
-  `SupportsGuest` is true only when the backend implements the seam and is
-  `docker`. When it is false, a call to a grant service returns `UNSUPPORTED`
-  before dispatch if it passes checks 1 to 6 in
+  `PrepareGuest` and `RemoveGuest`. Docker and Kubernetes implement it.
+  `SupportsGuest` is true when the backend implements the seam. When it is
+  false, a call to a grant service returns `UNSUPPORTED` before dispatch if it
+  passes checks 1 to 6 in
   [Admission and identity](#admission-and-identity). The refusal has the form
   in [Unsupported operations](#unsupported-operations).
 
@@ -89,6 +89,9 @@ is separate. It serves `aries.bridge.control.v1.BridgeControl` and
 [ToolBridge](../design/bridge.md#control-and-native-protocols).
 
 The grant services share admission, cancellation and evidence with `Sandbox`.
+Docker and Kubernetes serve them in the same way. The backends differ only in
+how they [place and run the helper](#guest-helper). The sections on the
+process, the filesystem and the transfers name the mechanism of Docker.
 
 ### Admission and identity
 
@@ -104,11 +107,20 @@ first failure ends the call:
 6. A relative path without a verified home returns `UNIMPLEMENTED` with mode
    `relative-home`.
 7. A backend without guest support returns `UNIMPLEMENTED` with `UNSUPPORTED`.
-8. The handler validates the request and runs.
+8. The handler validates the request and runs. A handler that needs the helper
+   places the helper and starts it before the operation. When the sandbox
+   cannot hold the helper, or the process of the helper does not start, the
+   call returns `UNIMPLEMENTED` with `UNSUPPORTED` and mode `guest-placement`.
 
-A call that fails one of checks 1 to 7 reaches no sandbox. A refusal that
-does not come from the sandbox is recorded with status `rejected`. A refusal
-with status `CANCELED` or `DEADLINE_EXCEEDED` records `canceled`.
+A call that fails one of checks 1 to 7 reaches no sandbox. Check 8 reaches the
+sandbox only to place and start the helper. The operation of the call does not
+run when that fails. The grant keeps the result of the placement, so each
+later call that needs the helper returns the same refusal without a new
+placement. `List`, `Connect`, the process controls, `GetWatcherEvents` and
+`RemoveWatcher` need no helper and keep their results. A call with an
+`UNSUPPORTED` status is
+recorded with status `rejected`. A refusal with status `CANCELED` or
+`DEADLINE_EXCEEDED` records `canceled`.
 
 One grant has one execution user, resolved at registration. The
 [borrowed target](../../pkg/bridge/target/identity.go) runs `GuestIdentity`
@@ -121,6 +133,17 @@ the grant has no verified identity. The bridge runs
 `/usr/bin/getent passwd UID` for a known UID to verify the guest account name
 and absolute home. Neither backend guarantees these tools or an account
 entry. Missing information does not prevent registration.
+
+The helper runs as the execution user of the grant. The bridge sets the
+`User` of the helper command as for each command, and the backend selects that
+user as it does for a legacy command: Docker in the exec, Kubernetes with
+`setpriv`, or as the image user for `0:0` and for an empty user. The bridge
+selects no other user for the helper. When the sandbox cannot run the helper
+as that user, the process of the helper does not start, and the call returns
+mode `guest-placement`; see [Launch refusal](#guest-helper). On Kubernetes, a
+non-root execution user needs `setpriv` in the task image, as a legacy command
+does; see
+[Execution and transfer](kubernetes.md#execution-and-transfer).
 
 On the grant services, `Authorization: Basic` selects a user; it does not
 authenticate the caller. `matchesUser` applies these rules:
@@ -179,18 +202,22 @@ The complete list of mode strings:
 | `range` | `ReadFile` with a nonzero offset or a set length |
 | `recursive` | `WatchDir` or `CreateWatcher` with `recursive` |
 | `relative-home` | A relative path without a verified home; a comma separates it from the mode of the operation |
+| `guest-placement` | The sandbox cannot hold the helper, or the process of the helper did not start. On Kubernetes, an absent task workdir is one of the causes. A comma separates it from the mode of the operation |
 | `virtual-file` | The helper finds a file on procfs, sysfs or a cgroup mount |
 | `metadata` | The filesystem does not support extended attributes |
 
-A comma separates concurrent modes, such as `recursive,relative-home`. The
-helper returns `virtual-file` and `metadata` as `UNIMPLEMENTED`; `exchange`
+A comma separates concurrent modes, such as `recursive,relative-home` and
+`pty,guest-placement`. The mode of the operation comes first. The helper
+returns `virtual-file` and `metadata` as `UNIMPLEMENTED`; `exchange`
 in [transfer.go](../../pkg/bridge/grpc/transfer.go) gives them the same
 detail. The bridge does not read a client stream to find a mode when the
 backend refuses the whole operation.
 
 A request error keeps its plain status, without the detail. These errors come
-from the handler, so the backend refusal comes first on a backend without
-guest support:
+from the handler, so the backend refusal comes first on a backend without the
+guest path. A handler validates the request before it places the helper. An
+invalid `cwd` on `Start` is then `INVALID_ARGUMENT`, also when the sandbox
+cannot hold the helper:
 
 | Condition | Status |
 | --- | --- |
@@ -279,7 +306,10 @@ Writing to the wrong or closed channel or closing terminal input returns
 `FAILED_PRECONDITION`. Send terminal control bytes as `pty` input.
 
 With `pty` present, `Start` opens a controlling terminal through `/dev/ptmx`
-and `/dev/pts`. `Update` sets its size. Dimensions use the low 16 bits
+and `/dev/pts`. The helper opens that terminal inside the sandbox. The
+transport of the backend carries no terminal on either backend: the exec runs
+without a TTY, also through `kubectl exec`. `Update` sets the size of the
+terminal. Dimensions use the low 16 bits
 and default to zero. A pipe resize returns `INTERNAL`. Without `pty`,
 `Update` only checks the live selector.
 
@@ -398,14 +428,73 @@ The helper binary is `aries-guest` from
 `CGO_ENABLED=0`. The [bridge image](../../Dockerfile.bridge) copies it beside
 `aries-bridge` to `/usr/local/bin/aries-guest`.
 
-**Placement.** `PrepareGuest` in
+**Placement on Docker.** `PrepareGuest` in
 [docker/guest.go](../../pkg/deployment/docker/guest.go) reads the binary beside
 the running bridge executable. `StageGuest` uploads it as a tar archive
 through the Docker Engine API to `/` in the sandbox. The path is
 `/.aries-guest-` with a random suffix. The file has mode `0555` and owner
 `0:0`. The sandbox must allow the upload and the execution of the file by the
-execution user. The grant owns one upload: a second caller gets the result or the
-error of the first. The bridge never repeats an ambiguous upload.
+execution user. The task image needs no tool for the placement.
+
+**Placement on Kubernetes.** `PrepareGuest` in
+[kubernetes/guest.go](../../pkg/deployment/kubernetes/guest.go) reads the same
+binary beside the bridge executable, so the bridge image ships it on both
+backends. `StageGuest` uploads it through `kubectl exec`, as the image user.
+It tries three directories in this order: `/`, then `$HOME` of the image user
+when it is absolute and not another candidate, then `/tmp`. The container
+root is read-only for most non-root pods. `/tmp` is world-writable and often
+mounted `noexec`, so it comes last. The upload is one call,
+`/bin/sh -c '<script>' sh <path>`, with the binary on stdin. The script
+creates the file with mode `0555`, refuses an entry that exists and keeps the
+bytes exact. After the upload, the backend runs the file with no arguments
+through a shell wrapper. It accepts the candidate only when the exit code is
+1 and stdout ends with the marker `aries-guest`: that is how `aries-guest`
+answers a wrong argument count. kubectl also exits 1 when it fails before it
+runs the file; then the marker is missing. Any other result rejects the
+candidate. The backend removes the file and confirms its absence before it
+tries the next directory. The bridge gives the placement 20 seconds. The
+longest path makes 13 `kubectl` calls, three of them uploads of the helper.
+It comes when each directory takes the file and refuses to run it. When the
+container root refuses the file with exit 73, the path makes 10 calls.
+`TestStageGuestCountsItsCalls` counts both. A slow
+cluster can exceed that bound. The grant then keeps that error for each
+later call that needs the helper.
+
+The task image needs `/bin/sh` and `cat` for the upload, and `chmod` for the
+mode of the file. The removal below needs `rm` and `stat`. The file must be
+executable by the execution user. On both backends, the grant owns one
+upload: a second caller gets the result or the error of the first. The bridge
+never repeats an ambiguous upload.
+
+**Placement refusal.** The two backends report a sandbox that cannot hold or
+execute the helper with `deployment.ErrGuestPlacement`, and the call returns
+mode `guest-placement`. Docker wraps it when the daemon refuses the upload
+for that container, for example for a root filesystem that is read-only.
+Kubernetes wraps it only when the sandbox alone answered each directory: the
+directory refused the file, the upload ended with another exit code than 0
+and 1, or the self-check ran the file and the exit code was not 1. Each other
+failure keeps its own error: a transport failure, an upload that exits 1,
+a self-check without the marker, a failed `$HOME` lookup and a removal that
+is not confirmed. Docker has no self-check, so a sandbox that cannot execute
+the file gives the launch refusal below.
+
+**Launch refusal.** The helper itself exits with 0 or 1. A helper process that
+exits with 126 or 127 did not start: the sandbox cannot execute the file
+(126), or the file is absent (127). On Kubernetes the mode has two more
+causes: the task workdir is absent, then the transport of the backend exits
+126 before it starts the helper; and the task image has no `setpriv` for a
+non-root execution user, then the exit is 127. See
+[the guest helper](kubernetes.md#guest-helper-of-the-grant-services). Docker
+reports the exit of the runtime as the exit of the exec and writes the text
+of the runtime to stdout. The bridge
+drops each complete line that is not a record, until the first record of the
+helper. Each handler that starts the helper then returns mode
+`guest-placement`, and nothing comes before it: no `start` event, no file
+header and no stage. The call is recorded with status `rejected`, and the
+release stays confirmed, because no attachment exists to lose. Each other
+outcome of the launch keeps its behavior: `INTERNAL` for a filesystem call,
+and `UNAVAILABLE` with an unconfirmed release for a process, a watch or a
+transfer that sent a frame.
 
 **Modes.** The first argument selects one of two modes. Any other argument
 count or mode exits with status 1.
@@ -418,9 +507,15 @@ count or mode exits with status 1.
   records that follow are `guestprocess.Control` records.
 
 **Transport.** The bridge starts each helper process through one exec
-attachment (`runGuest`). It sets `StreamProtocol`, so Docker applies
-neither its input limit nor its output limit. Stdin and stdout carry JSON
-lines. Stderr is discarded. A `process` attachment stays open for the life of
+attachment (`runGuest`). It sets `StreamProtocol`, so neither backend applies
+its input limit or its output limit: not Docker, and not the `kubectl exec`
+of Kubernetes. `OutputLimitBytes` then has no effect. Stdin and stdout carry
+JSON lines. Stderr is discarded. Before the first record of the helper, the
+bridge drops each complete line that is not a record, because Docker writes
+there the text of a start failure. On Kubernetes, stdin takes writes after the
+start and closes when the reader ends; that close is the release signal of
+the helper. The helper stream has no terminal: `kubectl exec` runs with `-i`
+and without `-t`. A `process` attachment stays open for the life of
 the command. A filesystem call or a transfer uses one attachment for the
 call. A watch attachment stays open until the watcher stops.
 
@@ -440,10 +535,13 @@ ended:
 - A transfer replies `Disposed` after it removed its stage, and exits with
   status 0.
 
-**File removal.** `RemoveGuest` accepts only a path directly below `/` with
-the guest prefix. It runs `/bin/rm -f` on the path as `0:0` and verifies that
-the path is absent. An absent path is a success. The task image must supply
-`/bin/rm`.
+**File removal.** On Docker, `RemoveGuest` accepts only a path directly below
+`/` with the guest prefix. It runs `/bin/rm -f` on the path as `0:0` and
+verifies that the path is absent. The task image must supply `/bin/rm`. On
+Kubernetes, `RemoveGuest` accepts an absolute, clean path whose last element
+has the guest prefix. It runs `rm -f` on the path as the image user, then
+confirms the absence with `stat`. On both backends, an absent path is a
+success, and a removal that is not confirmed is an error.
 
 **Transport loss.** An attachment that ends without its confirmation marks
 the release as unconfirmed (`unconfirmedRelease`). The grant then fails to
@@ -478,36 +576,39 @@ child terminated.
 The E2B column names three groups: the 17 procedures of the two pinned
 schemas, the six public HTTP operations of `envd`, and its private lifecycle
 routes. See [E2B design](#e2b-design). The ARIES column names the method on
-the grant listener. **Docker executes** means that the guest helper performs
-the operation in the sandbox. **Kubernetes returns `UNSUPPORTED`** is the
-refusal in [Unsupported operations](#unsupported-operations); nothing reaches
-the sandbox. The cells name the mode of the operation. `relative-home` can
-follow that mode when a relative path has no verified home.
+the grant listener. **Docker executes** and **Kubernetes executes** mean that
+the guest helper performs the operation in the sandbox. Both backends serve
+the same procedures and modes, with pipes and with a terminal. A relative
+path without a verified home adds `relative-home` on either backend. A
+sandbox that cannot hold the helper, or a helper process that does not start,
+gives `guest-placement`; see
+[Unsupported operations](#unsupported-operations). The Kubernetes column has
+unit tests only: no test ran it on a live cluster; see [Tests](#tests).
 
 ### E2B to ARIES
 
 | E2B RPC | Matching ARIES RPC |
 | --- | --- |
-| `/process.Process/List` (unary) | `/process.Process/List`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/process.Process/Connect` (server stream) | `/process.Process/Connect`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/process.Process/Start` (server stream) | `/process.Process/Start`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `pipes` or `pty`. |
-| `/process.Process/Update` (unary) | `/process.Process/Update`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `pty` or `noop`. |
-| `/process.Process/StreamInput` (client stream) | `/process.Process/StreamInput`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/process.Process/SendInput` (unary) | `/process.Process/SendInput`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `pipes` or `pty` when the request has input. |
-| `/process.Process/SendSignal` (unary) | `/process.Process/SendSignal`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/process.Process/CloseStdin` (unary) | `/process.Process/CloseStdin`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/filesystem.Filesystem/Stat` (unary) | `/filesystem.Filesystem/Stat`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/filesystem.Filesystem/MakeDir` (unary) | `/filesystem.Filesystem/MakeDir`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/filesystem.Filesystem/Move` (unary) | `/filesystem.Filesystem/Move`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/filesystem.Filesystem/ListDir` (unary) | `/filesystem.Filesystem/ListDir`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/filesystem.Filesystem/Remove` (unary) | `/filesystem.Filesystem/Remove`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/filesystem.Filesystem/WatchDir` (server stream) | `/filesystem.Filesystem/WatchDir`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `recursive` when the request is recursive. |
-| `/filesystem.Filesystem/CreateWatcher` (unary) | `/filesystem.Filesystem/CreateWatcher`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `recursive` when the request is recursive. |
-| `/filesystem.Filesystem/GetWatcherEvents` (unary) | `/filesystem.Filesystem/GetWatcherEvents`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `/filesystem.Filesystem/RemoveWatcher` (unary) | `/filesystem.Filesystem/RemoveWatcher`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `GET /files` | `Different:` `/aries.sandbox.v1.FileTransfer/ReadFile` (server stream) returns one byte range in 64 KiB chunks. It has no conditional request, no `gzip` encoding and no signed URL. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `range` for a nonzero offset or a set length. |
-| `POST /files` | `Different:` `/aries.sandbox.v1.FileTransfer/WriteFiles` (client stream) sends explicit headers, sizes and end frames. Each file replaces the old one by rename; E2B truncates in place. Docker executes. Kubernetes returns `UNSUPPORTED`. |
-| `POST /files/compose` | `Different:` `/aries.sandbox.v1.FileTransfer/Compose` (unary) returns an `EntryInfo` and gRPC statuses, not HTTP results. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/process.Process/List` (unary) | `/process.Process/List`. Docker executes. Kubernetes executes. |
+| `/process.Process/Connect` (server stream) | `/process.Process/Connect`. Docker executes. Kubernetes executes. |
+| `/process.Process/Start` (server stream) | `/process.Process/Start`. Docker executes. Kubernetes executes. |
+| `/process.Process/Update` (unary) | `/process.Process/Update`. Docker executes. Kubernetes executes. |
+| `/process.Process/StreamInput` (client stream) | `/process.Process/StreamInput`. Docker executes. Kubernetes executes. |
+| `/process.Process/SendInput` (unary) | `/process.Process/SendInput`. Docker executes. Kubernetes executes. |
+| `/process.Process/SendSignal` (unary) | `/process.Process/SendSignal`. Docker executes. Kubernetes executes. |
+| `/process.Process/CloseStdin` (unary) | `/process.Process/CloseStdin`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/Stat` (unary) | `/filesystem.Filesystem/Stat`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/MakeDir` (unary) | `/filesystem.Filesystem/MakeDir`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/Move` (unary) | `/filesystem.Filesystem/Move`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/ListDir` (unary) | `/filesystem.Filesystem/ListDir`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/Remove` (unary) | `/filesystem.Filesystem/Remove`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/WatchDir` (server stream) | `/filesystem.Filesystem/WatchDir`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/CreateWatcher` (unary) | `/filesystem.Filesystem/CreateWatcher`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/GetWatcherEvents` (unary) | `/filesystem.Filesystem/GetWatcherEvents`. Docker executes. Kubernetes executes. |
+| `/filesystem.Filesystem/RemoveWatcher` (unary) | `/filesystem.Filesystem/RemoveWatcher`. Docker executes. Kubernetes executes. |
+| `GET /files` | `Different:` `/aries.sandbox.v1.FileTransfer/ReadFile` (server stream) returns one byte range in 64 KiB chunks. It has no conditional request, no `gzip` encoding and no signed URL. Docker executes. Kubernetes executes. |
+| `POST /files` | `Different:` `/aries.sandbox.v1.FileTransfer/WriteFiles` (client stream) sends explicit headers, sizes and end frames. Each file replaces the old one by rename; E2B truncates in place. Docker executes. Kubernetes executes. |
+| `POST /files/compose` | `Different:` `/aries.sandbox.v1.FileTransfer/Compose` (unary) returns an `EntryInfo` and gRPC statuses, not HTTP results. Docker executes. Kubernetes executes. |
 | `GET /health` | `Different:` `/grpc.health.v1.Health/Check` (unary) is on the control listener only. It reports control readiness, not the command or file backend. Both backends serve it. |
 | `GET /envs` | None. No backend serves it. |
 | `GET /metrics` | None. No backend serves it. |
@@ -784,7 +885,8 @@ the bridge placement; see [wiring](../../cmd/aries/wiring.go).
 
 | Area | Docker | Kubernetes |
 | --- | --- | --- |
-| Grant services | The guest helper executes all 20 procedures | `UNSUPPORTED` before dispatch for each call that passes the admission checks |
+| Grant services | The guest helper executes all 20 procedures. A sandbox that cannot hold the helper, or a helper process that does not start, gives `UNSUPPORTED` with mode `guest-placement` | The guest helper executes all 20 procedures, with the same refusal |
+| Guest helper placement | One upload through the Engine API to `/`, with owner `0:0`. The task image needs `/bin/rm` for the removal | One `kubectl exec` upload as the image user to `/`, `$HOME` or `/tmp`, then a self-check. The task image needs `/bin/sh`, `cat` and `chmod`, and `rm` and `stat` for the removal |
 | `Sandbox.Exec` | Docker exec with pipes or a native PTY | `kubectl exec` with pipes. A PTY request returns `FAILED_PRECONDITION` before dispatch |
 | `Sandbox.Stat`, `ReadFile`, `ReadLines` | Docker archive API. They act as root | Short shell scripts over `kubectl exec`. They act as the image user |
 | `Sandbox.WriteFile` | Acts as the execution user. The daemon uploads the temporary file | Acts as the execution user |
@@ -962,9 +1064,9 @@ column is this transport.
 | --- | --- | --- |
 | Server place | `envd` in each microVM, as root | The shared bridge child, outside the sandbox; the task container runs nothing |
 | Wire | Connect protocol with the JSON codec; HTTP for file content | Native gRPC with binary protobuf; no Connect, gRPC-Web or HTTP route |
-| Commands | Long-lived processes with streamed events, PTY, signals, and reattach | `Process` on Docker: the same events, PTY, signals and reattach. Legacy `Exec`: one stream for each command, no targeted signal or reattach |
+| Commands | Long-lived processes with streamed events, PTY, signals, and reattach | `Process` on Docker and Kubernetes: the same events, PTY, signals and reattach. Legacy `Exec`: one stream for each command, no targeted signal or reattach |
 | Caller controls | Command, arguments, environment, directory, user | `Process`: command, arguments, environment and directory, with one user for each grant. Legacy `Exec`: script, stdin, login, and optional PTY; the bridge sets the workdir and passes no environment |
-| File calls | `Stat`, `ListDir`, `MakeDir`, `Move`, `Remove`, watch, and `/files` | `Filesystem` and `FileTransfer` on Docker: the same calls with typed transfers. Legacy `Sandbox`: `Stat`, `ReadFile`, `ReadLines`, and `WriteFile` |
+| File calls | `Stat`, `ListDir`, `MakeDir`, `Move`, `Remove`, watch, and `/files` | `Filesystem` and `FileTransfer` on Docker and Kubernetes: the same calls with typed transfers. Legacy `Sandbox`: `Stat`, `ReadFile`, `ReadLines`, and `WriteFile` |
 | File content | Separate HTTP route, whole file, `Range` supported | `FileTransfer.ReadFile`: one byte range in 64 KiB chunks. Legacy `ReadFile`: the first `max_bytes` bytes or the whole file |
 | Write | Truncates in place; no size check | `WriteFiles`: exact size, staged file and rename, one file at a time. Legacy `WriteFile`: the same for one file |
 | Missing path | An error | `Filesystem.Stat`: `NOT_FOUND`. Legacy `Stat`: `exists=false`, with status OK |
@@ -1038,7 +1140,26 @@ local fixture. They prove message exchanges, not sandbox behavior.
 
 - The [grant tests](../../pkg/bridge/grpc/e2b_test.go) cover the grant
   services. `TestE2BGrantRoutes` checks the `UNSUPPORTED` detail of all 20
-  handlers, with one rejected record for each call.
+  handlers for a backend without the guest seam, with one rejected record for
+  each call. The same test covers a backend that reports `kubernetes` and has
+  the seam: a failed placement refuses each call that needs the helper with
+  `guest-placement`, the grant attempts one placement, and no refused call
+  runs a command.
+  `TestE2BGuestDidNotStart` lets the helper exit with 126 and with 127, with
+  and without the text of a runtime on stdout. `Start`, the filesystem call,
+  the watch calls and the three transfers then refuse with `guest-placement`
+  before any event, the records say `rejected`, and the release is confirmed.
+  `TestE2BGuestLaunchLost` is the control. Exit 1 with no transport error,
+  which is how kubectl reports its own failure, and exit 127 with a transport
+  error keep `UNAVAILABLE` for `Start`, the watch calls and the transfers,
+  `INTERNAL` for the filesystem call, status `failed` in each record, and an
+  unconfirmed release.
+  [`TestProcessTerminalOnAGuestBackend`](../../pkg/bridge/grpc/process_test.go)
+  starts a process with a terminal on that backend: the request is not
+  refused in mode `pty`, and the command of the helper carries the execution
+  user and no PTY.
+  [`TestSupportsGuestFollowsTheSeam`](../../pkg/bridge/target/target_test.go)
+  covers the gate and the single placement of a grant.
   `TestE2BGuestIdentity`, `TestE2BMissingHome` and `TestE2BRootIdentity` check
   user selection and the identity rules. `TestE2BAdmissionFailures`,
   `TestE2BReleaseJoinsActiveCall` and `TestE2BPartialRegistration` check
@@ -1049,6 +1170,8 @@ local fixture. They prove message exchanges, not sandbox behavior.
 - The [process tests](../../pkg/bridge/grpc/process_test.go) cover staging,
   launch settings, observers, grant isolation, reused selectors, a lost
   attachment, canceled input and a slow observer.
+  `TestProcessBadRecordAfterStart` shows that the drop of a line that is not a
+  record ends at the first record: a bad line after it is a lost attachment.
 - The [filesystem tests](../../pkg/bridge/grpc/filesystem_test.go) cover
   entries and both watch models, with terminal, loss and release cases.
 - The [transfer tests](../../pkg/bridge/grpc/transfer_test.go) cover split
@@ -1079,8 +1202,25 @@ local fixture. They prove message exchanges, not sandbox behavior.
   while a control reply stalls.
 - [`TestDockerFilesystem`](../../pkg/bridge/grpc/filesystem_integration_test.go)
   uses a non-root grant.
+- [`TestDockerHelperThatDoesNotStart`](../../pkg/bridge/grpc/process_integration_test.go)
+  makes the placed helper unusable in a real container: first without the
+  executable bit, then absent. `Start`, the filesystem call, the watch calls
+  and the three transfers refuse with `guest-placement`, and the release is
+  confirmed.
 - The [transfer tests](../../pkg/bridge/grpc/transfer_integration_test.go)
   cover transfers and a failed stage removal.
+- [`TestStageGuestNamesOnlyARefusalOfTheSandbox`](../../pkg/deployment/docker/docker_test.go)
+  sends the answers of a daemon to the Docker placement: only a refusal of
+  the container is a placement refusal. It uses a local HTTP server, not the
+  Docker daemon.
+- [`TestDockerExecThatCannotStart`](../../pkg/deployment/docker/lifecycle_integration_test.go)
+  starts an exec that cannot start in a real container: the file is absent,
+  is not executable, or is on a mount without execution. Docker answers with
+  exit 127 or 126 and no transport error. The text of the runtime is on
+  stdout.
+- `TestExecStreamReportsAStartFailure` in
+  [stream_test.go](../../pkg/deployment/docker/stream_test.go) pins the same
+  answer on the test client of the daemon.
 - [`TestDockerExecStream`](../../pkg/bridge/grpc/exec_integration_test.go)
   covers the legacy `Exec`.
 
@@ -1105,18 +1245,39 @@ The packaged bridge image has its own tests.
   shows that a failed bridge stop blocks evaluation.
 
 **Kubernetes.** No test in this repository calls a grant service on a live
-Kubernetes cluster. A kind node with Kubernetes `v1.34.0` and kubectl
-`v1.34.3` confirmed the refusal on a live cluster. There, a call with a
-matching identity returned `UNSUPPORTED`, and a call with a conflicting
-identity returned `PERMISSION_DENIED`. `TestE2BGrantRoutes` proves the refusal
-with a test backend that cannot run the helper. `TestE2BRootIdentity` proves
-the `0:0` identity rule with a backend that reports `kubernetes`. The
+Kubernetes cluster with the guest path. The
+[guest tests](../../pkg/deployment/kubernetes/guest_test.go) cover the
+placement, the self-check and the removal with a fake `kubectl`.
+`TestStageGuestNamesEachRefusedDirectory` and
+`TestStageGuestNamesOnlyAnAnswerOfTheSandbox` pin which failures are a refusal
+of the sandbox. `TestStageGuestCountsItsCalls` counts the `kubectl` calls of
+the two longest placements: 13 and 10. `TestExecStreamProtocolKeepsFlagsInputAndExitCode` in
+[exec_stream_test.go](../../pkg/deployment/kubernetes/exec_stream_test.go)
+pins the argv of the helper stream: `-i`, no `-t`, and `setpriv` for the
+execution user. `TestKubectlReportsAnExecThatCannotStart` in the same file
+runs the remote argv on the host through a stand-in for kubectl: an absent
+file gives 127, and a file that is not executable or an absent workdir gives
+126. `TestE2BRootIdentity` proves the `0:0` identity rule with a
+backend that reports `kubernetes`. The
 [Kubernetes tests](../../pkg/deployment/kubernetes/kubernetes_test.go) and
 [file tests](../../pkg/deployment/kubernetes/files_test.go) cover the legacy
-`Exec` and the file procedures with a fake `kubectl`.
+`Exec` and the file procedures with a fake `kubectl`. Before the guest path,
+a kind node with Kubernetes `v1.34.0` and kubectl `v1.34.3` confirmed the
+identity checks on a live cluster. There, a call with a matching identity
+returned `UNSUPPORTED`, and a call with a conflicting identity returned
+`PERMISSION_DENIED`.
 
 **Not verified:**
 
+- The guest path on a live Kubernetes cluster: the placement in a pod, the
+  run of the helper as the execution user through `setpriv`, a terminal
+  through `kubectl exec`, the release, and the time of the placement against
+  its bound of 20 seconds.
+- That the kubelet closes the stdin of the container when the bridge closes
+  the stdin of kubectl. The release signal of the helper depends on it.
+- The exit code that kubectl reports when the container runtime cannot start
+  the helper, for example on a `noexec` mount or without `setpriv`. The tests
+  model 126 and 127 with a stand-in for kubectl and with a test backend.
 - `RESOURCE_EXHAUSTED` for a full disk in the sandbox. No test fills a disk.
 - A watch on a network mount, and a kernel queue overflow in the sandbox under
   load.
