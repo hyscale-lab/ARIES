@@ -18,99 +18,258 @@ reaches it through the execution backend of the run, the Docker Engine API or
 transport in the Hermes process; see
 [Hermes over gRPC](harnesses.md#hermes-over-grpc).
 
+## Purpose and boundary
+
+The transport gives one harness typed access to one exact sandbox. It records
+each sandbox call and revokes the access before evaluation.
+
+```mermaid
+flowchart LR
+    C[Client<br/>Hermes plugin or native gRPC client] -->|native gRPC, plaintext| L[Grant listener<br/>pkg/bridge/grpc]
+    R[ARIES Runner] -.->|register and release| K[Control listener<br/>pkg/bridge/control]
+    K -.->|start and stop| L
+    L -->|Sandbox procedures| B[Execution backend<br/>pkg/deployment/docker or kubernetes]
+    L <-->|JSON lines on one exec attachment| G[Guest helper<br/>cmd/aries-guest]
+    B -->|starts the helper in the sandbox| G
+    B -->|Docker Engine API or kubectl exec| S[Task sandbox]
+    G --> S
+```
+
+The ownership rule puts each concern in one place:
+
+- **Protocol handling: `pkg/bridge/grpc`.** This package holds the services,
+  admission, status mapping, process and watcher state, and the evidence
+  records. It imports no backend package. It reaches the sandbox only through
+  the borrowed target ([`target.Borrowed`](../../pkg/bridge/target/target.go)).
+- **Backend mechanics: `pkg/deployment/<backend>`.** A backend holds how a
+  command runs and how a file reaches the sandbox. Docker, Kubernetes and
+  Apptainer implement `target.Backend`. The
+  [child wiring](../../internal/app/wiring/bridge/child.go) selects one from
+  the launch configuration (`ServeChild`).
+- **In-sandbox logic: the guest helper.** The helper is
+  [`cmd/aries-guest`](../../cmd/aries-guest/main.go) with
+  [`internal/guestfs`](../../internal/guestfs/files_linux.go) and
+  [`internal/guestprocess`](../../internal/guestprocess/process.go).
+  `internal/guestfs` also defines the request and reply records that the
+  bridge and the helper share.
+- **The seam.** A backend that can place the helper in the sandbox implements
+  `guestBackend` in [target.go](../../pkg/bridge/target/target.go):
+  `PrepareGuest` and `RemoveGuest`. Only Docker implements it.
+  `SupportsGuest` is true only when the backend implements the seam and is
+  `docker`. When it is false, a call to a grant service returns `UNSUPPORTED`
+  before dispatch if it passes checks 1 to 6 in
+  [Admission and identity](#admission-and-identity). The refusal has the form
+  in [Unsupported operations](#unsupported-operations).
+
 ## Grant services
 
-The [grant listener](../../pkg/bridge/grpc/e2b.go) also registers `process.Process`,
-`filesystem.Filesystem` and `aries.sandbox.v1.FileTransfer`. The control listener
-does not. Hermes still uses `aries.sandbox.v1.Sandbox`.
+The [grant listener](../../pkg/bridge/grpc/e2b.go) registers four services on
+one listener:
 
-Docker supports the process service with pipes and terminals, the
-[filesystem service](#docker-filesystem) and [file transfers](#docker-file-transfers).
-Kubernetes does not support these new services yet.
-The bridge rejects unsupported operations
-before dispatch with `UNIMPLEMENTED` and `google.rpc.ErrorInfo` reason `UNSUPPORTED`.
-The message and detail metadata identify the backend, operation and applicable
-mode, such as `pipes`, `pty`, `range` or `recursive`. A comma separates
-concurrent modes, such as `recursive,relative-home`. The bridge does not read client
-stream contents to identify modes when the entire operation is unavailable.
+- `aries.sandbox.v1.Sandbox` has five procedures for Hermes. The wire
+  contract is [sandbox.proto](../../pkg/bridge/grpc/v1/sandbox.proto).
+- `process.Process` has eight procedures. The schema is a byte-identical copy
+  of the E2B schema.
+- `filesystem.Filesystem` has nine procedures. The schema is also an E2B copy.
+- `aries.sandbox.v1.FileTransfer` has three procedures. This schema is an
+  ARIES extension.
 
-At registration the [borrowed target](../../pkg/bridge/target/identity.go)
-uses the configured numeric UID. For an image default, it runs `/usr/bin/id -u`
-with the grant's execution settings. Kubernetes also uses the image user
-for `0:0`. The bridge verifies UID zero with the same probe in that case.
-If verification fails, the grant has no verified identity.
-The bridge runs `/usr/bin/getent passwd UID` for a known UID
-to verify the guest account name and absolute home. Neither backend guarantees
-these tools or an account entry. Missing information does not prevent legacy
-registration. Relative file paths use only the verified guest home, never
-the task workdir, host account or inherited `HOME`. Without a home, requests
-with a visible relative path report mode `relative-home`.
+The server always registers `Sandbox`. For a borrowed target, `registerE2B`
+adds the three grant services. The control listener does not. Hermes still
+uses `aries.sandbox.v1.Sandbox`. The schemas and their pins are in
+[E2B bridge schemas](../../pkg/bridge/grpc/e2b/README.md).
 
-On the new services, `Authorization: Basic` selects a user, not a credential.
-The password has no effect. Omit selection or supply the grant's decimal UID
-or verified guest name. Conflicting or unverifiable selections return
-`PERMISSION_DENIED`. No caller selection triggers a guest lookup.
+The listener speaks native gRPC only. It serves no Connect, no gRPC-Web, no
+HTTP route and no reflection. The server permits 64 MiB for one message in
+each direction. The [launch configuration](../../internal/app/wiring/bridge/launch.go)
+binds it on `0.0.0.0` with port `0`. The child reports the port that it bound,
+and the deployment resolves the address for the harness. The control listener
+is separate. It serves `aries.bridge.control.v1.BridgeControl` and
+`grpc.health.v1.Health`; see
+[ToolBridge](../design/bridge.md#control-and-native-protocols).
 
-The services share admission, cancellation and evidence with `Sandbox`.
-Release closes admission, joins handlers and seals the grant's evidence.
-An incomplete stop or audit failure prevents confirmed revocation.
-Closing a connection does not confirm that a guest process exited.
+The grant services share admission, cancellation and evidence with `Sandbox`.
+
+### Admission and identity
+
+Each call to a grant service passes through `call` in
+[e2b.go](../../pkg/bridge/grpc/e2b.go). The checks run in this order, and the
+first failure ends the call:
+
+1. A revoked session returns `UNAVAILABLE`.
+2. A latched audit error returns `UNAVAILABLE`.
+3. A malformed `aries-tool-call-id` returns `INVALID_ARGUMENT`.
+4. The grant admits the call. A closed grant returns `UNAVAILABLE`.
+5. A conflicting user selection returns `PERMISSION_DENIED`.
+6. A relative path without a verified home returns `UNIMPLEMENTED` with mode
+   `relative-home`.
+7. A backend without guest support returns `UNIMPLEMENTED` with `UNSUPPORTED`.
+8. The handler validates the request and runs.
+
+A call that fails one of checks 1 to 7 reaches no sandbox. A refusal that
+does not come from the sandbox is recorded with status `rejected`. A refusal
+with status `CANCELED` or `DEADLINE_EXCEEDED` records `canceled`.
+
+One grant has one execution user, resolved at registration. The
+[borrowed target](../../pkg/bridge/target/identity.go) runs `GuestIdentity`
+once, under a bounded context, before the listener serves. It keeps only the
+fields that it verified: `UID`, `Name` and `Home`. It uses the configured
+numeric UID. For an image default, it runs `/usr/bin/id -u` with the grant's
+execution settings. Kubernetes also uses the image user for `0:0`. The bridge
+verifies UID zero with the same probe in that case. If verification fails,
+the grant has no verified identity. The bridge runs
+`/usr/bin/getent passwd UID` for a known UID to verify the guest account name
+and absolute home. Neither backend guarantees these tools or an account
+entry. Missing information does not prevent registration.
+
+On the grant services, `Authorization: Basic` selects a user; it does not
+authenticate the caller. `matchesUser` applies these rules:
+
+- No `authorization` header: the call uses the execution user of the grant.
+- More than one `authorization` value: `PERMISSION_DENIED`.
+- A scheme other than `Basic`: the bridge ignores the header.
+- `Basic` with a value that is not standard `Base64` or has no colon:
+  `PERMISSION_DENIED`.
+- The user name is the text before the first colon. It must equal the decimal
+  UID or the verified name of the grant. The password has no effect.
+- Without a verified UID and name, every user name is refused.
+- A selection never triggers a guest lookup. It selects no other account.
+
+Relative file paths use only the verified home. `ResolvePath` expands `~` and
+`~/`, and refuses `~other` with `INVALID_ARGUMENT`. The bridge never uses the
+task workdir, a host account or the inherited `HOME` for this rule. The rule
+resolves a path; it does not confine it, so `..` can leave the home. For the
+filesystem service, an empty path resolves to the home. `FileTransfer`
+refuses an empty path with `INVALID_ARGUMENT`.
+
+Without a verified home, a request that names a relative path returns
+`UNIMPLEMENTED` with mode `relative-home`. The mode of the operation comes
+first, for example `range,relative-home`. `Start` checks `cwd`. The
+filesystem service checks `path` and, for `Move`, `destination`. `WatchDir`
+and `CreateWatcher` check `path`. `ReadFile` checks `path`. `Compose` checks
+each source and the destination. `WriteFiles` checks the path of each header.
+
+The five `Sandbox` procedures do not use the identity or the header. `Exec`
+and `WriteFile` use the execution user of the grant. `Stat`, `ReadFile` and
+`ReadLines` use no user. On Docker they act as root. On Kubernetes they act
+as the image user. See
+[User of the legacy procedures](#user-of-the-legacy-procedures).
+
+### Unsupported operations
+
+An operation that the backend cannot run returns `UNIMPLEMENTED` before
+dispatch. The status has one detail, `google.rpc.ErrorInfo`, with reason
+`UNSUPPORTED` and domain `aries.sandbox.v1`. Its metadata has these fields:
+
+- `backend`: the backend of the grant, `docker` or `kubernetes`.
+- `operation`: the base name of the method, such as `Start`.
+- `mode`: only when a mode applies. The message is
+  `backend <name> does not support <operation>`, then ` in mode <mode>`.
+
+Only `UNSUPPORTED` has the `ErrorInfo` detail. An unknown method returns
+`UNIMPLEMENTED` from gRPC, with no detail and no record.
+
+The complete list of mode strings:
+
+| Mode | When |
+| --- | --- |
+| `pipes` | `Start` without `pty`; `SendInput` with `stdin` |
+| `pty` | `Start` with `pty`; `SendInput` with `pty`; `Update` with `pty` |
+| `noop` | `Update` without `pty` |
+| `range` | `ReadFile` with a nonzero offset or a set length |
+| `recursive` | `WatchDir` or `CreateWatcher` with `recursive` |
+| `relative-home` | A relative path without a verified home; a comma separates it from the mode of the operation |
+| `virtual-file` | The helper finds a file on procfs, sysfs or a cgroup mount |
+| `metadata` | The filesystem does not support extended attributes |
+
+A comma separates concurrent modes, such as `recursive,relative-home`. The
+helper returns `virtual-file` and `metadata` as `UNIMPLEMENTED`; `exchange`
+in [transfer.go](../../pkg/bridge/grpc/transfer.go) gives them the same
+detail. The bridge does not read a client stream to find a mode when the
+backend refuses the whole operation.
+
+A request error keeps its plain status, without the detail. These errors come
+from the handler, so the backend refusal comes first on a backend without
+guest support:
+
+| Condition | Status |
+| --- | --- |
+| Absent process selector, unsupported signal, absent input, absent input event | `UNIMPLEMENTED` |
+| Absent executable, invalid `connect-timeout-ms`, invalid `cwd` | `INVALID_ARGUMENT` |
+| Unknown process | `NOT_FOUND` |
+| Wrong or closed input channel; `CloseStdin` on a terminal | `FAILED_PRECONDITION` |
+| Resize of a pipe; failed guest control; absent file header | `INTERNAL` |
 
 ### Docker process lifetime
 
 The [process service](../../pkg/bridge/grpc/process.go) keeps one Docker
-attachment per command. The first process or filesystem operation stages the static
-[guest executable](../../cmd/aries-guest/main.go) from the bridge image
-at a random root-owned path directly below `/`. The sandbox must allow
-upload and execution there. The grant owns one bounded upload. Canceling
-the first observer does not cancel the upload for other callers.
-The helper uses the grant user and no listener.
-It starts the executable with the supplied argument vector, not a shell
-command string. Request environment entries replace inherited values.
-The default directory is the task workdir. Relative `cwd` values use the
-verified home. Without a terminal, omitted `stdin` opens a pipe.
-`false` selects `/dev/null`.
+attachment for each command. The attachment runs the
+[guest helper](#guest-helper) in `process` mode. The first process, filesystem
+or transfer call stages the static
+[helper binary](../../cmd/aries-guest/main.go). The grant owns one bounded
+upload. Canceling the first observer does not cancel the upload for other
+callers. The helper runs as the execution user and opens no listener.
 
-Only successful launch produces `start` with the guest PID. A positive
-`connect-timeout-ms` on `Start` sets a timer for that child, not its
-descendants. A blocked observer or control reply cannot delay the timer.
-An observer deadline does not set this timer. `List` returns
-live commands with the original configuration and optional tag. `Connect`
-selects one command by PID or tag in the same grant. A live tag need not
-be unique. An unknown selector returns `NOT_FOUND`. An absent selector
-returns `UNIMPLEMENTED`.
+`Start` passes an executable and an argument vector, not a shell command
+string. A name without a slash is looked up in the `PATH` of the sandbox. Each
+request environment entry replaces an inherited value. The default directory
+is the task workdir. A relative `cwd` uses the verified home. An invalid
+`cwd` returns `INVALID_ARGUMENT`. Without a terminal, an omitted `stdin`
+opens a pipe. `false` selects `/dev/null`.
 
-Pipes send stdout and stderr separately. A terminal merges both in `pty`
-events. Each current observer
-can slow the producer. With no observers, the bridge drains and discards
-output. It never replays bytes. An idle stream sends a keepalive after
-90 seconds by default. A positive `keepalive-ping-interval` selects the
-interval in seconds. When the direct child exits, the helper forwards the
-bytes still in both pipes. For a terminal it reads the remaining queued
-bytes without waiting for a descendant to close the terminal. The
-[terminal drain](../../cmd/aries-guest/terminal.go) bounds this final read
-by the Linux terminal buffer sizes. Observers receive `end` and the RPC completes.
-If a descendant keeps an output open, the helper drains and discards later
-bytes without delaying the exit event or release.
-For 30 seconds a late observer receives only `start` and `end`. Reuse of
-a PID or tag replaces the corresponding lookup. Release clears both.
-`Start` and `Connect` each record one observation. `ProcessExit` records
-the observed exit separately, with the original tool call ID and guest PID.
+Only a successful launch produces a `start` event with the guest PID. A failed
+launch returns `INVALID_ARGUMENT`. A positive `connect-timeout-ms` on `Start`
+sets a timer for that child, not for its descendants. The helper sends
+`SIGKILL` to the child when the timer fires. A blocked observer or control
+reply cannot delay the timer. An observer deadline does not set this timer.
+The bridge does not retry an ambiguous launch.
+
+An observer is a `Start` or `Connect` stream. Pipes send stdout and stderr
+separately. A terminal merges both in `pty` events. Each current observer
+must receive an event before the producer can continue, so a slow observer
+slows the producer. With no observers, the bridge drains and discards output.
+It never replays bytes. An idle stream sends a keepalive after 90 seconds by
+default. A positive `keepalive-ping-interval` selects the interval in seconds.
+Each event restarts the keepalive timer. An observer that goes away does not
+stop the command. A later `Connect` attaches to it again.
+
+When the direct child exits, the helper forwards the bytes still in both
+pipes. For a terminal it reads the remaining queued bytes without waiting for
+a descendant to close the terminal. The
+[terminal drain](../../cmd/aries-guest/terminal.go) bounds this final read by
+the Linux terminal buffer sizes. Observers receive `end` and the RPC
+completes. If a descendant keeps an output open, the helper drains and
+discards later bytes without delaying the exit event or release.
+
+The grant retains the exit for 30 seconds. A late observer receives only
+`start` and `end`. `List` returns live commands with the original
+configuration and optional tag. `Connect` selects one command by PID or tag in
+the same grant. A live command wins over a retained exit. A live tag need not
+be unique. An unknown selector returns `NOT_FOUND`. An absent selector returns
+`UNIMPLEMENTED`. Reuse of a PID or tag replaces the corresponding lookup, so
+the earlier exit is no longer reachable through it. Release clears all
+commands.
+
+`Start` and `Connect` each record one observation. `ProcessExit` records the
+observed exit separately, with the original tool call ID and guest PID.
 
 Release closes the attachment input. The guest parent stops the child timer,
 closes the signal handle and stops input before it confirms release. It
 closes the pipe or interrupts terminal writes without closing the terminal.
-It can still drain output and
-wait for the child. The bridge removes the staged file with `/bin/rm`
-as root and verifies absence. An ambiguous launch is not retried. If
-the attachment fails without an exit or release confirmation, the bridge
-cannot confirm revocation. Evaluation must not start.
+It can still drain output and wait for the child. If the attachment fails
+without an exit or release confirmation, the bridge cannot confirm revocation.
+Evaluation must not start; see [Revocation](#revocation).
 
 ### Docker process controls
 
 The [controls](../../pkg/bridge/grpc/controls.go) select only live commands.
+Each control is one JSON record on the attachment of the command. Input and
+the other controls use separate queues of one slot, so a blocked input write
+does not prevent a signal or release.
+
 `SendInput` writes bytes to the selected pipe or terminal. `StreamInput`
-selects a command with `start`, writes `data` in order and ignores keepalives.
+selects a command with `start`, writes `data` in order and ignores keepalive
+events.
 Another `start` selects a new command. After observed exit, a new input
 frame returns `NOT_FOUND` even if a new child has the same tag.
 Closing the stream leaves input open.
@@ -132,17 +291,19 @@ or release. The child's wait result supplies the separate `end` event.
 
 ### Docker filesystem
 
-The [filesystem service](../../pkg/bridge/grpc/filesystem.go) runs the
-[guest helper](../../internal/guestfs/files_linux.go) as the grant user.
-It sees the live sandbox, including mounted paths. Absolute paths stay
-absolute. Relative paths and `~/` use the verified home. Another user's
-home prefix is invalid. The helper resolves links in the sandbox.
+Each call of the [filesystem service](../../pkg/bridge/grpc/filesystem.go)
+starts one [guest helper](#guest-helper) in `filesystem` mode and runs one
+request in it. The helper runs as the execution user. It sees the live sandbox,
+including mounted paths. Absolute paths stay absolute. Relative paths and
+`~/` use the verified home. Another user's home prefix is invalid. The helper
+resolves links in the sandbox.
 
 - `Stat` returns the entry's size, modification time, permission string
   and ownership. It reports names when available and numeric IDs otherwise.
   A link has its own identity and takes its type and mode from its target.
-  A dangling link has unspecified type. Extended attributes under `user.e2b.`
-  supply optional metadata without the prefix.
+  A dangling link has unspecified type. The helper reports an entry that is
+  neither a regular file nor a directory as a file. Extended attributes under
+  `user.e2b.` supply optional metadata without the prefix.
 - `MakeDir` creates parents. It reports `ALREADY_EXISTS` for an existing
   directory and `INVALID_ARGUMENT` for a file. `ListDir` excludes the root.
   Depth zero means one level. The walk follows a root link but does not
@@ -150,16 +311,22 @@ home prefix is invalid. The helper resolves links in the sandbox.
 - `Move` creates destination parents before the rename, even if the source
   is missing. `Remove` removes a tree and succeeds if it is already absent.
 
+For a sandbox failure, the filesystem service reports an absent path as
+`NOT_FOUND` and any other failure as `INTERNAL`. Only the transfer service
+maps a permission error to `PERMISSION_DENIED` and a full disk to
+`RESOURCE_EXHAUSTED`.
+
 The [watch methods](../../pkg/bridge/grpc/watch.go) use Linux `inotify`.
 `WatchDir` sends `start` only after installation, then relative names and
-idle keepalives. Cancellation stops only that stream's watcher. `CreateWatcher`
-returns a grant-local ID after installation. Its watcher outlives that RPC.
+idle keepalive events. Cancellation stops only that stream's watcher. `CreateWatcher`
+returns an ID that is local to the grant after installation. Its watcher
+outlives that RPC.
 `GetWatcherEvents` drains the queue without replay. A terminal error, including
 kernel queue overflow, takes priority over queued events. `RemoveWatcher`
 invalidates the ID. Unknown IDs return `NOT_FOUND`.
 
-Recursive watches cover existing directories and add new subtrees as the
-helper receives notifications. A change before installation can be missed.
+Recursive watches cover existing directories and add each new directory as
+the helper receives notifications. A change before installation can be missed.
 Entry data is optional and can be absent after a concurrent change. The
 helper rejects detected network mounts by default. Allowing them does not
 guarantee delivery.
@@ -172,11 +339,16 @@ disposal blocks evaluation.
 ### Docker file transfers
 
 The [transfer service](../../pkg/bridge/grpc/transfer.go) uses the same guest
-account and path rules as the filesystem service. The
+account and path rules as the filesystem service. Each call starts one
+[guest helper](#guest-helper) in `filesystem` mode. The
 [wire contract](../../pkg/bridge/grpc/e2b/transfer/transfer.proto) defines
 the frames, metadata limits and error codes. The
-[guest helper](../../internal/guestfs/transfer_linux.go) streams file bytes.
-It rejects virtual files on procfs, sysfs and cgroup v1 and v2 mounts with
+[guest helper](../../internal/guestfs/transfer_linux.go) streams file bytes
+in chunks of at most 64 KiB. Each frame is one JSON line, and the bridge reads
+the complete reply frame before it writes the next request; see
+[Guest helper](#guest-helper). A `Ready` reply confirms that the helper
+received a header or a chunk. The helper rejects virtual files on procfs,
+sysfs and cgroup v1 and v2 mounts with
 `UNIMPLEMENTED` and mode `virtual-file`. It does not detect every virtual
 filesystem. A directory is not a regular file (`FAILED_PRECONDITION`).
 
@@ -184,11 +356,14 @@ filesystem. A directory is not a regular file (`FAILED_PRECONDITION`).
   Omit length to read through EOF. Zero length returns only the header.
   A positive length at EOF or any offset past EOF returns `OUT_OF_RANGE`.
 - `WriteFiles` requires a header, the declared byte count and an end frame
-  per file. Each end frame publishes one file. Close the request stream
-  between files to receive the ordered entries. The helper creates parents,
-  follows an existing link to its regular target and preserves permission bits.
-  Each file replaces the full metadata map. The helper rejects aliases of
-  earlier destinations, including links to the old and new files.
+  per file. Zero bytes need no chunk. An empty batch is `INVALID_ARGUMENT`.
+  Each end frame publishes one file. Half-close the request stream after the
+  last end frame. The reply holds the entries in request order. The helper
+  creates parents, follows an existing link to its regular target and
+  preserves permission bits. A dangling destination link is
+  `FAILED_PRECONDITION`. Each file replaces the full metadata map. The helper
+  rejects aliases of earlier destinations, including links to the old and new
+  files.
 - `Compose` copies regular sources in order, including repeated sources.
   It rejects aliases to the destination and does not copy source metadata.
   Only after publication does it try to remove the source entries.
@@ -197,7 +372,12 @@ filesystem. A directory is not a regular file (`FAILED_PRECONDITION`).
 The helper stages each file beside its destination and publishes it by
 rename. Open descriptors and hard links keep the old bytes. Cancellation
 discards unfinished stages, not earlier publications. A lost reply does not
-prove that a rename failed. Check the destination before retrying.
+prove that a rename failed, so check the destination before you retry. Three
+messages describe a lost reply: `files published; reply lost`,
+`guest transfer lost; publication state unknown` and
+`publication confirmed; guest exit not confirmed`. The status
+`publication not confirmed` means that the reply to an end frame had no
+entry.
 
 The helper checks the stage and destination identities again before rename.
 It does not overwrite a new entry at an initially absent destination. It
@@ -211,57 +391,239 @@ confirmation of stage disposal and helper exit. A lost guest attachment or
 failed stage removal can block evaluation. An application error with confirmed
 cleanup does not block evaluation.
 
+### Guest helper
+
+The helper binary is `aries-guest` from
+[`cmd/aries-guest`](../../cmd/aries-guest/main.go). `make build` builds it with
+`CGO_ENABLED=0`. The [bridge image](../../Dockerfile.bridge) copies it beside
+`aries-bridge` to `/usr/local/bin/aries-guest`.
+
+**Placement.** `PrepareGuest` in
+[docker/guest.go](../../pkg/deployment/docker/guest.go) reads the binary beside
+the running bridge executable. `StageGuest` uploads it as a tar archive
+through the Docker Engine API to `/` in the sandbox. The path is
+`/.aries-guest-` with a random suffix. The file has mode `0555` and owner
+`0:0`. The sandbox must allow the upload and the execution of the file by the
+execution user. The grant owns one upload: a second caller gets the result or the
+error of the first. The bridge never repeats an ambiguous upload.
+
+**Modes.** The first argument selects one of two modes. Any other argument
+count or mode exits with status 1.
+
+- `filesystem` runs one request. The request is one
+  [`guestfs.Request`](../../internal/guestfs/files_linux.go) record: a
+  filesystem operation, a read, a batch of writes, a compose or a watch.
+- `process` runs one command. The first record is a
+  [`guestprocess.Launch`](../../internal/guestprocess/process.go). The
+  records that follow are `guestprocess.Control` records.
+
+**Transport.** The bridge starts each helper process through one exec
+attachment (`runGuest`). It sets `StreamProtocol`, so Docker applies
+neither its input limit nor its output limit. Stdin and stdout carry JSON
+lines. Stderr is discarded. A `process` attachment stays open for the life of
+the command. A filesystem call or a transfer uses one attachment for the
+call. A watch attachment stays open until the watcher stops.
+
+**Frame rule.** Each side reads the complete frame, including the line break
+at its end, before it writes a reply (`ReadFrame`). A synchronous exchange
+over one pipe can otherwise block at both ends. One buffered reader serves
+each direction. A frame without its line break at EOF is
+`io.ErrUnexpectedEOF`. It confirms nothing.
+
+**Release confirmation.** The bridge joins each attachment and checks how it
+ended:
+
+- A `process` attachment confirms release with a `Released` event. Before
+  that event, the guest parent stops the child timer, closes the `pidfd` and
+  stops input. It can still drain output and wait for the child.
+- A watch attachment replies `Disposed` and exits with status 0.
+- A transfer replies `Disposed` after it removed its stage, and exits with
+  status 0.
+
+**File removal.** `RemoveGuest` accepts only a path directly below `/` with
+the guest prefix. It runs `/bin/rm -f` on the path as `0:0` and verifies that
+the path is absent. An absent path is a success. The task image must supply
+`/bin/rm`.
+
+**Transport loss.** An attachment that ends without its confirmation marks
+the release as unconfirmed (`unconfirmedRelease`). The grant then fails to
+release; see [Revocation](#revocation).
+
+### Release of a grant
+
+`Release` in [serve.go](../../pkg/bridge/serve.go) runs in this order:
+
+1. `Revoke` closes the admission of the grant and cancels its admitted
+   streams.
+2. `Stop` marks the session revoked and cancels its calls.
+3. The gRPC server stops and waits for each handler (`WaitForHandlers`). The
+   bridge then joins the helper workers of the grant services.
+4. The audit drains and seals. No record arrives after the seal.
+5. `cleanup` in [process.go](../../pkg/bridge/grpc/process.go) stops the
+   retention timers, removes the helper binary and reports an unconfirmed
+   release.
+6. The control server hashes the artifacts and reports `RELEASED`.
+
+A failure from step 3 on leaves the state `RELEASING` with `cleanup_error`.
+A later `Release` retries it. A tool error alone does not fail the release.
+
+Release proves that a child of the grant can no longer receive input, resize
+its terminal or receive a signal through the grant. It proves that no watcher
+and no transfer stage of the grant remains. Closing a connection does not
+confirm that a guest process exited. Only an observed exit proves that a
+child terminated.
+
+## E2B compatibility map
+
+The E2B column names three groups: the 17 procedures of the two pinned
+schemas, the six public HTTP operations of `envd`, and its private lifecycle
+routes. See [E2B design](#e2b-design). The ARIES column names the method on
+the grant listener. **Docker executes** means that the guest helper performs
+the operation in the sandbox. **Kubernetes returns `UNSUPPORTED`** is the
+refusal in [Unsupported operations](#unsupported-operations); nothing reaches
+the sandbox. The cells name the mode of the operation. `relative-home` can
+follow that mode when a relative path has no verified home.
+
+### E2B to ARIES
+
+| E2B RPC | Matching ARIES RPC |
+| --- | --- |
+| `/process.Process/List` (unary) | `/process.Process/List`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/process.Process/Connect` (server stream) | `/process.Process/Connect`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/process.Process/Start` (server stream) | `/process.Process/Start`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `pipes` or `pty`. |
+| `/process.Process/Update` (unary) | `/process.Process/Update`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `pty` or `noop`. |
+| `/process.Process/StreamInput` (client stream) | `/process.Process/StreamInput`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/process.Process/SendInput` (unary) | `/process.Process/SendInput`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `pipes` or `pty` when the request has input. |
+| `/process.Process/SendSignal` (unary) | `/process.Process/SendSignal`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/process.Process/CloseStdin` (unary) | `/process.Process/CloseStdin`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/filesystem.Filesystem/Stat` (unary) | `/filesystem.Filesystem/Stat`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/filesystem.Filesystem/MakeDir` (unary) | `/filesystem.Filesystem/MakeDir`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/filesystem.Filesystem/Move` (unary) | `/filesystem.Filesystem/Move`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/filesystem.Filesystem/ListDir` (unary) | `/filesystem.Filesystem/ListDir`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/filesystem.Filesystem/Remove` (unary) | `/filesystem.Filesystem/Remove`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/filesystem.Filesystem/WatchDir` (server stream) | `/filesystem.Filesystem/WatchDir`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `recursive` when the request is recursive. |
+| `/filesystem.Filesystem/CreateWatcher` (unary) | `/filesystem.Filesystem/CreateWatcher`. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `recursive` when the request is recursive. |
+| `/filesystem.Filesystem/GetWatcherEvents` (unary) | `/filesystem.Filesystem/GetWatcherEvents`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `/filesystem.Filesystem/RemoveWatcher` (unary) | `/filesystem.Filesystem/RemoveWatcher`. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `GET /files` | `Different:` `/aries.sandbox.v1.FileTransfer/ReadFile` (server stream) returns one byte range in 64 KiB chunks. It has no conditional request, no `gzip` encoding and no signed URL. Docker executes. Kubernetes returns `UNSUPPORTED`, mode `range` for a nonzero offset or a set length. |
+| `POST /files` | `Different:` `/aries.sandbox.v1.FileTransfer/WriteFiles` (client stream) sends explicit headers, sizes and end frames. Each file replaces the old one by rename; E2B truncates in place. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `POST /files/compose` | `Different:` `/aries.sandbox.v1.FileTransfer/Compose` (unary) returns an `EntryInfo` and gRPC statuses, not HTTP results. Docker executes. Kubernetes returns `UNSUPPORTED`. |
+| `GET /health` | `Different:` `/grpc.health.v1.Health/Check` (unary) is on the control listener only. It reports control readiness, not the command or file backend. Both backends serve it. |
+| `GET /envs` | None. No backend serves it. |
+| `GET /metrics` | None. No backend serves it. |
+| Private lifecycle routes as a group: `POST /init`, `POST /freeze`, `POST /unfreeze`, `POST /collapse`, `POST /memory/reclaim`, `POST /fsfreeze`, `POST /fsthaw`, `POST /upgrade` | None. `/aries.bridge.control.v1.BridgeControl/RegisterSandbox` and `/aries.bridge.control.v1.BridgeControl/ReleaseSandbox` on the control listener bind and release a grant. They do not manage the guest. |
+
+### ARIES to E2B
+
+| ARIES RPC | E2B counterpart |
+| --- | --- |
+| `/aries.sandbox.v1.Sandbox/Exec` (bidirectional stream) | `Closest:` `/process.Process/Start` |
+| `/aries.sandbox.v1.Sandbox/Stat` (unary) | `Closest:` `/filesystem.Filesystem/Stat` |
+| `/aries.sandbox.v1.Sandbox/ReadFile` (server stream) | `Closest:` `GET /files` |
+| `/aries.sandbox.v1.Sandbox/ReadLines` (server stream) | None. |
+| `/aries.sandbox.v1.Sandbox/WriteFile` (client stream) | `Closest:` `POST /files` |
+| `/aries.sandbox.v1.FileTransfer/ReadFile` (server stream) | `Closest:` `GET /files` |
+| `/aries.sandbox.v1.FileTransfer/WriteFiles` (client stream) | `Closest:` `POST /files` |
+| `/aries.sandbox.v1.FileTransfer/Compose` (unary) | `Closest:` `POST /files/compose` |
+
+The legacy `Sandbox/Exec` needs a second E2B call for input: `SendInput` or
+`StreamInput`. E2B has no call that reads lines. `Sandbox/Stat` answers
+`exists=false` with status OK for an absent path; E2B returns `not_found`.
+Neither table holds a measured result; see [Tests](#tests).
+
+Two facts hold for the whole map:
+
+- ARIES serves native gRPC only. The E2B SDK speaks the Connect protocol, so
+  it cannot call the grant listener. A native gRPC client can reuse the E2B
+  service and message declarations of `process.Process` and
+  `filesystem.Filesystem`.
+- The control listener has no E2B counterpart except the health check above.
+  `aries-tool-call-id` has no E2B counterpart.
+
 ## Origin
 
 The typed operations of this transport are modeled on the process and
-filesystem services of E2B. E2B runs a daemon, `envd`, inside each sandbox, and
-its SDK gives an agent typed calls to run a command, stat a path, and read or
-write a file. ARIES keeps the idea of typed sandbox calls. It serves them from
-outside the sandbox, from the bridge. The Hermes messages are not the E2B messages;
-see [Comparison with E2B](#comparison-with-e2b).
+filesystem services of E2B. E2B runs a daemon, `envd`, inside each sandbox,
+and its SDK gives an agent typed calls to run a command, stat a path, and read
+or write a file. ARIES keeps the idea of typed sandbox calls. It serves them
+from outside the sandbox, from the bridge. The grant services use the E2B
+schemas for `Process` and `Filesystem`. The Hermes messages of `Sandbox` are
+not the E2B messages; see [Comparison with E2B](#comparison-with-e2b).
 
 ### E2B design
 
-The E2B facts here are for SDK release 2.62.0
-([`3a90417`](https://github.com/e2b-dev/E2B/tree/3a904178b2f1d1c40fd2ba1c2ad9a10f43896bf1))
-and `envd` 0.8.0 in the infrastructure release 2026.30
-([`f32ee8a`](https://github.com/e2b-dev/infra/tree/f32ee8a2a50052f32e3632ceb451111a98dd5104)).
+The E2B facts here are for runtime
+[`17530141`](https://github.com/e2b-dev/runtime/commit/17530141eaf09b873dd3fe0707398891fb44c063),
+the revision that the repository pins for the two schemas, and for SDK
+[`3740c668`](https://github.com/e2b-dev/E2B/commit/3740c6686fa2710fba329972d697659077358537).
+The two RPC schemas are byte-identical copies; see
+[E2B bridge schemas](../../pkg/bridge/grpc/e2b/README.md).
 
 - `envd` is one Go daemon. It runs as root in each sandbox, a Firecracker
-  microVM, and listens on port 49983
-  ([unit file](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/packages/orchestrator/pkg/template/build/core/rootfs/files/envd.service.tpl#L26-L52)).
-  An orchestrator on each node runs the microVMs, and sandbox traffic goes
-  through E2B proxies
-  ([architecture](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/docs/ARCHITECTURE.md#L15-L27)).
+  microVM
+  ([unit file](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/orchestrator/pkg/template/build/core/rootfs/files/envd.service.tpl#L26-L52)).
+  It listens on TCP port 49983 by default
+  ([server](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/main.go#L44-L52)).
+  An orchestrator on each node runs the microVMs
+  ([architecture](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/docs/ARCHITECTURE.md#L17-L29)).
 - The process service has `Start`, `Connect`, `List`, `SendInput`,
   `StreamInput`, `CloseStdin`, `SendSignal`, and `Update`
-  ([process.proto](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/packages/envd/spec/process/process.proto#L5-L21)).
+  ([handlers](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/services/spec/process/processconnect/process.connect.go#L203-L247)).
   `Start` streams events: start, output data, end, and keepalive. The
   filesystem service has `Stat`, `ListDir`, `MakeDir`, `Move`, `Remove`, and
   watch calls
-  ([filesystem.proto](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/packages/envd/spec/filesystem/filesystem.proto#L7-L20)).
-  It has no read or write call.
-- File content moves over plain HTTP, not over RPC. `GET /files` returns a
-  whole file, and it honours the HTTP `Range` header
-  ([download](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/packages/envd/internal/api/download.go#L120-L172)).
-  `POST /files` creates the parents and overwrites the file. It is not atomic:
-  `envd` truncates the file in place as root, then writes
-  ([upload](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/packages/envd/internal/api/upload.go#L54-L95)).
-- Both SDKs use the Connect protocol with the JSON codec, not binary protobuf
-  ([Python](https://github.com/e2b-dev/E2B/blob/3a904178b2f1d1c40fd2ba1c2ad9a10f43896bf1/packages/python-sdk/e2b/envd/client_shared.py#L29-L60)).
-  `envd` itself serves plain HTTP/1.1
-  ([server](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/packages/envd/main.go#L305-L319)).
+  ([handlers](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/services/spec/filesystem/filesystemconnect/filesystem.connect.go#L218-L268)).
+  Neither service has a read or write call for file content. Both use
+  handlers from `connect-go`
+  ([Connect introduction](https://connectrpc.com/docs/introduction)).
+- A terminated process keeps its exit event for 30 seconds, so a late
+  `Connect` receives `start` and `end`
+  ([retention](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/services/process/service.go#L30),
+  [connect](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/services/process/connect.go#L19-L33)).
+- File content moves over plain HTTP, not over RPC. `GET /files` serves the
+  file with `http.ServeContent`, so it honours the HTTP `Range` header and
+  conditional requests
+  ([download](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/download.go#L190-L200)).
+  `POST /files` takes `application/octet-stream` or `multipart/form-data`,
+  creates the parents, and truncates the file in place as root
+  ([upload](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/upload.go#L95)).
+  `POST /files/compose` writes a temporary file and renames it over the
+  destination
+  ([compose](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/compose.go#L192)).
+- `envd` registers six public HTTP operations: `GET /files`, `POST /files`,
+  `POST /files/compose`, `GET /health`, `GET /envs`, and `GET /metrics`
+  ([routes](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/api.gen.go#L1061-L1097)).
+  `GET /health` answers `204` with no body
+  ([health](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/store.go#L210-L218)).
+  The listener also serves eight private lifecycle routes. The specification
+  of `envd` marks seven as internal. `envd` registers `POST /upgrade` by hand
+  ([route list](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/shared/pkg/proxy/envd_internal_routes.gen.go#L9-L16),
+  [registration](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/main.go#L454)).
+  The sandbox proxy refuses all eight on the public `envd` port
+  ([proxy](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/shared/pkg/proxy/ingress.go#L52-L55)).
+- The Python SDK uses the Connect protocol with the JSON codec
+  ([codec](https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/python-sdk/e2b/envd/client_shared.py#L29-L60)).
 - A caller proves access with an access token in the `X-Access-Token` header.
-  The `/files` routes also accept a signed URL, with an optional expiry
-  ([auth](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/packages/envd/internal/api/auth.go#L88-L160)).
+  `GET /health`, `GET /files`, `POST /files` and `POST /init` skip that
+  check. The `/files` routes also accept a signed URL
+  ([auth](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/auth.go#L27-L32),
+  [signature](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/api/auth.go#L107-L166)).
+  `Authorization: Basic` selects a guest account; the password is ignored
+  ([user](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/permissions/authenticate.go#L15-L29)).
 - The SDK is a library in the process of the agent. `commands.run` starts
-  `/bin/bash -l -c` with the command
-  ([SDK](https://github.com/e2b-dev/E2B/blob/3a904178b2f1d1c40fd2ba1c2ad9a10f43896bf1/packages/python-sdk/e2b/sandbox_sync/commands/command.py#L448-L481)).
-  The `files` object has `read`, `write`, `list`, `exists`, `get_info`,
-  `remove`, `rename`, and `make_dir`
-  ([SDK](https://github.com/e2b-dev/E2B/blob/3a904178b2f1d1c40fd2ba1c2ad9a10f43896bf1/packages/python-sdk/e2b/sandbox_sync/filesystem/filesystem.py#L118-L700)).
+  `["/bin/bash", "-l", "-c"]` with the command
+  ([SDK](https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/python-sdk/e2b/sandbox_sync/commands/command.py#L248)).
+  The `files` object has `read`, `write`, `write_files`, `list`, `exists`,
+  `get_info`, `remove`, `rename`, `make_dir`, and `watch_dir`
+  ([SDK](https://github.com/e2b-dev/E2B/blob/3740c6686fa2710fba329972d697659077358537/packages/python-sdk/e2b/sandbox_sync/filesystem/filesystem.py#L124-L700)).
 
 ## Service
+
+`aries.sandbox.v1.Sandbox` is the legacy service. ARIES retains it for Hermes.
+`Exec` is the only bidirectional RPC of the listener. Stage 4 of the migration
+plan moves the callers to the grant services. It removes each legacy RPC only
+after its callers move and its replacement passes on every required backend.
+Not verified: that plan is not in this repository.
 
 The wire contract is [sandbox.proto](../../pkg/bridge/grpc/v1/sandbox.proto),
 package `aries.sandbox.v1`. `make proto` regenerates its checked-in bindings
@@ -273,7 +635,7 @@ with the control API. The service has five procedures:
   A closed grant refuses admission with `UNAVAILABLE`. The bridge sends
   `Accepted` before dispatch. Admission does not prove
   launch. The bridge runs `/bin/bash -c SCRIPT` (or `/bin/bash -l -c SCRIPT`)
-  in the task workdir as the task user. Separate streams can run concurrently.
+  in the task workdir as the execution user. Separate streams can run concurrently.
   Send more `Stdin` in order. `CloseStdin` closes the input pipe and leaves controls
   open. Repeating it has no effect; later stdin is an error. Half-close ends
   all client messages and closes the input pipe. For a terminal, half-close sends
@@ -283,7 +645,8 @@ with the control API. The service has five procedures:
   Read to clean RPC completion. A nonzero command exit is a normal result.
   Backend errors end the RPC without `Finished`. A lost stream has no known
   outcome; never retry the command. Docker returns its inspected exec status:
-  a setup failure can share a status such as 127 with a shell exit. There is no reattach operation.
+  a setup failure can share a status such as 127 with a shell exit. There is
+  no reattach operation for `Exec`.
   Deploy matching bridge and plugin images: the earlier unary RPC is incompatible.
 - `Stat` reports existence, type (regular, directory, other), size, and
   permission bits. A missing path gives `exists=false` with status OK.
@@ -315,21 +678,34 @@ errors to gRPC codes ([file procedures](../../pkg/bridge/grpc/files.go)):
 | Cancellation by the client or by revocation | `CANCELED` |
 | Any other sandbox failure | `INTERNAL` |
 
-The file procedures use the typed file operations of the borrowed target; see
-[transports](../design/bridge.md#transports). Docker implements them on the
-archive API ([Docker](docker.md)), and Kubernetes with short shell scripts over
-`kubectl exec` ([Kubernetes](kubernetes.md)). Reads act as root on Docker, and
-as the container user on Kubernetes, which is root on every current benchmark
-image. A write acts as the user of the agent's shell (the exec user, or the
-image `USER`). It checks write access and creates the missing parents as that
-user, and renames the file into place as that user. So the task image must
+### User of the legacy procedures
+
+`Exec` runs as the execution user. The four file procedures use the typed
+file operations of the borrowed target; see
+[transports](../design/bridge.md#transports).
+
+`Stat`, `ReadFile` and `ReadLines` pass no user. Docker implements them on the
+archive API, so they act as the daemon, that is, as root
+([Docker](docker.md), [Docker files](../../pkg/deployment/docker/files.go)).
+Kubernetes implements them with short shell scripts over `kubectl exec`
+without a user, so they act as the image user ([Kubernetes](kubernetes.md),
+[Kubernetes files](../../pkg/deployment/kubernetes/files.go)). That is root on
+every current benchmark image.
+
+`WriteFile` acts as the execution user. It checks write access and creates
+the missing parents as that user, and renames the file into place as that
+user. On Docker, the daemon uploads the temporary file. So the task image must
 supply `/bin/sh` and the commands that a write runs; see [Limits](#limits). A
 path that this user cannot write, or an existing file that it cannot write,
-gives `PERMISSION_DENIED`, and nothing changes. A write that is canceled before
-its rename never lands. A rename that has started runs to its end, and the call
-reports its real result.
+gives `PERMISSION_DENIED`, and nothing changes. A write that is canceled
+before its rename never lands. A rename that has started runs to its end, and
+the call reports its real result.
 
 ## Limits
+
+This list is for the legacy `Sandbox` service and its Hermes client. The last
+item, the audit cap, applies to every service. The grant services set no byte
+limit on input or output; one gRPC message is at most 64 MiB.
 
 - Docker supports pipes and a native PTY. Kubernetes uses its normal pipe
   backend, with its [kubectl exit-status limits](kubernetes.md); it rejects PTY
@@ -356,7 +732,7 @@ reports its real result.
   it ([Kubernetes files](../../pkg/deployment/kubernetes/files.go)).
 - Typed calls and the shell see the filesystem differently. Typed stat and read
   act as root (on Docker, through the daemon). Search, patch reads, delete and
-  move run in the shell as the agent's user. So `read_file` can report a file
+  move run in the shell as the execution user. So `read_file` can report a file
   as missing that `search_files` finds, and can read a file that the shell
   cannot. See [transports](../design/bridge.md#transports) and
   [Hermes over gRPC](harnesses.md#hermes-over-grpc).
@@ -368,8 +744,9 @@ reports its real result.
   task image ([Docker files](../../pkg/deployment/docker/files.go)). On
   Kubernetes, the file scripts also need `stat`, `readlink`, `cat`, `chmod` and
   `wc`.
-- The service has no targeted signal, reattach, list, move or remove call; see
-  [Comparison with E2B](#comparison-with-e2b). Hermes does list, move and
+- The legacy `Sandbox` service has no targeted signal, reattach, list, move or
+  remove call. On Docker the grant services supply them; see the
+  [E2B compatibility map](#e2b-compatibility-map). Hermes does list, move and
   remove with shell commands through `Exec`.
 - The plugin reuses one gRPC channel for each Hermes environment and does not
   retry failed calls. One `read_file` of a text file makes three calls: a stat,
@@ -400,6 +777,29 @@ reports its real result.
   `Stop` returns the latched error, release fails, and the task is not
   evaluated; see [Revocation](#revocation).
 
+## Backend matrix
+
+The execution backend is the backend of the sandbox, selected independently of
+the bridge placement; see [wiring](../../cmd/aries/wiring.go).
+
+| Area | Docker | Kubernetes |
+| --- | --- | --- |
+| Grant services | The guest helper executes all 20 procedures | `UNSUPPORTED` before dispatch for each call that passes the admission checks |
+| `Sandbox.Exec` | Docker exec with pipes or a native PTY | `kubectl exec` with pipes. A PTY request returns `FAILED_PRECONDITION` before dispatch |
+| `Sandbox.Stat`, `ReadFile`, `ReadLines` | Docker archive API. They act as root | Short shell scripts over `kubectl exec`. They act as the image user |
+| `Sandbox.WriteFile` | Acts as the execution user. The daemon uploads the temporary file | Acts as the execution user |
+| Exit status of `Exec` | The inspected exit code of the exec | The exit code that kubectl reports. A nonzero exit can also be a kubectl failure |
+| [Target validation](../../pkg/deployment/docker/bridge.go) | Container ID, name, running state and ownership labels | [Pod](../../pkg/deployment/kubernetes/bridge.go) name equal to the sandbox ID, phase `Running`, no deletion, ownership labels and annotations |
+| `0:0` as execution user | Root | The image user. `id -u` must confirm root, or the grant has no identity |
+
+On Kubernetes, `kubectl exec` writes `command terminated with exit code N` to
+stderr when the command exits with a nonzero code. The text follows the stderr
+of the command and ends with one line break. The bridge forwards the stderr of
+kubectl as command stderr, so the client receives that text at the end of
+stderr. A kind node with Kubernetes `v1.34.0` and kubectl `v1.34.3` showed
+this behavior. No test in this repository asserts the text. See
+[Kubernetes](kubernetes.md#execution-and-transfer).
+
 ## Revocation
 
 `Stop` first marks the session revoked. After that, every procedure is refused
@@ -419,6 +819,20 @@ deadline, is recorded as `canceled`. A tool error, also one that a call returns
 during cancellation, stays in the record and does not fail revocation.
 Only a handler join that does not end and a failure to seal the audit prevent
 confirmed release; see [lifecycle](../design/bridge.md#lifecycle-cancellation-and-failure).
+
+The grant services add one condition. `Stop` returns
+`guest release not confirmed` in these cases:
+
+- A helper attachment ended without its release confirmation; see
+  [Guest helper](#guest-helper).
+- A watcher ended without a confirmed disposal.
+- A transfer ended without a confirmed disposal of its stage.
+
+`Stop` also fails when it cannot remove the helper binary.
+
+The Runner then sets the isolation status to `blocked_isolation` and does not
+evaluate the task. A later cleanup retry does not change this; see
+[Runner](../../pkg/runner/runner.go).
 
 ## In-process client
 
@@ -451,6 +865,7 @@ variable and sends it as gRPC metadata `aries-tool-call-id` on each call.
 There is no id outside a tool call. The bridge accepts one value of at most
 128 bytes, made of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, and `-`. It refuses
 other values with `INVALID_ARGUMENT` before the call reaches the sandbox.
+Every service of the listener applies this rule.
 
 ## Evidence
 
@@ -460,10 +875,13 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
 [gRPC records](../../pkg/bridge/grpc/audit.go) have these differences:
 
 - For `Sandbox`, `operation_class` is an [E2B operation class](#e2b-operation-classes):
-  `exec`, `stat`, `read`, or `write`. The other services record the RPC name,
-  such as `Start` or `Stat`, without request content. Process input records
-  count submitted bytes with `stdin_encoding` set to `omitted`. The count
-  does not prove delivery. Terminal output counts toward `stdout_bytes`.
+  `exec`, `stat`, `read`, or `write`. A grant service records the name of its
+  method as `operation_class`, such as `Start`, `SendInput` or `Stat`, with no
+  path and no request content. `ProcessExit` is a separate record for an
+  observed exit. The records of `Start`, `Connect`, `ProcessExit` and the
+  process controls hold the guest `pid`. A process input record counts the
+  submitted bytes and sets `stdin_encoding` to `omitted`. The count does not
+  prove delivery. Terminal output counts toward `stdout_bytes`.
 - An `Exec` record has `path` `/bin/bash`, the exact `argv`, the script as
   `command`, and the SHA-256 of the script as `command_hash`. For a PTY,
   `stdout_bytes` counts all merged terminal output. A failed or canceled Exec
@@ -494,8 +912,13 @@ call is one record between `--- ARIES GRPC CALL BEGIN ---` and
 `task_id`, `container_id`, `path`, `login`, `script`, `stdin_bytes`, `stdin`,
 `read_bytes`, and `sha256`, with the escapes of `ssh_raw.log`. The log keeps
 the `Exec` script and stdin and the `WriteFile` content (or the size note above
-16 MiB). A read keeps only its path, byte count, and digest. The log never
-holds output or read content.
+16 MiB). A read keeps only its path, byte count, and digest. An entry of a
+grant service has only the identity and label fields: it has no script, stdin
+or path. The log never holds output or read content.
+
+The limits of the audit are in [Limits](#limits): 16 MiB of retained input for
+one call, and 256 MiB for one sandbox session. A record of a grant service
+retains no input, so only the second limit applies to it.
 
 ### E2B operation classes
 
@@ -517,7 +940,7 @@ compatibility. E2B publishes no format for a tool-call log, so there is no
 format to match. The `envd` log is a free-form operational log for E2B. It
 does have a `process_end` line with `stdout_bytes` and `stderr_bytes` for a
 process
-([source](https://github.com/e2b-dev/infra/blob/f32ee8a2a50052f32e3632ceb451111a98dd5104/packages/envd/internal/services/process/handler/handler.go#L560-L618)).
+([source](https://github.com/e2b-dev/runtime/blob/17530141eaf09b873dd3fe0707398891fb44c063/packages/envd/internal/services/process/handler/handler.go#L677-L684)).
 
 These fields of a gRPC record have no E2B counterpart:
 
@@ -538,31 +961,32 @@ column is this transport.
 | Axis | E2B | ARIES gRPC transport |
 | --- | --- | --- |
 | Server place | `envd` in each microVM, as root | The shared bridge child, outside the sandbox; the task container runs nothing |
-| Wire | Connect protocol, JSON codec; HTTP/2 to the E2B edge, HTTP/1.1 into the microVM | gRPC, protobuf binary, plaintext |
-| Commands | Long-lived processes with streamed events, PTY, signals, and reattach | One stream per command; Docker PTY, no targeted signal or reattach |
-| Caller controls | Command, arguments, environment, directory, user | Script, stdin, login, and optional PTY; the bridge sets the workdir and passes no environment |
-| File calls | `Stat`, `ListDir`, `MakeDir`, `Move`, `Remove`, watch, and `/files` | `Stat`, `ReadFile`, `ReadLines`, and `WriteFile`; list, move, and delete stay on the shell |
-| File content | Separate HTTP route, whole file, `Range` supported | The same gRPC service in 64 KiB chunks, with a byte limit or a line window |
-| Write | Truncates in place as root; no size check | Exact size, temporary file and rename as the agent's user |
-| Missing path | An error | `exists=false` for `Stat`, with status OK |
-| Authentication | Access token or signed URL | None; plaintext on the run network |
+| Wire | Connect protocol with the JSON codec; HTTP for file content | Native gRPC with binary protobuf; no Connect, gRPC-Web or HTTP route |
+| Commands | Long-lived processes with streamed events, PTY, signals, and reattach | `Process` on Docker: the same events, PTY, signals and reattach. Legacy `Exec`: one stream for each command, no targeted signal or reattach |
+| Caller controls | Command, arguments, environment, directory, user | `Process`: command, arguments, environment and directory, with one user for each grant. Legacy `Exec`: script, stdin, login, and optional PTY; the bridge sets the workdir and passes no environment |
+| File calls | `Stat`, `ListDir`, `MakeDir`, `Move`, `Remove`, watch, and `/files` | `Filesystem` and `FileTransfer` on Docker: the same calls with typed transfers. Legacy `Sandbox`: `Stat`, `ReadFile`, `ReadLines`, and `WriteFile` |
+| File content | Separate HTTP route, whole file, `Range` supported | `FileTransfer.ReadFile`: one byte range in 64 KiB chunks. Legacy `ReadFile`: the first `max_bytes` bytes or the whole file |
+| Write | Truncates in place; no size check | `WriteFiles`: exact size, staged file and rename, one file at a time. Legacy `WriteFile`: the same for one file |
+| Missing path | An error | `Filesystem.Stat`: `NOT_FOUND`. Legacy `Stat`: `exists=false`, with status OK |
+| Identity | Access token or signed URL; `Authorization: Basic` selects a guest account | No credential. `Authorization: Basic` must be absent or name the user of the grant |
 | Revocation | None for one session; access ends with the sandbox | Every call is refused with `UNAVAILABLE`, handlers are joined, and the audit is sealed before evaluation |
-| Timeouts | A request header can limit a process; closing the stream does not stop it | No server deadline; the harness cancels command calls and sets file-call deadlines |
-| Output limits | No byte limit found | 16 MiB for each of stdout and stderr; 64 MiB for a message |
+| Timeouts | A request header can limit a process; closing the stream does not stop it | No server deadline. `connect-timeout-ms` on `Process.Start` limits the child. The harness cancels legacy command calls and sets file-call deadlines |
+| Output limits | No byte limit found | Legacy `Exec`: 16 MiB for each of stdout and stderr. Every service: 64 MiB for a message |
 | Evidence | Operational log for E2B; no tool-call format | `tool-calls.jsonl` for each sandbox call, and an optional raw log |
 | Sandbox runtime | Firecracker microVM | Docker or Kubernetes container |
 
 ### Common to both
 
-- A typed call for each file operation. Stat, read, and write are separate from
-  command execution.
-- The command runs as `/bin/bash -l -c SCRIPT`. ARIES uses `-l` only when
+- A typed call for each file operation. Stat, read, and write are separate
+  from command execution.
+- The `Process` service takes an executable and an argument vector, as E2B
+  does. The legacy `Exec` runs `/bin/bash -c SCRIPT` and adds `-l` only when
   `login` is set.
 - Stdout and stderr are separate. A non-zero exit code is a result, not a
   transport error.
 - A write creates the missing parent directories.
-- A file read acts as root on Docker.
-- A canceled call can leave its command running in the sandbox.
+- An observer that goes away does not stop the process. A canceled legacy
+  `Exec` call can leave its command running in the sandbox.
 - A protobuf schema defines the calls. The codec is a free choice.
 
 ### Different on purpose, and why
@@ -574,40 +998,128 @@ column is this transport.
 - **ARIES messages for Hermes.** The separate [grant services](#grant-services)
   do not replace the Hermes client protocol; see [supported](../supported.md) and
   [deployment](../design/deployment.md).
-- **A narrow request.** `Exec` carries only the fields that ARIES honours. It
-  has no directory, environment, or reattach.
+- **One user for each grant.** E2B selects any guest account for a call. ARIES
+  binds the execution user at registration and refuses another selection.
+- **A narrow legacy request.** `Exec` carries only the fields that ARIES
+  honours. It has no directory, environment, or reattach.
 - **No authentication, but revocation for each session.** The research network
   is trusted. Isolation comes from the exact sandbox binding and from
   revocation before evaluation; see
   [control and native protocols](../design/bridge.md#control-and-native-protocols).
-- **Atomic write as the agent's user.** A reader sees the old file or the new
-  one. A typed write reaches only what the agent's own shell can write; see
+- **Atomic write.** A reader sees the old file or the new one. The grant
+  services write as the execution user. A legacy typed write reaches only what
+  the execution user can write; see
   [transports](../design/bridge.md#transports).
 - **`ReadLines` and `max_bytes`.** Only the requested window crosses the wire.
-- **Bounded streaming output.** Each source and chunk has a bound; see [Limits](#limits).
+- **Bounded streaming output for legacy `Exec`.** Each source and chunk has a
+  bound; see [Limits](#limits).
 - **No server deadline.** The harness owns the timeout; see
-  [In-process client](#in-process-client).
+  [In-process client](#in-process-client). `connect-timeout-ms` is optional.
 - **Evidence for each call.** Each sandbox call has a record with `sandbox_id`
   and a sequence number; see
   [evidence](../design/bridge.md#evidence-and-substitution).
+- **Confirmed release.** Release must confirm the loss of guest control and
+  the disposal of each watcher and transfer stage. An unconfirmed release
+  blocks evaluation.
 
 ## Tests
 
-The [E2B schema tests](../../pkg/bridge/grpc/e2b/README.md) check the pinned
-process and filesystem descriptors and the separate ARIES transfer service.
-They call all 20 RPC paths on a local fixture. The
-[grant tests](../../pkg/bridge/grpc/e2b_test.go) check the same routes on
-the tool listener, including refusal details, user selection and release.
-The [process tests](../../pkg/bridge/grpc/process_test.go) cover observation,
-grant isolation and attachment loss. The [Docker tests](../../pkg/bridge/grpc/process_integration_test.go)
-check the generated client, exit retention and child survival on release and loss.
+`make test` runs the unit tests. `make integration` runs the tests with the
+build tag `integration`; they need Docker and the bridge image.
 
-[Server tests](../../pkg/bridge/grpc/bridge_test.go),
-[file tests](../../pkg/bridge/grpc/files_test.go) use a fake executor.
-The [plugin checks](../../pkg/harness/hermes/testdata/plugin_check.py) use a
-fake gRPC server in the ARIES Hermes image. The
-[managed integration test](../../pkg/bridge/managed_integration_test.go)
-runs `hermes-grpc` through the real bridge image. The
-[Hermes tools test](../../pkg/harness/hermes/tools_integration_test.go)
-runs real Hermes tools over the gRPC transport; see
-[Hermes over gRPC](harnesses.md#hermes-over-grpc).
+**Schemas and wire contract, with no sandbox.**
+[`TestUpstreamDescriptors`](../../pkg/bridge/grpc/e2b/descriptors_test.go)
+compares the two schemas with the pinned upstream descriptors. The
+[wire tests](../../pkg/bridge/grpc/e2b/wire_test.go) (`TestUpstreamWire`,
+`TestTransferWire`) call all 17 upstream paths and the 3 transfer paths on a
+local fixture. They prove message exchanges, not sandbox behavior.
+
+**Handlers with a test backend, with no sandbox.**
+
+- The [grant tests](../../pkg/bridge/grpc/e2b_test.go) cover the grant
+  services. `TestE2BGrantRoutes` checks the `UNSUPPORTED` detail of all 20
+  handlers, with one rejected record for each call.
+  `TestE2BGuestIdentity`, `TestE2BMissingHome` and `TestE2BRootIdentity` check
+  user selection and the identity rules. `TestE2BAdmissionFailures`,
+  `TestE2BReleaseJoinsActiveCall` and `TestE2BPartialRegistration` check
+  admission, release and a failed registration.
+- The [admission tests](../../pkg/bridge/grpc/admission_test.go) and
+  [server tests](../../pkg/bridge/grpc/bridge_test.go) cover the legacy
+  `Exec`: revocation, an audit failure, the tool call ID and the input limits.
+- The [process tests](../../pkg/bridge/grpc/process_test.go) cover staging,
+  launch settings, observers, grant isolation, reused selectors, a lost
+  attachment, canceled input and a slow observer.
+- The [filesystem tests](../../pkg/bridge/grpc/filesystem_test.go) cover
+  entries and both watch models, with terminal, loss and release cases.
+- The [transfer tests](../../pkg/bridge/grpc/transfer_test.go) cover split
+  frames, truncated disposal, each loss case, lost replies, aliases, a changed
+  destination and a replaced stage.
+- The [file tests](../../pkg/bridge/grpc/files_test.go) and
+  [client tests](../../pkg/bridge/grpc/client_test.go) use a fake executor
+  for the legacy file procedures and the generated stub.
+- [`TestGuestIdentityResolvesConfiguredHome`](../../pkg/bridge/target/target_test.go)
+  covers the identity lookup.
+- The [helper tests](../../internal/guestfs/files_linux_test.go) and
+  [watch tests](../../internal/guestfs/watch_linux_test.go) run the helper
+  logic in a temporary directory. `TestWatchOverflow` causes a real inotify
+  queue overflow when the limit of the system permits it.
+
+**Docker.** The integration tests use a local container.
+
+- The [process tests](../../pkg/bridge/grpc/process_integration_test.go)
+  `TestDockerProcessClient` uses the generated client. It covers a failed
+  launch, detach and reattach, the child timeout and exit retention. It also
+  shows a live child that survives release without the helper binary.
+  `TestDockerProcessDescendant` covers a descendant that keeps the output
+  open. `TestDockerGuestRelease` shows that the guest parent stays alive and
+  drains output after an orderly release and after an attachment loss.
+- The [control tests](../../pkg/bridge/grpc/controls_integration_test.go)
+  cover PTY, the terminal tail, input and streams. They also cover a blocked
+  input write with a signal or a release, and a child timeout that fires
+  while a control reply stalls.
+- [`TestDockerFilesystem`](../../pkg/bridge/grpc/filesystem_integration_test.go)
+  uses a non-root grant.
+- The [transfer tests](../../pkg/bridge/grpc/transfer_integration_test.go)
+  cover transfers and a failed stage removal.
+- [`TestDockerExecStream`](../../pkg/bridge/grpc/exec_integration_test.go)
+  covers the legacy `Exec`.
+
+The packaged bridge image has its own tests.
+
+- The [managed E2B tests](../../pkg/bridge/managed_e2b_integration_test.go)
+  `TestManagedE2BAlignment`, `TestManagedE2BRelease`, `TestManagedE2BWatchLoss`
+  and `TestManagedE2BEarlyReturn` run process, filesystem and transfer behavior
+  with generated clients, then release.
+- [`TestManagedE2BRoutes`](../../pkg/bridge/managed_routes_integration_test.go)
+  sends the 20 paths from the pinned descriptor set and requires one rejected
+  record for each.
+- The [managed tests](../../pkg/bridge/managed_integration_test.go) and
+  [managed Exec tests](../../pkg/bridge/managed_exec_integration_test.go)
+  run the legacy `Exec` through the real bridge image. They cover a
+  connection loss, two live streams at release, and a bridge crash.
+- The [Hermes tools test](../../pkg/harness/hermes/tools_integration_test.go)
+  runs real Hermes tools over the transport. The
+  [plugin checks](../../pkg/harness/hermes/testdata/plugin_check.py) use a
+  fake gRPC server in the ARIES Hermes image.
+- [`TestRunnerIsolationFailureNeverEvaluatesEvenAfterCleanupRetry`](../../pkg/runner/runner_test.go)
+  shows that a failed bridge stop blocks evaluation.
+
+**Kubernetes.** No test in this repository calls a grant service on a live
+Kubernetes cluster. A kind node with Kubernetes `v1.34.0` and kubectl
+`v1.34.3` confirmed the refusal on a live cluster. There, a call with a
+matching identity returned `UNSUPPORTED`, and a call with a conflicting
+identity returned `PERMISSION_DENIED`. `TestE2BGrantRoutes` proves the refusal
+with a test backend that cannot run the helper. `TestE2BRootIdentity` proves
+the `0:0` identity rule with a backend that reports `kubernetes`. The
+[Kubernetes tests](../../pkg/deployment/kubernetes/kubernetes_test.go) and
+[file tests](../../pkg/deployment/kubernetes/files_test.go) cover the legacy
+`Exec` and the file procedures with a fake `kubectl`.
+
+**Not verified:**
+
+- `RESOURCE_EXHAUSTED` for a full disk in the sandbox. No test fills a disk.
+- A watch on a network mount, and a kernel queue overflow in the sandbox under
+  load.
+- A transfer that races a concurrent change of the same paths.
+- The exit of a child after release. No test observes it, and release does not
+  wait for it.
