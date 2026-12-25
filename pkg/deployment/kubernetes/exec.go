@@ -49,6 +49,8 @@ func (manager *Manager) Exec(ctx context.Context, id string, command core.Comman
 
 // ExecStream preserves argv and streams I/O through kubectl. Cancellation
 // closes the client connection; the remote command may continue running.
+// A StreamProtocol command has no output cap. Stdin closes when the caller's
+// reader ends.
 func (manager *Manager) ExecStream(ctx context.Context, id string, command core.Command, stdin io.Reader, stdout, stderr io.Writer) (core.CommandResult, error) {
 	started := time.Now()
 	failure := func() core.CommandResult { return core.CommandResult{ExitCode: -1, Duration: time.Since(started)} }
@@ -97,9 +99,11 @@ func (manager *Manager) ExecStream(ctx context.Context, id string, command core.
 	if stdin != nil {
 		stdin = &commandInput{Reader: stdin, cancel: cancel}
 	}
-	runErr := manager.execInPod(execCtx, id, stdin,
-		&limitedWriter{ctx: execCtx, writer: stdout, limit: outputLimit, onExceed: exceeded},
-		&limitedWriter{ctx: execCtx, writer: stderr, limit: outputLimit, onExceed: exceeded}, args...)
+	if !command.StreamProtocol {
+		stdout = &limitedWriter{ctx: execCtx, writer: stdout, limit: outputLimit, onExceed: exceeded}
+		stderr = &limitedWriter{ctx: execCtx, writer: stderr, limit: outputLimit, onExceed: exceeded}
+	}
+	runErr := manager.execInPod(execCtx, id, stdin, stdout, stderr, args...)
 	if execCtx.Err() != nil {
 		return failure(), context.Cause(execCtx)
 	}
