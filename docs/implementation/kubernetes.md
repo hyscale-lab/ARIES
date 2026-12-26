@@ -210,7 +210,7 @@ confirms its absence before the next directory.
 | Step | Remote command | Tools of the task image |
 | --- | --- | --- |
 | `$HOME` lookup, after a refused root | `/bin/sh -c 'printf %s "$HOME"'` | `/bin/sh` |
-| Directory check, before each upload | `/bin/sh -c '[ -w "$1" ] && [ -x "$1" ] || exit 77' sh <directory>` | `/bin/sh` |
+| Directory check, before each upload | `/bin/sh -c '[ -w "$1" ] && [ -x "$1" ] \|\| exit 77' sh <directory>` | `/bin/sh` |
 | Upload | `/bin/sh -c '<script>' sh <path>`, with the binary on stdin | `/bin/sh`, `cat`, `chmod` |
 | Self-check | `/bin/sh -c '"$1"; code=$?; printf aries-guest; exit "$code"' sh <path>` | `/bin/sh` |
 | Removal at release | `rm -f -- <path>`, then `stat -L -c '%s %f' -- <path>` | `rm`, `stat`, `/bin/sh` |
