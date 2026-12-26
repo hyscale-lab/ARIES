@@ -53,8 +53,10 @@ guides above.
   support the process API, [filesystem operations](implementation/grpc-bridge.md#docker-filesystem)
   and [file transfers](implementation/grpc-bridge.md#docker-file-transfers) on Docker and on
   Kubernetes. Process controls include terminal input, resize and signals to the selected child.
-  The Kubernetes guest path has unit tests only; no test ran it on a live cluster.
-  Hermes still uses the separate `Sandbox` service.
+  One run at commit `d4dec621` measured the Kubernetes guest path on a live cluster: a kind
+  node with Kubernetes `v1.34.0`, kubectl `v1.34.3`, `containerd 2.1.3` and `Cilium 1.19.2`.
+  Its 12 phases of 12 passed, and the run was not repeated; see
+  [Tests](implementation/grpc-bridge.md#tests). Hermes still uses the separate `Sandbox` service.
 - Each bridge type supports its corresponding harness: OpenClaw uses
   `openclaw-ssh`, Codex uses `codex-ssh` (Docker only), and Hermes uses `hermes-ssh` or `hermes-grpc`. Crossed pairs
   are rejected before execution. One run uses one transport. OpenClaw over gRPC
@@ -128,7 +130,9 @@ transports are unauthenticated; one service host key is retained for the SSH han
 The [gRPC grant listener](implementation/grpc-bridge.md#grant-services)
 registers the E2B process and filesystem services and an ARIES file transfer
 service. Docker and Kubernetes support [typed file transfers](implementation/grpc-bridge.md#docker-file-transfers).
-The Kubernetes guest path is not yet verified on a live cluster. Harness tool traffic still
+One run at commit `d4dec621` executed the Kubernetes guest path on a live cluster, a kind
+node with Kubernetes `v1.34.0`, kubectl `v1.34.3`, `containerd 2.1.3` and `Cilium 1.19.2`,
+and passed 12 phases of 12. Harness tool traffic still
 uses SSH or the ARIES `Sandbox` service. The separate control API
 registers, looks up and releases borrowed sandbox access.
 
