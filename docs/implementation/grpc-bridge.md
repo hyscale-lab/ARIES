@@ -118,12 +118,12 @@ run when that fails. The grant keeps the result of the placement, so each
 later call that needs the helper returns the same refusal without a new
 placement. `List`, `Connect`, the process controls, `GetWatcherEvents` and
 `RemoveWatcher` need no helper and keep their results. `call` records its
-own `UNSUPPORTED` refusals with status `rejected`: a relative path without a
-home, a backend without guest support, a helper that did not start. A handler
-that starts the helper marks its record `failed` before it starts the
-helper. A refusal that the helper reports after it inspected the sandbox,
-for example `virtual-file`, is recorded `failed`. A refusal with status
-`CANCELED` or `DEADLINE_EXCEEDED` records `canceled`.
+own `UNSUPPORTED` refusals with status `rejected`. They are a relative path
+without a home, a backend without guest support, or a helper that did not
+start. A handler that starts the helper marks its record `failed` before it
+starts the helper. A refusal that the helper reports after it inspected the
+sandbox, for example `virtual-file`, is recorded `failed`. A refusal with
+status `CANCELED` or `DEADLINE_EXCEEDED` records `canceled`.
 
 One grant has one execution user, resolved at registration. The
 [borrowed target](../../pkg/bridge/target/identity.go) runs `GuestIdentity`
@@ -912,7 +912,7 @@ stderr when the command exits with a nonzero code. The text follows the stderr
 of the command and ends with one line break. The bridge forwards the stderr of
 kubectl as command stderr, so the client receives that text at the end of
 stderr. Only the legacy `Sandbox` procedures have this text. The helper
-stream of the grant services discards the stderr of kubectl, and the helper
+stream of the grant services discards the stderr of kubectl. The helper
 carries the exact bytes of the child. A kind node with Kubernetes `v1.34.0`
 and kubectl `v1.34.3` showed both behaviors. No test in this repository
 asserts the text. See
@@ -1291,25 +1291,25 @@ The run at `d4dec621` gave these results for the guest path:
 - The helper went to the first directory that took it, in the order `/`,
   `$HOME`, `/tmp`. That was `/` in a root image, and `/tmp` in an image that
   runs as `1000:1000`. A pod with a read-only root and `noexec` mounts
-  refused all three directories in 12 `kubectl` calls and 2.2 seconds,
-  against the bound of 20 seconds. The placement in the sandbox took 3 calls
-  and 0.6 seconds.
+  refused all three directories. The refusal took 12 `kubectl` calls and 2.2
+  seconds. The bound is 20 seconds. The placement in the sandbox took 3
+  calls and 0.6 seconds.
 - The helper ran as the execution user `1000` through `setpriv` in a root
   image. In an image that runs as `1000:1000`, `setpriv` could not change to
-  the execution user `33:33`: kubectl reported 127, and the ten calls refused
+  the execution user `33:33`. kubectl reported 127, and the ten calls refused
   with `guest-placement`.
 - A terminal through `kubectl exec` started at 24 rows and 80 columns and
   resized to 40 rows and 100 columns. Pipes and the terminal carried the exact
   bytes of the child, with no exit text of kubectl.
 - The kubelet closed the stdin of the container when the bridge closed the
   stdin of kubectl. A grant with four live helper attachments released in 0.5
-  seconds, and the child that waited for input read the end of its input.
-  Each other grant with the helper released in 0.6 seconds or less, and left
-  no helper file, helper process or transfer stage.
-- kubectl reported 126 for a helper file without the executable bit and for a
-  file on a `noexec` mount, and 127 for an absent file. The bridge refused each
-  call with mode `guest-placement` before any event, recorded `rejected`, and
-  kept the release confirmed.
+  seconds. The child that waited for input read the end of its input. Each
+  other grant with the helper released in 0.6 seconds or less. It left no
+  helper file, helper process or transfer stage.
+- kubectl reported 126 for a helper file without the executable bit. It
+  reported 126 for a file on a `noexec` mount, and 127 for an absent file.
+  The bridge refused each call with mode `guest-placement` before any event,
+  recorded `rejected`, and kept the release confirmed.
 - A helper attachment that was cut gave `guest attachment lost`. The release
   then stayed unconfirmed with `guest release not confirmed`.
 
@@ -1322,9 +1322,10 @@ The run at `d4dec621` gave these results for the guest path:
   - `environment` and `cwd` on `Start`; `connect-timeout-ms`;
     `keepalive-ping-interval`;
   - a repeated `MakeDir`; `MakeDir` on a file; a repeated `Remove`;
-  - watch events other than creation;
   - metadata on a transfer; an open descriptor on a replaced file; a compose
     to a destination alias; `virtual-file` on the two write methods.
+- Watch events other than creation on Kubernetes. The polled watcher
+  reported `WRITE` events on the node. They were not compared.
 - On Kubernetes, a task image without `setpriv` for a non-root execution
   user. The live image had `setpriv`, which could not change the user. No test
   models an absent `setpriv`.
