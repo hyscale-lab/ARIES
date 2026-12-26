@@ -117,10 +117,13 @@ sandbox only to place and start the helper. The operation of the call does not
 run when that fails. The grant keeps the result of the placement, so each
 later call that needs the helper returns the same refusal without a new
 placement. `List`, `Connect`, the process controls, `GetWatcherEvents` and
-`RemoveWatcher` need no helper and keep their results. A call with an
-`UNSUPPORTED` status is
-recorded with status `rejected`. A refusal with status `CANCELED` or
-`DEADLINE_EXCEEDED` records `canceled`.
+`RemoveWatcher` need no helper and keep their results. `call` records its
+own `UNSUPPORTED` refusals with status `rejected`: a relative path without a
+home, a backend without guest support, a helper that did not start. A handler
+that starts the helper marks its record `failed` before it reaches the
+sandbox. A refusal that the helper reports after it inspected the sandbox,
+for example `virtual-file`, is recorded `failed`. A refusal with status
+`CANCELED` or `DEADLINE_EXCEEDED` records `canceled`.
 
 One grant has one execution user, resolved at registration. The
 [borrowed target](../../pkg/bridge/target/identity.go) runs `GuestIdentity`
@@ -589,8 +592,11 @@ the same procedures and modes, with pipes and with a terminal. A relative
 path without a verified home adds `relative-home` on either backend. A
 sandbox that cannot hold the helper, or a helper process that does not start,
 gives `guest-placement`; see
-[Unsupported operations](#unsupported-operations). The Kubernetes column has
-unit tests only: no test ran it on a live cluster; see [Tests](#tests).
+[Unsupported operations](#unsupported-operations). The Kubernetes column is
+measured. One run at commit `d4dec621` executed all 20 procedures and passed
+12 phases of 12. It ran on a kind node with Kubernetes `v1.34.0`, kubectl
+`v1.34.3`, `containerd 2.1.3` and `Cilium 1.19.2`, and was not repeated; see
+[Tests](#tests).
 
 ### E2B to ARIES
 
@@ -637,7 +643,9 @@ unit tests only: no test ran it on a live cluster; see [Tests](#tests).
 The legacy `Sandbox/Exec` needs a second E2B call for input: `SendInput` or
 `StreamInput`. E2B has no call that reads lines. `Sandbox/Stat` answers
 `exists=false` with status OK for an absent path; E2B returns `not_found`.
-Neither table holds a measured result; see [Tests](#tests).
+The ARIES column of both tables is measured on Docker and on Kubernetes; see
+[Tests](#tests). The E2B column comes from the sources in
+[E2B design](#e2b-design); no run measured E2B.
 
 Two facts hold for the whole map:
 
@@ -905,8 +913,11 @@ On Kubernetes, `kubectl exec` writes `command terminated with exit code N` to
 stderr when the command exits with a nonzero code. The text follows the stderr
 of the command and ends with one line break. The bridge forwards the stderr of
 kubectl as command stderr, so the client receives that text at the end of
-stderr. A kind node with Kubernetes `v1.34.0` and kubectl `v1.34.3` showed
-this behavior. No test in this repository asserts the text. See
+stderr. Only the legacy `Sandbox` procedures have this text. The helper
+stream of the grant services discards the stderr of kubectl, and the helper
+carries the exact bytes of the child. A kind node with Kubernetes `v1.34.0`
+and kubectl `v1.34.3` showed both behaviors. No test in this repository
+asserts the text. See
 [Kubernetes](kubernetes.md#execution-and-transfer).
 
 ## Revocation
@@ -1251,8 +1262,11 @@ The packaged bridge image has its own tests.
 - [`TestRunnerIsolationFailureNeverEvaluatesEvenAfterCleanupRetry`](../../pkg/runner/runner_test.go)
   shows that a failed bridge stop blocks evaluation.
 
-**Kubernetes.** No test in this repository calls a grant service on a live
-Kubernetes cluster with the guest path. The
+**Kubernetes.** A test driver outside this repository ran the grant services
+and the legacy `Sandbox` service once on a live cluster, at commit `d4dec621`.
+The cluster was one kind node with Kubernetes `v1.34.0`, kubectl `v1.34.3`,
+`containerd 2.1.3` and `Cilium 1.19.2`. Its 12 phases of 12 passed, and no
+phase ran a second time. The
 [guest tests](../../pkg/deployment/kubernetes/guest_test.go) cover the
 placement, the self-check and the removal with a fake `kubectl`.
 `TestStageGuestNamesEachRefusedDirectory` and
@@ -1274,17 +1288,35 @@ identity checks on a live cluster. There, a call with a matching identity
 returned `UNSUPPORTED`, and a call with a conflicting identity returned
 `PERMISSION_DENIED`.
 
+The run at `d4dec621` gave these results for the guest path:
+
+- The helper went to the first directory that took it, in the order `/`,
+  `$HOME`, `/tmp`. That was `/` in a root image, and `/tmp` in an image that
+  runs as `1000:1000`. A pod with a read-only root and `noexec` mounts
+  refused all three directories in 12 `kubectl` calls and 2.2 seconds,
+  against the bound of 20 seconds. The placement in the sandbox took 3 calls
+  and 0.6 seconds.
+- The helper ran as the execution user `1000` through `setpriv` in a root
+  image. In an image that runs as `1000:1000`, `setpriv` could not change to
+  the execution user `33:33`: kubectl reported 127, and the ten calls refused
+  with `guest-placement`.
+- A terminal through `kubectl exec` started at 24 rows and 80 columns and
+  resized to 40 rows and 100 columns. Pipes and the terminal carried the exact
+  bytes of the child, with no exit text of kubectl.
+- The kubelet closed the stdin of the container when the bridge closed the
+  stdin of kubectl. A grant with four live helper attachments released in 0.5
+  seconds, and the child that waited for input read the end of its input.
+  Each other grant with the helper released in 0.6 seconds or less, and left
+  no helper file, helper process or transfer stage.
+- kubectl reported 126 for a helper file without the executable bit and for a
+  file on a `noexec` mount, and 127 for an absent file. The bridge refused each
+  call with mode `guest-placement` before any event, recorded `rejected`, and
+  kept the release confirmed.
+- A helper attachment that was cut gave `guest attachment lost`. The release
+  then stayed unconfirmed with `guest release not confirmed`.
+
 **Not verified:**
 
-- The guest path on a live Kubernetes cluster: the placement in a pod, the
-  run of the helper as the execution user through `setpriv`, a terminal
-  through `kubectl exec`, the release, and the time of the placement against
-  its bound of 20 seconds.
-- That the kubelet closes the stdin of the container when the bridge closes
-  the stdin of kubectl. The release signal of the helper depends on it.
-- The exit code that kubectl reports when the container runtime cannot start
-  the helper, for example on a `noexec` mount or without `setpriv`. The tests
-  model 126 and 127 with a stand-in for kubectl and with a test backend.
 - `RESOURCE_EXHAUSTED` for a full disk in the sandbox. No test fills a disk.
 - A watch on a network mount, and a kernel queue overflow in the sandbox under
   load.
