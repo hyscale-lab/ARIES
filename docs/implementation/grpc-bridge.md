@@ -120,8 +120,8 @@ placement. `List`, `Connect`, the process controls, `GetWatcherEvents` and
 `RemoveWatcher` need no helper and keep their results. `call` records its
 own `UNSUPPORTED` refusals with status `rejected`: a relative path without a
 home, a backend without guest support, a helper that did not start. A handler
-that starts the helper marks its record `failed` before it reaches the
-sandbox. A refusal that the helper reports after it inspected the sandbox,
+that starts the helper marks its record `failed` before it starts the
+helper. A refusal that the helper reports after it inspected the sandbox,
 for example `virtual-file`, is recorded `failed`. A refusal with status
 `CANCELED` or `DEADLINE_EXCEEDED` records `canceled`.
 
@@ -593,10 +593,8 @@ path without a verified home adds `relative-home` on either backend. A
 sandbox that cannot hold the helper, or a helper process that does not start,
 gives `guest-placement`; see
 [Unsupported operations](#unsupported-operations). The Kubernetes column is
-measured. One run at commit `d4dec621` executed all 20 procedures and passed
-12 phases of 12. It ran on a kind node with Kubernetes `v1.34.0`, kubectl
-`v1.34.3`, `containerd 2.1.3` and `Cilium 1.19.2`, and was not repeated; see
-[Tests](#tests).
+measured. One run at commit `d4dec621` called all 20 procedures and passed
+12 phases of 12. The run was not repeated; see [Tests](#tests).
 
 ### E2B to ARIES
 
@@ -1263,10 +1261,10 @@ The packaged bridge image has its own tests.
   shows that a failed bridge stop blocks evaluation.
 
 **Kubernetes.** A test driver outside this repository ran the grant services
-and the legacy `Sandbox` service once on a live cluster, at commit `d4dec621`.
-The cluster was one kind node with Kubernetes `v1.34.0`, kubectl `v1.34.3`,
-`containerd 2.1.3` and `Cilium 1.19.2`. Its 12 phases of 12 passed, and no
-phase ran a second time. The
+and the legacy `Sandbox` service on a live cluster. The run was at commit
+`d4dec621`, and no phase ran a second time. The cluster was one kind node
+with Kubernetes `v1.34.0`, kubectl `v1.34.3`, `containerd 2.1.3` and
+`Cilium 1.19.2`. Its 12 phases of 12 passed. The
 [guest tests](../../pkg/deployment/kubernetes/guest_test.go) cover the
 placement, the self-check and the removal with a fake `kubectl`.
 `TestStageGuestNamesEachRefusedDirectory` and
@@ -1317,6 +1315,19 @@ The run at `d4dec621` gave these results for the guest path:
 
 **Not verified:**
 
+- On Kubernetes, ordered data through `StreamInput`. The live run sent
+  refused calls only.
+- On Kubernetes, these cases also did not run. The tests of this repository
+  cover them on Docker and with a test backend:
+  - `environment` and `cwd` on `Start`; `connect-timeout-ms`;
+    `keepalive-ping-interval`;
+  - a repeated `MakeDir`; `MakeDir` on a file; a repeated `Remove`;
+  - watch events other than creation;
+  - metadata on a transfer; an open descriptor on a replaced file; a compose
+    to a destination alias; `virtual-file` on the two write methods.
+- On Kubernetes, a task image without `setpriv` for a non-root execution
+  user. The live image had `setpriv`, which could not change the user. No test
+  models an absent `setpriv`.
 - `RESOURCE_EXHAUSTED` for a full disk in the sandbox. No test fills a disk.
 - A watch on a network mount, and a kernel queue overflow in the sandbox under
   load.

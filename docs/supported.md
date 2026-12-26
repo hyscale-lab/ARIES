@@ -53,9 +53,8 @@ guides above.
   support the process API, [filesystem operations](implementation/grpc-bridge.md#docker-filesystem)
   and [file transfers](implementation/grpc-bridge.md#docker-file-transfers) on Docker and on
   Kubernetes. Process controls include terminal input, resize and signals to the selected child.
-  One run at commit `d4dec621` measured the Kubernetes guest path on a live cluster: a kind
-  node with Kubernetes `v1.34.0`, kubectl `v1.34.3`, `containerd 2.1.3` and `Cilium 1.19.2`.
-  Its 12 phases of 12 passed, and the run was not repeated; see
+  One run at commit `d4dec621` measured the Kubernetes guest path on a live cluster.
+  Its 12 phases of 12 passed. The run was not repeated; see
   [Tests](implementation/grpc-bridge.md#tests). Hermes still uses the separate `Sandbox` service.
 - Each bridge type supports its corresponding harness: OpenClaw uses
   `openclaw-ssh`, Codex uses `codex-ssh` (Docker only), and Hermes uses `hermes-ssh` or `hermes-grpc`. Crossed pairs
@@ -80,9 +79,9 @@ guides above.
   provide both, so running it needs no extra step.
   Images need `/bin/sh`, and the bridge and derived Hermes images must be
   published to a registry the cluster pulls from; `make k8s-images` does that. The
-  gRPC grant services also need `cat` in the task image, to place their
-  [guest helper](implementation/kubernetes.md#guest-helper-of-the-grant-services), and the
-  same `setpriv` for a non-root execution user. See the
+  gRPC grant services also need `/bin/sh`, `cat` and `chmod` to place their
+  [guest helper](implementation/kubernetes.md#guest-helper-of-the-grant-services). They need `rm` and
+  `stat` to remove it, and the same `setpriv` for a non-root execution user. See the
   [Kubernetes implementation](implementation/kubernetes.md).
 - Codex requires an `openai` or `sglang` endpoint implementing streaming
   `/v1/responses` with tool calls; `/v1/models` discovery does not establish
@@ -130,9 +129,8 @@ transports are unauthenticated; one service host key is retained for the SSH han
 The [gRPC grant listener](implementation/grpc-bridge.md#grant-services)
 registers the E2B process and filesystem services and an ARIES file transfer
 service. Docker and Kubernetes support [typed file transfers](implementation/grpc-bridge.md#docker-file-transfers).
-One run at commit `d4dec621` executed the Kubernetes guest path on a live cluster, a kind
-node with Kubernetes `v1.34.0`, kubectl `v1.34.3`, `containerd 2.1.3` and `Cilium 1.19.2`,
-and passed 12 phases of 12. Harness tool traffic still
+One run at commit `d4dec621` executed the Kubernetes guest path on a live cluster. It passed
+12 phases of 12; see [Tests](implementation/grpc-bridge.md#tests). Harness tool traffic still
 uses SSH or the ARIES `Sandbox` service. The separate control API
 registers, looks up and releases borrowed sandbox access.
 

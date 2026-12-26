@@ -109,9 +109,10 @@ Three consequences are explicit provider constraints:
   dangling symlink needs a `readlink -f` that resolves a missing last
   component: GNU coreutils, or BusyBox 1.32 or later. Per-command user
   switching requires `setpriv` from `util-linux`. The grant services of the
-  gRPC bridge need `/bin/sh` and `cat` to place their
-  [guest helper](#guest-helper-of-the-grant-services), and the same `setpriv`
-  when the execution user is not `0:0`.
+  gRPC bridge need `/bin/sh`, `cat` and `chmod` to place their
+  [guest helper](#guest-helper-of-the-grant-services). They need `rm` and
+  `stat` to remove it. They need the same `setpriv` when the execution user
+  is not `0:0`.
 - **An unset entrypoint is not preserved.** The cluster API does not report an
   image's entrypoint, so a request without one runs its arguments directly.
   OpenClaw relies on this and its launcher does not need the image entrypoint.
@@ -237,10 +238,9 @@ cases, and the operation of the call does not run:
 A transport failure and each other error keep their own status. See
 [Guest helper](grpc-bridge.md#guest-helper) in the guide of the gRPC bridge.
 
-The grant services have unit tests with a fake `kubectl`, and one run on a live
-cluster at commit `d4dec621`: a kind node with Kubernetes `v1.34.0`, kubectl
-`v1.34.3`, `containerd 2.1.3` and `Cilium 1.19.2`. A test driver outside this
-repository passed 12 phases of 12 there; see [Tests](grpc-bridge.md#tests).
+The grant services have unit tests with a fake `kubectl`. A test driver outside
+this repository also ran them once on a live cluster, at commit `d4dec621`.
+Its 12 phases of 12 passed; see [Tests](grpc-bridge.md#tests).
 
 ## Addresses
 
