@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
 )
@@ -44,6 +45,12 @@ cat >>"$1" && chmod 555 "$1" && exit 0
 rm -f -- "$1"
 exit 1`
 
+// guestWritableScript runs `[ -w ]` and `[ -x ]` on the directory at $1. It
+// reads no stdin and creates nothing. It is an early guard only: BusyBox
+// answers yes for root on a read-only filesystem, and the script does not see
+// a full filesystem. guestUploadScript stays the real guard.
+const guestWritableScript = `[ -w "$1" ] && [ -x "$1" ] || exit 77`
+
 // guestMarker ends the output of guestProbeScript after the file exited.
 const guestMarker = "aries-guest"
 
@@ -59,6 +66,12 @@ const podHomeScript = `printf %s "$HOME"`
 // container root is read-only for most non-root pods. /tmp is world-writable
 // and often mounted noexec, so it comes last.
 var guestDirectories = []string{"/", homeDirectory, "/tmp"}
+
+// guestCandidateTimeout bounds the check, the upload and the self-check of
+// one candidate, so that a kubectl that does not return leaves the rest of
+// the caller's bound to the next directories. The candidates together must
+// end inside the staging bound of the bridge, which is 20 seconds.
+var guestCandidateTimeout = 5 * time.Second
 
 // PrepareGuest places in the pod the guest executable that sits beside the
 // running bridge. It returns the path of the file.
@@ -76,7 +89,8 @@ func (manager *Manager) PrepareGuest(ctx context.Context, id string) (string, er
 
 // StageGuest places binary in the first directory of guestDirectories that
 // takes it and runs it. It returns the path of the file. Each directory gets
-// one upload: the bridge keeps the path or the error of this call.
+// one check and one upload: the bridge keeps the path or the error of this
+// call.
 func (manager *Manager) StageGuest(ctx context.Context, id string, binary []byte) (string, error) {
 	name := guestPrefix + rand.Text()
 	var failures []error
@@ -91,52 +105,75 @@ func (manager *Manager) StageGuest(ctx context.Context, id string, binary []byte
 				continue
 			}
 		}
-		target := path.Join(directory, name)
-		var stderr bytes.Buffer
-		result, err := manager.ExecStream(ctx, id, core.Command{Path: "/bin/sh", Args: []string{"-c", guestUploadScript, "sh", target}}, bytes.NewReader(binary), io.Discard, &stderr)
-		if err == nil && result.ExitCode == cantCreateExit {
-			// The entry exists or the directory refuses it. Nothing of the
-			// script stays.
-			failures = append(failures, fmt.Errorf("%s: upload: exit %d: %s", target, result.ExitCode, strings.TrimSpace(stderr.String())))
-			continue
-		}
-		if err == nil && result.ExitCode != 0 {
-			// The script failed after it created the file, or kubectl gave its
-			// own status.
-			err = fmt.Errorf("%s: upload: exit %d: %s", target, result.ExitCode, strings.TrimSpace(stderr.String()))
-			if removal := manager.discardGuest(ctx, id, target); removal != nil {
-				failures = append(failures, err, removal)
-				break
-			}
-			failures = append(failures, err)
-			continue
-		}
-		if err != nil {
-			// kubectl can fail after the pod received bytes.
-			failures = append(failures, fmt.Errorf("%s: upload: %w", target, err), manager.discardGuest(ctx, id, target))
-			break
-		}
-		var probe bytes.Buffer
-		result, err = manager.ExecStream(ctx, id, core.Command{Path: "/bin/sh", Args: []string{"-c", guestProbeScript, "sh", target}}, nil, &probe, nil)
-		markerPrinted := err == nil && strings.HasSuffix(probe.String(), guestMarker)
-		if markerPrinted && result.ExitCode == guestUsageExit {
+		target, tried, next := manager.stageGuestCandidate(ctx, id, directory, name, binary)
+		failures = append(failures, tried...)
+		if target != "" {
 			return target, nil
 		}
-		rejection := fmt.Errorf("%s: self-check exit %d", target, result.ExitCode)
-		switch {
-		case err != nil:
-			rejection = fmt.Errorf("%s: run: %w", target, err)
-		case !markerPrinted:
-			rejection = fmt.Errorf("%s: self-check exit %d without the marker", target, result.ExitCode)
-		}
-		// Remove the rejected file before the next directory is tried.
-		removal := manager.discardGuest(ctx, id, target)
-		failures = append(failures, rejection, removal)
-		if err != nil || removal != nil {
+		if !next {
 			break
 		}
 	}
 	return "", fmt.Errorf("place guest executable: %w", errors.Join(failures...))
+}
+
+// stageGuestCandidate checks one directory, uploads the file there, and runs
+// the self-check, all under a bound of its own. So a kubectl that does not
+// return leaves the rest of the bound of the caller to the next directories.
+// It returns the target when the pod accepts the file, the failures to
+// record, and whether the next directory may be tried.
+func (manager *Manager) stageGuestCandidate(caller context.Context, id, directory, name string, binary []byte) (string, []error, bool) {
+	ctx, cancel := context.WithTimeout(caller, guestCandidateTimeout)
+	defer cancel()
+	result, err := manager.Exec(ctx, id, core.Command{Path: "/bin/sh", Args: []string{"-c", guestWritableScript, "sh", directory}})
+	if err != nil {
+		// A failed call ends the attempt, as a failed $HOME lookup does.
+		return "", []error{fmt.Errorf("%s: directory check: %w", directory, err)}, false
+	}
+	if result.ExitCode != 0 {
+		// Nothing was sent, so nothing stays.
+		return "", []error{fmt.Errorf("%s: directory check: exit %d: %s", directory, result.ExitCode, strings.TrimSpace(result.Stderr))}, true
+	}
+	target := path.Join(directory, name)
+	var stderr bytes.Buffer
+	result, err = manager.ExecStream(ctx, id, core.Command{Path: "/bin/sh", Args: []string{"-c", guestUploadScript, "sh", target}}, bytes.NewReader(binary), io.Discard, &stderr)
+	if err == nil && result.ExitCode == cantCreateExit {
+		// The entry exists or the directory refuses it. Nothing of the
+		// script stays.
+		return "", []error{fmt.Errorf("%s: upload: exit %d: %s", target, result.ExitCode, strings.TrimSpace(stderr.String()))}, true
+	}
+	if err == nil && result.ExitCode != 0 {
+		// The script failed after it created the file, or kubectl gave its
+		// own status.
+		err = fmt.Errorf("%s: upload: exit %d: %s", target, result.ExitCode, strings.TrimSpace(stderr.String()))
+		if removal := manager.discardGuest(caller, id, target); removal != nil {
+			return "", []error{err, removal}, false
+		}
+		return "", []error{err}, true
+	}
+	if err != nil {
+		// kubectl can fail or hang after the pod received bytes. The next
+		// directory is tried only after a confirmed discard, and only while
+		// the caller is alive.
+		removal := manager.discardGuest(caller, id, target)
+		return "", []error{fmt.Errorf("%s: upload: %w", target, err), removal}, removal == nil && caller.Err() == nil
+	}
+	var probe bytes.Buffer
+	result, err = manager.ExecStream(ctx, id, core.Command{Path: "/bin/sh", Args: []string{"-c", guestProbeScript, "sh", target}}, nil, &probe, nil)
+	markerPrinted := err == nil && strings.HasSuffix(probe.String(), guestMarker)
+	if markerPrinted && result.ExitCode == guestUsageExit {
+		return target, nil, false
+	}
+	rejection := fmt.Errorf("%s: self-check exit %d", target, result.ExitCode)
+	switch {
+	case err != nil:
+		rejection = fmt.Errorf("%s: run: %w", target, err)
+	case !markerPrinted:
+		rejection = fmt.Errorf("%s: self-check exit %d without the marker", target, result.ExitCode)
+	}
+	// Remove the rejected file before the next directory is tried.
+	removal := manager.discardGuest(caller, id, target)
+	return "", []error{rejection, removal}, err == nil && removal == nil
 }
 
 // guestHomeDirectory cleans $HOME of the pod user into a guest directory. It
