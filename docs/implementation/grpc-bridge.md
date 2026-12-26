@@ -443,7 +443,9 @@ backends. `StageGuest` uploads it through `kubectl exec`, as the image user.
 It tries three directories in this order: `/`, then `$HOME` of the image user
 when it is absolute and not another candidate, then `/tmp`. The container
 root is read-only for most non-root pods. `/tmp` is world-writable and often
-mounted `noexec`, so it comes last. The upload is one call,
+mounted `noexec`, so it comes last. Each directory gets first one small call
+that checks that the image user can write to it and search it. A directory
+that fails the check gets no upload. The upload is one call,
 `/bin/sh -c '<script>' sh <path>`, with the binary on stdin. The script
 creates the file with mode `0555`, refuses an entry that exists and keeps the
 bytes exact. After the upload, the backend runs the file with no arguments
@@ -453,12 +455,16 @@ answers a wrong argument count. kubectl also exits 1 when it fails before it
 runs the file; then the marker is missing. Any other result rejects the
 candidate. The backend removes the file and confirms its absence before it
 tries the next directory. The bridge gives the placement 20 seconds. The
-longest path makes 13 `kubectl` calls, three of them uploads of the helper.
-It comes when each directory takes the file and refuses to run it. When the
-container root refuses the file with exit 73, the path makes 10 calls.
-`TestStageGuestCountsItsCalls` counts both. A slow
-cluster can exceed that bound. The grant then keeps that error for each
-later call that needs the helper.
+check, the upload and the self-check of one directory have a bound of 5
+seconds, inside those 20 seconds. A kubectl that does not return ends there.
+When an upload fails or does not return, the backend removes the file and
+confirms its absence, and only then tries the next directory. When it cannot
+confirm the absence, it stops. The longest path makes 16 `kubectl` calls,
+three of them uploads of the helper. It comes when each directory takes the
+file and refuses to run it. When the container root refuses the file with
+exit 73, the path makes 13 calls. `TestStageGuestCountsItsCalls` counts both.
+A slow cluster can exceed that bound. The grant then keeps that error for
+each later call that needs the helper.
 
 The task image needs `/bin/sh` and `cat` for the upload, and `chmod` for the
 mode of the file. The removal below needs `rm` and `stat`. The file must be
@@ -471,11 +477,12 @@ execute the helper with `deployment.ErrGuestPlacement`, and the call returns
 mode `guest-placement`. Docker wraps it when the daemon refuses the upload
 for that container, for example for a root filesystem that is read-only.
 Kubernetes wraps it only when the sandbox alone answered each directory: the
-directory refused the file, the upload ended with another exit code than 0
-and 1, or the self-check ran the file and the exit code was not 1. Each other
-failure keeps its own error: a transport failure, an upload that exits 1,
-a self-check without the marker, a failed `$HOME` lookup and a removal that
-is not confirmed. Docker has no self-check, so a sandbox that cannot execute
+directory check refused the directory, the directory refused the file, the
+upload ended with another exit code than 0 and 1, or the self-check ran the
+file and the exit code was not 1. Each other failure keeps its own error: a
+transport failure, an upload or a directory check that exits 1, a self-check
+without the marker, a failed `$HOME` lookup and a removal that is not
+confirmed. Docker has no self-check, so a sandbox that cannot execute
 the file gives the launch refusal below.
 
 **Launch refusal.** The helper itself exits with 0 or 1. A helper process that
@@ -1251,7 +1258,7 @@ placement, the self-check and the removal with a fake `kubectl`.
 `TestStageGuestNamesEachRefusedDirectory` and
 `TestStageGuestNamesOnlyAnAnswerOfTheSandbox` pin which failures are a refusal
 of the sandbox. `TestStageGuestCountsItsCalls` counts the `kubectl` calls of
-the two longest placements: 13 and 10. `TestExecStreamProtocolKeepsFlagsInputAndExitCode` in
+the two longest placements: 16 and 13. `TestExecStreamProtocolKeepsFlagsInputAndExitCode` in
 [exec_stream_test.go](../../pkg/deployment/kubernetes/exec_stream_test.go)
 pins the argv of the helper stream: `-i`, no `-t`, and `setpriv` for the
 execution user. `TestKubectlReportsAnExecThatCannotStart` in the same file

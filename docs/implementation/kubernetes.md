@@ -189,8 +189,18 @@ binary as on Docker, and the bridge pod places it with `kubectl exec`.
 directories in this order: `/`, then `$HOME` of the image user when it is
 absolute and not another candidate, then `/tmp`. The container root is
 read-only for most non-root pods. `/tmp` is world-writable and often mounted
-`noexec`, so it comes last. Each directory gets one upload with the binary on
-the stdin of the pod. Then the backend runs the file with no arguments. It
+`noexec`, so it comes last. Each directory gets first one small check with no
+stdin: `/bin/sh -c '[ -w "$1" ] && [ -x "$1" ] || exit 77' sh <directory>`. A
+directory that fails the check gets no upload; the error names it when no
+directory takes the file. The check, the upload and the self-check of one
+directory have a bound of 5 seconds, inside the 20 seconds that the bridge
+gives to the placement. A kubectl that does not return ends there. When an
+upload fails or does not return, the backend removes the file and confirms
+its absence, and only then tries the next directory. When it cannot confirm
+the absence, it stops.
+
+A directory that passes the check gets one upload with the binary on the
+stdin of the pod. Then the backend runs the file with no arguments. It
 accepts the candidate only when the exit code is 1 and stdout ends with the
 marker `aries-guest`, which is how the helper answers a wrong argument count.
 Any other result rejects the candidate: the backend removes the file and
@@ -199,9 +209,14 @@ confirms its absence before the next directory.
 | Step | Remote command | Tools of the task image |
 | --- | --- | --- |
 | `$HOME` lookup, after a refused root | `/bin/sh -c 'printf %s "$HOME"'` | `/bin/sh` |
+| Directory check, before each upload | `/bin/sh -c '[ -w "$1" ] && [ -x "$1" ] || exit 77' sh <directory>` | `/bin/sh` |
 | Upload | `/bin/sh -c '<script>' sh <path>`, with the binary on stdin | `/bin/sh`, `cat`, `chmod` |
 | Self-check | `/bin/sh -c '"$1"; code=$?; printf aries-guest; exit "$code"' sh <path>` | `/bin/sh` |
 | Removal at release | `rm -f -- <path>`, then `stat -L -c '%s %f' -- <path>` | `rm`, `stat`, `/bin/sh` |
+
+With BusyBox, `test -w` says that root can write to a read-only filesystem.
+The upload then gets exit 73, and the bound of the candidate ends a kubectl
+that does not return.
 
 The helper runs as the execution user of the grant, as a legacy command does:
 through `setpriv` for a user other than `0:0`, and as the image user for `0:0`
@@ -211,8 +226,8 @@ the execution user can run it.
 The grant services return `UNSUPPORTED` with mode `guest-placement` in two
 cases, and the operation of the call does not run:
 
-- The sandbox refused the file in each directory. The backend then reports
-  `deployment.ErrGuestPlacement`.
+- The sandbox refused the file in each directory, at the directory check or
+  at the upload. The backend then reports `deployment.ErrGuestPlacement`.
 - The process of the helper did not start. The helper itself exits with 0 or
   1, so an exit of 126 or 127 comes from the runtime: the task image has no
   `setpriv` for a non-root execution user, the container user cannot change

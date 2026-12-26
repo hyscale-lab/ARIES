@@ -38,12 +38,28 @@ const kubectlFailure = 1
 // guestTestBinary stands in for the bytes of the helper.
 const guestTestBinary = "\x7fELF\x00guest\xff"
 
+// pipeOverflow is more than a pipe buffer holds.
+const pipeOverflow = 4 << 20
+
 // marker ends the output of the self-check after the file exited. The ticket
 // names this text.
 const marker = "aries-guest"
 
 // rand.Text gives 26 characters of the RFC 4648 base32 alphabet.
 var guestPathPattern = regexp.MustCompile(`^/\.aries-guest-[A-Z2-7]{26}$`)
+
+const (
+	// stagingBound is the bound that the bridge gives the whole placement:
+	// defaultBridgeCleanup in pkg/bridge/grpc.
+	stagingBound = 20 * time.Second
+	// hungBound is short. A fake that hangs ends at this bound, so that a
+	// test does not wait.
+	hungBound = 50 * time.Millisecond
+	// processBound is the bound of a candidate in a test with real processes.
+	// It must also cover the real upload and the real self-check of the next
+	// candidate, which take longer than the calls of a fake.
+	processBound = time.Second
+)
 
 // The Manager satisfies the guest seam of a bridge target.
 var _ interface {
@@ -65,8 +81,10 @@ func podArgs(input bool, command ...string) []string {
 // the upload of one target, selfExit gives the exit of the self-check, and
 // fail makes one call a transport failure.
 type guestPod struct {
-	home       string
-	present    map[string]bool
+	home    string
+	present map[string]bool
+	// readOnly marks a directory whose check refuses the image user.
+	readOnly   func(directory string) bool
 	uploadExit func(target string) int
 	selfExit   func(target string) int
 	fail       func(kind, target string) error
@@ -95,6 +113,8 @@ func guestCall(args []string) (kind, target string) {
 	switch script {
 	case podHomeScript:
 		return "home", target
+	case guestWritableScript:
+		return "writable", target
 	case statScript:
 		return "stat", target
 	case guestProbeScript:
@@ -123,6 +143,10 @@ func (pod *guestPod) respond(ctx context.Context, args []string, _ []byte, stdou
 	switch kind {
 	case "home":
 		_, _ = io.WriteString(stdout, pod.home)
+	case "writable":
+		if pod.readOnly != nil && pod.readOnly(target) {
+			return exitError(refusedExit)
+		}
 	case "upload":
 		if pod.uploadExit != nil && pod.uploadExit(target) != 0 {
 			return exitError(pod.uploadExit(target))
@@ -168,6 +192,17 @@ func uploads(fake *fakeKubectl) []string {
 	return targets
 }
 
+// carried lists the stdin of each upload, in the order of uploads.
+func carried(fake *fakeKubectl) [][]byte {
+	var inputs [][]byte
+	for index, call := range fake.calls {
+		if slices.Contains(call, "-i") {
+			inputs = append(inputs, fake.inputs[index])
+		}
+	}
+	return inputs
+}
+
 func assertCalls(t *testing.T, fake *fakeKubectl, want [][]string) {
 	t.Helper()
 	if !slices.EqualFunc(fake.calls, want, slices.Equal[[]string, string]) {
@@ -183,11 +218,12 @@ func TestStageGuestUploadsTheBinaryThenRunsTheFile(t *testing.T) {
 		t.Fatalf("StageGuest = %q, %v", placed, err)
 	}
 	want := [][]string{
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", placed),
 		podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", placed),
 	}
 	assertCalls(t, fake, want)
-	if !bytes.Equal(fake.inputs[0], []byte(guestTestBinary)) || len(fake.inputs[1]) != 0 {
+	if inputs := carried(fake); len(inputs) != 1 || !bytes.Equal(inputs[0], []byte(guestTestBinary)) || len(fake.inputs) != len(want) {
 		t.Fatalf("kubectl inputs = %q", fake.inputs)
 	}
 	// Each staging gets its own random name.
@@ -195,6 +231,61 @@ func TestStageGuestUploadsTheBinaryThenRunsTheFile(t *testing.T) {
 	if err != nil || again == placed {
 		t.Fatalf("second StageGuest = %q, %v; the first gave %q", again, err, placed)
 	}
+}
+
+// The check of a directory comes before its upload. A directory that the
+// image user cannot write to gets no upload, so the upload that kubectl may
+// not end is never sent there.
+func TestStageGuestChecksTheDirectoryBeforeTheUpload(t *testing.T) {
+	readOnlyRoot := func(directory string) bool { return directory == "/" }
+	t.Run("next directory", func(t *testing.T) {
+		// The non-root image of the live run: $HOME is the container root,
+		// so /tmp is the next candidate that gets an upload.
+		manager, fake := newGuestManager(t, &guestPod{home: "/", readOnly: readOnlyRoot, uploadExit: refusedRoot})
+		placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
+		if err != nil || path.Dir(placed) != "/tmp" {
+			t.Fatalf("StageGuest = %q, %v", placed, err)
+		}
+		assertCalls(t, fake, [][]string{
+			podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
+			podArgs(false, "/bin/sh", "-c", podHomeScript),
+			podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/tmp"),
+			podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", placed),
+			podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", placed),
+		})
+	})
+	t.Run("no directory", func(t *testing.T) {
+		manager, fake := newGuestManager(t, &guestPod{home: "/home/agent", readOnly: func(string) bool { return true }, uploadExit: refusedEverywhere})
+		placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
+		// Each check refused: the sandbox alone answered.
+		if tried := uploads(fake); placed != "" || err == nil || len(tried) != 0 || !errors.Is(err, deployment.ErrGuestPlacement) {
+			t.Fatalf("StageGuest = %q, %v; uploads = %q", placed, err, tried)
+		}
+		for _, directory := range []string{"/", "/home/agent", "/tmp"} {
+			if !strings.Contains(err.Error(), directory+": directory check") {
+				t.Errorf("error %q does not name the check of %s", err, directory)
+			}
+		}
+	})
+	t.Run("failed check", func(t *testing.T) {
+		// A transport failure of the check ends the attempt, as a failed
+		// $HOME lookup does.
+		failure := errors.New("connection reset")
+		pod := &guestPod{}
+		pod.fail = func(kind, _ string) error {
+			if kind == "writable" {
+				return failure
+			}
+			return nil
+		}
+		manager, fake := newGuestManager(t, pod)
+		placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
+		// A transport failure of the check is not an answer of the sandbox.
+		if tried := uploads(fake); placed != "" || !errors.Is(err, failure) || len(tried) != 0 || errors.Is(err, deployment.ErrGuestPlacement) {
+			t.Fatalf("StageGuest = %q, %v; uploads = %q", placed, err, tried)
+		}
+		assertCalls(t, fake, [][]string{podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/")})
+	})
 }
 
 // A read-only root, then a $HOME mounted noexec, push the file to /tmp. The
@@ -218,19 +309,26 @@ func TestStageGuestTriesRootHomeThenTmp(t *testing.T) {
 	name := path.Base(placed)
 	home := "/home/agent/" + name
 	want := [][]string{
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", "/"+name),
 		podArgs(false, "/bin/sh", "-c", podHomeScript),
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/home/agent"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", home),
 		podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", home),
 		podArgs(false, "rm", "-f", "--", home),
 		podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", home),
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/tmp"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", placed),
 		podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", placed),
 	}
 	assertCalls(t, fake, want)
-	for _, call := range []int{0, 2, 6} {
-		if string(fake.inputs[call]) != guestTestBinary {
-			t.Fatalf("input of call %d = %q", call, fake.inputs[call])
+	inputs := carried(fake)
+	if len(inputs) != len(guestDirectories) {
+		t.Fatalf("uploads = %d, want one per directory", len(inputs))
+	}
+	for _, input := range inputs {
+		if string(input) != guestTestBinary {
+			t.Fatalf("upload input = %q", input)
 		}
 	}
 }
@@ -251,10 +349,12 @@ func TestStageGuestRemovesTheFileAfterAFailedUpload(t *testing.T) {
 	}
 	name := path.Base(placed)
 	want := [][]string{
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", "/"+name),
 		podArgs(false, "rm", "-f", "--", "/"+name),
 		podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", "/"+name),
 		podArgs(false, "/bin/sh", "-c", podHomeScript),
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/home/agent"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", placed),
 		podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", placed),
 	}
@@ -280,11 +380,13 @@ func TestStageGuestRejectsAKubectlExitWithoutTheMarker(t *testing.T) {
 	}
 	name := path.Base(placed)
 	want := [][]string{
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", "/"+name),
 		podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", "/"+name),
 		podArgs(false, "rm", "-f", "--", "/"+name),
 		podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", "/"+name),
 		podArgs(false, "/bin/sh", "-c", podHomeScript),
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/home/agent"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", placed),
 		podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", placed),
 	}
@@ -335,6 +437,7 @@ func TestStageGuestDiscardsOnAFreshBoundedContext(t *testing.T) {
 		t.Fatal("the rejected file is still in the pod")
 	}
 	assertCalls(t, fake, [][]string{
+		podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
 		podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", tried[0]),
 		podArgs(false, "rm", "-f", "--", tried[0]),
 		podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", tried[0]),
@@ -350,17 +453,18 @@ func TestStageGuestUploadsABinaryAboveTheExecStdinCap(t *testing.T) {
 	if placed, err := manager.StageGuest(context.Background(), testPod, oversized); err != nil || !guestFile(placed) {
 		t.Fatalf("StageGuest = %q, %v", placed, err)
 	}
-	if !bytes.Equal(fake.inputs[0], oversized) {
-		t.Fatalf("the upload carried %d bytes, want %d", len(fake.inputs[0]), len(oversized))
+	if inputs := carried(fake); len(inputs) != 1 || !bytes.Equal(inputs[0], oversized) {
+		t.Fatalf("uploads = %d, want one upload of %d bytes", len(inputs), len(oversized))
 	}
 }
 
-// A transport failure ends the attempt. The bridge keeps the error, so the
-// backend must not upload again.
+// A transport failure of the self-check or of the $HOME lookup ends the
+// attempt. The bridge keeps the error, so the backend must not upload again.
+// A failed upload is different: its discard is confirmed, then the next
+// directory is tried.
 func TestStageGuestStopsAfterATransportFailure(t *testing.T) {
 	failure := errors.New("connection reset")
 	for name, failing := range map[string]func(kind, target string) bool{
-		"root upload":     func(kind, target string) bool { return kind == "upload" && path.Dir(target) == "/" },
 		"root self-check": func(kind, target string) bool { return kind == "check" && path.Dir(target) == "/" },
 		"home lookup":     func(kind, _ string) bool { return kind == "home" },
 	} {
@@ -390,23 +494,112 @@ func TestStageGuestStopsAfterATransportFailure(t *testing.T) {
 			}
 			root := tried[0]
 			want := map[string][][]string{
-				"root upload": {
-					podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", root),
-					podArgs(false, "rm", "-f", "--", root),
-					podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", root),
-				},
 				"root self-check": {
+					podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
 					podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", root),
 					podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", root),
 					podArgs(false, "rm", "-f", "--", root),
 					podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", root),
 				},
 				"home lookup": {
+					podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
 					podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", root),
 					podArgs(false, "/bin/sh", "-c", podHomeScript),
 				},
 			}[name]
 			assertCalls(t, fake, want)
+		})
+	}
+}
+
+// A hung or failed upload must not use the bound of the caller: each
+// candidate has a shorter bound of its own, and its check, its upload and its
+// self-check share that one bound. When the discard of the candidate is
+// confirmed and the caller is still alive, the next directory is tried. The
+// failed path gets no second upload.
+func TestStageGuestTriesTheNextDirectoryAfterAFailedUpload(t *testing.T) {
+	original := guestCandidateTimeout
+	guestCandidateTimeout = hungBound
+	t.Cleanup(func() { guestCandidateTimeout = original })
+	failure := errors.New("connection reset")
+	for name, fail := range map[string]func(context.Context) error{
+		// The upload returns only when its context ends, as kubectl did not
+		// return in the live run.
+		"hangs": func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		"transport failure": func(context.Context) error { return failure },
+	} {
+		t.Run(name, func(t *testing.T) {
+			pod := &guestPod{home: "/home/agent"}
+			manager, fake := newGuestManager(t, pod)
+			model := pod.respond
+			// bound and started describe the context of the upload in the
+			// container root.
+			var bound, started time.Time
+			// homeBounds holds the deadline of each call of the candidate in
+			// $HOME, by kind. homeStarted is the time of the first of them.
+			homeBounds := map[string]time.Time{}
+			var homeStarted time.Time
+			fake.respond = func(ctx context.Context, args []string, stdin []byte, stdout, stderr io.Writer) error {
+				kind, target := guestCall(args)
+				switch {
+				case kind == "upload" && path.Dir(target) == "/":
+					// kubectl can fail after the pod received bytes.
+					pod.present[target] = true
+					started = time.Now()
+					bound, _ = ctx.Deadline()
+					return fail(ctx)
+				case target == "/home/agent" || path.Dir(target) == "/home/agent":
+					// The check names the directory. The upload and the
+					// self-check name the file in it.
+					if len(homeBounds) == 0 {
+						homeStarted = time.Now()
+					}
+					homeBounds[kind], _ = ctx.Deadline()
+				}
+				return model(ctx, args, stdin, stdout, stderr)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), stagingBound)
+			defer cancel()
+			placed, err := manager.StageGuest(ctx, testPod, []byte(guestTestBinary))
+			if err != nil || path.Dir(placed) != "/home/agent" {
+				t.Fatalf("StageGuest = %q, %v; the next directory was not tried", placed, err)
+			}
+			if bound.IsZero() {
+				t.Fatal("the upload in / had no bound")
+			}
+			if bound.Sub(started) > guestCandidateTimeout {
+				t.Fatalf("the upload had the bound %v, want at most %v", bound.Sub(started), guestCandidateTimeout)
+			}
+			if ctx.Err() != nil {
+				t.Fatalf("the upload used the bound of the caller: %v", ctx.Err())
+			}
+			// The check, the upload and the self-check of one candidate share
+			// one bound, and that bound is the bound of a candidate.
+			first, seen := homeBounds["writable"]
+			bounds := map[string]time.Duration{}
+			for kind, deadline := range homeBounds {
+				bounds[kind] = deadline.Sub(homeStarted)
+			}
+			if !seen || first.Sub(homeStarted) > guestCandidateTimeout || homeBounds["upload"] != first || homeBounds["check"] != first {
+				t.Fatalf("the calls of the candidate in $HOME have the bounds %v, want one bound of at most %v", bounds, guestCandidateTimeout)
+			}
+			root := "/" + path.Base(placed)
+			if pod.present[root] {
+				t.Fatal("the file of the failed candidate is still in the pod")
+			}
+			assertCalls(t, fake, [][]string{
+				podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
+				podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", root),
+				podArgs(false, "rm", "-f", "--", root),
+				podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", root),
+				podArgs(false, "/bin/sh", "-c", podHomeScript),
+				podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/home/agent"),
+				podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", placed),
+				podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", placed),
+			})
 		})
 	}
 }
@@ -431,8 +624,10 @@ func TestStageGuestNamesEachRefusedDirectory(t *testing.T) {
 			t.Errorf("error %q does not name %s", err, target)
 		}
 	}
-	if len(fake.calls) != len(want)+1 {
-		t.Fatalf("kubectl calls = %q: an upload was repeated or a file was run", fake.calls)
+	for _, call := range fake.calls {
+		if kind, _ := guestCall(call); kind != "home" && kind != "writable" && kind != "upload" {
+			t.Fatalf("kubectl calls = %q: a file was run or removed", fake.calls)
+		}
 	}
 }
 
@@ -468,16 +663,23 @@ func TestStageGuestUsesAnAbsoluteDistinctHome(t *testing.T) {
 // A refusal of the sandbox is an answer of the sandbox alone: each directory
 // refused the file, or the file did not run there. Exit 1 is not an answer:
 // kubectl gives it on its own failure, and the upload script ends with it.
+// The check of a directory follows the same rule. A transport failure ends
+// the answers, also when each later directory refuses the file.
 func TestStageGuestNamesOnlyAnAnswerOfTheSandbox(t *testing.T) {
 	const (
 		notExecutable = 126
 		notStarted    = 127
+		// A path that stops at its first upload sends one or none.
+		oneUpload = 1
+		noUpload  = 0
 	)
 	for name, test := range map[string]struct {
 		pod     *guestPod
 		refused bool
+		// uploads is the number of calls that carry the binary.
+		uploads int
 	}{
-		"the file does not run": {&guestPod{home: "/home/agent", selfExit: func(string) int { return notExecutable }}, true},
+		"the file does not run": {&guestPod{home: "/home/agent", selfExit: func(string) int { return notExecutable }}, true, len(guestDirectories)},
 		"each directory refuses in its own way": {&guestPod{home: "/home/agent", uploadExit: func(target string) int {
 			switch path.Dir(target) {
 			case "/":
@@ -491,20 +693,38 @@ func TestStageGuestNamesOnlyAnAnswerOfTheSandbox(t *testing.T) {
 				return notExecutable
 			}
 			return wrongArgumentExit
-		}}, true},
-		"the upload exits 1 in each directory": {&guestPod{home: "/home/agent", uploadExit: func(string) int { return failedUpload }}, false},
+		}}, true, len(guestDirectories)},
+		"the upload exits 1 in each directory": {&guestPod{home: "/home/agent", uploadExit: func(string) int { return failedUpload }}, false, len(guestDirectories)},
 		"kubectl fails before each self-check": {&guestPod{home: "/home/agent", fail: func(kind, _ string) error {
 			if kind == "check" {
 				return exitError(kubectlFailure)
 			}
 			return nil
-		}}, false},
+		}}, false, len(guestDirectories)},
+		"kubectl fails before each directory check": {&guestPod{home: "/home/agent", fail: func(kind, _ string) error {
+			if kind == "writable" {
+				return exitError(kubectlFailure)
+			}
+			return nil
+		}}, false, noUpload},
+		"an upload does not start and its discard is not confirmed": {&guestPod{home: "/home/agent", uploadExit: func(string) int { return notStarted }, fail: func(kind, _ string) error {
+			if kind == "stat" {
+				return errors.New("connection reset")
+			}
+			return nil
+		}}, false, oneUpload},
+		"a transport failure of an upload, then each directory refuses": {&guestPod{home: "/home/agent", uploadExit: refusedEverywhere, fail: func(kind, target string) error {
+			if kind == "upload" && path.Dir(target) == "/" {
+				return errors.New("connection reset")
+			}
+			return nil
+		}}, false, len(guestDirectories)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			manager, fake := newGuestManager(t, test.pod)
 			placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
 			tried := uploads(fake)
-			if placed != "" || err == nil || len(tried) != len(guestDirectories) {
+			if placed != "" || err == nil || len(tried) != test.uploads {
 				t.Fatalf("StageGuest = %q, %v; uploads = %q", placed, err, tried)
 			}
 			if errors.Is(err, deployment.ErrGuestPlacement) != test.refused {
@@ -522,8 +742,8 @@ func TestStageGuestCountsItsCalls(t *testing.T) {
 		uploadExit func(string) int
 		calls      int
 	}{
-		"the root takes the file and each self-check refuses": {func(string) int { return 0 }, 13},
-		"the root refuses the file with exit 73":              {refusedRoot, 10},
+		"the root takes the file and each self-check refuses": {func(string) int { return 0 }, 16},
+		"the root refuses the file with exit 73":              {refusedRoot, 13},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pod := &guestPod{home: "/home/agent", uploadExit: test.uploadExit, selfExit: func(string) int { return noExec }}
@@ -603,38 +823,65 @@ func TestRemoveGuestRunsRmThenConfirmsAbsence(t *testing.T) {
 	}
 }
 
-// A discard that cannot be confirmed ends the attempt. The file can still be
-// in the sandbox, so no other directory is tried.
+// A discard that cannot be confirmed ends the attempt, also when the upload
+// hung. The file can still be in the sandbox, so no other directory is tried.
 func TestStageGuestStopsWhenADiscardIsNotConfirmed(t *testing.T) {
 	const noExec = 126
-	for name, statErr := range map[string]error{
-		"stat fails":   errors.New("connection reset"),
-		"stat refused": exitError(refusedExit),
-	} {
-		t.Run(name, func(t *testing.T) {
-			pod := &guestPod{home: "/home/agent"}
-			// The self-check refuses the file, so its discard runs.
-			pod.selfExit = func(string) int { return noExec }
-			pod.fail = func(kind, _ string) error {
-				if kind == "stat" {
-					return statErr
+	for cause, hungUpload := range map[string]bool{"self-check refuses": false, "upload hangs": true} {
+		for name, statErr := range map[string]error{
+			"stat fails":   errors.New("connection reset"),
+			"stat refused": exitError(refusedExit),
+		} {
+			t.Run(cause+", "+name, func(t *testing.T) {
+				pod := &guestPod{home: "/home/agent"}
+				pod.fail = func(kind, _ string) error {
+					if kind == "stat" {
+						return statErr
+					}
+					return nil
 				}
-				return nil
-			}
-			manager, fake := newGuestManager(t, pod)
-			placed, err := manager.StageGuest(context.Background(), testPod, []byte(guestTestBinary))
-			tried := uploads(fake)
-			// A file that can stay in the sandbox is not a clean refusal.
-			if placed != "" || err == nil || len(tried) != 1 || errors.Is(err, deployment.ErrGuestPlacement) {
-				t.Fatalf("StageGuest = %q, %v; uploads = %q", placed, err, tried)
-			}
-			assertCalls(t, fake, [][]string{
-				podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", tried[0]),
-				podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", tried[0]),
-				podArgs(false, "rm", "-f", "--", tried[0]),
-				podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", tried[0]),
+				manager, fake := newGuestManager(t, pod)
+				if hungUpload {
+					// The bound of the candidate ends the upload.
+					original := guestCandidateTimeout
+					guestCandidateTimeout = hungBound
+					t.Cleanup(func() { guestCandidateTimeout = original })
+					model := pod.respond
+					fake.respond = func(ctx context.Context, args []string, stdin []byte, stdout, stderr io.Writer) error {
+						if kind, _ := guestCall(args); kind == "upload" {
+							<-ctx.Done()
+							return ctx.Err()
+						}
+						return model(ctx, args, stdin, stdout, stderr)
+					}
+				} else {
+					// The self-check refuses the file, so its discard runs.
+					pod.selfExit = func(string) int { return noExec }
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), stagingBound)
+				defer cancel()
+				placed, err := manager.StageGuest(ctx, testPod, []byte(guestTestBinary))
+				tried := uploads(fake)
+				// A file that can stay in the sandbox is not a clean refusal.
+				if placed != "" || err == nil || len(tried) != 1 || errors.Is(err, deployment.ErrGuestPlacement) {
+					t.Fatalf("StageGuest = %q, %v; uploads = %q", placed, err, tried)
+				}
+				if hungUpload && !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("StageGuest = %v: the bound of the candidate did not end the upload", err)
+				}
+				want := [][]string{
+					podArgs(false, "/bin/sh", "-c", guestWritableScript, "sh", "/"),
+					podArgs(true, "/bin/sh", "-c", guestUploadScript, "sh", tried[0]),
+				}
+				if !hungUpload {
+					want = append(want, podArgs(false, "/bin/sh", "-c", guestProbeScript, "sh", tried[0]))
+				}
+				want = append(want,
+					podArgs(false, "rm", "-f", "--", tried[0]),
+					podArgs(false, "/bin/sh", "-c", statScript, "aries-stat", tried[0]))
+				assertCalls(t, fake, want)
 			})
-		})
+		}
 	}
 }
 
@@ -670,8 +917,9 @@ func TestPrepareGuestReadsTheGuestBesideTheBridge(t *testing.T) {
 	}
 	manager, fake := newGuestManager(t, &guestPod{})
 	placed, err := manager.PrepareGuest(context.Background(), testPod)
-	if err != nil || !guestPathPattern.MatchString(placed) || string(fake.inputs[0]) != guestTestBinary {
-		t.Fatalf("PrepareGuest = %q, %v, input %q", placed, err, fake.inputs[0])
+	inputs := carried(fake)
+	if err != nil || !guestPathPattern.MatchString(placed) || len(inputs) != 1 || string(inputs[0]) != guestTestBinary {
+		t.Fatalf("PrepareGuest = %q, %v, inputs %q", placed, err, inputs)
 	}
 	if err := os.Remove(guest); err != nil {
 		t.Fatal(err)
@@ -688,9 +936,8 @@ func TestPrepareGuestReadsTheGuestBesideTheBridge(t *testing.T) {
 // temporary directory.
 func TestStageGuestRunsThroughTheLocalKubectl(t *testing.T) {
 	const (
-		staged       = 0o555
-		pipeOverflow = 4 << 20 // More than a pipe buffer holds.
-		writable     = 0o755
+		staged   = 0o555
+		writable = 0o755
 	)
 	root := t.TempDir()
 	original := guestDirectories
@@ -721,6 +968,172 @@ func TestStageGuestRunsThroughTheLocalKubectl(t *testing.T) {
 	}
 	if _, err := os.Stat(placed); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("file after RemoveGuest = %v", err)
+	}
+}
+
+const (
+	// hangDirectory names the directory below which the stand-in hangs an
+	// upload, after the check of the directory ran for real.
+	hangDirectory = "ARIES_TEST_KUBECTL_HANG"
+	// callsLog receives one line for each call of the stand-in.
+	callsLog = "ARIES_TEST_KUBECTL_CALLS"
+)
+
+// hungKubectl is a stand-in for kubectl. It does what kubectl did in the live
+// run of K4: when the pod refuses an upload, or when the upload hangs, it
+// holds its stdin open and does not return, until the context ends it.
+//   - The image user cannot write to the container root, and its $HOME is the
+//     root. The check of / gives 77. An upload to the root hangs. No file is
+//     ever in the root: rm -f succeeds, and the absence check sees no file.
+//   - An upload below the directory in hangDirectory hangs. The check of
+//     that directory runs for real.
+//
+// Each other call runs its remote command on the host. Each call writes one
+// line to the file in callsLog: the input marker, a tab, and the last
+// argument.
+const hungKubectl = `#!/bin/sh
+input=
+for argument; do [ "$argument" = -i ] && input=yes; done
+while [ "$1" != -- ]; do shift; done
+shift
+for target; do :; done
+printf '%s\t%s\n' "$input" "$target" >>"$ARIES_TEST_KUBECTL_CALLS"
+case "$target" in
+/) exit 77;;
+/.aries-guest-*)
+	if [ -n "$input" ]; then
+		echo "sh: 3: cannot create $target: Permission denied" >&2
+		exec sleep infinity
+	fi
+	[ "$1" = rm ] && exit 0
+	echo "stat: cannot statx '$target': No such file or directory" >&2
+	exit 66;;
+esac
+if [ -n "$input" ] && [ -n "$ARIES_TEST_KUBECTL_HANG" ]; then
+	case "$target" in
+	"$ARIES_TEST_KUBECTL_HANG"/*) exec sleep infinity;;
+	esac
+fi
+export HOME=/
+exec "$@"
+`
+
+// newHungKubectl returns a Manager that runs hungKubectl, and the file where
+// the stand-in records its calls.
+func newHungKubectl(t *testing.T) (*Manager, string) {
+	t.Helper()
+	const writable = 0o755
+	calls := filepath.Join(t.TempDir(), "calls")
+	t.Setenv(callsLog, calls)
+	kubectl := filepath.Join(t.TempDir(), "kubectl")
+	if err := os.WriteFile(kubectl, []byte(hungKubectl), writable); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := New(Options{KubectlPath: kubectl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manager, calls
+}
+
+// kubectlCalls reads the lines that the stand-in wrote, one for each call.
+func kubectlCalls(t *testing.T, calls string) []string {
+	t.Helper()
+	content, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
+}
+
+// sentUploads lists the target of each call that carried stdin.
+func sentUploads(calls []string) []string {
+	var sent []string
+	for _, call := range calls {
+		if input, target, _ := strings.Cut(call, "\t"); input != "" {
+			sent = append(sent, target)
+		}
+	}
+	return sent
+}
+
+// pointGuestCandidates makes the candidates the given directories, for one
+// test.
+func pointGuestCandidates(t *testing.T, directories ...string) {
+	t.Helper()
+	original := guestDirectories
+	guestDirectories = directories
+	t.Cleanup(func() { guestDirectories = original })
+}
+
+// The defect of the live run of K4: the image user cannot write to the
+// container root. The pod refuses the upload there at once, but kubectl keeps
+// its stdin open and does not return. Without the check of the directory, that
+// upload uses the whole bound of the caller and no other directory is tried.
+// With it, the upload is never sent, and the next directory takes the file.
+func TestStageGuestPlacesTheHelperWhenTheRootUploadWouldHang(t *testing.T) {
+	const (
+		helper = "#!/bin/sh\nexit 1\n"
+		staged = 0o555
+	)
+	// The last candidate stands for /tmp, so that the test writes no file
+	// into /tmp of the host.
+	sandboxTmp := t.TempDir()
+	pointGuestCandidates(t, "/", homeDirectory, sandboxTmp)
+	manager, calls := newHungKubectl(t)
+	ctx, cancel := context.WithTimeout(t.Context(), stagingBound)
+	defer cancel()
+	placed, err := manager.StageGuest(ctx, testPod, []byte(helper))
+	if err != nil || path.Dir(placed) != sandboxTmp {
+		t.Fatalf("StageGuest = %q, %v", placed, err)
+	}
+	lines := kubectlCalls(t, calls)
+	// The check of / is the first call, and no upload goes to /.
+	if sent := sentUploads(lines); lines[0] != "\t/" || !slices.Equal(sent, []string{placed}) {
+		t.Fatalf("the check of / must come first and %s must get the only upload; kubectl calls:\n%s", placed, strings.Join(lines, "\n"))
+	}
+	info, err := os.Stat(placed)
+	if err != nil || info.Mode().Perm() != staged {
+		t.Fatalf("file = %v, %v", info, err)
+	}
+	if got, err := os.ReadFile(placed); err != nil || string(got) != helper {
+		t.Fatalf("content = %q, %v", got, err)
+	}
+	if err := manager.RemoveGuest(context.Background(), testPod, placed); err != nil {
+		t.Fatalf("RemoveGuest = %v", err)
+	}
+	if _, err := os.Stat(placed); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("file after RemoveGuest = %v", err)
+	}
+}
+
+// The bound of one candidate stops an upload that kubectl does not end, also
+// when the check of the directory passed. The discard is confirmed, and the
+// next directory takes the file. The helper is larger than a pipe, so kubectl
+// still has stdin to send when the bound ends it.
+func TestStageGuestBoundsAHungUploadThroughTheRealKubectl(t *testing.T) {
+	helper := append([]byte("#!/bin/sh\nexit 1\n#"), bytes.Repeat([]byte("x"), pipeOverflow)...)
+	hung, next := t.TempDir(), t.TempDir()
+	pointGuestCandidates(t, hung, next)
+	original := guestCandidateTimeout
+	guestCandidateTimeout = processBound
+	t.Cleanup(func() { guestCandidateTimeout = original })
+	manager, calls := newHungKubectl(t)
+	t.Setenv(hangDirectory, hung)
+	ctx, cancel := context.WithTimeout(t.Context(), stagingBound)
+	defer cancel()
+	placed, err := manager.StageGuest(ctx, testPod, helper)
+	if err != nil || path.Dir(placed) != next {
+		t.Fatalf("StageGuest = %q, %v; the next directory was not tried", placed, err)
+	}
+	if sent := sentUploads(kubectlCalls(t, calls)); len(sent) != 2 || path.Dir(sent[0]) != hung || sent[1] != placed {
+		t.Fatalf("uploads sent = %q", sent)
+	}
+	if entries, err := os.ReadDir(hung); err != nil || len(entries) != 0 {
+		t.Fatalf("the directory of the hung upload holds %v, %v", entries, err)
+	}
+	if got, err := os.ReadFile(placed); err != nil || !bytes.Equal(got, helper) {
+		t.Fatalf("content = %d bytes, %v; want %d", len(got), err, len(helper))
 	}
 }
 
@@ -812,5 +1225,58 @@ func TestGuestUploadScriptLeavesNothingInADirectoryThatRefusesIt(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(locked); err != nil || len(entries) != 0 {
 		t.Fatalf("entries = %v, %v", entries, err)
+	}
+}
+
+// The real check meets a real directory and the host sh. A directory that
+// takes a file from this user gives 0. A directory without write permission
+// or without search permission gives refusedExit. The check creates nothing.
+// Root bypasses directory permissions.
+func TestGuestWritableScriptRefusesADirectoryThatTakesNoFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	const (
+		takesFile = 0o755
+		readOnly  = 0o555
+		noSearch  = 0o600
+		accepted  = 0
+	)
+	for name, test := range map[string]struct {
+		mode fs.FileMode
+		exit int
+	}{
+		"writable":       {takesFile, accepted},
+		"read-only":      {readOnly, refusedExit},
+		"not searchable": {noSearch, refusedExit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			directory := filepath.Join(t.TempDir(), "candidate")
+			if err := os.Mkdir(directory, test.mode); err != nil {
+				t.Fatal(err)
+			}
+			err := exec.Command("/bin/sh", "-c", guestWritableScript, "sh", directory).Run()
+			code := accepted
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				code = exit.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if code != test.exit {
+				t.Fatalf("check = exit %d, want %d", code, test.exit)
+			}
+			if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+				t.Fatalf("the check left entries = %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+// The bridge gives the whole placement stagingBound. Each candidate can take
+// guestCandidateTimeout, so all the candidates together must stay inside it.
+func TestGuestCandidatesEndInsideTheStagingBoundOfTheBridge(t *testing.T) {
+	if bound := time.Duration(len(guestDirectories)) * guestCandidateTimeout; bound >= stagingBound {
+		t.Fatalf("%d candidates can take %v; the bridge allows %v", len(guestDirectories), bound, stagingBound)
 	}
 }
