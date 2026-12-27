@@ -1,8 +1,6 @@
 package check
 
 import (
-	"context"
-	"errors"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -10,10 +8,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
-	"time"
 )
 
 // helperStarters is the number of procedure and mode pairs that start the helper.
@@ -31,38 +27,6 @@ const (
 	headerRows = 2
 	tableMode  = 0o644
 )
-
-func TestWriteBarrier(t *testing.T) {
-	dir := t.TempDir()
-	run := func(script string) error {
-		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-ec", script)
-		cmd.Dir = dir
-		return cmd.Run()
-	}
-	if err := run(`printf abcdef >data; chmod 0640 data; ln data alias; stat -c %i data >original-inode; touch .aries-tmp-test`); err != nil {
-		t.Fatal(err)
-	}
-	if run(Durable) == nil {
-		t.Fatal("accepted residual staging")
-	}
-	const pause = 200 * time.Millisecond
-	ctx, cancel := context.WithTimeout(t.Context(), pause)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", WaitForRemoval)
-	cmd.Dir = dir
-	if cmd.Run() == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatal("passed before removal")
-	}
-	if err := run("rm .aries-tmp-test; " + WaitForRemoval + "\n" + Durable); err != nil {
-		t.Fatal(err)
-	}
-	if err := run("rm data; cp -p alias data"); err != nil {
-		t.Fatal(err)
-	}
-	if run(Durable) == nil {
-		t.Fatal("accepted replacement inode")
-	}
-}
 
 func TestMatrix(t *testing.T) {
 	const routeCount = 20

@@ -313,16 +313,6 @@ func TestAuditControls(t *testing.T) {
 	if audit("routes", id, records, nil) == nil {
 		t.Fatal("accepted unknown route")
 	}
-	live := bridgekit.ToolCallRecord{ContainerID: id, OperationClass: "exec", Status: "canceled", ExitCode: -1, StdoutBytes: 1}
-	records = map[string]bridgekit.ToolCallRecord{"slow": live, "waiting": live}
-	if err := audit("release", id, records, nil); err != nil {
-		t.Fatal(err)
-	}
-	live.StdoutBytes = check.SlowBytes
-	records["slow"] = live
-	if audit("release", id, records, nil) == nil {
-		t.Fatal("accepted drained output")
-	}
 }
 
 func TestGuestAudit(t *testing.T) {

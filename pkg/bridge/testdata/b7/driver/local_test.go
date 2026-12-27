@@ -186,8 +186,7 @@ func TestOffline(t *testing.T) {
 	if helper == "" || binary == "" {
 		t.Skip("requires LOCAL_GUEST and LOCAL_PROBE")
 	}
-	// The legacy files phase needs the staging of the real backend, so it runs on the cluster only.
-	for _, phase := range []string{"routes", "api", "exec", "loss", "release", "guest", "place", "refused", "nonroot", "relative"} {
+	for _, phase := range []string{"routes", "api", "guest", "place", "refused", "nonroot", "relative"} {
 		for _, state := range broken(phase) {
 			t.Run(phase+state, func(t *testing.T) {
 				offline(t, phase, state, helper, binary)
@@ -228,12 +227,7 @@ func offline(t *testing.T, phase, state, helper, binary string) {
 	cmd := exec.CommandContext(ctx, binary, "-test.v", "-test.run=^TestProbe$")
 	cmd.Env = append(os.Environ(), "B7_PHASE="+phase, "B7_ADDR="+ep.Address, "B7_ROOT="+check.Root, "B7_HOME="+b.home)
 	cmd.Stderr = os.Stderr
-	var release func()
-	if phase == "release" {
-		// The cluster stops the harness pod first. Here the bridge ends the grant.
-		release = func() { must(t, stop(m.Stop)) }
-	}
-	if err := runProbe(t, cmd, cancel, phase, release); err != nil {
+	if err := runProbe(t, cmd, cancel, phase, nil); err != nil {
 		t.Errorf("%s probe failed: %v", phase, err)
 	}
 	must(t, stop(m.Stop))
@@ -242,11 +236,6 @@ func offline(t *testing.T, phase, state, helper, binary string) {
 		run(check.AfterAPI)
 	case "guest":
 		run(check.AfterGuest)
-	case "loss":
-		// One launch: the lost connection did not start the command again.
-		if got := run("cat " + check.Root + "/invocations"); got != "start" {
-			t.Fatal("launch count", got)
-		}
 	}
 	if b.placed != "" {
 		if _, err := os.Lstat(b.placed); !errors.Is(err, fs.ErrNotExist) {

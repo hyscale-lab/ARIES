@@ -23,8 +23,6 @@ import (
 //go:embed upstream.pb
 var upstream []byte
 
-const SlowBytes = 4 << 20
-
 // The two commands of the exact-stream check: the input of the first, the
 // stderr of each, and the exit code of each.
 const (
@@ -97,16 +95,6 @@ var (
 // after the child that waits for input has read the end of its input.
 const NoHelper = `timeout 15 sh -c 'while readlink /proc/[0-9]*/exe 2>/dev/null | grep -q aries-guest; do sleep .1; done'
 test "$(readlink /proc/[0-9]*/exe 2>/dev/null | grep -c aries-guest)" = 0`
-
-const WaitForRemoval = `while :; do set -- .aries-tmp-*; test -e "$1" || break; sleep .05; done`
-const Durable = `set -- .aries-tmp-*
-test ! -e "$1"
-for name in data alias; do
-  test -f "$name"
-  test ! -L "$name"
-  test "$(stat -c '%i %a %s' "$name")" = "$(cat original-inode) 640 6"
-  test "$(cat "$name")" = abcdef
-done`
 
 // Seed creates the fixture files in Root: data with a hard link, two sources,
 // an empty directory, and a second file with a hard link for the fourth write.

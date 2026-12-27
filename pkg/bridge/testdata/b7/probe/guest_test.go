@@ -24,6 +24,11 @@ const (
 	rows, cols, newRows, newCols = 24, 80, 40, 100
 	// eof is the character that ends a read on a terminal in the canonical mode.
 	eof = "\x04"
+	// partialWait bounds a wait on a poll of the helper of a watcher.
+	partialWait = 5 * time.Second
+	// original and replacement are the content of data before and after T2.
+	original    = "abcdef"
+	replacement = "XYZ"
 )
 
 // changeOrder is the change that both watch models report, in its order. The

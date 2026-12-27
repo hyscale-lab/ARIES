@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/bridge/testdata/b7/check"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -21,7 +20,6 @@ import (
 	"maps"
 	"net"
 	"os"
-	"sync"
 	"testing"
 	"time"
 )
@@ -98,18 +96,9 @@ func TestProbe(t *testing.T) {
 		t.Log(phase, address, err)
 		return
 	}
-	first := make(chan net.Conn, 1)
-	var once sync.Once
-	conn, err := grpc.NewClient("passthrough:///"+address, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithInitialWindowSize(window), grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
-		c, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
-		if err == nil {
-			once.Do(func() { first <- c })
-		}
-		return c, err
-	}))
+	conn, err := grpc.NewClient("passthrough:///"+address, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithInitialWindowSize(window))
 	must(t, err)
 	defer conn.Close()
-	client := pb.NewSandboxClient(conn)
 	switch phase {
 	case "routes", "api", "refused", "nonroot", "relative", "setpriv", "place":
 		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(check.User(phase))))
@@ -141,31 +130,6 @@ func TestProbe(t *testing.T) {
 		guestChecks(t, ctx, conn)
 	case "guestloss":
 		lossChecks(t, ctx, conn)
-	case "files":
-		files(t, ctx, client)
-	case "exec":
-		commands(t, ctx, client)
-	case "loss":
-		live := start(t, call(ctx, "lost"), client, "echo start >>"+path("invocations")+"; echo ready; read -r line", "")
-		output(t, live, "ready\n")
-		must(t, (<-first).Close())
-		interrupted(t, live)
-		peer := start(t, call(ctx, "peer"), client, "echo reconnected; exit 7", "")
-		must(t, peer.CloseSend())
-		want(t, finish(t, peer, "", "", peerExit, false) == "reconnected\n", "reconnect stdout")
-	case "release":
-		slow := start(t, call(ctx, "slow"), client, fmt.Sprintf("head -c %d /dev/zero; read -r line", check.SlowBytes), "")
-		event, err := slow.Recv()
-		must(t, err)
-		want(t, event.GetOutput().GetSource() == pb.OutputSource_OUTPUT_SOURCE_STDOUT && len(event.GetOutput().Data) > 0, "no slow output")
-		waiting := start(t, call(ctx, "waiting"), client, "echo ready; read -r line", "")
-		output(t, waiting, "ready\n")
-		wait(t)
-		interrupted(t, slow)
-		interrupted(t, waiting)
-		_, err = client.Stat(call(ctx, "stale"), &pb.StatRequest{Path: check.Root})
-		code(t, err, codes.Unavailable)
-		t.Log("stale RPC", err)
 	default:
 		t.Fatal(phase)
 	}

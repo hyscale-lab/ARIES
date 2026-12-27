@@ -8,6 +8,9 @@ qualification of the grant services of the gRPC bridge.
 This directory holds the test driver that qualified the grant services of the
 gRPC bridge on a live Kubernetes node. The services are 17 E2B RPCs and 3
 transfer RPCs. The driver passed at commit `d4dec621`, with 12 phases of 12.
+Four of those phases called the legacy `Sandbox` service, which left the
+bridge on 2026-12-27. The driver has eight phases now, and no phase ran again
+on a cluster after that change.
 On Docker, the integration tests of the repository qualified the same services
 at commits `e575bf9c` and `d9142857`. The section
 [Tests](../../../../docs/implementation/grpc-bridge.md#tests) of the guide of
@@ -26,9 +29,9 @@ packages when you test it.
 ## The parts
 
 **`driver/`** `bin/driver` is the test binary of the package `driver`. Its
-test `TestKubernetes` runs on the host, against a kind cluster. It has 12
-phases, in this order: `routes`, `api`, `exec`, `files`, `loss`, `release`,
-`guest`, `placement`, `setpriv`, `nonroot`, `crash`, `guestloss`. Each phase
+test `TestKubernetes` runs on the host, against a kind cluster. It has eight
+phases, in this order: `routes`, `api`, `guest`, `placement`, `setpriv`,
+`nonroot`, `crash`, `guestloss`. Each phase
 gets its own sandbox pod and its own grant. The cleanup of the phase removes
 both. The driver needs `kubectl` on `PATH` and the environment of [Run](#run).
 It reads `bin/probe` from its working directory. It writes its evidence to a
@@ -109,7 +112,7 @@ reason. `TestKubernetes` needs an operator and a cluster. `TestProbe` needs
 the driver. `TestPlatformSave` and `TestArchiveMode` need the local daemon.
 Each other test runs.
 
-The build tag `offline` adds `TestOffline`. It runs 11 phases with the real
+The build tag `offline` adds `TestOffline`. It runs seven phases with the real
 helper on the development machine, through a stand-in for the backend. It
 needs two binaries for the architecture of the development machine:
 

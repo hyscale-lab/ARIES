@@ -41,8 +41,6 @@ const (
 	probeWait = 4 * time.Minute
 	evidence  = "bridge exited without finalized evidence"
 	testPort  = 8123
-	peerExit  = 7
-	pair      = 2
 	// slowest is the number of the longest calls that each audit reports.
 	slowest = 3
 	// cleanExit is the exit of a process that ends well.
@@ -287,33 +285,6 @@ func audit(phase, id string, records, exits map[string]bridgekit.ToolCallRecord)
 				return fmt.Errorf("wrong status for %s: %s", key, r.Status)
 			}
 		}
-	case "loss":
-		lost, peer := records["lost"], records["peer"]
-		if len(records) != pair || lost.Status != "canceled" || lost.ExitCode != -1 || peer.Status != "completed" || peer.ExitCode != peerExit {
-			return errors.New("loss audit")
-		}
-	case "exec":
-		for key, state := range map[string]string{"binary": "completed", "stderr": "completed", "pipe": "completed", "pty": "rejected", "missing": "rejected", "late": "failed", "duplicate": "failed", "interrupt": "canceled"} {
-			if records[key].Status != state {
-				return fmt.Errorf("wrong status for %s: %s", key, records[key].Status)
-			}
-		}
-	case "files":
-		for _, key := range []string{"short", "header", "excess", "cancel"} {
-			if records[key].Status != "failed" && records[key].Status != "canceled" {
-				return fmt.Errorf("missing failed write: %s", key)
-			}
-		}
-	case "release":
-		if len(records) != pair || records["slow"].StdoutBytes >= check.SlowBytes {
-			return errors.New("stream count or backpressure")
-		}
-		for _, key := range []string{"slow", "waiting"} {
-			r := records[key]
-			if r.OperationClass != "exec" || r.Status != "canceled" || r.ExitCode != -1 || r.StdoutBytes <= 0 {
-				return fmt.Errorf("wrong cancellation for %s", key)
-			}
-		}
 	}
 	if len(exits) != 0 && phase != "guest" && phase != "api" && phase != "place" && phase != "setpriv" {
 		return fmt.Errorf("unexpected exit records: %d", len(exits))
@@ -480,8 +451,8 @@ func TestKubernetes(t *testing.T) {
 		pod(t, ctx, svc.RuntimeID(), account, bridgeImage)
 		return svc
 	}
-	// The phases after release are new. The last one loses its bridge.
-	for _, phase := range []string{"routes", "api", "exec", "files", "loss", "release", "guest", "placement", "setpriv", "nonroot", "crash", "guestloss"} {
+	// The last phase loses its bridge.
+	for _, phase := range []string{"routes", "api", "guest", "placement", "setpriv", "nonroot", "crash", "guestloss"} {
 		t.Run(phase, func(t *testing.T) {
 			phaseImage := image
 			if phase == "nonroot" {
@@ -544,7 +515,7 @@ func TestKubernetes(t *testing.T) {
 				uid := strings.TrimSuffix(check.User(phase), ":")
 				t.Log("image user", fixture(`id -u; echo "HOME=[$HOME]"; getent passwd `+uid+` || echo "no account entry"`))
 				if phase == "nonroot" {
-					// A legacy command with the execution user starts through setpriv.
+					// A command with the execution user starts through setpriv.
 					r, err := manager.Exec(ctx, id, core.Command{Path: "/usr/bin/id", User: check.ExecUser(phase)})
 					must(t, err)
 					t.Logf("setpriv for user %s in the pod of the image user: exit %d, stdout %q, stderr %q", check.ExecUser(phase), r.ExitCode, r.Stdout, r.Stderr)
@@ -662,15 +633,6 @@ func TestKubernetes(t *testing.T) {
 				sealedData = sealed(t, ep.LogPaths[0], phase, id)
 			}
 			switch phase {
-			case "release":
-				harness := newPod(t, "harness")
-				upload(t, ctx, harness)
-				probe(t, ctx, harness, "allow", ep.Address, nil)
-				probe(t, ctx, client, phase, ep.Address, func() {
-					must(t, stop(func(ctx context.Context) error { return manager.Stop(ctx, harness) }))
-					t.Log("harness stopped")
-					release()
-				})
 			case "placement":
 				// The grant places its helper at its first call. The driver then makes
 				// the file unusable in two ways, and each procedure that starts the
@@ -706,13 +668,6 @@ func TestKubernetes(t *testing.T) {
 					t.Fatal("rejected operation changed fixture", before, after)
 				}
 				t.Log("unchanged", after)
-			}
-			if phase == "loss" && shell("cat /work/invocations") != "start\n" {
-				t.Fatal("launch count")
-			}
-			if phase == "files" {
-				shell("cd /work; " + check.Durable)
-				t.Log("old bytes, mode and inode retained; no staging after release")
 			}
 			if helper {
 				// No helper file, no helper process and no transfer stage stays after the release.
