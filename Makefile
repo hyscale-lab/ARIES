@@ -78,6 +78,8 @@ proto:
 	test "$$($(PROTO_PYTHON) -c 'from importlib.metadata import version; print(version("protobuf"))')" = '$(PROTOBUF_PYTHON_VERSION)'
 	$(PROTO_PYTHON) -m grpc_tools.protoc -I pkg/bridge/grpc/v1 --python_out=pkg/harness/hermes/plugin --grpc_python_out=pkg/harness/hermes/plugin pkg/bridge/grpc/v1/sandbox.proto
 	$(PROTO_PYTHON) -I -c 'from pathlib import Path; p = Path("pkg/harness/hermes/plugin/sandbox_pb2_grpc.py"); text = p.read_text(); old = "import sandbox_pb2 as sandbox__pb2"; assert text.count(old) == 1, "generated import changed"; p.write_text(text.replace(old, "from . import sandbox_pb2 as sandbox__pb2"))'
+	$(PROTO_PYTHON) -m grpc_tools.protoc -I $(E2B_PROTO_DIR)/process --python_out=pkg/harness/hermes/plugin --grpc_python_out=pkg/harness/hermes/plugin process.proto
+	$(PROTO_PYTHON) -I -c 'from pathlib import Path; p = Path("pkg/harness/hermes/plugin/process_pb2_grpc.py"); text = p.read_text(); old = "import process_pb2 as process__pb2"; assert text.count(old) == 1, "generated import changed"; p.write_text(text.replace(old, "from . import process_pb2 as process__pb2"))'
 
 .PHONY: bridge-image
 bridge-image: build

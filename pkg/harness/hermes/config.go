@@ -70,6 +70,10 @@ var (
 	pluginSandboxPB []byte
 	//go:embed plugin/sandbox_pb2_grpc.py
 	pluginSandboxGRPC []byte
+	//go:embed plugin/process_pb2.py
+	pluginProcessPB []byte
+	//go:embed plugin/process_pb2_grpc.py
+	pluginProcessGRPC []byte
 	//go:embed seam.py
 	seamScript []byte
 )

@@ -95,6 +95,8 @@ func TestImageContextHoldsThePluginAndTheSeam(t *testing.T) {
 		"plugin/__init__.py":         "plugin/__init__.py",
 		"plugin/sandbox_pb2.py":      "plugin/sandbox_pb2.py",
 		"plugin/sandbox_pb2_grpc.py": "plugin/sandbox_pb2_grpc.py",
+		"plugin/process_pb2.py":      "plugin/process_pb2.py",
+		"plugin/process_pb2_grpc.py": "plugin/process_pb2_grpc.py",
 		"seam.py":                    "seam.py",
 	}
 	if len(files) != len(want) {
