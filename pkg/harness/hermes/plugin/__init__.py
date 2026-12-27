@@ -2,8 +2,10 @@
 
 The plugin runs commands and file calls through the ARIES gRPC tool bridge.
 Commands use process.Process/Start of the grant listener. File tools use the
-seam in BaseEnvironment.get_file_operations() and the legacy Sandbox service.
-Nothing is synced into the task sandbox.
+seam in BaseEnvironment.get_file_operations(), filesystem.Filesystem for stat
+and aries.sandbox.v1.FileTransfer for reads and writes. The plugin computes
+the line window of read_file over a streamed read. Nothing is synced into the
+task sandbox.
 """
 
 import base64
@@ -20,10 +22,12 @@ try:
 except ImportError:
     grpc = None
 if grpc is not None:
+    from . import filesystem_pb2
+    from . import filesystem_pb2_grpc
     from . import process_pb2
     from . import process_pb2_grpc
-    from . import sandbox_pb2 as pb
-    from . import sandbox_pb2_grpc
+    from . import transfer_pb2
+    from . import transfer_pb2_grpc
 
 FILE_CHUNK_BYTES = 64 << 10
 MAX_EXEC_OUTPUT_BYTES = 16 << 20
@@ -68,6 +72,48 @@ FILE_EXIT = {
 } if grpc else {}
 
 
+class LineWindow:
+    """The line window of the legacy ReadLines, over the chunks of a streamed
+    read: lines first to first + count - 1, the body of each cut at clamp
+    bytes (zero: no cut) and followed by its newline. A line ends at a
+    newline byte only; a carriage return is a plain byte. total counts the
+    newline bytes: a last line without a newline is in a window, but the
+    legacy call did not count it as a line."""
+
+    def __init__(self, first, count, clamp):
+        self.first, self.count, self.clamp = first, count, clamp
+        self.pieces, self.total, self.kept, self.last = [], 0, 0, b""
+
+    def feed(self, chunk):
+        if not chunk:
+            return
+        newlines = chunk.count(b"\n")
+        # A chunk that holds no line of the window only counts its newlines.
+        if self.total + newlines + (not chunk.endswith(b"\n")) < self.first or self.total >= self.first + self.count - 1:
+            self.total, self.last = self.total + newlines, chunk[-1:]
+            return
+        while chunk:
+            end = chunk.find(b"\n")
+            piece, chunk = (chunk[:end + 1], chunk[end + 1:]) if end >= 0 else (chunk, b"")
+            newline = piece.endswith(b"\n")
+            if self.first <= self.total + 1 < self.first + self.count:
+                body = piece[:-1] if newline else piece
+                if self.clamp > 0:
+                    body = body[:max(self.clamp - self.kept, 0)]
+                self.pieces.append((body + b"\n") if newline else body)
+                self.kept += len(body)
+            if newline:
+                self.total, self.kept = self.total + 1, 0
+            self.last = piece[-1:]
+
+    def summary(self):
+        return {"total_lines": self.total, "ends_with_newline": self.last == b"\n",
+                "more": self.total - self.first >= self.count}
+
+    def content(self):
+        return b"".join(self.pieces)
+
+
 def register(ctx):
     # Imported here so an incompatible Hermes fails this plugin with one log
     # line instead of breaking the loader.
@@ -109,64 +155,98 @@ def register(ctx):
             path = args[-1]
             flags = dict(zip(args[:-1:2], args[1:-1:2]))
             metadata = call_metadata()
-            output, report, code = b"", None, 0
-            client = self.env._client()
-            try:
-                if operation == "stat":
-                    reply = client.Stat(pb.StatRequest(path=path), timeout=timeout, metadata=metadata)
-                    types = {pb.FILE_TYPE_REGULAR: "regular", pb.FILE_TYPE_DIRECTORY: "directory", pb.FILE_TYPE_OTHER: "other"}
-                    report = {"exists": reply.exists, "type": types.get(reply.type, ""),
-                              "size": reply.size, "mode": f"{reply.mode:04o}"}
-                    output = (json.dumps(report) + "\n").encode()
-                    report = None
-                elif operation == "read":
-                    stream = client.ReadFile(pb.ReadFileRequest(path=path, max_bytes=int(flags.get("--max-bytes", 0))),
-                                             timeout=timeout, metadata=metadata)
-                    chunks = []
-                    for message in stream:
-                        if message.WhichOneof("part") == "header":
-                            report = {"size": message.header.size, "truncated": message.header.truncated}
-                        else:
-                            chunks.append(message.chunk)
-                    if report is None:
-                        raise RuntimeError("aries: stream ended without a header")
-                    output = b"".join(chunks)
-                elif operation == "lines":
-                    stream = client.ReadLines(pb.ReadLinesRequest(
-                        path=path, first_line=int(flags["--first"]), max_lines=int(flags["--max"]),
-                        max_line_bytes=int(flags.get("--max-line-bytes", 0))), timeout=timeout, metadata=metadata)
-                    chunks = []
-                    for message in stream:
-                        if message.WhichOneof("part") == "summary":
-                            summary = message.summary
-                            report = {"total_lines": summary.total_lines, "size": summary.size,
-                                      "ends_with_newline": summary.ends_with_newline, "more": summary.more}
-                        else:
-                            chunks.append(message.chunk)
-                    if report is None:
-                        raise RuntimeError("aries: stream ended without a summary")
-                    output = b"".join(chunks)
-                elif operation == "write":
-                    size = int(flags["--size"])
-                    def requests():
-                        yield pb.WriteFileRequest(header=pb.WriteFileHeader(path=path, size=size))
-                        for offset in range(0, len(data), FILE_CHUNK_BYTES):
-                            yield pb.WriteFileRequest(chunk=data[offset:offset + FILE_CHUNK_BYTES])
-                    reply = client.WriteFile(requests(), timeout=timeout, metadata=metadata)
-                    report = {"bytes_written": reply.bytes_written, "created": reply.created}
-                else:
-                    raise ValueError(f"unknown file operation: {operation}")
-            except grpc.RpcError as error:
-                if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
-                    raise RuntimeError(f"aries: file {operation} timed out after {timeout}s") from None
-                code = FILE_EXIT.get(error.code(), TRANSPORT_FAILURE_EXIT)
-                report = f"aries: {error.details()}\n".encode()
+            output, report, code, entry, header = b"", None, 0, None, None
+            channel = self.env._connect()
+            if not posixpath.isabs(path):
+                # The grant services resolve a relative path against the home
+                # of the execution user. The legacy service refused it. Hermes
+                # resolves a relative path before this call, so the plugin
+                # keeps the refusal.
+                code, report = FILE_EXIT[grpc.StatusCode.INVALID_ARGUMENT], b"aries: path must be absolute\n"
+            else:
+                try:
+                    if operation == "stat":
+                        stub = filesystem_pb2_grpc.FilesystemStub(channel)
+                        entry = stub.Stat(filesystem_pb2.StatRequest(path=path), timeout=timeout, metadata=metadata).entry
+                        # A link has its own entry: its size is the length of
+                        # the link text, and its type and mode are those of
+                        # its target. The legacy Stat reported the target.
+                        if entry.is_symlink and entry.type != filesystem_pb2.FILE_TYPE_UNSPECIFIED:
+                            entry = stub.Stat(filesystem_pb2.StatRequest(path=entry.symlink_target), timeout=timeout, metadata=metadata).entry
+                    elif operation == "read":
+                        pieces = []
+                        # A limit of zero bytes reads the whole file.
+                        for message in self._stream(channel, path, int(flags.get("--max-bytes", 0)) or None, timeout, metadata):
+                            if message.WhichOneof("part") == "header":
+                                header = message.header
+                            else:
+                                pieces.append(message.chunk)
+                        if header is None:
+                            raise RuntimeError("aries: stream ended without a header")
+                        output = b"".join(pieces)
+                        report = {"size": header.size, "truncated": header.size > len(output)}
+                    elif operation == "lines":
+                        window = LineWindow(int(flags["--first"]), int(flags["--max"]), int(flags.get("--max-line-bytes", 0)))
+                        for message in self._stream(channel, path, None, timeout, metadata):
+                            if message.WhichOneof("part") == "header":
+                                header = message.header
+                            elif message.WhichOneof("part") == "chunk":
+                                window.feed(message.chunk)
+                        if header is None:
+                            raise RuntimeError("aries: stream ended without a header")
+                        output = window.content()
+                        report = {**window.summary(), "size": header.size}
+                    elif operation == "write":
+                        size = int(flags["--size"])
+                        def requests():
+                            yield transfer_pb2.WriteFilesRequest(header=transfer_pb2.WriteFilesHeader(path=path, size=size))
+                            for offset in range(0, len(data), FILE_CHUNK_BYTES):
+                                yield transfer_pb2.WriteFilesRequest(chunk=data[offset:offset + FILE_CHUNK_BYTES])
+                            yield transfer_pb2.WriteFilesRequest(end=transfer_pb2.WriteFileEnd())
+                        reply = transfer_pb2_grpc.FileTransferStub(channel).WriteFiles(requests(), timeout=timeout, metadata=metadata)
+                        report = {"bytes_written": reply.entries[0].size}
+                    else:
+                        raise ValueError(f"unknown file operation: {operation}")
+                except grpc.RpcError as error:
+                    if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+                        raise RuntimeError(f"aries: file {operation} timed out after {timeout}s") from None
+                    if operation == "stat" and error.code() == grpc.StatusCode.NOT_FOUND:
+                        # An absent path is an answer, not a failure, as in the legacy Stat.
+                        entry = filesystem_pb2.EntryInfo()
+                    elif operation == "read" and error.code() == grpc.StatusCode.OUT_OF_RANGE:
+                        # A range that starts at the end of the file reads nothing. Only the head of an empty file gives it.
+                        report = {"size": 0, "truncated": False}
+                    else:
+                        code = FILE_EXIT.get(error.code(), TRANSPORT_FAILURE_EXIT)
+                        report = f"aries: {error.details()}\n".encode()
+                if entry is not None:
+                    types = {filesystem_pb2.FILE_TYPE_FILE: "regular", filesystem_pb2.FILE_TYPE_DIRECTORY: "directory"}
+                    kind = types.get(entry.type, "")
+                    # The helper reports a FIFO, a socket or a device as a
+                    # file (the first letters of the Go mode text). The legacy
+                    # Stat reported them as other.
+                    if kind == "regular" and entry.permissions[:1] in ("D", "p", "S"):
+                        kind = "other"
+                    output = (json.dumps({"exists": bool(kind), "type": kind, "size": entry.size if kind == "regular" else 0,
+                                          "mode": f"{entry.mode:04o}"}) + "\n").encode()
             if isinstance(report, dict):
                 report = (json.dumps(report) + "\n").encode()
             proc = SimpleNamespace(stdout=output, stderr=report or b"", returncode=code)
             if code not in accept:
                 raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip())
             return proc
+
+        def _stream(self, channel, path, length, timeout, metadata):
+            """The messages of one FileTransfer.ReadFile call: the header,
+            then the chunks. The stream is cancelled when the caller stops,
+            so a call that Hermes ended does not hold the helper of the
+            sandbox."""
+            call = transfer_pb2_grpc.FileTransferStub(channel).ReadFile(
+                transfer_pb2.RangeReadRequest(path=path, length=length), timeout=timeout, metadata=metadata)
+            try:
+                yield from call
+            finally:
+                call.cancel()
 
         def _absolute(self, path):
             path = self._expand_path(path)
@@ -303,9 +383,6 @@ def register(ctx):
                         ("grpc.max_receive_message_length", MAX_MESSAGE_BYTES),
                     ))
                 return self._channel
-
-        def _client(self):
-            return sandbox_pb2_grpc.SandboxStub(self._connect())
 
         def _run_bash(self, cmd_string, *, login=False, timeout=120, stdin_data=None):
             # Hermes bounds the call and kills this handle when the command times out.

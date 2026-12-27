@@ -219,9 +219,14 @@ asks for a login shell. Stdin data follows the `start` event as `SendInput`
 and `CloseStdin`. Cancellation cancels that stream and sends no signal. The
 backend creates no
 `FileSyncManager`, so Hermes syncs nothing into the sandbox, and there is no
-`~/.hermes` sync for the bridge to refuse. Its file operations send reads, the
-small probes (binary sample, byte order mark, line ending), and the atomic
-write through the typed file procedures. Hermes's own tool logic above them
+`~/.hermes` sync for the bridge to refuse. Its file operations send the stat
+through `filesystem.Filesystem/Stat`. They send the reads, the atomic write
+and the small probes through `aries.sandbox.v1.FileTransfer`. The probes are
+the binary sample, the byte order mark and the line ending. The plugin
+computes the line window of
+`read_file` over a streamed read of the whole file; see
+[In-process client](grpc-bridge.md#in-process-client). Hermes's own tool logic
+above them
 does not change. Search, patch reads, delete, move, similar-name suggestions,
 the UTF-16 fallback, and the `write_file` digest check and lint still run as
 shell commands through `Start`. A bridge failure is a tool error, never a
@@ -246,7 +251,7 @@ The ARIES Hermes image contains these files for both Hermes transports:
 | --- | --- |
 | `/opt/hermes/plugins/aries/plugin.yaml` | Bundled plugin manifest |
 | `/opt/hermes/plugins/aries/__init__.py` | In-process gRPC client |
-| `/opt/hermes/plugins/aries/sandbox_pb2.py`, `sandbox_pb2_grpc.py`, `process_pb2.py` and `process_pb2_grpc.py` | Generated Python gRPC bindings of `Sandbox` and `Process` |
+| `/opt/hermes/plugins/aries/sandbox_pb2.py`, `sandbox_pb2_grpc.py`, `process_pb2.py`, `process_pb2_grpc.py`, `filesystem_pb2.py`, `filesystem_pb2_grpc.py`, `transfer_pb2.py` and `transfer_pb2_grpc.py` | Generated Python gRPC bindings of `Sandbox` (legacy; the plugin does not import them), `Process`, `Filesystem` and `FileTransfer` |
 | `/opt/hermes/plugins/hermes_otel/` | Bundled telemetry plugin |
 
 The image also has pinned `grpcio` in `/opt/hermes/.venv` and the seam patch

@@ -66,19 +66,22 @@ The ownership rule puts each concern in one place:
 The [grant listener](../../pkg/bridge/grpc/e2b.go) registers four services on
 one listener:
 
-- `aries.sandbox.v1.Sandbox` has five procedures. Hermes uses its four file
-  procedures. The wire contract is
+- `aries.sandbox.v1.Sandbox` has five procedures. It is the legacy service.
+  Hermes makes no call to it. The wire contract is
   [sandbox.proto](../../pkg/bridge/grpc/v1/sandbox.proto).
 - `process.Process` has eight procedures. The schema is a byte-identical copy
   of the E2B schema. Hermes runs its commands through `Start`.
 - `filesystem.Filesystem` has nine procedures. The schema is also an E2B copy.
+  Hermes sends its stat through `Stat`.
 - `aries.sandbox.v1.FileTransfer` has three procedures. This schema is an
-  ARIES extension.
+  ARIES extension. Hermes sends its reads through `ReadFile` and its writes
+  through `WriteFiles`.
 
 The server always registers `Sandbox`. For a borrowed target, `registerE2B`
 adds the three grant services. The control listener does not. The Hermes plugin
-sends each command to `process.Process` and each file call to
-`aries.sandbox.v1.Sandbox`. The schemas and their pins are in
+sends each command to `process.Process`, each stat to `filesystem.Filesystem`,
+and each read or write to `aries.sandbox.v1.FileTransfer`. The schemas and
+their pins are in
 [E2B bridge schemas](../../pkg/bridge/grpc/e2b/README.md).
 
 The listener speaks native gRPC only. It serves no Connect, no gRPC-Web, no
@@ -180,8 +183,9 @@ each source and the destination. `WriteFiles` checks the path of each header.
 The five `Sandbox` procedures do not use the identity or the header. `Exec`
 and `WriteFile` use the execution user of the grant. `Stat`, `ReadFile` and
 `ReadLines` use no user. On Docker they act as root. On Kubernetes they act
-as the image user. See
-[User of the legacy procedures](#user-of-the-legacy-procedures).
+as the image user. Hermes no longer calls them. See
+[User of the legacy procedures](#user-of-the-legacy-procedures) and the
+`Different:` items in [Limits](#limits).
 
 ### Unsupported operations
 
@@ -665,8 +669,9 @@ filesystem services of E2B. E2B runs a daemon, `envd`, inside each sandbox,
 and its SDK gives an agent typed calls to run a command, stat a path, and read
 or write a file. ARIES keeps the idea of typed sandbox calls. It serves them
 from outside the sandbox, from the bridge. The grant services use the E2B
-schemas for `Process` and `Filesystem`. The Hermes messages of `Sandbox` are
-not the E2B messages; see [Comparison with E2B](#comparison-with-e2b).
+schemas for `Process` and `Filesystem`. The ARIES messages of the legacy
+`Sandbox` service are not the E2B messages; see
+[Comparison with E2B](#comparison-with-e2b).
 
 ### E2B design
 
@@ -737,9 +742,10 @@ The two RPC schemas are byte-identical copies; see
 
 ## Service
 
-`aries.sandbox.v1.Sandbox` is the legacy service. ARIES retains it for the
-file calls of the Hermes plugin. The plugin sends each command to
-`process.Process/Start`; see [In-process client](#in-process-client).
+`aries.sandbox.v1.Sandbox` is the legacy service. No caller of the Hermes
+plugin remains on it. The plugin sends each command to `process.Process/Start`
+and each file call to a grant service; see
+[In-process client](#in-process-client). The service stays until its removal.
 `Exec` is the only bidirectional RPC of the listener. The migration removes
 each legacy RPC only after its callers move and its replacement passes on
 every required backend. Not verified: the plan of the migration is not in this
@@ -821,6 +827,12 @@ gives `PERMISSION_DENIED`, and nothing changes. A write that is canceled
 before its rename never lands. A rename that has started runs to its end, and
 the call reports its real result.
 
+**Different:** each typed call of the Hermes plugin runs as the execution user
+of the grant, reads included. The plugin sends no `authorization` header, so
+the helper in the sandbox is that user; see
+[Docker filesystem](#docker-filesystem). The differences are in
+[Limits](#limits).
+
 ## Limits
 
 This list is for the `Sandbox` service, the grant services and the Hermes
@@ -845,38 +857,59 @@ message is at most 64 MiB.
   **Different:** a Hermes command on `Process/Start` ends when its direct child
   exits. The helper drains and discards the output of a descendant; see
   [Docker process lifetime](#docker-process-lifetime).
-- On Docker, typed stat, read and line reads use the archive API of the daemon.
-  This API cannot see `/proc`, `/sys`, `/dev` or tmpfs mounts (`/dev/shm`,
-  `--tmpfs`); see [Docker](docker.md#runtime-creation-and-execution). A typed
-  read reports a file there as missing, also through a symlink such as
-  `/etc/mtab`, while `cat` in the shell reads it. A typed write into a tmpfs
-  path fails with `INTERNAL` "sandbox file access failed": the upload goes into
-  the directory under the mount, and the rename cannot find it.
-- On Kubernetes, `stat` reports size 0 for a `/proc` file. So `read_file` of
-  such a file returns "File is empty (0 bytes)", while `cat` in the shell reads
-  it ([Kubernetes files](../../pkg/deployment/kubernetes/files.go)).
-- Typed calls and the shell see the filesystem differently. Typed stat and read
-  act as root (on Docker, through the daemon). Search, patch reads, delete and
-  move run in the shell as the execution user. So `read_file` can report a file
-  as missing that `search_files` finds, and can read a file that the shell
-  cannot. See [transports](../design/bridge.md#transports) and
-  [Hermes over gRPC](harnesses.md#hermes-over-grpc).
-- On Docker, an agent that owns a parent directory can swap it for a symlink
-  between the access check and the upload of a write. The daemon then puts the
-  temporary file, as root, in the symlink target; see
+- **Legacy typed reads only.** On Docker, the legacy stat, read and line
+  reads use the archive API of the daemon. This API cannot see `/proc`,
+  `/sys`, `/dev` or tmpfs mounts (`/dev/shm`, `--tmpfs`); see
+  [Docker](docker.md#runtime-creation-and-execution). A legacy typed read
+  reports a file there as missing, also through a symlink such as
+  `/etc/mtab`. But `cat` in the shell reads it. A legacy typed write into a
+  tmpfs path fails with `INTERNAL` "sandbox file access failed".
+- **Legacy typed reads only.** On Kubernetes, the legacy `stat` reports size 0
+  for a `/proc` file. So a legacy `read_file` of such a file returns "File is
+  empty (0 bytes)"
+  ([Kubernetes files](../../pkg/deployment/kubernetes/files.go)).
+- **Different:** the typed calls of Hermes see tmpfs mounts, as the shell
+  does. They read and write files there. A file on procfs, sysfs or a cgroup
+  mount has a `Stat` entry with size 0. `ReadFile` refuses it with
+  `UNIMPLEMENTED` and mode `virtual-file`. `read_file` of `/proc/version` is
+  then a tool error. The helper does not detect every virtual filesystem.
+- **Different:** the typed calls of Hermes act as the execution user, as the
+  shell does. The legacy typed reads acted as root on Docker. For a file that
+  only root can read, `Stat` sees the entry and `ReadFile` gives
+  `PERMISSION_DENIED`. `read_file` is then a tool error with the text of the
+  helper, for example `aries: open /work/secret: permission denied`. A path
+  below a directory that the user cannot search gives `INTERNAL` on `Stat`.
+  So `read_file` and `search_files` see the same files, except a file on a
+  virtual mount. See [transports](../design/bridge.md#transports).
+- **Legacy typed writes only.** On Docker, an agent that owns a parent
+  directory can swap it for a symlink. That can occur between the access
+  check and the upload of a write. The daemon then puts the temporary file, as
+  root, in the symlink target; see
   [Docker](docker.md#runtime-creation-and-execution).
-- On Docker, a typed write needs `/bin/sh`, `mkdir`, `mv` and `/bin/rm` in the
-  task image ([Docker files](../../pkg/deployment/docker/files.go)). On
-  Kubernetes, the file scripts also need `stat`, `readlink`, `cat`, `chmod` and
-  `wc`.
+- **Legacy typed writes only.** On Docker, a typed write needs `/bin/sh`,
+  `mkdir`, `mv` and `/bin/rm` in the task image
+  ([Docker files](../../pkg/deployment/docker/files.go)). On Kubernetes, the
+  file scripts also need `stat`, `readlink`, `cat`, `chmod` and `wc`. The
+  typed calls of Hermes need no command of the image. They need the
+  [guest helper](#guest-helper): the sandbox must hold its binary, and the
+  binary must be executable there.
 - The legacy `Sandbox` service has no targeted signal, reattach, list, move or
   remove call. On Docker the grant services supply them; see the
   [E2B compatibility map](#e2b-compatibility-map). Hermes does list, move and
   remove with shell commands through `Start`.
 - The plugin reuses one gRPC channel for each Hermes environment and does not
-  retry failed calls. One `read_file` of a text file makes three calls: a stat,
-  a read of the first 1000 bytes, and the line read. Hermes over SSH reuses one
-  ControlMaster connection.
+  retry failed calls. One `read_file` of a text file makes three calls. The
+  calls are `Stat`, `ReadFile` of the first 1000 bytes, and `ReadFile` of the
+  whole file. A link costs one more `Stat`, for its target. Hermes over SSH
+  reuses one ControlMaster connection.
+- **Different: the cost of the line window.** The legacy `ReadLines` sent only
+  the window. That was 22,000 bytes, 5 ms for a file of 1 MiB and 151 ms for
+  64 MiB. The plugin computes the window over a streamed read of the whole
+  file, because `total_lines` needs each newline. Measured on Docker,
+  `read_file` of 1 MiB is 77 ms and 1,049,576 bytes on the wire. `read_file`
+  of 64 MiB is 496 ms and 67,109,864 bytes. By that rate, 1 GiB is about 8 s
+  and 1 GiB on the wire. The plugin holds one chunk in memory. The plugin sets
+  no size limit for the window. The deadline of a file call is its only bound.
 - For a legacy `Exec`, initial stdin over 16 MiB is refused before dispatch.
   Later `Stdin` messages are limited to 64 KiB each and 16 MiB in total
   including initial input. Excess input ends the RPC with `RESOURCE_EXHAUSTED`.
@@ -918,12 +951,47 @@ message is at most 64 MiB.
   number of the signal, as the legacy path did. It adds no notice.
 - **Different:** the bridge evidence of a Hermes command holds no command text
   and no stdin content; see [Evidence](#evidence).
-- File content has no size bound. It moves in 64 KiB chunks. The server holds
-  one chunk at a time, plus written content up to 16 MiB for the audit.
-- A `WriteFile` above 16 MiB runs. The audit keeps no content for it: the
-  record holds a size note with `stdin_encoding` `size-omitted`, and the true
-  `stdin_bytes` and `sha256`. SSH is different: stdin above 16 MiB fails the
-  SSH command and latches an audit error, so that session's evidence fails.
+- **Legacy `WriteFile` only.** File content has no size bound. It moves in
+  64 KiB chunks. The server holds one chunk at a time, plus written content up
+  to 16 MiB for the audit.
+- **Legacy `WriteFile` above 16 MiB.** The write runs. The audit keeps no
+  content for it. The record holds a size note with `stdin_encoding`
+  `size-omitted`, and the true `stdin_bytes` and `sha256`. SSH is different:
+  stdin above 16 MiB fails the SSH command and latches an audit error, so that
+  session's evidence fails.
+- **Different:** file content has no size bound on the grant services, and it
+  moves in 64 KiB chunks. A `WriteFiles` of 64 MiB by Hermes takes 2.4 s to
+  4.1 s on Docker. The load of the host sets the time. A record of a grant
+  service retains no content at any size; see [Evidence](#evidence).
+- **Different: the mode of a written file.** An existing file keeps its
+  permission bits. The legacy write also kept the setuid, setgid and sticky
+  bits; `WriteFiles` does not keep them. A new file gets the mode of the
+  temporary file of the helper, `0600`. The legacy write gave `0644`.
+- **Different: a dangling link as destination.** `WriteFiles` gives
+  `FAILED_PRECONDITION`. The legacy write created a file at the target of the
+  link. A link to a regular file is replaced at its target on both paths.
+- **Different: a FIFO, a socket or a device.** `Stat` reports it as a file,
+  with its mode text. The plugin reports `other` from the first letter of
+  that text, as the legacy `Stat` did. `read_file` then keeps the not-regular
+  error of Hermes. A direct read gives `FAILED_PRECONDITION`.
+- **Different: a path below a file.** `Stat` gives `INTERNAL`. The legacy
+  `Stat` answered `exists=false`.
+- **Different: the text of a failed write.** The text is the text of the
+  helper, for example `stat /work/c2/root-dir/new.txt: permission denied`.
+  The legacy write gave `permission denied`. The status is the same, 2. A
+  write that does not match its header gives `INVALID_ARGUMENT` with the text
+  `invalid file boundaries or size`. The legacy text was `write stream does
+  not match its header`. The old contents stay.
+- **Different: a relative path.** The plugin refuses it before the bridge.
+  The result is status 3 with the text of the legacy service. The audit holds
+  no record of that refusal.
+- **Different: a direct read of a directory.** `ReadFile` gives
+  `FAILED_PRECONDITION` with the text `expected a regular file`. The legacy
+  text was `not a regular file`. `read_file` keeps the not-regular error of
+  Hermes on both paths.
+- **Different: the reply of a write.** The plugin reports `bytes_written`
+  only. `WriteFiles` has no `created` flag. Hermes does not read the reply of
+  a successful write.
 - The [audit](../../pkg/bridge/internal/bridgekit/audit.go) of one sandbox
   session is at most 256 MiB, for `tool-calls.jsonl` and the raw log together.
   Printable written content up to 16 MiB and printable `Exec` stdin are inline
@@ -999,7 +1067,8 @@ The [ARIES Hermes plugin](../../pkg/harness/hermes/plugin/__init__.py) runs
 inside the Hermes process. It reads the bridge address from
 `plugins.entries.aries.settings.grpc_target` in the rendered `config.yaml`.
 It opens a plaintext gRPC channel on first use, disables HTTP proxies, and
-reuses the channel for commands and typed file calls. The environment closes
+reuses the channel for commands and typed file calls. The plugin makes no
+call to the legacy `Sandbox` service. The environment closes
 it during cleanup. No executable is copied into the harness for this
 transport.
 
@@ -1021,16 +1090,37 @@ follows. The plugin does not start a command again when a stream breaks. A
 positive timeout of the command goes to the bridge as `connect-timeout-ms`;
 see [Limits](#limits).
 
-For typed file calls, the plugin sends `Stat`, `ReadFile`, `ReadLines`, and
-`WriteFile` directly. A status of `NOT_FOUND`, `PERMISSION_DENIED`,
-`INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, or `FAILED_PRECONDITION` maps to
-file status 1, 2, 3, 4, or 5, respectively. Other failures map to 255.
-Hermes reports these failures as tool errors, not as a shell fallback.
-Content moves in chunks, but a complete read is assembled for Hermes's file
-tool. Each file call has a deadline of three times the Hermes terminal
-timeout (540 s with the default 180 s). If it expires, Hermes reports a
-`timed out after <N>s` tool error. One file call can run several operations
-in the sandbox, but Hermes gives each shell command only the terminal timeout.
+For typed file calls, the plugin sends `filesystem.Filesystem/Stat`,
+`FileTransfer/ReadFile` and `FileTransfer/WriteFiles` directly. It sends no
+`authorization` header, so each call runs as the execution user of the grant.
+A stat of one call is `Stat`. A read for a probe of Hermes is `ReadFile` with
+a byte range. The probes take 1000 bytes, 4096 bytes, or 3 bytes for a byte
+order mark. A complete read is `ReadFile` of the whole file. A write is
+`WriteFiles` with its header, its chunks of 64 KiB and its end frame. The
+plugin refuses a relative path before the call, as the legacy service did.
+
+The plugin computes the line window of `read_file` itself. There is no
+`ReadLines` on the grant services. The plugin reads the whole file as a
+stream and keeps one chunk in memory. For the same file and the same
+arguments, the window equals the window of the legacy `ReadLines`. The window
+holds the lines `offset` to `offset + limit - 1`. The body of each line is
+cut at `4 * max_line_length + 1` bytes. The newline of the line follows the
+body. `total_lines` is the count of newlines. `more` is true when the file
+has `offset + limit` lines or more. `ends_with_newline` is true when the last
+byte is a newline. The window of a file of 64 MiB costs 496 ms on Docker; see
+[Limits](#limits). The stream is cancelled when the call ends.
+
+A status of `NOT_FOUND`, `PERMISSION_DENIED`, `INVALID_ARGUMENT`,
+`RESOURCE_EXHAUSTED`, or `FAILED_PRECONDITION` maps to file status 1, 2, 3, 4,
+or 5, respectively. Two statuses are answers. `NOT_FOUND` on a stat is
+`exists=false` with status 0. `OUT_OF_RANGE` on a ranged read is an empty
+read. Each other status gives 255 and the text of the bridge. That includes
+`UNIMPLEMENTED` with reason `UNSUPPORTED`. Hermes reports these failures as
+tool errors, not as a shell fallback. Each file call has a deadline of three
+times the Hermes terminal timeout (540 s with the default 180 s). If it
+expires, Hermes reports a `timed out after <N>s` tool error, and the plugin
+cancels the stream. One file call starts one helper in the sandbox, but
+Hermes gives each shell command only the terminal timeout.
 
 The plugin reads the id of the running Hermes tool call from its context
 variable and sends it as gRPC metadata `aries-tool-call-id` on each call.
@@ -1047,10 +1137,10 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
 [gRPC records](../../pkg/bridge/grpc/audit.go) have these differences:
 
 - For `Sandbox`, `operation_class` is an [E2B operation class](#e2b-operation-classes):
-  `stat`, `read` or `write` for the file calls of the Hermes plugin. The class
-  `exec` is for a legacy `Exec`, which the plugin does not send. A grant service
-  records the name of its method as `operation_class`, such as `Start` or
-  `Stat`. The record has no path and no request content.
+  `exec`, `stat`, `read` or `write`. The Hermes plugin sends no call to this
+  service. A grant service records the name of its method as
+  `operation_class`, such as `Start`, `Stat`, `ReadFile` or `WriteFiles`. The
+  record has no path, no byte count and no request content.
   `ProcessExit` is a separate record for an
   observed exit. The records of `Start`, `Connect`, `ProcessExit` and the
   process controls hold the guest `pid`. A process input record counts the
@@ -1065,18 +1155,23 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
   fields, the byte counts and the exit code. No record holds command text.
 - A file call has no exit code, so its record has exit code -1 and an empty
   `command_hash`. `status` is `completed`, `failed`, `canceled`, or `rejected`.
-- `WriteFile` content follows the stdin rules: printable UTF-8 is inline as
-  `stdin`, and binary content is a `binary-omitted` marker.
-- `ReadFile` and `ReadLines` record the path and the bytes sent as
-  `stdout_bytes`, never the content. Both are a `read`; the read window tells
-  them apart. A `ReadFile` with a limit records `max_bytes`, and a whole-file
-  read records no window. A `ReadLines` records `first_line`, `max_lines`, and
-  `max_line_bytes` when it is not zero. It records `total_lines` (also 0 for an
-  empty file) only when it returned a summary.
-- `sha256` is the hex digest of the content that a completed file call moved.
-- `truncated` is set when a legacy `Exec` output was cut (never with the
-  Docker backend, see above). It is also set when a `ReadFile` range ends
-  before the end of the file. It is also set when `ReadLines` has more lines.
+  A call of a grant service has the same statuses and also exit code -1.
+- **Legacy `Sandbox` file calls only.** `WriteFile` content follows the stdin
+  rules: printable UTF-8 is inline as `stdin`, and binary content is a
+  `binary-omitted` marker. `ReadFile` and `ReadLines` record the path and the
+  bytes sent as `stdout_bytes`, never the content. Both are a `read`; the read
+  window tells them apart. A `ReadFile` with a limit records `max_bytes`, and
+  a whole-file read records no window. A `ReadLines` records `first_line`,
+  `max_lines`, and `max_line_bytes` when it is not zero. It records
+  `total_lines` (also 0 for an empty file) only when it returned a summary.
+  `sha256` is the hex digest of the content that a completed file call moved.
+  `truncated` is set when a `ReadFile` range ends before the end of the file,
+  and when `ReadLines` has more lines.
+- **Different:** a file call of Hermes is a record of a grant service. It holds
+  the method, the tool call id, the status and the duration. It holds no path,
+  no byte count, no digest, no content and no window. The legacy records held
+  the path, the byte counts, the digest and the window. The tools test proves
+  the large file with its probe and with the digest of the sandbox file.
 - `tool_call_id` is the `aries-tool-call-id` metadata of the call, also on a
   refused call. A call without the metadata has no `tool_call_id`. A call
   refused for a bad id has none either.
@@ -1087,13 +1182,15 @@ call is one record between `--- ARIES GRPC CALL BEGIN ---` and
 `--- ARIES GRPC CALL END ---`. The fixed-order `key=value` lines are
 `sequence`, `sandbox_id`, `timestamp`, `operation_class`, `status`, `run_id`,
 `task_id`, `container_id`, `path`, `login`, `script`, `stdin_bytes`, `stdin`,
-`read_bytes`, and `sha256`, with the escapes of `ssh_raw.log`. The log keeps
-the `Exec` script and stdin and the `WriteFile` content (or the size note above
-16 MiB). The commands of the Hermes plugin are entries of a grant service.
-So the log holds no script and no stdin of a Hermes command.
-A read keeps only its path, byte count, and digest. An entry of a
-grant service has only the identity and label fields: it has no script, stdin
-or path. The log never holds output or read content.
+`read_bytes`, and `sha256`, with the escapes of `ssh_raw.log`. For a call of
+the legacy `Sandbox` service, the log keeps the `Exec` script and stdin. It
+also keeps the `WriteFile` content, or the size note above 16 MiB. A legacy
+read keeps
+only its path, byte count, and digest. The commands and the file calls of the
+Hermes plugin are entries of a grant service. Such an entry has only the
+identity and label fields: it has no script, stdin, path or content. So the
+log holds no script, no input and no written content of Hermes. The log never
+holds output or read content.
 
 The limits of the audit are in [Limits](#limits): 16 MiB of retained input for
 one call, and 256 MiB for one sandbox session. A record of a grant service
@@ -1101,8 +1198,9 @@ retains no input, so only the second limit applies to it.
 
 ### E2B operation classes
 
-Each `Sandbox` record names the E2B operation of its call in `operation_class`.
-The mapping is one-to-one:
+Each legacy `Sandbox` record names the E2B operation of its call in
+`operation_class`. The mapping is one-to-one. A record of a grant service
+names its own method.
 
 | `operation_class` | ARIES procedure | E2B `envd` call |
 | --- | --- | --- |
@@ -1143,8 +1241,8 @@ column is this transport.
 | Wire | Connect protocol with the JSON codec; HTTP for file content | Native gRPC with binary protobuf; no Connect, gRPC-Web or HTTP route |
 | Commands | Long-lived processes with streamed events, PTY, signals, and reattach | `Process` on Docker and Kubernetes: the same events, PTY, signals and reattach. Legacy `Exec`: one stream for each command, no targeted signal or reattach |
 | Caller controls | Command, arguments, environment, directory, user | `Process`: command, arguments, environment and directory, with one user for each grant. Legacy `Exec`: script, stdin, login, and optional PTY; the bridge sets the workdir and passes no environment |
-| File calls | `Stat`, `ListDir`, `MakeDir`, `Move`, `Remove`, watch, and `/files` | `Filesystem` and `FileTransfer` on Docker and Kubernetes: the same calls with typed transfers. Legacy `Sandbox`: `Stat`, `ReadFile`, `ReadLines`, and `WriteFile` |
-| File content | Separate HTTP route, whole file, `Range` supported | `FileTransfer.ReadFile`: one byte range in 64 KiB chunks. Legacy `ReadFile`: the first `max_bytes` bytes or the whole file |
+| File calls | `Stat`, `ListDir`, `MakeDir`, `Move`, `Remove`, watch, and `/files` | `Filesystem` and `FileTransfer` on Docker and Kubernetes: the same calls with typed transfers. The Hermes plugin uses `Stat`, `ReadFile` and `WriteFiles`. Legacy `Sandbox`: `Stat`, `ReadFile`, `ReadLines`, and `WriteFile`, with no caller in Hermes |
+| File content | Separate HTTP route, whole file, `Range` supported | `FileTransfer.ReadFile`: one byte range in 64 KiB chunks. The Hermes plugin reads the whole file for a line window. Legacy `ReadFile`: the first `max_bytes` bytes or the whole file |
 | Write | Truncates in place; no size check | `WriteFiles`: exact size, staged file and rename, one file at a time. Legacy `WriteFile`: the same for one file |
 | Missing path | An error | `Filesystem.Stat`: `NOT_FOUND`. Legacy `Stat`: `exists=false`, with status OK |
 | Identity | Access token or signed URL; `Authorization: Basic` selects a guest account | No credential. `Authorization: Basic` must be absent or name the user of the grant |
@@ -1175,10 +1273,12 @@ column is this transport.
   owns the access to the sandbox, so it can revoke the access before
   evaluation; see
   [lifecycle](../design/bridge.md#lifecycle-cancellation-and-failure).
-- **ARIES messages for the file calls of Hermes.** The four file procedures
-  of the legacy `Sandbox` service use ARIES messages; see
-  [supported](../supported.md) and [deployment](../design/deployment.md). The
-  commands of Hermes use the E2B schema of `Process`.
+- **ARIES messages for the transfers.** `aries.sandbox.v1.FileTransfer` is an
+  ARIES extension, because E2B moves file content over HTTP. The stat and the
+  commands of Hermes use the E2B schemas of `Filesystem` and `Process`. The
+  four file procedures of the legacy `Sandbox` service use ARIES messages.
+  They have no caller in Hermes; see [supported](../supported.md) and
+  [deployment](../design/deployment.md).
 - **One user for each grant.** E2B selects any guest account for a call. ARIES
   binds the execution user at registration and refuses another selection.
 - **A narrow legacy request.** `Exec` carries only the fields that ARIES
@@ -1191,7 +1291,9 @@ column is this transport.
   services write as the execution user. A legacy typed write reaches only what
   the execution user can write; see
   [transports](../design/bridge.md#transports).
-- **`ReadLines` and `max_bytes`.** Only the requested window crosses the wire.
+- **No line read on the wire.** E2B has no call that reads lines, and the
+  grant services have none. The plugin of Hermes reads the whole file for the
+  window; see the cost in [Limits](#limits).
 - **Bounded streaming output for legacy `Exec` only.** Each source and chunk
   has a bound. `Process` has no bound at the bridge; the plugin of Hermes
   limits each source; see [Limits](#limits).
@@ -1305,6 +1407,12 @@ local fixture. They prove message exchanges, not sandbox behavior.
 - [`TestDockerExecStream`](../../pkg/bridge/grpc/exec_integration_test.go)
   covers the legacy `Exec`. It also holds two facts of its command path. A
   half-close at once ends stdin. A child that SIGKILL stops gives exit code 137.
+- [`TestDockerLegacyAndGrantFileCalls`](../../pkg/bridge/grpc/file_calls_integration_test.go)
+  runs the legacy file calls and the grant file calls on the same files, with
+  a non-root grant. It pins `Different:` items of [Limits](#limits).
+  The items come from the user, the mount type, a link and a FIFO. They also
+  come from a failed write, a path below a file and the mode of a new file.
+  The legacy half goes when the legacy service goes.
 
 The packaged bridge image has its own tests.
 
@@ -1324,10 +1432,22 @@ The packaged bridge image has its own tests.
   the plugin on the real bridge. A command without stdin data ends at once.
   Stdin data follows the `start` event. A child that a signal stops gives the
   exit code of the runtime. The output limit fails the command. A background
-  child does not hold the `end` event.
+  child does not hold the `end` event. Its audit holds no record of the legacy
+  `Sandbox` service.
+- [`TestPluginLineWindowEqualsLegacyReadLinesOnDocker`](../../pkg/harness/hermes/tools_integration_test.go)
+  in the same file is the control of the line window. On the real bridge, the
+  legacy `ReadLines` and the window of the plugin run on the same files.
+  There are 15 files and 10 arguments for each file. The windows are equal:
+  150 of 150. The same run prints the cost of the window for 1 MiB and 64 MiB.
+  It also shows that a read which a deadline ends is recorded `canceled`.
 - The [plugin checks](../../pkg/harness/hermes/testdata/plugin_check.py) use a
   fake gRPC server in the ARIES Hermes image. They cover the command path, the
-  file operations, and the records of each call.
+  file operations, and the records of each call. The fake serves `Filesystem`
+  and `FileTransfer` and refuses each legacy procedure; a call to the legacy
+  service fails the check. The line window is compared with a plain reference
+  of the legacy rule. `read_file` is compared with stock Hermes on the same
+  files. A line of three chunks of 64 KiB proves the clamp of a line across
+  a chunk boundary.
 - [`TestRunnerIsolationFailureNeverEvaluatesEvenAfterCleanupRetry`](../../pkg/runner/runner_test.go)
   shows that a failed bridge stop blocks evaluation.
 

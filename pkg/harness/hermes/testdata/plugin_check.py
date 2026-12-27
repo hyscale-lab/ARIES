@@ -1,5 +1,6 @@
 """Check the ARIES plugin against a local gRPC bridge in the Hermes image."""
 import importlib.util
+import json
 import os
 import signal
 import sys
@@ -60,14 +61,15 @@ def fresh():
     sandbox.calls.clear()
 
 
-# write_file: the bytes land through `file write`, not the atomic-write script.
+# write_file: the bytes land through FileTransfer.WriteFiles, as one header,
+# chunks of 64 KiB and one end frame, not through the atomic-write script.
 fresh()
 result = ops.write_file("/work/sub/a.txt", "one\ntwo\nthree")
 assert result.error is None, result
 assert open("/work/sub/a.txt", "rb").read() == b"one\ntwo\nthree"
 assert env._channel is channel
-assert any(op == "write" and fields == {"path": "/work/sub/a.txt", "size": len(b"one\ntwo\nthree")}
-           for op, _, fields in sandbox.calls), sandbox.calls
+assert [call for call in sandbox.calls if call[0] == "write"] == [("write", None, {"path": "/work/sub/a.txt", "size": len(b"one\ntwo\nthree")})], sandbox.calls
+assert sandbox.write_frames == ["header", "chunk", "end"], sandbox.write_frames
 assert not any("mktemp" in command or "cat >" in command for command in executed), executed
 
 # A BOM and CRLF line endings survive a rewrite, decided from typed probes.
@@ -81,24 +83,78 @@ assert open("/work/bom.txt", "rb").read() == b"\xef\xbb\xbfx\r\ny\r\n", open("/w
 from tools.environments.local import LocalEnvironment  # noqa: E402
 from tools.file_operations import ShellFileOperations  # noqa: E402
 stock = ShellFileOperations(LocalEnvironment(cwd="/work"), cwd="/work")
+READ_LIMIT = 2000
 samples = {
     "/work/lf.txt": b"one\ntwo\nthree\n",
     "/work/nolf.txt": b"one\ntwo\nthree",
     "/work/blank-tail.txt": b"a\n\n\n",
+    "/work/blank.txt": b"\n\n",
     "/work/empty.txt": b"",
     "/work/crlf.txt": b"a\r\nb\r\n",
+    "/work/mixed.txt": b"a\r\nb\nc\r\n",
+    "/work/cr.txt": b"a\rb\rc\n",
     "/work/bom-read.txt": b"\xef\xbb\xbfhead\nbody\n",
     "/work/long.txt": ("x" * 5000 + "\nshort\n").encode(),
+    # One line of 20000 bytes, more than the clamp of the window.
+    "/work/huge-line.txt": b"y" * 20000 + b"\nend\n",
+    # One line of three chunks, so that the clamp of the window acts on a
+    # line that crosses the boundary of two chunks.
+    "/work/long-chunk.txt": b"y" * (3 * CHUNK_BYTES) + b"\nend\n",
+    "/work/utf8.txt": "h\u00e9llo w\u00f6rld \u00fcn\u00efcode\nsecond \u2713\n".encode(),
+    "/work/invalid-utf8.txt": b"caf\xe9\nok\n",
+    # More lines than the limit of read_file.
+    "/work/many.txt": b"".join(f"line {i}\n".encode() for i in range(3 * READ_LIMIT)),
 }
+# (1, 1) puts the start of a chunk inside the last line of the window on the line of three chunks.
+WINDOWS = [(1, 2000), (2, 1), (1, 2), (3, 5), (9, 3), (2000, 2000), (2999, 5), (5999, 5), (6000, 10), (1, 1)]
 for name, data in samples.items():
     open(name, "wb").write(data)
 for name in list(samples) + ["/work/sub", "/work/missing.txt", "/"]:
-    for window in [(1, 2000), (2, 1), (1, 2), (3, 5), (9, 3)]:
+    for window in [(1, 2000), (2, 1), (1, 2), (3, 5), (9, 3), (2000, 2000), (5999, 5)]:
         fresh()
         mine, theirs = ops.read_file(name, *window).to_dict(), stock.read_file(name, *window).to_dict()
         assert mine == theirs, (name, window, mine, theirs)
-        assert executed == [] or name == "/work/missing.txt", (name, executed)
+        # The suggestions for a missing file and the UTF-16 rescue of a
+        # binary file run on the shell, as before.
+        assert executed == [] or name in ("/work/missing.txt", "/work/invalid-utf8.txt"), (name, executed)
     assert ops.read_file_raw(name).to_dict() == stock.read_file_raw(name).to_dict(), name
+
+
+def legacy_window(data, first, count, clamp):
+    """The legacy ReadLines of the bridge (pkg/bridge/grpc/files.go, readLines)
+    over the whole file: lines first to first + count - 1, the body of each
+    cut at clamp bytes and followed by its newline. total_lines counts the
+    newline bytes, so a last line without a newline is not in the total."""
+    parts = data.split(b"\n")
+    lines = [part + b"\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+    window = b""
+    for number, line in enumerate(lines, start=1):
+        if first <= number < first + count:
+            body, newline = (line[:-1], b"\n") if line.endswith(b"\n") else (line, b"")
+            window += body[:clamp] + newline if clamp else body + newline
+    total = data.count(b"\n")
+    return window, {"total_lines": total, "ends_with_newline": data.endswith(b"\n"), "more": total - first >= count}
+
+
+# The plugin computes the line window over a streamed read. The control is the
+# result of the legacy ReadLines for the same file and the same arguments.
+from tools.tool_output_limits import get_max_line_length  # noqa: E402
+clamp = 4 * get_max_line_length() + 1
+assert clamp < 20000, clamp
+for name, data in samples.items():
+    for first, count in WINDOWS:
+        for cut in (clamp, 0):
+            proc = ops._file("lines", "--first", str(first), "--max", str(count), "--max-line-bytes", str(cut), name)
+            window, summary = legacy_window(data, first, count, cut)
+            assert proc.stdout == window, (name, first, count, cut, proc.stdout, window)
+            assert json.loads(proc.stderr) == {**summary, "size": len(data)}, (name, first, count, cut, proc.stderr, summary)
+# One read_file of a text file is a stat, a ranged read of the first 1000
+# bytes, and a streamed read of the whole file for the window.
+fresh()
+ops.read_file("/work/lf.txt")
+assert [(op, fields) for op, _, fields in sandbox.calls] == [
+    ("stat", {"path": "/work/lf.txt"}), ("read", {"path": "/work/lf.txt", "offset": 0, "length": 1000}),
+    ("read", {"path": "/work/lf.txt", "offset": 0, "length": None})], sandbox.calls
 
 # read_file_raw and read_file_bytes: whole content, no shell.
 fresh()
@@ -115,25 +171,78 @@ assert ops.read_file("/work/sub").error
 assert "Cannot read '/': not a regular file" in ops.read_file("/").error, ops.read_file("/").error
 assert ops.read_file_bytes("/work/none").error == "File not found: /work/none"
 
+# The stat report keeps the shape of the legacy one: an absent path and a
+# dangling link do not exist, a directory has size 0, mode and size are those
+# of the file, and a FIFO is other. A link reports its target.
+assert ops._stat("/work/none") == {"exists": False, "type": "", "size": 0, "mode": "0000"}, ops._stat("/work/none")
+directory = ops._stat("/work/sub")
+assert directory["exists"] and directory["type"] == "directory" and directory["size"] == 0, directory
+os.chmod("/work/lf.txt", 0o640)
+assert ops._stat("/work/lf.txt") == {"exists": True, "type": "regular", "size": len(samples["/work/lf.txt"]), "mode": "0640"}, ops._stat("/work/lf.txt")
+os.symlink("/work/lf.txt", "/work/link.txt")
+os.symlink("/work/none-target", "/work/dead.txt")
+assert ops._stat("/work/link.txt") == ops._stat("/work/lf.txt"), (ops._stat("/work/link.txt"), ops._stat("/work/lf.txt"))
+assert ops.read_file("/work/link.txt").to_dict() == ops.read_file("/work/lf.txt").to_dict()
+assert ops._stat("/work/dead.txt") == {"exists": False, "type": "", "size": 0, "mode": "0000"}, ops._stat("/work/dead.txt")
+assert ops.read_file("/work/dead.txt").to_dict() == stock.read_file("/work/dead.txt").to_dict()
+# A write through a link replaces the target and keeps the link.
+assert ops.write_file("/work/link.txt", "via link\n").error is None
+assert os.path.islink("/work/link.txt") and open("/work/lf.txt", "rb").read() == b"via link\n"
+os.mkfifo("/work/pipe")
+assert ops._stat("/work/pipe") == {"exists": True, "type": "other", "size": 0, "mode": "0644"}, ops._stat("/work/pipe")
+fresh()
+assert "not a regular file" in ops.read_file("/work/pipe").error, ops.read_file("/work/pipe").error
+assert [op for op, _, _ in sandbox.calls] == ["stat"], sandbox.calls
+# The guest helper sees /proc and tmpfs. It refuses a file on a virtual mount
+# and reads a file on a tmpfs.
+assert ops._stat("/proc/version") == {"exists": True, "type": "regular", "size": 0, "mode": "0444"}, ops._stat("/proc/version")
+fresh()
+try:
+    ops.read_file("/proc/version")
+except RuntimeError as error:
+    assert str(error) == "aries: backend docker does not support ReadFile in mode virtual-file", error
+else:
+    raise AssertionError("a read of a procfs file did not fail")
+assert [op for op, _, _ in sandbox.calls] == ["stat", "read"], sandbox.calls
+# Each status that is not a file status gives 255 with the text of the bridge.
+assert ops._file("read", "/proc/version", accept=range(256)).returncode == 255, ops._file("read", "/proc/version", accept=range(256))
+from fake_aries_grpc import mount_type  # noqa: E402
+assert mount_type("/dev/shm") == "tmpfs", "the check needs a tmpfs at /dev/shm"
+assert ops.write_file("/dev/shm/c2.txt", "tmpfs\n").error is None
+assert open("/dev/shm/c2.txt", "rb").read() == b"tmpfs\n"
+assert ops.read_file("/dev/shm/c2.txt").to_dict() == stock.read_file("/dev/shm/c2.txt").to_dict()
+# Atomic replacement: a reader of the old file keeps the old bytes, and a
+# failed write leaves the contents of the last good write.
+open("/work/atomic.txt", "wb").write(b"old\n")
+reader = open("/work/atomic.txt", "rb")
+assert ops.write_file("/work/atomic.txt", "new\n").error is None
+assert reader.read() == b"old\n" and open("/work/atomic.txt", "rb").read() == b"new\n"
+assert ops._file("write", "--size", "9", "/work/atomic.txt", data=b"bad", accept=range(256)).returncode == 3
+assert open("/work/atomic.txt", "rb").read() == b"new\n"
+
 # File streams keep exact bytes and send one chunk per bounded message.
 large = bytes(range(256)) * (3 * CHUNK_BYTES // len(bytes(range(256))) + 1)
 fresh()
 assert ops._file("write", "--size", str(len(large)), "/work/large.bin", data=large).returncode == 0
+# One chunk per message of 64 KiB, then the end frame.
+assert sandbox.write_frames == ["header"] + ["chunk"] * -(-len(large) // CHUNK_BYTES) + ["end"], sandbox.write_frames
 assert ops._file("read", "/work/large.bin").stdout == large
 assert ops._file("read", "--max-bytes", str(len(large) // 2), "/work/large.bin").stdout == large[:len(large) // 2]
+# A write that does not match its header changes nothing.
 assert ops._file("write", "--size", str(len(large) + 1), "/work/large.bin", data=large,
                  accept=range(256)).returncode == 3
 assert open("/work/large.bin", "rb").read() == large
 assert ops._file("read", "/work/none", accept=(0, 1)).returncode == 1
 assert ops._file("read", "/work/sub", accept=range(256)).returncode == 5
-sandbox.summaryless = True
+# A read of an empty file with a limit reads nothing.
+assert ops._head("/work/empty.txt", 1000) == b""
+sandbox.headerless = True
 try:
-    ops._file("lines", "--first", "1", "--max", "1", "/work/sub/a.txt")
+    ops._file("read", "/work/sub/a.txt")
 except RuntimeError as error:
-    assert "without a summary" in str(error), error
+    assert "without a header" in str(error), error
 else:
-    raise AssertionError("a line stream without a summary did not fail")
-sandbox.summaryless = False
+    raise AssertionError("a read stream without a header did not fail")
 
 # The ContextVar supplies metadata for command and file calls, not environment variables.
 from tools.approval import _approval_tool_call_id  # noqa: E402
@@ -144,7 +253,7 @@ ops._file("write", "--size", str(len(b"x")), "/work/id.txt", data=b"x")
 env.execute("true")
 env._run_bash("cat", stdin_data="x").wait(10)
 _approval_tool_call_id.reset(token)
-assert {entry[0] for entry in sandbox.calls} >= {"start", "send_input", "close_stdin", "stat", "read", "lines", "write"}, sandbox.calls
+assert {entry[0] for entry in sandbox.calls} >= {"start", "send_input", "close_stdin", "stat", "read", "write"}, sandbox.calls
 assert all(entry[1] == "call_1" for entry in sandbox.calls), sandbox.calls
 fresh()
 ops.read_file("/work/sub/a.txt")
@@ -165,12 +274,16 @@ finally:
 
 # A refused file call raises; absent files keep the read-head semantics.
 assert ops._head("/work/none", len(b"probe")) is None
+# The plugin refuses a relative path before the bridge: the grant services
+# would resolve it against the home of the execution user.
+fresh()
 try:
     ops._file("stat", "relative")
 except RuntimeError as error:
-    assert "path must be absolute" in str(error), error
+    assert str(error) == "aries: path must be absolute", error
 else:
     raise AssertionError("a rejected file call did not raise")
+assert sandbox.calls == [], sandbox.calls
 
 # A gRPC deadline cancels a stalled call and reports the file timeout.
 env.timeout = 1
@@ -415,4 +528,6 @@ handle = missing_env._run_bash("true")
 assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.returncode
 assert "gRPC target is not set" in handle.stdout.read()
 assert sandbox.signals == 0, "the plugin sent a signal"
+# No call of the run reached the legacy Sandbox service.
+assert sandbox.legacy == [], sandbox.legacy
 print("PLUGIN_CHECK_OK")

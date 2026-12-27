@@ -38,8 +38,8 @@ service, not the topology at that earlier revision.
   to the gRPC transport in the Hermes process.
 - **Raw log.** The opt-in, private record of request bytes for one transport
   (`<transport>_raw.log`). It keeps commands, stdin and written content, never
-  output or read content. It is lossless up to 16 MiB per input. A gRPC
-  `WriteFile` above that bound keeps only its byte count and sha256.
+  output or read content. It is lossless up to 16 MiB per input. A legacy
+  gRPC `WriteFile` above that bound keeps only its byte count and sha256.
 
 Relationships:
 
@@ -125,12 +125,14 @@ harness an endpoint with that transport as its protocol
   through evaluation and disappears with sandbox removal. Native cwd-validation
   arguments are mapped to the task root, while shell bodies pass through
   unchanged. See [SSH bridges](../implementation/ssh-bridges.md).
-- **gRPC.** The `aries.sandbox.v1` service has typed calls and no dialect:
-  each `Exec` stream admits one command, carries its input and output, and
-  reports its result. Four independent file procedures serve paths and bytes. The ARIES Hermes plugin
+- **gRPC.** The transport has typed calls and no dialect. The ARIES Hermes plugin
   runs each command through `process.Process/Start`, in the Hermes process. It
-  runs its file calls through the four file procedures. The [additional grant services](../implementation/grpc-bridge.md#grant-services)
-  share the listener and reject unsupported operations before dispatch.
+  runs its stat through `filesystem.Filesystem/Stat`, and its reads and writes
+  through `aries.sandbox.v1.FileTransfer`. The [grant services](../implementation/grpc-bridge.md#grant-services)
+  share one listener and reject unsupported operations before dispatch. The
+  legacy `aries.sandbox.v1.Sandbox` service has one `Exec` stream per command
+  and four file procedures. It stays until its removal and has no caller in
+  Hermes.
   On Docker the grant owns each process attachment. Ending an observer
   does not release that attachment. Release must confirm that the guest
   parent can only drain output and wait for exit. The grant also owns each
@@ -149,21 +151,24 @@ log as `<transport>_raw.log`: `ssh_raw.log` or `grpc_raw.log`. The security
 posture is the same for both: plaintext, no client authentication, and one
 shared run network. The gRPC transport adds no isolation that SSH does not have.
 
-The typed file operations of the gRPC transport use the Docker archive API
-([Docker files](../../pkg/deployment/docker/files.go)), or short shell scripts
-over `kubectl exec` on Kubernetes
-([Kubernetes files](../../pkg/deployment/kubernetes/files.go)). A write acts as
-the user of the agent's shell: the sandbox's exec user, or the image `USER`
-when no exec user is set. That user creates the missing parents, passes the
-access check, and renames a temporary file into place. New files and parents
-get that user as owner. Thus a typed write reaches only what the agent's own
-shell can write, as on SSH.
+The typed file calls of the gRPC transport act in the sandbox through the
+[guest helper](../implementation/grpc-bridge.md#guest-helper). They act as
+the user of the agent's shell. That user is the sandbox's exec user, or the
+image `USER` when no exec user is set. That user creates the missing parents
+and renames a staged file
+into place. New files and parents get that user as owner. Thus a typed write
+reaches only what the agent's own shell can write, as on SSH. A typed read
+reaches what that user can read. So the typed calls and the shell see the same
+files, except a file on a virtual mount.
 
-Typed reads (stat and read) act as the Docker daemon, that is as root, or on
-Kubernetes as the container user, which is root on every current benchmark
-image. A file read can thus see files that the agent's own shell cannot read.
-This weakness is lower: a read changes nothing in the sandbox, and verifier
-material arrives only after revocation.
+The legacy `Sandbox` file procedures are different. Their writes use the Docker
+archive API ([Docker files](../../pkg/deployment/docker/files.go)), or short
+shell scripts over `kubectl exec` on Kubernetes
+([Kubernetes files](../../pkg/deployment/kubernetes/files.go)). Their reads
+act as the Docker daemon, that is as root, or on Kubernetes as the image user.
+A legacy read can thus see files that the agent's own shell cannot read. This
+weakness is lower: a read changes nothing in the sandbox, and verifier
+material arrives only after revocation. No harness calls these procedures.
 
 ## Lifecycle, cancellation, and failure
 

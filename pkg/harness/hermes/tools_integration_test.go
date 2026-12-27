@@ -23,6 +23,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/config"
 	"github.com/hyscale-lab/aries/pkg/core"
 	dockerdeployment "github.com/hyscale-lab/aries/pkg/deployment/docker"
+	"github.com/hyscale-lab/aries/pkg/runner"
 	tasksandbox "github.com/hyscale-lab/aries/pkg/sandbox"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -92,17 +93,21 @@ const (
 // direct read, so Hermes's read dedup does not answer it from memory.
 const probeToolCallID = "call_probe_read"
 
-// syncPrefixes are the commands Hermes's FileSyncManager sends to a remote
-// backend (tools/environments/file_sync.py, ssh.py). The gRPC backend builds
-// no FileSyncManager, so none of them may reach the bridge.
-var syncPrefixes = []string{"mkdir -p ", "rm -f ", "tar ", "scp"}
+// toolsHarness is the harness of the tools tests: the ARIES Hermes image with
+// the plugin and the seam, a Docker sandbox, and the managed bridge between
+// them.
+type toolsHarness struct {
+	manager  *Manager
+	sandbox  runner.Sandbox
+	bridge   runner.ToolBridge
+	endpoint core.ToolEndpoint
+}
 
-// On the gRPC route file tools go through the typed procedures end to end:
-// plugin, client, bridge and the Docker sandbox's file access.
-func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
+// startToolsHarness starts the harness, the sandbox and the bridge of a tools
+// test. The test owns ctx and the cleanup that the parts register.
+func startToolsHarness(ctx context.Context, t *testing.T, runID string) toolsHarness {
+	t.Helper()
 	requireDockerImage(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
 	versions, err := config.LoadVersions(filepath.Join("..", "..", "..", "configs", "versions.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +115,6 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 	if err := dockerdeployment.PullImages(ctx, "", []string{toolSandboxImage}); err != nil {
 		t.Fatal(err)
 	}
-	const runID, taskID = "hermes-tools-integration", "tool-task"
 	output := t.TempDir()
 	provider, err := dockerdeployment.New(dockerdeployment.Options{})
 	if err != nil {
@@ -128,7 +132,7 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		}
 	})
 	service := startBridgeService(ctx, t, versions.Bridge.Image, "hermes-grpc", runID, runEnvironment.NetworkName(), output)
-	live, err := sandboxes.Start(ctx, core.SandboxRequest{RunID: runID, TaskID: taskID, Environment: core.Environment{Image: toolSandboxImage, Workdir: "/work", MemoryMB: 128}})
+	live, err := sandboxes.Start(ctx, core.SandboxRequest{RunID: runID, TaskID: "tool-task", Environment: core.Environment{Image: toolSandboxImage, Workdir: "/work", MemoryMB: 128}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,11 +156,10 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		defer done()
 		_ = session.Stop(cleanup)
 	})
-
 	manager := integrationManager(t, output)
 	manager.runtime.Options.Image = preparedImage(t, integrationImage)
 	if err := manager.Start(ctx, core.HarnessRequest{
-		RunID: runID, TaskID: taskID, Endpoint: endpoint,
+		RunID: runID, TaskID: "tool-task", Endpoint: endpoint,
 		Connectivity: live.(interface {
 			Connectivity() core.HarnessConnectivity
 		}).Connectivity(),
@@ -164,9 +167,18 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("start Hermes: %v", err)
 	}
+	return toolsHarness{manager: manager, sandbox: live, bridge: session, endpoint: endpoint}
+}
+
+// On the gRPC route file tools go through the typed procedures end to end:
+// plugin, client, bridge and the Docker sandbox's file access.
+func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	harness := startToolsHarness(ctx, t, "hermes-tools-integration")
 	// The image carries the seam; the probe runs as the unprivileged user,
 	// with the container's own environment.
-	result, err := manager.runtime.Options.Deployment.Exec(ctx, manager.active.ID, core.Command{
+	result, err := harness.manager.runtime.Options.Deployment.Exec(ctx, harness.manager.active.ID, core.Command{
 		Path: "python3", Args: []string{"-c", toolProbe, largeFilePath, fmt.Sprint(largeFileBytes)}, Dir: "/opt/hermes", User: "10000:10000", OutputLimitBytes: maxDockerOutput,
 	})
 	text := result.Stdout + result.Stderr
@@ -210,7 +222,7 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		t.Fatalf("the large file read back differs from the written one:\n%s", text)
 	}
 	// The sandbox copy, checked past the bridge.
-	sum, err := live.Exec(ctx, core.Command{Path: "/usr/bin/sha256sum", Args: []string{largeFilePath}})
+	sum, err := harness.sandbox.Exec(ctx, core.Command{Path: "/usr/bin/sha256sum", Args: []string{largeFilePath}})
 	if err != nil || sum.ExitCode != 0 || !strings.HasPrefix(sum.Stdout, largeSHA+" ") {
 		t.Fatalf("sandbox sha256sum %v (exit %d): %q, want %s", err, sum.ExitCode, sum.Stdout+sum.Stderr, largeSHA)
 	}
@@ -241,30 +253,25 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 
 	// Revocation order as the Runner: harness first, then the bridge, which
 	// finalizes and collects the audit.
-	if err := manager.Stop(ctx); err != nil {
+	if err := harness.manager.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.Stop(ctx); err != nil {
+	if err := harness.bridge.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	log, err := os.ReadFile(endpoint.LogPaths[0])
+	log, err := os.ReadFile(harness.endpoint.LogPaths[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen, largeRecords := map[string]bool{}, map[string]int{}
+	seen := map[string]bool{}
 	for _, line := range bytes.Split(bytes.TrimSpace(log), []byte("\n")) {
 		var record struct {
 			OperationClass string `json:"operation_class"`
-			Path           string `json:"path"`
 			Command        string `json:"command"`
 			Status         string `json:"status"`
-			FirstLine      int64  `json:"first_line"`
 			ToolCallID     string `json:"tool_call_id"`
 			Stdin          string `json:"stdin"`
 			StdinEncoding  string `json:"stdin_encoding"`
-			StdinBytes     int64  `json:"stdin_bytes"`
-			StdoutBytes    int64  `json:"stdout_bytes"`
-			SHA256         string `json:"sha256"`
 		}
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatalf("decode record: %v\n%s", err, line)
@@ -272,36 +279,23 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		if record.Status == "rejected" {
 			t.Fatalf("the bridge rejected a call: %s", line)
 		}
+		// The plugin makes no call of the legacy Sandbox service. Its classes
+		// are the lowercase words; a grant service records the name of its
+		// method.
+		switch record.OperationClass {
+		case "exec", "stat", "read", "write":
+			t.Fatalf("a Hermes call used the legacy %s: %s", record.OperationClass, line)
+		case "Start", "ProcessExit", "SendInput", "CloseStdin", "Stat", "ReadFile", "WriteFiles":
+		default:
+			t.Fatalf("unexpected operation class: %s", line)
+		}
 		// Only the dispatched read_file runs inside a Hermes tool call, so it
 		// alone gives its sandbox calls an id, and all of them share it.
 		if record.ToolCallID != "" {
-			if record.ToolCallID != probeToolCallID || record.Path != "/work/e2e/note.txt" {
+			if record.ToolCallID != probeToolCallID {
 				t.Fatalf("a sandbox call has a wrong tool call id: %s", line)
 			}
 			seen["dispatched "+record.OperationClass] = true
-		}
-		for _, prefix := range syncPrefixes {
-			if strings.HasPrefix(record.Command, prefix) {
-				t.Fatalf("a Hermes file-sync payload reached the bridge: %s", line)
-			}
-		}
-		if strings.Contains(record.Command, ".hermes/") || strings.Contains(record.Path, ".hermes/") {
-			t.Fatalf("a Hermes home path reached the bridge: %s", line)
-		}
-		// Input past the retained bound keeps only its size and digest.
-		if record.Path == largeFilePath && record.Status == "completed" && record.SHA256 == largeSHA {
-			switch {
-			case record.OperationClass == "write" && record.StdinBytes == largeFileBytes && record.StdinEncoding == "size-omitted":
-				largeRecords["write"]++
-			case record.OperationClass == "read" && record.StdoutBytes == largeFileBytes:
-				largeRecords["read"]++
-			}
-		}
-		if record.OperationClass == "exec" {
-			t.Fatalf("a Hermes command used the legacy Exec: %s", line)
-		}
-		if record.OperationClass == "SendSignal" {
-			t.Fatalf("the plugin sent a signal: %s", line)
 		}
 		// A command leaves a Start record and, after its exit, a ProcessExit
 		// record. They hold no command text. A SendInput record counts the
@@ -313,23 +307,125 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 				t.Fatalf("the %s record holds request content: %s", record.OperationClass, line)
 			}
 			seen[strings.ToLower(record.OperationClass)] = true
-		// Only a line read records a window, so first_line tells it from a
-		// whole read.
-		case record.Path == "/work/e2e/note.txt" && record.OperationClass == "read" && record.FirstLine > 0:
-			seen["line read"] = true
-		case record.Path == "/work/e2e/note.txt":
+		case record.OperationClass == "Stat", record.OperationClass == "ReadFile", record.OperationClass == "WriteFiles":
 			seen[record.OperationClass] = true
-		case record.Path == "/" && record.OperationClass == "stat" && record.Status == "completed":
-			seen["root stat"] = true
 		}
 	}
-	for _, want := range []string{"start", "processexit", "sendinput", "closestdin", "write", "line read", "root stat", "dispatched stat", "dispatched read"} {
+	for _, want := range []string{"start", "processexit", "sendinput", "closestdin", "Stat", "ReadFile", "WriteFiles", "dispatched Stat", "dispatched ReadFile"} {
 		if !seen[want] {
 			t.Fatalf("no %s record in tool-calls.jsonl:\n%s", want, log)
 		}
 	}
-	if largeRecords["write"] != 1 || largeRecords["read"] != 1 {
-		t.Fatalf("want one large write and one large read record, got %v:\n%s", largeRecords, log)
+}
+
+// windowRoot holds the fixtures of the line window comparison in the sandbox.
+const windowRoot = "/work/c2"
+
+// windowFixtures writes one file for each case of the line window, a file of
+// lines that straddle the chunks of 64 KiB, a file with a line of three
+// chunks, and two files of lines for the cost of the window.
+const windowFixtures = `mkdir -p /work/c2 && cd /work/c2
+printf 'one\ntwo\nthree\n' > lf.txt
+printf 'one\ntwo\nthree' > nolf.txt
+printf 'a\n\n\n' > blank-tail.txt
+printf '\n\n' > blank.txt
+: > empty.txt
+printf 'a\r\nb\r\n' > crlf.txt
+printf 'a\r\nb\nc\r\n' > mixed.txt
+printf 'a\rb\rc\n' > cr.txt
+printf 'a\rb\n' > cr-lf.txt
+printf '\357\273\277head\nbody\n' > bom.txt
+printf 'h\303\251llo w\303\266rld \303\274n\303\257code\nsecond \342\234\223\n' > utf8.txt
+{ head -c 20000 /dev/zero | tr '\0' y; printf '\nend\n'; } > huge-line.txt
+{ head -c $((3 * 65536)) /dev/zero | tr '\0' y; printf '\nend\n'; } > long-chunk.txt
+yes '0123456789' | head -n 6000 > many.txt
+awk 'BEGIN { for (i = 0; i < 6000; i++) { s = ""; for (j = 0; j < i % 97; j++) s = s "x"; print i s } }' > straddle.txt
+yes '0123456789' | head -c $((1 << 20)) > one-mib.txt
+yes '0123456789' | head -c $((64 << 20)) > 64-mib.txt
+`
+
+// TestPluginLineWindowEqualsLegacyReadLinesOnDocker is the control of the
+// line window: the legacy ReadLines and the window of the plugin run on the
+// real bridge for the same files and the same arguments, and must be equal.
+// The same run measures the cost of the window and the cancel of a read that
+// a deadline ends.
+func TestPluginLineWindowEqualsLegacyReadLinesOnDocker(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	harness := startToolsHarness(ctx, t, "hermes-window-integration")
+	if result, err := harness.sandbox.Exec(ctx, core.Command{Path: "/bin/sh", Args: []string{"-ec", windowFixtures}}); err != nil || result.ExitCode != 0 {
+		t.Fatalf("window fixtures: %v (exit %d)\n%s", err, result.ExitCode, result.Stdout+result.Stderr)
+	}
+	script, err := os.ReadFile(filepath.Join("testdata", "window_compare.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := harness.manager.runtime.Options.Deployment.Exec(ctx, harness.manager.active.ID, core.Command{
+		Path: "python3", Args: []string{"-c", string(script), windowRoot}, Dir: "/opt/hermes", User: "10000:10000", OutputLimitBytes: maxDockerOutput,
+	})
+	text := result.Stdout + result.Stderr
+	t.Logf("window comparison:\n%s", text)
+	if err != nil || result.ExitCode != 0 || !strings.Contains(text, "WINDOW_COMPARE_OK\n") {
+		t.Fatalf("window comparison: %v (exit %d)\n%s", err, result.ExitCode, text)
+	}
+	if strings.Contains(text, "\nDIFF ") {
+		t.Fatalf("a window differs from the legacy ReadLines:\n%s", text)
+	}
+	equal, total, legacyCalls := 0, 0, 0
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.HasPrefix(line, "WINDOWS "):
+			if _, err := fmt.Sscanf(line, "WINDOWS %d of %d equal", &equal, &total); err != nil || equal != total {
+				t.Fatalf("the windows are not all equal: %q (%v)", line, err)
+			}
+		case strings.HasPrefix(line, "LEGACY_CALLS "):
+			if _, err := fmt.Sscanf(line, "LEGACY_CALLS %d", &legacyCalls); err != nil {
+				t.Fatal(line)
+			}
+		}
+	}
+	deadlineEndedCall := strings.Contains(text, "\nDEADLINE aries: file read timed out after 0.1s\n")
+	if err := harness.manager.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.bridge.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(harness.endpoint.LogPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The legacy service got the ReadLines of the control and nothing else.
+	// The read of the deadline case is the one canceled grant call.
+	readLines, canceled := 0, 0
+	for _, line := range bytes.Split(bytes.TrimSpace(log), []byte("\n")) {
+		var record struct {
+			OperationClass string `json:"operation_class"`
+			Status         string `json:"status"`
+			FirstLine      int64  `json:"first_line"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatalf("decode record: %v\n%s", err, line)
+		}
+		switch record.OperationClass {
+		case "read":
+			if record.FirstLine == 0 {
+				t.Fatalf("a legacy read that is not a ReadLines: %s", line)
+			}
+			readLines++
+		case "exec", "stat", "write":
+			t.Fatalf("a call used the legacy %s: %s", record.OperationClass, line)
+		case "ReadFile":
+			if record.Status == "canceled" {
+				canceled++
+			}
+		}
+	}
+	if readLines != legacyCalls {
+		t.Fatalf("the audit holds %d legacy ReadLines for %d calls of the control", readLines, legacyCalls)
+	}
+	if !deadlineEndedCall || canceled != 1 {
+		t.Fatalf("the read of the deadline case: ended by the deadline %t, canceled ReadFile records %d\n%s", deadlineEndedCall, canceled, log)
 	}
 }
 

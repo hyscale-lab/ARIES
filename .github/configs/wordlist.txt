@@ -233,6 +233,8 @@ cidr
 cidrs
 kubeadm
 setsid
+setgid
+setuid
 kubelet's
 namespace
 namespaces
