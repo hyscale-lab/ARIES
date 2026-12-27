@@ -66,7 +66,7 @@ func TestARIESHermesImageCarriesThePluginGRPCIOAndTheSeam(t *testing.T) {
 	plugin := "/opt/hermes/plugins/aries"
 	script := `set -e
 /opt/hermes/.venv/bin/python -c 'import grpc; print("GRPCIO", grpc.__version__)'
-for path in ` + plugin + ` ` + plugin + `/plugin.yaml ` + plugin + `/__init__.py ` + plugin + `/sandbox_pb2.py ` + plugin + `/sandbox_pb2_grpc.py ` + plugin + `/process_pb2.py ` + plugin + `/process_pb2_grpc.py; do
+for path in ` + plugin + ` ` + plugin + `/plugin.yaml ` + plugin + `/__init__.py ` + plugin + `/sandbox_pb2.py ` + plugin + `/sandbox_pb2_grpc.py ` + plugin + `/process_pb2.py ` + plugin + `/process_pb2_grpc.py ` + plugin + `/filesystem_pb2.py ` + plugin + `/filesystem_pb2_grpc.py ` + plugin + `/transfer_pb2.py ` + plugin + `/transfer_pb2_grpc.py; do
   test -r "$path" || { echo "NOT_READABLE $path"; exit 1; }
   if test -w "$path"; then echo "WRITABLE $path"; exit 1; fi
 done
@@ -76,6 +76,10 @@ cmp ` + plugin + `/sandbox_pb2.py /context/sandbox_pb2.py
 cmp ` + plugin + `/sandbox_pb2_grpc.py /context/sandbox_pb2_grpc.py
 cmp ` + plugin + `/process_pb2.py /context/process_pb2.py
 cmp ` + plugin + `/process_pb2_grpc.py /context/process_pb2_grpc.py
+cmp ` + plugin + `/filesystem_pb2.py /context/filesystem_pb2.py
+cmp ` + plugin + `/filesystem_pb2_grpc.py /context/filesystem_pb2_grpc.py
+cmp ` + plugin + `/transfer_pb2.py /context/transfer_pb2.py
+cmp ` + plugin + `/transfer_pb2_grpc.py /context/transfer_pb2_grpc.py
 grep -q "def get_file_operations(self):" /opt/hermes/tools/environments/base.py
 grep -q "terminal_env.get_file_operations() or ShellFileOperations(terminal_env)" /opt/hermes/tools/file_tools.py
 echo IMAGE_CHECK_OK
@@ -92,19 +96,24 @@ echo IMAGE_CHECK_OK
 }
 
 // The venv imports the bundled plugin as a package. The generated stubs of
-// the legacy service and of the process service must pass their grpcio and
-// protobuf runtime checks there.
+// the legacy service, of the process service, of the filesystem service and
+// of the transfer service must pass their grpcio and protobuf runtime checks
+// there.
 func TestARIESHermesImageImportsGeneratedStubs(t *testing.T) {
 	requireDockerImage(t)
 	image := preparedImage(t, integrationImage)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	const script = `cd /opt/hermes && /opt/hermes/.venv/bin/python -c '
-from plugins.aries import process_pb2, process_pb2_grpc, sandbox_pb2, sandbox_pb2_grpc
-print("STUB_IMPORT_OK", sandbox_pb2.DESCRIPTOR.name, process_pb2.DESCRIPTOR.name)
+from plugins.aries import (
+    filesystem_pb2, filesystem_pb2_grpc, process_pb2, process_pb2_grpc,
+    sandbox_pb2, sandbox_pb2_grpc, transfer_pb2, transfer_pb2_grpc,
+)
+print("STUB_IMPORT_OK", sandbox_pb2.DESCRIPTOR.name, process_pb2.DESCRIPTOR.name,
+      filesystem_pb2.DESCRIPTOR.name, transfer_pb2.DESCRIPTOR.name)
 '`
 	status, output := runScriptInImage(ctx, t, image, fmt.Sprintf("%d:%d", runtimeUID, runtimeGID), script, nil, nil)
-	if status != 0 || !strings.Contains(output, "STUB_IMPORT_OK sandbox.proto process.proto\n") {
+	if status != 0 || !strings.Contains(output, "STUB_IMPORT_OK sandbox.proto process.proto filesystem/filesystem.proto transfer/transfer.proto\n") {
 		t.Fatalf("stub import exit %d:\n%s", status, output)
 	}
 }

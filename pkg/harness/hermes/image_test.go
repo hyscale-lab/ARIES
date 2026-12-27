@@ -91,13 +91,17 @@ func TestImageTagCoversTheRecipeAndEveryContextFile(t *testing.T) {
 func TestImageContextHoldsThePluginAndTheSeam(t *testing.T) {
 	files := ImageContext()
 	want := map[string]string{
-		"plugin/plugin.yaml":         "plugin/plugin.yaml",
-		"plugin/__init__.py":         "plugin/__init__.py",
-		"plugin/sandbox_pb2.py":      "plugin/sandbox_pb2.py",
-		"plugin/sandbox_pb2_grpc.py": "plugin/sandbox_pb2_grpc.py",
-		"plugin/process_pb2.py":      "plugin/process_pb2.py",
-		"plugin/process_pb2_grpc.py": "plugin/process_pb2_grpc.py",
-		"seam.py":                    "seam.py",
+		"plugin/plugin.yaml":            "plugin/plugin.yaml",
+		"plugin/__init__.py":            "plugin/__init__.py",
+		"plugin/sandbox_pb2.py":         "plugin/sandbox_pb2.py",
+		"plugin/sandbox_pb2_grpc.py":    "plugin/sandbox_pb2_grpc.py",
+		"plugin/process_pb2.py":         "plugin/process_pb2.py",
+		"plugin/process_pb2_grpc.py":    "plugin/process_pb2_grpc.py",
+		"plugin/filesystem_pb2.py":      "plugin/filesystem_pb2.py",
+		"plugin/filesystem_pb2_grpc.py": "plugin/filesystem_pb2_grpc.py",
+		"plugin/transfer_pb2.py":        "plugin/transfer_pb2.py",
+		"plugin/transfer_pb2_grpc.py":   "plugin/transfer_pb2_grpc.py",
+		"seam.py":                       "seam.py",
 	}
 	if len(files) != len(want) {
 		t.Fatalf("context entries = %v", slices.Sorted(maps.Keys(files)))

@@ -74,6 +74,14 @@ var (
 	pluginProcessPB []byte
 	//go:embed plugin/process_pb2_grpc.py
 	pluginProcessGRPC []byte
+	//go:embed plugin/filesystem_pb2.py
+	pluginFilesystemPB []byte
+	//go:embed plugin/filesystem_pb2_grpc.py
+	pluginFilesystemGRPC []byte
+	//go:embed plugin/transfer_pb2.py
+	pluginTransferPB []byte
+	//go:embed plugin/transfer_pb2_grpc.py
+	pluginTransferGRPC []byte
 	//go:embed seam.py
 	seamScript []byte
 )
