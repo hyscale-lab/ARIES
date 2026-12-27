@@ -155,15 +155,12 @@ run directory private and do not publish this artifact without review.
 
 `bridge/grpc_raw.log` has the same opt-in, mode, escapes, and privacy rules.
 Its records are between `--- ARIES GRPC CALL BEGIN ---` and
-`--- ARIES GRPC CALL END ---`. For a call of the legacy `Sandbox` service,
-they keep the `Exec` script and stdin. They keep the `WriteFile` content, but
-only the path, byte count, and digest of a read. A legacy `Exec` with stdin
-above 16 MiB is refused. A legacy `WriteFile` above 16 MiB runs, but its
-record keeps only the byte count and sha256. The commands and the file calls
-of Hermes run through the grant services. They leave no script, no input, no
-path and no content in this log. They leave no path, byte count or digest in
-`tool-calls.jsonl`. See
-[gRPC evidence](implementation/grpc-bridge.md#evidence) for its fields.
+`--- ARIES GRPC CALL END ---`. Each record holds the identity and label
+fields of one call: `sequence`, `sandbox_id`, `timestamp`, `operation_class`,
+`status`, `run_id`, `task_id`, and `container_id`. The gRPC grant services
+record no request content. So this log holds no script, no input, no path, no
+file byte count and no content. See
+[gRPC evidence](implementation/grpc-bridge.md#evidence) for the fields.
 
 `bridge/tool-calls.jsonl` remains valid line-delimited JSON. Printable Unicode
 and HTML characters such as `&&`, `<`, and `>` appear literally, while quotes,
@@ -177,15 +174,13 @@ input record. If the cut splits a multibyte character, only that partial
 character is left out of the readable `tool-calls.jsonl` text.
 Structured lifecycle logs and tool-call records continue to
 omit environment values and stdout/stderr bodies for both transports.
-Legacy gRPC records also have `sha256` and `truncated`. They also have the
-read window fields `max_bytes`, `first_line`, `max_lines`, `max_line_bytes`,
-and `total_lines`. They keep written file content as `stdin`; see
+A gRPC grant record keeps no request content. It has no path, no file byte
+count, no digest, no read window and no content. See
 [gRPC evidence](implementation/grpc-bridge.md#evidence). The `operation_class`
-values differ by transport: the gRPC `Sandbox` service uses the
-[E2B operation classes](implementation/grpc-bridge.md#e2b-operation-classes)
-`exec`, `stat`, `read`, and `write` (a label, not E2B compatibility).
-The other gRPC tool services, also the commands and the file calls of Hermes,
-record the RPC name. `Start` and `Connect`
+values differ by transport. Each gRPC record names its RPC method. The
+commands and the file calls of Hermes use the grant services. Their records
+are `Start`, `Stat`, `ReadFile`, `WriteFiles`, and such.
+`Start` and `Connect`
 record each observation separately. `ProcessExit` records the actual guest
 exit, with `pid` and byte counts, only when the bridge observes it. SSH
 keeps the classes of its dialect. Only gRPC

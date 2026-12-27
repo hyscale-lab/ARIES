@@ -135,8 +135,7 @@ One run at commit `d4dec621` executed the Kubernetes guest path on a live cluste
 12 phases of 12; see [Tests](implementation/grpc-bridge.md#tests). Harness tool traffic uses
 SSH. The commands of Hermes use `process.Process`. The stat of Hermes uses
 `filesystem.Filesystem`, and its reads and writes use
-`aries.sandbox.v1.FileTransfer`. The legacy `Sandbox` service has no caller
-in Hermes. The separate control API
+`aries.sandbox.v1.FileTransfer`. The separate control API
 registers, looks up and releases borrowed sandbox access.
 
 See the [deployment contract](design/deployment.md),

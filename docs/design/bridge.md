@@ -26,20 +26,19 @@ service, not the topology at that earlier revision.
   exec, a stat, a read or a write. One tool call gives one or more sandbox
   calls.
 - **Tool-call record.** One structured line of `tool-calls.jsonl` per sandbox
-  call. A gRPC record also has an _E2B operation class_.
-- **E2B operation class.** The operation class of a `Sandbox` tool-call record:
-  `exec`, `stat`, `read` or `write`. Each one maps to one E2B envd call. It is
-  a label, not E2B wire or log compatibility. _Avoid_: E2B-compatible log.
+  call. A gRPC record names the method of the grant service that served the
+  call as its operation class.
 - **ARIES Hermes image.** The Hermes image that ARIES builds from the pinned
   upstream image. It adds `hermes-otel`, the ARIES Hermes plugin, the Hermes
   seam patch, and the gRPC Python runtime. One image serves both Hermes
   transports.
 - **ARIES Hermes plugin.** The Hermes terminal backend that carries tool calls
   to the gRPC transport in the Hermes process.
-- **Raw log.** The opt-in, private record of request bytes for one transport
-  (`<transport>_raw.log`). It keeps commands, stdin and written content, never
-  output or read content. It is lossless up to 16 MiB per input. A legacy
-  gRPC `WriteFile` above that bound keeps only its byte count and sha256.
+- **Raw log.** The opt-in, private record of one transport
+  (`<transport>_raw.log`). The SSH log keeps request bytes: commands, stdin
+  and written content, never output or read content. It is lossless up to
+  16 MiB per input. The gRPC log holds the identity and label fields of each
+  call, and no request bytes.
 
 Relationships:
 
@@ -129,10 +128,7 @@ harness an endpoint with that transport as its protocol
   runs each command through `process.Process/Start`, in the Hermes process. It
   runs its stat through `filesystem.Filesystem/Stat`, and its reads and writes
   through `aries.sandbox.v1.FileTransfer`. The [grant services](../implementation/grpc-bridge.md#grant-services)
-  share one listener and reject unsupported operations before dispatch. The
-  legacy `aries.sandbox.v1.Sandbox` service has one `Exec` stream per command
-  and four file procedures. It stays until its removal and has no caller in
-  Hermes.
+  share one listener and reject unsupported operations before dispatch.
   On Docker the grant owns each process attachment. Ending an observer
   does not release that attachment. Release must confirm that the guest
   parent can only drain output and wait for exit. The grant also owns each
@@ -160,15 +156,6 @@ into place. New files and parents get that user as owner. Thus a typed write
 reaches only what the agent's own shell can write, as on SSH. A typed read
 reaches what that user can read. So the typed calls and the shell see the same
 files, except a file on a virtual mount.
-
-The legacy `Sandbox` file procedures are different. Their writes use the Docker
-archive API ([Docker files](../../pkg/deployment/docker/files.go)), or short
-shell scripts over `kubectl exec` on Kubernetes
-([Kubernetes files](../../pkg/deployment/kubernetes/files.go)). Their reads
-act as the Docker daemon, that is as root, or on Kubernetes as the image user.
-A legacy read can thus see files that the agent's own shell cannot read. This
-weakness is lower: a read changes nothing in the sandbox, and verifier
-material arrives only after revocation. No harness calls these procedures.
 
 ## Lifecycle, cancellation, and failure
 

@@ -251,7 +251,7 @@ The ARIES Hermes image contains these files for both Hermes transports:
 | --- | --- |
 | `/opt/hermes/plugins/aries/plugin.yaml` | Bundled plugin manifest |
 | `/opt/hermes/plugins/aries/__init__.py` | In-process gRPC client |
-| `/opt/hermes/plugins/aries/sandbox_pb2.py`, `sandbox_pb2_grpc.py`, `process_pb2.py`, `process_pb2_grpc.py`, `filesystem_pb2.py`, `filesystem_pb2_grpc.py`, `transfer_pb2.py` and `transfer_pb2_grpc.py` | Generated Python gRPC bindings of `Sandbox` (legacy; the plugin does not import them), `Process`, `Filesystem` and `FileTransfer` |
+| `/opt/hermes/plugins/aries/process_pb2.py`, `process_pb2_grpc.py`, `filesystem_pb2.py`, `filesystem_pb2_grpc.py`, `transfer_pb2.py` and `transfer_pb2_grpc.py` | Generated Python gRPC bindings of `Process`, `Filesystem` and `FileTransfer` |
 | `/opt/hermes/plugins/hermes_otel/` | Bundled telemetry plugin |
 
 The image also has pinned `grpcio` in `/opt/hermes/.venv` and the seam patch

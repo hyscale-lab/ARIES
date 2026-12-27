@@ -219,10 +219,10 @@ With BusyBox, `test -w` says that root can write to a read-only filesystem.
 The upload then gets exit 73, and the bound of the candidate ends a kubectl
 that does not return.
 
-The helper runs as the execution user of the grant, as a legacy command does:
-through `setpriv` for a user other than `0:0`, and as the image user for `0:0`
-and for an empty user. The image user places the file with mode `0555`, so
-the execution user can run it.
+The helper runs as the execution user of the grant, as each command does. The
+backend sets the user through `setpriv` for a user other than `0:0`. For `0:0`
+and for an empty user, the helper is the image user. The image user places the
+file with mode `0555`, so the execution user can run it.
 
 The grant services return `UNSUPPORTED` with mode `guest-placement` in two
 cases, and the operation of the call does not run:
