@@ -253,14 +253,25 @@ chown 33:33 /work/c2 /work/c2/target.txt`)
 		t.Fatalf("the grant write into a root-only directory: %v", err)
 	}
 
-	// A new file gets 0644 from the legacy write and the mode of the
-	// temporary file, 0600, from the grant write.
+	// A new file gets 0644 from both writes. A file with its setuid bit
+	// keeps its mode from both writes.
 	if _, err := writeFile(legacy, "/work/c2/new-legacy.txt", 1, []byte("a")); err != nil {
 		t.Fatal(err)
 	}
 	sendBatch(t, ctx, transfer, codes.OK, header("/work/c2/new-grant.txt", 1), chunk("b"), endFile())
-	if modes := exec("0:0", "stat -c %a /work/c2/new-legacy.txt /work/c2/new-grant.txt"); modes != "644\n600" {
+	if modes := exec("0:0", "stat -c %a /work/c2/new-legacy.txt /work/c2/new-grant.txt"); modes != "644\n644" {
 		t.Fatalf("the mode of a new file: %q", modes)
+	}
+	exec("0:0", "chmod 4640 /work/c2/target.txt")
+	if reply, err := writeFile(legacy, "/work/c2/link", 4, []byte("one\n")); err != nil || reply.GetCreated() {
+		t.Fatalf("the legacy write through a link: %v %v", reply, err)
+	}
+	if mode := exec("0:0", "stat -c %a /work/c2/target.txt"); mode != "4640" {
+		t.Fatalf("the legacy write lost the setuid bit: %q", mode)
+	}
+	sendBatch(t, ctx, transfer, codes.OK, header("/work/c2/link", 4), chunk("two\n"), endFile())
+	if mode := exec("0:0", "stat -c %a /work/c2/target.txt"); mode != "4640" {
+		t.Fatalf("the grant write lost the setuid bit: %q", mode)
 	}
 	// A grant write that ends before its declared size changes nothing.
 	sendBatch(t, ctx, transfer, codes.InvalidArgument, header("/work/c2/old.txt", 9), chunk("bad"), endFile())

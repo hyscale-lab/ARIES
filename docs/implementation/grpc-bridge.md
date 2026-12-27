@@ -398,15 +398,18 @@ filesystem. A directory is not a regular file (`FAILED_PRECONDITION`).
   per file. Zero bytes need no chunk. An empty batch is `INVALID_ARGUMENT`.
   Each end frame publishes one file. Half-close the request stream after the
   last end frame. The reply holds the entries in request order. The helper
-  creates parents, follows an existing link to its regular target and
-  preserves permission bits. A dangling destination link is
+  creates parents and follows an existing link to its regular target. A
+  replaced file keeps its mode, the setuid, setgid and sticky bits included,
+  and a new file gets `0644`. A dangling destination link is
   `FAILED_PRECONDITION`. Each file replaces the full metadata map. The helper
   rejects aliases of earlier destinations, including links to the old and new
   files.
 - `Compose` copies regular sources in order, including repeated sources.
   It rejects aliases to the destination and does not copy source metadata.
   Only after publication does it try to remove the source entries.
-  A removal failure does not undo publication.
+  A removal failure does not undo publication. The destination of `Compose`
+  follows the mode rule of `WriteFiles`. A destination that exists keeps its
+  full mode. A new destination gets `0644`.
 
 The helper stages each file beside its destination and publishes it by
 rename. Open descriptors and hard links keep the old bytes. Cancellation
@@ -963,10 +966,6 @@ message is at most 64 MiB.
   moves in 64 KiB chunks. A `WriteFiles` of 64 MiB by Hermes takes 2.4 s to
   4.1 s on Docker. The load of the host sets the time. A record of a grant
   service retains no content at any size; see [Evidence](#evidence).
-- **Different: the mode of a written file.** An existing file keeps its
-  permission bits. The legacy write also kept the setuid, setgid and sticky
-  bits; `WriteFiles` does not keep them. A new file gets the mode of the
-  temporary file of the helper, `0600`. The legacy write gave `0644`.
 - **Different: a dangling link as destination.** `WriteFiles` gives
   `FAILED_PRECONDITION`. The legacy write created a file at the target of the
   link. A link to a regular file is replaced at its target on both paths.
@@ -1391,7 +1390,10 @@ local fixture. They prove message exchanges, not sandbox behavior.
   and the three transfers refuse with `guest-placement`, and the release is
   confirmed.
 - The [transfer tests](../../pkg/bridge/grpc/transfer_integration_test.go)
-  cover transfers and a failed stage removal.
+  cover transfers and a failed stage removal. They also show the mode rule on
+  the real helper. A new file has `0644`. A replaced file keeps `0640`, and
+  one with its setuid bit keeps `4640`. The destination of `Compose` follows
+  the same rule on the real helper.
 - [`TestStageGuestNamesOnlyARefusalOfTheSandbox`](../../pkg/deployment/docker/docker_test.go)
   sends the answers of a daemon to the Docker placement: only a refusal of
   the container is a placement refusal. It uses a local HTTP server, not the
@@ -1411,8 +1413,9 @@ local fixture. They prove message exchanges, not sandbox behavior.
   runs the legacy file calls and the grant file calls on the same files, with
   a non-root grant. It pins `Different:` items of [Limits](#limits).
   The items come from the user, the mount type, a link and a FIFO. They also
-  come from a failed write, a path below a file and the mode of a new file.
-  The legacy half goes when the legacy service goes.
+  come from a failed write and a path below a file. It also shows that both
+  writes give a new file `0644`. A replaced file keeps its setuid bit. The
+  legacy half goes when the legacy service goes.
 
 The packaged bridge image has its own tests.
 

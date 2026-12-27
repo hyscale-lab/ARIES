@@ -23,6 +23,7 @@ import (
 const (
 	prefix        = "user.e2b."
 	directoryMode = 0o755
+	newFileMode   = 0o644
 	decimal       = 10
 )
 

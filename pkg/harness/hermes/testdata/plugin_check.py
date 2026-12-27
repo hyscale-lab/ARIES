@@ -70,6 +70,12 @@ assert open("/work/sub/a.txt", "rb").read() == b"one\ntwo\nthree"
 assert env._channel is channel
 assert [call for call in sandbox.calls if call[0] == "write"] == [("write", None, {"path": "/work/sub/a.txt", "size": len(b"one\ntwo\nthree")})], sandbox.calls
 assert sandbox.write_frames == ["header", "chunk", "end"], sandbox.write_frames
+# A new file has mode 0644. A replaced file keeps its mode, the setuid bit included.
+assert ops.write_file("/work/mode.txt", "one\n").error is None
+mode = lambda: os.stat("/work/mode.txt").st_mode & 0o7777
+assert mode() == 0o644, oct(mode())
+os.chmod("/work/mode.txt", 0o4640)
+assert ops.write_file("/work/mode.txt", "two\n").error is None and mode() == 0o4640, oct(mode())
 assert not any("mktemp" in command or "cat >" in command for command in executed), executed
 
 # A BOM and CRLF line endings survive a rewrite, decided from typed probes.

@@ -20,6 +20,8 @@ CHUNK_BYTES = 64 << 10
 VIRTUAL_MOUNTS = {"proc", "sysfs", "cgroup", "cgroup2"}
 # The status that the bridge gives a call it refuses before the sandbox.
 UNSUPPORTED = "backend docker does not support {} in mode virtual-file"
+# The mode that the helper gives a new file (internal/guestfs, newFileMode).
+NEW_FILE_MODE = 0o644
 POLL_SECONDS = 0.05
 # A scripted launch can hold its end event until a control was refused.
 CONTROL_WAIT_SECONDS = 10
@@ -284,19 +286,18 @@ class Sandbox(process_pb2_grpc.ProcessServicer, filesystem_pb2_grpc.FilesystemSe
 
     def publish(self, path, data):
         """The publication of the helper: a stage beside the destination, then
-        a rename over it. An existing file keeps its mode. A new file keeps
-        the mode of the temporary file, 0600, as os.CreateTemp gives it in
-        the helper. A link to a regular file is replaced at its target."""
+        a rename over it. An existing file gives its full mode to the new
+        file, the setuid, setgid and sticky bits included. A new file gets
+        0644. A link to a regular file is replaced at its target."""
         target = os.path.realpath(path)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        existing = os.stat(target).st_mode if os.path.exists(target) else None
+        mode = stat.S_IMODE(os.stat(target).st_mode) if os.path.exists(target) else NEW_FILE_MODE
         stage = tempfile.NamedTemporaryFile(dir=os.path.dirname(target), prefix=".aries-transfer-", delete=False)
         try:
             stage.write(data)
         finally:
             stage.close()
-        if existing is not None:
-            os.chmod(stage.name, stat.S_IMODE(existing))
+        os.chmod(stage.name, mode)
         os.replace(stage.name, target)
         return entry(target, os.lstat(target))
 

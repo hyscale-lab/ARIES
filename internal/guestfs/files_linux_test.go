@@ -3,6 +3,7 @@ package guestfs
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/user"
@@ -35,6 +36,67 @@ func TestWriteFilesTruncatedEnd(t *testing.T) {
 	check(t, err)
 	if len(files) != 0 {
 		t.Fatal(files)
+	}
+}
+
+// publish gives a new file 0644 and a replaced file its full mode, the
+// setuid, setgid and sticky bits included. A failed transfer leaves the
+// original mode and bytes.
+func TestWriteFilesModes(t *testing.T) {
+	path := t.TempDir() + "/file"
+	const created, setuidFile = os.FileMode(0o644), os.ModeSetuid | fileMode
+	write := func(content string, end bool) Reply {
+		t.Helper()
+		var in, out bytes.Buffer
+		encoder := json.NewEncoder(&in)
+		check(t, encoder.Encode(Request{Operation: "WriteFiles", Path: path}))
+		check(t, encoder.Encode(Request{Chunk: []byte(content)}))
+		if end {
+			check(t, encoder.Encode(Request{Operation: "End"}))
+		}
+		check(t, Run(&in, &out))
+		// One Ready reply comes for each frame of the body; the last reply
+		// reports the publication or the discard.
+		decoder, reply, ready := json.NewDecoder(&out), Reply{}, false
+		for {
+			var frame Reply
+			err := decoder.Decode(&frame)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			check(t, err)
+			ready, reply = ready || frame.Ready, frame
+		}
+		if !ready || !reply.Disposed || (reply.Code == codes.OK) != end {
+			t.Fatalf("end %t: %+v", end, reply)
+		}
+		return reply
+	}
+	hasMode := func(mode os.FileMode) bool {
+		info, err := os.Stat(path)
+		check(t, err)
+		return info.Mode() == mode
+	}
+	write("one", true)
+	if !hasMode(created) {
+		t.Fatal("a new file does not have 0644")
+	}
+	check(t, os.Chmod(path, fileMode))
+	write("two", true)
+	if !hasMode(fileMode) {
+		t.Fatal("a replaced file lost its mode")
+	}
+	check(t, os.Chmod(path, setuidFile))
+	write("three", true)
+	if !hasMode(setuidFile) {
+		t.Fatal("a replaced file lost its setuid bit")
+	}
+	write("bad", false)
+	if !hasMode(setuidFile) {
+		t.Fatal("a failed transfer changed the mode")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "three" {
+		t.Fatal("a failed transfer changed the bytes", string(data), err)
 	}
 }
 

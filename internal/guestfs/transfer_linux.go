@@ -269,10 +269,15 @@ func (s *stage) checkDestination(display string) Reply {
 }
 
 func (s *stage) publish(display string) Reply {
+	// A destination that exists gives its full mode to the new file, the
+	// setuid, setgid and sticky bits included. A new destination gets 0644.
+	// The temporary file has 0600.
+	mode := os.FileMode(newFileMode)
 	if s.original != nil {
-		if err := s.file.Chmod(s.original.Mode().Perm()); err != nil {
-			return transferFailure(err)
-		}
+		mode = s.original.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+	}
+	if err := s.file.Chmod(mode); err != nil {
+		return transferFailure(err)
 	}
 	info, err := s.file.Stat()
 	if err != nil {
