@@ -46,7 +46,7 @@ func (s *e2bService) fileCall(ctx context.Context, req guestfs.Request) (guestfs
 		}
 		r.Status = "failed"
 		if err := s.runGuest(ctx, filesystemMode, &in, &out); err != nil {
-			return execStatus(err)
+			return guestStatus(err)
 		}
 		if err := json.Unmarshal(out.Bytes(), &reply); err != nil {
 			return status.Error(codes.Internal, "invalid filesystem response")

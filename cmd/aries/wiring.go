@@ -50,8 +50,8 @@ func validateComponents(cfg config.Config) error {
 	if cfg.Sandbox.Deployment.Backend == "apptainer" && cfg.Benchmark.Type == "swebenchpro" {
 		return errors.New("SWE-bench Pro runs commands as a non-root user, which the Apptainer backend cannot; use Docker or Kubernetes")
 	}
-	// The gRPC bridge's typed file operations are not implemented for
-	// Apptainer; the SSH bridges act through exec alone.
+	// The Apptainer backend has no guest helper for the grant services of
+	// the gRPC bridge; the SSH bridges act through exec alone.
 	if cfg.Sandbox.Deployment.Backend == "apptainer" && cfg.Bridge.Type == "hermes-grpc" {
 		return errors.New("the hermes-grpc bridge is not supported on the Apptainer backend; use hermes-ssh")
 	}

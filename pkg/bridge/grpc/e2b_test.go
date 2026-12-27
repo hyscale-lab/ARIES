@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,11 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hyscale-lab/aries/internal/testutil/grpcexec"
+	"github.com/hyscale-lab/aries/internal/guestprocess"
 	"github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/filesystem"
 	"github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/process"
 	"github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/transfer"
-	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
@@ -30,34 +30,54 @@ import (
 func TestE2BReleaseJoinsActiveCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), defaultBridgeCleanup)
 	defer cancel()
-	entered, release := make(chan struct{}), make(chan struct{})
-	m, grant, ep := admissionBridge(t, &admissionBackend{dispatch: func(call context.Context, _ io.Reader) (core.CommandResult, error) {
-		close(entered)
-		<-call.Done()
+	release := make(chan struct{})
+	// The helper of the active Start stays attached until the test lets it
+	// read the end of its input, as a child that waits for input does.
+	b := &processBackend{run: func(ctx context.Context, _ guestprocess.Launch, _ io.Reader, out *json.Encoder) error {
+		if err := out.Encode(guestprocess.Event{PID: fixturePID}); err != nil {
+			return err
+		}
 		select {
 		case <-release:
 		case <-ctx.Done():
+			return ctx.Err()
 		}
-		return core.CommandResult{ExitCode: refusedExitCode}, call.Err()
-	}})
-	conn := dialConnection(t, ep)
-	done := make(chan struct{})
+		return out.Encode(guestprocess.Event{Released: true})
+	}}
+	m, grant, _, ep := processBridge(t, b)
+	client := process.NewProcessClient(dialConnection(t, ep))
+	started, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = grpcexec.Run(ctx, pb.NewSandboxClient(conn), &pb.Start{Script: "true"})
+		stream, err := client.Start(ctx, &process.StartRequest{Process: &process.ProcessConfig{Cmd: "/bin/true"}})
+		if err != nil {
+			return
+		}
+		if e, err := stream.Recv(); err != nil || e.GetEvent().GetStart() == nil {
+			return
+		}
+		close(started)
+		for {
+			if _, err := stream.Recv(); err != nil {
+				return
+			}
+		}
 	}()
+	// The start event comes after the bridge registered the process.
 	select {
-	case <-entered:
+	case <-started:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	client := process.NewProcessClient(conn)
-	_, err := client.List(ctx, &process.ListRequest{})
-	if status.Code(err) != codes.Unimplemented {
-		t.Fatal(err)
+	// The grant is live: the list holds the process of the active Start.
+	if list, err := client.List(ctx, &process.ListRequest{}); err != nil || len(list.Processes) != 1 {
+		t.Fatal(list, err)
 	}
+	// Revocation ends the call of the client. The helper of the child stays
+	// attached, so Stop cannot confirm the release until the helper ends.
 	grant.Revoke()
-	_, err = client.List(ctx, &process.ListRequest{})
+	<-done
+	_, err := client.List(ctx, &process.ListRequest{})
 	if status.Code(err) != codes.Unavailable {
 		t.Fatal(err)
 	}
@@ -73,7 +93,6 @@ func TestE2BReleaseJoinsActiveCall(t *testing.T) {
 	if err := m.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	<-done
 	var statuses []string
 	for _, record := range readToolCalls(t, ep.LogPaths[0]) {
 		statuses = append(statuses, record["status"].(string))
@@ -81,7 +100,7 @@ func TestE2BReleaseJoinsActiveCall(t *testing.T) {
 			t.Fatal(record)
 		}
 	}
-	if !slices.Equal(statuses, []string{"rejected", "rejected", "canceled"}) {
+	if !slices.Equal(statuses, []string{"completed", "canceled", "rejected"}) {
 		t.Fatal(statuses)
 	}
 }

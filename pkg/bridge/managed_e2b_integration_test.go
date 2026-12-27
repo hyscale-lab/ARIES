@@ -3,8 +3,10 @@
 package bridge_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -20,7 +22,7 @@ import (
 	fs "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/filesystem"
 	p "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/process"
 	tr "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/transfer"
-	legacy "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
+	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"github.com/hyscale-lab/aries/pkg/config"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/moby/moby/client"
@@ -159,6 +161,41 @@ func guardProbe(t *testing.T, s *managedSession, expectedFailure string) {
 			t.Error(err)
 		}
 	})
+}
+
+// releaseAndReadAudit stops the session, then returns the audit of the
+// session by tool call id. It fails on a duplicate id.
+func releaseAndReadAudit(t *testing.T, ctx context.Context, session *managedSession) map[string]bridgekit.ToolCallRecord {
+	t.Helper()
+	release, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := session.session.Stop(release); err != nil {
+		t.Fatal(err)
+	}
+	if err := release.Err(); err != nil {
+		t.Fatalf("release exceeded five seconds: %v", err)
+	}
+	t.Logf("managed release: %s", time.Since(start))
+	data, err := os.ReadFile(session.endpoint.LogPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(t.ArtifactDir(), "tool-calls.jsonl"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	records := make(map[string]bridgekit.ToolCallRecord)
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+		var record bridgekit.ToolCallRecord
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := records[record.ToolCallID]; exists {
+			t.Fatalf("duplicate audit for %q", record.ToolCallID)
+		}
+		records[record.ToolCallID] = record
+	}
+	return records
 }
 
 func TestManagedE2BEarlyReturn(t *testing.T) {
@@ -300,34 +337,9 @@ func TestManagedE2BAlignment(t *testing.T) {
 	run("F1-F5", probeEntries)
 	run("W1-W4", probeWatches)
 	run("T1-T6", probeTransfers)
-	run("ReadLines", probeLines)
 	cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := s.session.Stop(cleanup); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func probeLines(t *testing.T, ctx context.Context, s *managedSession, conn *grpc.ClientConn) {
-	const first, limit, total = 2, 1, 3
-	fixture(t, s, `printf 'a\nb\nc\n' >/work/lines`)
-	stream, err := legacy.NewSandboxClient(conn).ReadLines(ctx, &legacy.ReadLinesRequest{Path: "/work/lines", FirstLine: first, MaxLines: limit})
-	probeStatus(t, err, codes.OK)
-	var got string
-	for {
-		frame, err := stream.Recv()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if summary := frame.GetSummary(); summary != nil {
-			if got != "b\n" || summary.TotalLines != total || summary.Size != int64(len("a\nb\nc\n")) || !summary.More || !summary.EndsWithNewline {
-				t.Fatal(got, summary)
-			}
-			break
-		}
-		got += string(frame.GetChunk())
-	}
-	if _, err := stream.Recv(); err != io.EOF {
 		t.Fatal(err)
 	}
 }
@@ -453,13 +465,27 @@ func probeTransfers(t *testing.T, ctx context.Context, s *managedSession, conn *
 	rejection("Compose", err)
 	fixture(t, s, `cd /work/transfer; test ! -e unused; chmod 0640 data; ln data alias`)
 	// Hold an old descriptor across publication. The owner opens the gate after rename.
-	holder := startLiveExec(t, ctx, legacy.NewSandboxClient(conn), "descriptor", `cd /work/transfer; exec 3<data; echo ready; read line; cat <&3 >old`)
-	write(codes.OK, upload{file, "XYZ", nil})
-	if err := holder.CloseSend(); err != nil {
-		t.Fatal(err)
+	// The holder copies the old descriptor after the end of its input.
+	holder, err := p.NewProcessClient(conn).Start(probeID(ctx, "descriptor"), &p.StartRequest{Process: &p.ProcessConfig{Cmd: "/bin/bash", Args: []string{"-c", `cd /work/transfer; exec 3<data; echo ready; read line; cat <&3 >old`}}})
+	probeStatus(t, err, codes.OK)
+	start, err := holder.Recv()
+	probeStatus(t, err, codes.OK)
+	if start.GetEvent().GetStart() == nil {
+		t.Fatal(start)
 	}
-	if e, err := holder.Recv(); err != nil || e.GetFinished() == nil || e.GetFinished().ExitCode != 0 {
-		t.Fatal(e, err)
+	ready, err := holder.Recv()
+	probeStatus(t, err, codes.OK)
+	if string(ready.GetEvent().GetData().GetStdout()) != "ready\n" {
+		t.Fatal(ready)
+	}
+	write(codes.OK, upload{file, "XYZ", nil})
+	selector := &p.ProcessSelector{Selector: &p.ProcessSelector_Pid{Pid: start.GetEvent().GetStart().GetPid()}}
+	_, err = p.NewProcessClient(conn).CloseStdin(probeID(ctx, "descriptor-close"), &p.CloseStdinRequest{Process: selector})
+	probeStatus(t, err, codes.OK)
+	end, err := holder.Recv()
+	probeStatus(t, err, codes.OK)
+	if end.GetEvent().GetEnd() == nil || end.GetEvent().GetEnd().ExitCode != 0 {
+		t.Fatal(end)
 	}
 	if _, err := holder.Recv(); err != io.EOF {
 		t.Fatal(err)

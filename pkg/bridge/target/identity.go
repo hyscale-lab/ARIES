@@ -16,7 +16,7 @@ type GuestIdentity struct {
 }
 
 // GuestIdentity uses the same user and workdir as a default sandbox command.
-// A missing guest tool or account must not prevent legacy calls.
+// A missing guest tool or account must not prevent calls that need no identity.
 func (b *Borrowed) GuestIdentity(ctx context.Context) GuestIdentity {
 	const (
 		decimal      = 10

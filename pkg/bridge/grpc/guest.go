@@ -13,6 +13,7 @@ import (
 
 	"github.com/hyscale-lab/aries/internal/guestprocess"
 	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/process"
+	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
@@ -26,7 +27,12 @@ import (
 const (
 	notExecutableExit = 126
 	notFoundExit      = 127
+
+	// chunkBytes is the content carried by one stream message.
+	chunkBytes = 64 << 10
 )
+
+var newlineByte = []byte{'\n'}
 
 // The first upload belongs to the grant, not the observer that requested it.
 func (s *e2bService) prepareGuest(ctx context.Context) (string, error) {
@@ -68,6 +74,20 @@ func (s *e2bService) runGuest(ctx context.Context, mode string, in io.Reader, ou
 		return errors.New("guest executable failed")
 	}
 	return nil
+}
+
+func guestStatus(err error) error {
+	// A placement refusal keeps its cause. call turns it into UNSUPPORTED.
+	if errors.Is(err, deployment.ErrGuestPlacement) {
+		return err
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	if bridgekit.HasCancellationCause(err) {
+		return status.FromContextError(err).Err()
+	}
+	return status.Error(codes.Internal, "sandbox execution failed")
 }
 
 // helperOutput withholds each complete line that is not a record, until the

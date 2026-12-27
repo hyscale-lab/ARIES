@@ -166,12 +166,6 @@ func (b *Borrowed) ExecStream(ctx context.Context, c core.Command, in io.Reader,
 // CommandExec dispatches the prepared command for one admitted stream.
 type CommandExec func(context.Context, io.Reader, io.Writer, io.Writer) (core.CommandResult, error)
 
-// CommandAdmission is an executor whose grant can be revoked independently
-// of the stream. Admission registers cancellation before dispatch is possible.
-type CommandAdmission interface {
-	WithAdmittedExec(context.Context, core.Command, func(context.Context, CommandExec) error) error
-}
-
 // WithAdmittedExec binds admission and cancellation to the same grant. Register
 // each stream under the revocation lock. Revocation either refuses the request
 // or cancels the registered stream. Never hold the lock across I/O.

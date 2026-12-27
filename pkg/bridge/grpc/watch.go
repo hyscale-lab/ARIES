@@ -32,7 +32,7 @@ func (s *e2bService) startWatch(ctx context.Context, req guestfs.Request, r *too
 		return nil, status.Error(codes.InvalidArgument, "invalid guest path")
 	}
 	if _, err := s.prepareGuest(ctx); err != nil {
-		return nil, execStatus(err)
+		return nil, guestStatus(err)
 	}
 	lifetime, stop := context.WithCancel(s.session.serveCtx)
 	w := &watcher{stop: stop, ready: make(chan struct{}), done: make(chan struct{})}
@@ -51,7 +51,7 @@ func (s *e2bService) startWatch(ctx context.Context, req guestfs.Request, r *too
 	select {
 	case <-ctx.Done():
 		stop()
-		return nil, execStatus(ctx.Err())
+		return nil, guestStatus(ctx.Err())
 	case <-w.done:
 		if w.err == nil {
 			return nil, status.Error(codes.Unavailable, "watch ended during setup")
@@ -175,7 +175,7 @@ func (s *e2bService) WatchDir(req *fs.WatchDirRequest, stream fs.Filesystem_Watc
 			var response fs.WatchDirResponse
 			select {
 			case <-ctx.Done():
-				return execStatus(ctx.Err())
+				return guestStatus(ctx.Err())
 			case <-w.done:
 				if w.err == nil {
 					return status.Error(codes.Unavailable, "watch revoked")
@@ -246,7 +246,7 @@ func (s *e2bService) RemoveWatcher(ctx context.Context, req *fs.RemoveWatcherReq
 		w.stop()
 		select {
 		case <-ctx.Done():
-			return execStatus(ctx.Err())
+			return guestStatus(ctx.Err())
 		case <-w.done:
 			if !w.confirmed {
 				return w.err

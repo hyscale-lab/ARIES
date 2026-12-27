@@ -1,6 +1,7 @@
-// Package grpc serves the aries.sandbox.v1 contract, granting one harness
-// narrow, audited, revocable access to one task sandbox through a borrowed
-// target. The server is plaintext and authenticates no caller.
+// Package grpc serves the grant services of the tool bridge: the E2B process
+// and filesystem services and aries.sandbox.v1.FileTransfer. It grants one
+// harness narrow, audited, revocable access to one task sandbox through a
+// borrowed grant. The server is plaintext and authenticates no caller.
 package grpc
 
 import (
@@ -16,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
@@ -31,14 +31,11 @@ const (
 	// lockedUsername is the endpoint user the run service requires, as on SSH.
 	lockedUsername = "aries"
 
-	// Bound each output source independently. Start can carry 16 MiB of stdin.
-	defaultOutputLimit = 16 << 20
-	maxMessageBytes    = 64 << 20
+	maxMessageBytes = 64 << 20
 
 	// refusedExitCode marks a record for a call that never ran, as Hermes's SSH
 	// dialect does.
 	refusedExitCode = -1
-	kindExec        = "exec"
 
 	// toolCallIDKey is the metadata key that names the harness tool call a
 	// sandbox call serves. The value is wire-supplied, so the bridge records
@@ -60,8 +57,8 @@ type Options struct {
 	OutputDir      string
 	CleanupTimeout time.Duration
 	Logger         *logrus.Logger
-	// OmitRawLog drops grpc_raw.log, the only artifact holding binary stdin
-	// and written content that the structured log omits.
+	// OmitRawLog drops grpc_raw.log, the text copy of the audit that holds
+	// the identity and label fields of each call.
 	OmitRawLog bool
 }
 
@@ -145,6 +142,11 @@ func (manager *Manager) StartTarget(ctx context.Context, sandbox target.Executor
 	if sandbox == nil {
 		return core.ToolEndpoint{}, errors.New("gRPC target is required")
 	}
+	// Only a borrowed grant admits calls and cancels them at revocation.
+	grant, ok := sandbox.(*target.Borrowed)
+	if !ok || grant == nil {
+		return core.ToolEndpoint{}, errors.New("gRPC bridge requires a borrowed grant")
+	}
 	listen, err := manager.resolveListen(ctx)
 	if err != nil {
 		return core.ToolEndpoint{}, fmt.Errorf("resolve bridge listener: %w", err)
@@ -190,15 +192,11 @@ func (manager *Manager) StartTarget(ctx context.Context, sandbox target.Executor
 		}
 	}
 	session.audit = bridgekit.NewAuditWriter(structured, raw)
-	grant, _ := sandbox.(*target.Borrowed)
-	var user target.GuestIdentity
-	if grant != nil {
-		lookup, cancel := context.WithTimeout(ctx, manager.cleanupTimeout)
-		user = grant.GuestIdentity(lookup)
-		cancel()
-		if err := ctx.Err(); err != nil {
-			return fail(err)
-		}
+	lookup, cancel := context.WithTimeout(ctx, manager.cleanupTimeout)
+	user := grant.GuestIdentity(lookup)
+	cancel()
+	if err := ctx.Err(); err != nil {
+		return fail(err)
 	}
 	session.serveCtx, session.cancel = context.WithCancel(context.Background())
 	session.server = grpc.NewServer(
@@ -206,10 +204,7 @@ func (manager *Manager) StartTarget(ctx context.Context, sandbox target.Executor
 		// Stop must not return while a handler can still write its record;
 		// see revoke.
 		grpc.WaitForHandlers(true))
-	sandboxv1.RegisterSandboxServer(session.server, &service{session: session})
-	if grant != nil {
-		session.registerE2B(grant, user)
-	}
+	session.registerE2B(grant, user)
 	session.wait.Add(1)
 	go func() {
 		defer session.wait.Done()
@@ -287,9 +282,7 @@ func (session *bridgeSession) revoke() {
 			go func() {
 				defer session.wait.Done()
 				session.server.Stop()
-				if session.e2b != nil {
-					session.e2b.workers.Wait()
-				}
+				session.e2b.workers.Wait()
 			}()
 		} else if session.listener != nil {
 			_ = session.listener.Close()
@@ -332,13 +325,6 @@ func (session *bridgeSession) callContext(ctx context.Context) (context.Context,
 	callCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(session.serveCtx, cancel)
 	return callCtx, func() { stop(); cancel() }
-}
-
-// service implements the generated server. It holds the session rather than
-// the manager so that a call can never observe a later session.
-type service struct {
-	sandboxv1.UnimplementedSandboxServer
-	session *bridgeSession
 }
 
 // incomingToolCallID returns the tool call id the client sent, or "" when it

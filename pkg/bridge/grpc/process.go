@@ -130,7 +130,7 @@ func (s *e2bService) Start(req *pb.StartRequest, stream pb.Process_StartServer) 
 			launch.Timeout = time.Duration(ms) * time.Millisecond
 		}
 		if _, err := s.prepareGuest(ctx); err != nil {
-			return execStatus(err)
+			return guestStatus(err)
 		}
 		events := make(chan *pb.ProcessEvent)
 		p := &child{info: &pb.ProcessInfo{Config: req.Process, Tag: req.Tag}, done: make(chan struct{}), observers: map[chan *pb.ProcessEvent]context.Context{events: ctx}}
@@ -182,7 +182,7 @@ func (s *e2bService) observe(ctx context.Context, p *child, events chan *pb.Proc
 	for {
 		select {
 		case <-ctx.Done():
-			return execStatus(ctx.Err())
+			return guestStatus(ctx.Err())
 		case <-p.done:
 			if p.err != nil {
 				return p.err

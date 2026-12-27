@@ -19,9 +19,8 @@ import (
 	bridgewiring "github.com/hyscale-lab/aries/internal/app/wiring/bridge"
 	deploymentwiring "github.com/hyscale-lab/aries/internal/app/wiring/deployment"
 	"github.com/hyscale-lab/aries/internal/testutil/dockerroute"
-	"github.com/hyscale-lab/aries/internal/testutil/grpcexec"
 	managed "github.com/hyscale-lab/aries/pkg/bridge"
-	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
+	p "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/process"
 	"github.com/hyscale-lab/aries/pkg/config"
 	"github.com/hyscale-lab/aries/pkg/core"
 	docker "github.com/hyscale-lab/aries/pkg/deployment/docker"
@@ -31,6 +30,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 )
 
 const managedFixtureImage = "docker.io/library/debian:12-slim@sha256:abd67ffcfa541b485a3dff59865ab629aa048a6c613e639d36e7456b0b229241"
@@ -251,15 +251,48 @@ func (f *managedFixture) connect(t *testing.T, s *managedSession) (managedRun, s
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
-	client := sandboxv1.NewSandboxClient(connection)
+	client := p.NewProcessClient(connection)
 	return func(script string, input []byte) ([]byte, []byte, int, error) {
 		ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
 		defer cancel()
-		response, err := grpcexec.Run(ctx, client, &sandboxv1.Start{Script: script, InitialStdin: input})
+		// One command is one Start. A command without stdin data starts with
+		// stdin=false and sends no control, as the Hermes plugin does. Stdin
+		// data follows the start event as SendInput, then CloseStdin.
+		request := &p.StartRequest{Process: &p.ProcessConfig{Cmd: "/bin/bash", Args: []string{"-c", script}}}
+		if len(input) == 0 {
+			request.Stdin = proto.Bool(false)
+		}
+		stream, err := client.Start(ctx, request)
 		if err != nil {
 			return nil, nil, 0, err
 		}
-		return response.Stdout, response.Stderr, int(response.GetExitCode()), nil
+		event, err := stream.Recv()
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		if len(input) > 0 {
+			process := &p.ProcessSelector{Selector: &p.ProcessSelector_Pid{Pid: event.GetEvent().GetStart().GetPid()}}
+			_, err = client.SendInput(ctx, &p.SendInputRequest{Process: process, Input: &p.ProcessInput{Input: &p.ProcessInput_Stdin{Stdin: input}}})
+			if err != nil {
+				return nil, nil, 0, err
+			}
+			if _, err = client.CloseStdin(ctx, &p.CloseStdinRequest{Process: process}); err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		var stdout, stderr bytes.Buffer
+		for {
+			event, err = stream.Recv()
+			if err != nil {
+				return nil, nil, 0, err
+			}
+			details := event.GetEvent()
+			if end := details.GetEnd(); end != nil {
+				return stdout.Bytes(), stderr.Bytes(), int(end.GetExitCode()), nil
+			}
+			stdout.Write(details.GetData().GetStdout())
+			stderr.Write(details.GetData().GetStderr())
+		}
 	}, ""
 }
 func TestManagedBridgeRuntimeMatrix(t *testing.T) {

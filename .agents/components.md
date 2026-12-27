@@ -13,7 +13,7 @@ and [lifecycle](architecture.md#task-lifecycle).
 - Keep implementations independent; a paired bridge may consume a narrow sandbox
   capability. Pair OpenClaw with `openclaw-ssh`, Codex with `codex-ssh`, Hermes
   with `hermes-ssh` or `hermes-grpc`, and DSH with `dsh-ssh`. One transport
-  serves a run.
+  serves a run. The Hermes plugin calls only the grant services of the bridge.
   Configure harness-generated per-user state (such as default `HOME`) outside
   the task workdir; preserve explicit native per-call overrides.
 - Preserve shell bodies and native protocol semantics; adapt provider-owned path
@@ -30,7 +30,7 @@ and [lifecycle](architecture.md#task-lifecycle).
   keyed by a stable sandbox ID. Native tool execution must not call Runner or own
   sandbox lifecycle. Use plaintext unauthenticated gRPC and unauthenticated SSH,
   one in-memory service host key, and no client-key staging; preserve
-  target/ownership checks. Follow the [streaming Exec protocol](../pkg/bridge/grpc/v1/sandbox.proto):
+  target/ownership checks. Follow the [grant service schemas](../pkg/bridge/grpc/e2b/README.md):
   admission precedes dispatch and never confirms launch. Keep tool services
   and their resources on one grant, never on the control listener. Bind guest
   identity at registration. Reject conflicting users and unsupported operations
@@ -45,6 +45,7 @@ and [lifecycle](architecture.md#task-lifecycle).
   sandbox requests after audit failure, including SSH stream-local channels;
   evidence must distinguish retained and omitted input. Revocation
   closes access, joins handlers, and finalizes evidence; keep replay inputs private.
+  A record of a grant service holds no request content.
   Tool errors alone must not fail revocation. Harness completion is authoritative
   for completed calls; leave sandbox processes intact for evaluation. DSH teardown
   must retain process/output ownership until handoff succeeds and preserve explicit

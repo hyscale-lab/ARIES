@@ -246,7 +246,7 @@ func (s *e2bService) transfer(ctx context.Context, operation string, run func(*t
 			}
 		}
 		if exit != nil && err == nil {
-			return execStatus(exit)
+			return guestStatus(exit)
 		}
 	case <-time.After(defaultBridgeCleanup):
 		if p.sent {
