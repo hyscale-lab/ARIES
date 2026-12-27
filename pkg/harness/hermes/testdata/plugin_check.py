@@ -127,10 +127,11 @@ for name in list(samples) + ["/work/sub", "/work/missing.txt", "/"]:
 
 
 def legacy_window(data, first, count, clamp):
-    """The legacy ReadLines of the bridge (pkg/bridge/grpc/files.go, readLines)
-    over the whole file: lines first to first + count - 1, the body of each
-    cut at clamp bytes and followed by its newline. total_lines counts the
-    newline bytes, so a last line without a newline is not in the total."""
+    """The line rule as a plain reference, over the whole file: it was the rule
+    of the ReadLines call that the bridge removed. The window is lines first
+    to first + count - 1, the body of each cut at clamp bytes and followed by
+    its newline. total_lines counts the newline bytes, so a last line without
+    a newline is not in the total."""
     parts = data.split(b"\n")
     lines = [part + b"\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
     window = b""
@@ -142,8 +143,8 @@ def legacy_window(data, first, count, clamp):
     return window, {"total_lines": total, "ends_with_newline": data.endswith(b"\n"), "more": total - first >= count}
 
 
-# The plugin computes the line window over a streamed read. The control is the
-# result of the legacy ReadLines for the same file and the same arguments.
+# The plugin computes the line window over a streamed read. The reference is
+# the line rule above for the same file and the same arguments.
 from tools.tool_output_limits import get_max_line_length  # noqa: E402
 clamp = 4 * get_max_line_length() + 1
 assert clamp < 20000, clamp
@@ -154,6 +155,65 @@ for name, data in samples.items():
             window, summary = legacy_window(data, first, count, cut)
             assert proc.stdout == window, (name, first, count, cut, proc.stdout, window)
             assert json.loads(proc.stderr) == {**summary, "size": len(data)}, (name, first, count, cut, proc.stderr, summary)
+# The line window of the plugin against the golden file. That file holds what
+# the legacy ReadLines call of the real bridge answered on Docker for these 15
+# files and 150 windows, before that call left the bridge. The fixtures are the
+# fixture scripts of that run, as code; the fake holds them where the real
+# bridge held them. A record with "bytes" expects that byte range of the file.
+# A record with "content" expects that text: a cut made a window that is not a
+# byte range of the file.
+# To make the file again: check out 12d92091. In its window_compare.py, print
+# one JSON object per window of the legacy ReadLines, in the order of the run,
+# with the keys in the order of this file. Run there
+# TestPluginLineWindowEqualsLegacyReadLinesOnDocker and keep the lines. A window
+# that occurs in its file is "bytes", its first occurrence. Any other window is
+# "content", the window as UTF-8.
+WINDOW_ROOT = "/work/c2"
+# The lines of straddle.txt are 0 to 96 bytes longer each 97 lines, so that the
+# lines cross the chunks of 64 KiB at each length.
+STRADDLE_CYCLE = 97
+window_fixtures = {
+    "lf.txt": samples["/work/lf.txt"],
+    "nolf.txt": samples["/work/nolf.txt"],
+    "blank-tail.txt": samples["/work/blank-tail.txt"],
+    "blank.txt": samples["/work/blank.txt"],
+    "empty.txt": samples["/work/empty.txt"],
+    "crlf.txt": samples["/work/crlf.txt"],
+    "mixed.txt": samples["/work/mixed.txt"],
+    "cr.txt": samples["/work/cr.txt"],
+    "cr-lf.txt": b"a\rb\n",
+    "bom.txt": samples["/work/bom-read.txt"],
+    "utf8.txt": samples["/work/utf8.txt"],
+    "huge-line.txt": samples["/work/huge-line.txt"],
+    "long-chunk.txt": samples["/work/long-chunk.txt"],
+    "many.txt": b"0123456789\n" * (3 * READ_LIMIT),
+    "straddle.txt": "".join(f"{i}{'x' * (i % STRADDLE_CYCLE)}\n" for i in range(3 * READ_LIMIT)).encode(),
+}
+# (first line, line count, cut in bytes) of each window of that run.
+window_arguments = {(1, 2000, clamp), (2, 1, clamp), (1, 2, clamp), (3, 5, clamp), (5999, 5, clamp), (6000, 10, clamp),
+                    (1, 2000, 0), (1, 3, 5), (3000, 7, 40), (1, 1, clamp)}
+os.makedirs(WINDOW_ROOT, exist_ok=True)
+for name, data in window_fixtures.items():
+    with open(f"{WINDOW_ROOT}/{name}", "wb") as fixture:
+        fixture.write(data)
+golden_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "read_lines_windows.jsonl")
+with open(golden_path, encoding="utf-8") as source:
+    golden = [json.loads(line) for line in source if line.strip()]
+assert len(golden) == len(window_fixtures) * len(window_arguments), len(golden)
+assert {(r["path"], r["first_line"], r["max_lines"], r["max_line_bytes"]) for r in golden} == {
+    (f"{WINDOW_ROOT}/{name}", first, count, cut) for name in window_fixtures for first, count, cut in window_arguments}, "golden file coverage"
+for record in golden:
+    where = (record["path"], record["first_line"], record["max_lines"], record["max_line_bytes"])
+    assert ("bytes" in record) != ("content" in record), where
+    proc = ops._file("lines", "--first", str(record["first_line"]), "--max", str(record["max_lines"]), "--max-line-bytes", str(record["max_line_bytes"]), record["path"])
+    if "bytes" in record:
+        start, end = record["bytes"]
+        expected = window_fixtures[os.path.basename(record["path"])][start:end]
+    else:
+        expected = record["content"].encode("utf-8")
+    assert proc.stdout == expected, (where, proc.stdout[:80], expected[:80])
+    assert json.loads(proc.stderr) == {key: record[key] for key in ("total_lines", "more", "ends_with_newline", "size")}, (where, proc.stderr)
+
 # One read_file of a text file is a stat, a ranged read of the first 1000
 # bytes, and a streamed read of the whole file for the window.
 fresh()
@@ -177,7 +237,7 @@ assert ops.read_file("/work/sub").error
 assert "Cannot read '/': not a regular file" in ops.read_file("/").error, ops.read_file("/").error
 assert ops.read_file_bytes("/work/none").error == "File not found: /work/none"
 
-# The stat report keeps the shape of the legacy one: an absent path and a
+# The stat report keeps the shape of the former bridge stat: an absent path and a
 # dangling link do not exist, a directory has size 0, mode and size are those
 # of the file, and a FIFO is other. A link reports its target.
 assert ops._stat("/work/none") == {"exists": False, "type": "", "size": 0, "mode": "0000"}, ops._stat("/work/none")
@@ -444,7 +504,7 @@ assert sandbox.processes[pid].poll() is None, "the broken observer stopped the c
 sandbox.processes[pid].kill()
 
 # A signal that is not the timer keeps the exit code of a shell, 128 and the
-# signal number, and adds no notice, as the legacy path did.
+# signal number, and adds no notice.
 fresh()
 handle = env._run_bash("kill -9 $$")
 assert handle.wait(10) == 128 + signal.SIGKILL, handle.stdout.read()
@@ -534,6 +594,4 @@ handle = missing_env._run_bash("true")
 assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.returncode
 assert "gRPC target is not set" in handle.stdout.read()
 assert sandbox.signals == 0, "the plugin sent a signal"
-# No call of the run reached the legacy Sandbox service.
-assert sandbox.legacy == [], sandbox.legacy
 print("PLUGIN_CHECK_OK")

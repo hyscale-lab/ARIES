@@ -11,7 +11,6 @@ from concurrent import futures
 
 import grpc
 from aries_plugin import filesystem_pb2, filesystem_pb2_grpc, process_pb2, process_pb2_grpc
-from aries_plugin import sandbox_pb2_grpc
 from aries_plugin import transfer_pb2, transfer_pb2_grpc
 
 CHUNK_BYTES = 64 << 10
@@ -34,33 +33,6 @@ SCRIPT_PID = 1
 
 def reply(event):
     return process_pb2.StartResponse(event=event)
-
-
-class Legacy(sandbox_pb2_grpc.SandboxServicer):
-    """The legacy Sandbox service. The plugin must not call it, so each
-    procedure records the call and refuses it."""
-
-    def __init__(self, sandbox):
-        self.sandbox = sandbox
-
-    def refuse(self, context, operation):
-        self.sandbox.legacy.append(operation)
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, f"legacy {operation} is not served")
-
-    def Exec(self, requests, context):
-        self.refuse(context, "exec")
-
-    def Stat(self, request, context):
-        self.refuse(context, "stat")
-
-    def ReadFile(self, request, context):
-        self.refuse(context, "read")
-
-    def ReadLines(self, request, context):
-        self.refuse(context, "lines")
-
-    def WriteFile(self, requests, context):
-        self.refuse(context, "write")
 
 
 def mount_type(path):
@@ -103,8 +75,6 @@ def entry(path, info):
 class Sandbox(process_pb2_grpc.ProcessServicer, filesystem_pb2_grpc.FilesystemServicer, transfer_pb2_grpc.FileTransferServicer):
     def __init__(self):
         self.calls = []
-        # legacy holds each call of the legacy service. fresh() does not clear it.
-        self.legacy = []
         self.cancelled = threading.Event()
         self.running = threading.Event()
         self.stall = False
@@ -328,7 +298,6 @@ class Sandbox(process_pb2_grpc.ProcessServicer, filesystem_pb2_grpc.FilesystemSe
 def start():
     sandbox = Sandbox()
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=8))
-    sandbox_pb2_grpc.add_SandboxServicer_to_server(Legacy(sandbox), server)
     process_pb2_grpc.add_ProcessServicer_to_server(sandbox, server)
     filesystem_pb2_grpc.add_FilesystemServicer_to_server(sandbox, server)
     transfer_pb2_grpc.add_FileTransferServicer_to_server(sandbox, server)

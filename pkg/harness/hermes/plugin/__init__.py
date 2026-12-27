@@ -73,12 +73,11 @@ FILE_EXIT = {
 
 
 class LineWindow:
-    """The line window of the legacy ReadLines, over the chunks of a streamed
-    read: lines first to first + count - 1, the body of each cut at clamp
-    bytes (zero: no cut) and followed by its newline. A line ends at a
-    newline byte only; a carriage return is a plain byte. total counts the
-    newline bytes: a last line without a newline is in a window, but the
-    legacy call did not count it as a line."""
+    """The line window over the chunks of a streamed read: lines first to
+    first + count - 1, the body of each cut at clamp bytes (zero: no cut) and
+    followed by its newline. A line ends at a newline byte only; a carriage
+    return is a plain byte. total counts the newline bytes: a last line
+    without a newline is in a window, but is not a line of the total."""
 
     def __init__(self, first, count, clamp):
         self.first, self.count, self.clamp = first, count, clamp
@@ -159,9 +158,8 @@ def register(ctx):
             channel = self.env._connect()
             if not posixpath.isabs(path):
                 # The grant services resolve a relative path against the home
-                # of the execution user. The legacy service refused it. Hermes
-                # resolves a relative path before this call, so the plugin
-                # keeps the refusal.
+                # of the execution user. Hermes resolves a relative path
+                # before this call, so the plugin refuses one.
                 code, report = FILE_EXIT[grpc.StatusCode.INVALID_ARGUMENT], b"aries: path must be absolute\n"
             else:
                 try:
@@ -169,8 +167,8 @@ def register(ctx):
                         stub = filesystem_pb2_grpc.FilesystemStub(channel)
                         entry = stub.Stat(filesystem_pb2.StatRequest(path=path), timeout=timeout, metadata=metadata).entry
                         # A link has its own entry: its size is the length of
-                        # the link text, and its type and mode are those of
-                        # its target. The legacy Stat reported the target.
+                        # the link text. The stat report describes the target,
+                        # so the plugin stats it.
                         if entry.is_symlink and entry.type != filesystem_pb2.FILE_TYPE_UNSPECIFIED:
                             entry = stub.Stat(filesystem_pb2.StatRequest(path=entry.symlink_target), timeout=timeout, metadata=metadata).entry
                     elif operation == "read":
@@ -211,7 +209,7 @@ def register(ctx):
                     if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
                         raise RuntimeError(f"aries: file {operation} timed out after {timeout}s") from None
                     if operation == "stat" and error.code() == grpc.StatusCode.NOT_FOUND:
-                        # An absent path is an answer, not a failure, as in the legacy Stat.
+                        # An absent path is an answer, not a failure.
                         entry = filesystem_pb2.EntryInfo()
                     elif operation == "read" and error.code() == grpc.StatusCode.OUT_OF_RANGE:
                         # A range that starts at the end of the file reads nothing. Only the head of an empty file gives it.
@@ -223,8 +221,8 @@ def register(ctx):
                     types = {filesystem_pb2.FILE_TYPE_FILE: "regular", filesystem_pb2.FILE_TYPE_DIRECTORY: "directory"}
                     kind = types.get(entry.type, "")
                     # The helper reports a FIFO, a socket or a device as a
-                    # file (the first letters of the Go mode text). The legacy
-                    # Stat reported them as other.
+                    # file (the first letters of the Go mode text). The plugin
+                    # reports them as other.
                     if kind == "regular" and entry.permissions[:1] in ("D", "p", "S"):
                         kind = "other"
                     output = (json.dumps({"exists": bool(kind), "type": kind, "size": entry.size if kind == "regular" else 0,
@@ -387,10 +385,9 @@ def register(ctx):
         def _run_bash(self, cmd_string, *, login=False, timeout=120, stdin_data=None):
             # Hermes bounds the call and kills this handle when the command times out.
             initial = stdin_data.encode("utf-8", "surrogateescape") if stdin_data is not None else b""
-            # One command is one Start. The shell is the one that the legacy
-            # Exec handler ran. A child without stdin data reads /dev/null,
-            # which gives it the end of its input at once, as the closed pipe
-            # of the legacy path did.
+            # One command is one Start, in /bin/bash. A child without stdin
+            # data reads /dev/null, which gives it the end of its input at
+            # once.
             request = process_pb2.StartRequest(
                 process=process_pb2.ProcessConfig(cmd="/bin/bash", args=(["-l"] if login else []) + ["-c", cmd_string]),
                 stdin=bool(initial))
@@ -479,7 +476,8 @@ def register(ctx):
                 if limit and end.status == "signal: killed" and time.monotonic() - started >= timeout:
                     text = output.decode("utf-8", "replace") + TIMEOUT_NOTICE.format(timeout)
                     return (text if output else text.lstrip()), TIMEOUT_EXIT
-                # The legacy path gave the exit code of a signaled child and no notice.
+                # A child that a signal stopped gives the exit code of a
+                # shell, and no notice.
                 code = SIGNALS.get(end.status.removeprefix("signal: ").removesuffix(" (core dumped)"))
                 return output.decode("utf-8", "replace"), end.exit_code if code is None else 128 + code
 

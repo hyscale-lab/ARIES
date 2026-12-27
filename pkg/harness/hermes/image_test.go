@@ -93,8 +93,6 @@ func TestImageContextHoldsThePluginAndTheSeam(t *testing.T) {
 	want := map[string]string{
 		"plugin/plugin.yaml":            "plugin/plugin.yaml",
 		"plugin/__init__.py":            "plugin/__init__.py",
-		"plugin/sandbox_pb2.py":         "plugin/sandbox_pb2.py",
-		"plugin/sandbox_pb2_grpc.py":    "plugin/sandbox_pb2_grpc.py",
 		"plugin/process_pb2.py":         "plugin/process_pb2.py",
 		"plugin/process_pb2_grpc.py":    "plugin/process_pb2_grpc.py",
 		"plugin/filesystem_pb2.py":      "plugin/filesystem_pb2.py",

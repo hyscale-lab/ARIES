@@ -230,12 +230,11 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 	// print of a probe result is one line that starts with its name.
 	for name, want := range map[string][]string{
 		"NO_STDIN": {`"exit_code": 0`},
-		// A child that SIGKILL stops gives 128 and 9, with no notice, as the
-		// legacy Exec did.
+		// A child that SIGKILL stops gives 128 and 9, with no notice.
 		"SIGNAL": {`"exit_code": 137`, `"output": ""`},
 		"LIMIT":  {`"exit_code": 255`, "invalid command output"},
 		"STDIN":  {"piped through SendInput"},
-		// The legacy Exec waited for a background child that kept the output open.
+		// The end event does not wait for a background child.
 		"BACKGROUND": {"ENDED", `'returncode': 0`},
 	} {
 		var line string
@@ -279,12 +278,8 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		if record.Status == "rejected" {
 			t.Fatalf("the bridge rejected a call: %s", line)
 		}
-		// The plugin makes no call of the legacy Sandbox service. Its classes
-		// are the lowercase words; a grant service records the name of its
-		// method.
+		// Each record is a call of a grant service and names its method.
 		switch record.OperationClass {
-		case "exec", "stat", "read", "write":
-			t.Fatalf("a Hermes call used the legacy %s: %s", record.OperationClass, line)
 		case "Start", "ProcessExit", "SendInput", "CloseStdin", "Stat", "ReadFile", "WriteFiles":
 		default:
 			t.Fatalf("unexpected operation class: %s", line)
@@ -318,73 +313,37 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 	}
 }
 
-// windowRoot holds the fixtures of the line window comparison in the sandbox.
-const windowRoot = "/work/c2"
+// readDeadlineFixture is the file of the deadline case of a file read: 64 MiB,
+// so that the read is in flight when the deadline of 0.1 s ends it. The Go
+// test writes it below readDeadlineRoot and passes that directory.
+const (
+	readDeadlineRoot    = "/work/read-deadline"
+	readDeadlineFixture = `mkdir -p ` + readDeadlineRoot + ` && cd ` + readDeadlineRoot + ` &&
+yes '0123456789' | head -c $((64 << 20)) > 64-mib.txt`
+)
 
-// windowFixtures writes one file for each case of the line window, a file of
-// lines that straddle the chunks of 64 KiB, a file with a line of three
-// chunks, and two files of lines for the cost of the window.
-const windowFixtures = `mkdir -p /work/c2 && cd /work/c2
-printf 'one\ntwo\nthree\n' > lf.txt
-printf 'one\ntwo\nthree' > nolf.txt
-printf 'a\n\n\n' > blank-tail.txt
-printf '\n\n' > blank.txt
-: > empty.txt
-printf 'a\r\nb\r\n' > crlf.txt
-printf 'a\r\nb\nc\r\n' > mixed.txt
-printf 'a\rb\rc\n' > cr.txt
-printf 'a\rb\n' > cr-lf.txt
-printf '\357\273\277head\nbody\n' > bom.txt
-printf 'h\303\251llo w\303\266rld \303\274n\303\257code\nsecond \342\234\223\n' > utf8.txt
-{ head -c 20000 /dev/zero | tr '\0' y; printf '\nend\n'; } > huge-line.txt
-{ head -c $((3 * 65536)) /dev/zero | tr '\0' y; printf '\nend\n'; } > long-chunk.txt
-yes '0123456789' | head -n 6000 > many.txt
-awk 'BEGIN { for (i = 0; i < 6000; i++) { s = ""; for (j = 0; j < i % 97; j++) s = s "x"; print i s } }' > straddle.txt
-yes '0123456789' | head -c $((1 << 20)) > one-mib.txt
-yes '0123456789' | head -c $((64 << 20)) > 64-mib.txt
-`
-
-// TestPluginLineWindowEqualsLegacyReadLinesOnDocker is the control of the
-// line window: the legacy ReadLines and the window of the plugin run on the
-// real bridge for the same files and the same arguments, and must be equal.
-// The same run measures the cost of the window and the cancel of a read that
-// a deadline ends.
-func TestPluginLineWindowEqualsLegacyReadLinesOnDocker(t *testing.T) {
+// TestPluginFileReadDeadlineOnDocker is the cancel case of a file read on the
+// real bridge. A read that a deadline ends gives the Hermes timeout text.
+// The plugin cancels its stream, and the bridge records the call as canceled.
+func TestPluginFileReadDeadlineOnDocker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	harness := startToolsHarness(ctx, t, "hermes-window-integration")
-	if result, err := harness.sandbox.Exec(ctx, core.Command{Path: "/bin/sh", Args: []string{"-ec", windowFixtures}}); err != nil || result.ExitCode != 0 {
-		t.Fatalf("window fixtures: %v (exit %d)\n%s", err, result.ExitCode, result.Stdout+result.Stderr)
+	harness := startToolsHarness(ctx, t, "hermes-read-deadline-integration")
+	if result, err := harness.sandbox.Exec(ctx, core.Command{Path: "/bin/sh", Args: []string{"-ec", readDeadlineFixture}}); err != nil || result.ExitCode != 0 {
+		t.Fatalf("read fixture: %v (exit %d)\n%s", err, result.ExitCode, result.Stdout+result.Stderr)
 	}
-	script, err := os.ReadFile(filepath.Join("testdata", "window_compare.py"))
+	script, err := os.ReadFile(filepath.Join("testdata", "read_deadline.py"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := harness.manager.runtime.Options.Deployment.Exec(ctx, harness.manager.active.ID, core.Command{
-		Path: "python3", Args: []string{"-c", string(script), windowRoot}, Dir: "/opt/hermes", User: "10000:10000", OutputLimitBytes: maxDockerOutput,
+		Path: "python3", Args: []string{"-c", string(script), readDeadlineRoot}, Dir: "/opt/hermes", User: "10000:10000", OutputLimitBytes: maxDockerOutput,
 	})
 	text := result.Stdout + result.Stderr
-	t.Logf("window comparison:\n%s", text)
-	if err != nil || result.ExitCode != 0 || !strings.Contains(text, "WINDOW_COMPARE_OK\n") {
-		t.Fatalf("window comparison: %v (exit %d)\n%s", err, result.ExitCode, text)
+	t.Logf("read deadline:\n%s", text)
+	if err != nil || result.ExitCode != 0 || !strings.Contains(text, "DEADLINE aries: file read timed out after 0.1s\n") {
+		t.Fatalf("read deadline: %v (exit %d)\n%s", err, result.ExitCode, text)
 	}
-	if strings.Contains(text, "\nDIFF ") {
-		t.Fatalf("a window differs from the legacy ReadLines:\n%s", text)
-	}
-	equal, total, legacyCalls := 0, 0, 0
-	for _, line := range strings.Split(text, "\n") {
-		switch {
-		case strings.HasPrefix(line, "WINDOWS "):
-			if _, err := fmt.Sscanf(line, "WINDOWS %d of %d equal", &equal, &total); err != nil || equal != total {
-				t.Fatalf("the windows are not all equal: %q (%v)", line, err)
-			}
-		case strings.HasPrefix(line, "LEGACY_CALLS "):
-			if _, err := fmt.Sscanf(line, "LEGACY_CALLS %d", &legacyCalls); err != nil {
-				t.Fatal(line)
-			}
-		}
-	}
-	deadlineEndedCall := strings.Contains(text, "\nDEADLINE aries: file read timed out after 0.1s\n")
 	if err := harness.manager.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -395,37 +354,22 @@ func TestPluginLineWindowEqualsLegacyReadLinesOnDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The legacy service got the ReadLines of the control and nothing else.
-	// The read of the deadline case is the one canceled grant call.
-	readLines, canceled := 0, 0
+	// The read of the deadline case is the one file read of the run.
+	var reads []string
 	for _, line := range bytes.Split(bytes.TrimSpace(log), []byte("\n")) {
 		var record struct {
 			OperationClass string `json:"operation_class"`
 			Status         string `json:"status"`
-			FirstLine      int64  `json:"first_line"`
 		}
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatalf("decode record: %v\n%s", err, line)
 		}
-		switch record.OperationClass {
-		case "read":
-			if record.FirstLine == 0 {
-				t.Fatalf("a legacy read that is not a ReadLines: %s", line)
-			}
-			readLines++
-		case "exec", "stat", "write":
-			t.Fatalf("a call used the legacy %s: %s", record.OperationClass, line)
-		case "ReadFile":
-			if record.Status == "canceled" {
-				canceled++
-			}
+		if record.OperationClass == "ReadFile" {
+			reads = append(reads, record.Status)
 		}
 	}
-	if readLines != legacyCalls {
-		t.Fatalf("the audit holds %d legacy ReadLines for %d calls of the control", readLines, legacyCalls)
-	}
-	if !deadlineEndedCall || canceled != 1 {
-		t.Fatalf("the read of the deadline case: ended by the deadline %t, canceled ReadFile records %d\n%s", deadlineEndedCall, canceled, log)
+	if len(reads) != 1 || reads[0] != "canceled" {
+		t.Fatalf("ReadFile records %v, want one canceled read:\n%s", reads, log)
 	}
 }
 
