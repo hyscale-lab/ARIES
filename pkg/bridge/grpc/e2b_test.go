@@ -485,9 +485,14 @@ func TestE2BGrantRoutes(t *testing.T) {
 			}
 			check("ReadFile", "range", err)
 			// A valid header brings the write past the validation of the handler.
+			// The server refuses the write before it reads the stream. Its
+			// refusal can reach the client before Send, which then returns
+			// io.EOF. CloseAndRecv holds the status, as in sendBatch.
 			write, err := files.WriteFiles(ctx)
 			if err == nil {
-				err = write.Send(&transfer.WriteFilesRequest{Part: &transfer.WriteFilesRequest_Header{Header: &transfer.WriteFilesHeader{Path: "/file"}}})
+				if err = write.Send(&transfer.WriteFilesRequest{Part: &transfer.WriteFilesRequest_Header{Header: &transfer.WriteFilesHeader{Path: "/file"}}}); err == io.EOF {
+					err = nil
+				}
 			}
 			if err == nil {
 				_, err = write.CloseAndRecv()
