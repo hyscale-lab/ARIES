@@ -51,7 +51,20 @@ print("DISPATCHED_READ", handle_function_call("read_file", {"path": "/work/e2e/n
     task_id="tool-probe", tool_call_id="` + probeToolCallID + `"))
 print("CHECK", terminal_tool(command="cat /work/e2e/note.txt", task_id="tool-probe"))
 print("ROOT", read_file_tool(path="/", task_id="tool-probe"))
+# The command path through process.Process/Start: a command without stdin
+# data reads the end of its input at once, a child that a signal stops gives
+# the exit code of the runtime, and the output limit is a failure.
+print("NO_STDIN", terminal_tool(command="cat", task_id="tool-probe"))
+print("SIGNAL", terminal_tool(command="kill -9 $$", task_id="tool-probe"))
+print("LIMIT", terminal_tool(command="head -c 16777217 /dev/zero", task_id="tool-probe"))
+print("STDIN", ops.env.execute("cat", stdin_data="piped through SendInput\n"))
 import base64, hashlib, os, sys, time
+# A background child that keeps the output open holds it for 30 s. The end
+# event must not wait for it. The terminal tool refuses a background command,
+# so this call goes through the environment.
+started = time.monotonic()
+background = ops.env.execute("sleep 30 &", rewrite_compound_background=False)
+print("BACKGROUND", "ENDED" if time.monotonic() - started < 20 else "WAITED", background)
 large_path, large_size = sys.argv[1], int(sys.argv[2])
 # write_file takes text: base64 of random bytes is ASCII of exactly large_size bytes.
 large = base64.b64encode(os.urandom(large_size // 4 * 3)).decode()
@@ -201,6 +214,30 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 	if err != nil || sum.ExitCode != 0 || !strings.HasPrefix(sum.Stdout, largeSHA+" ") {
 		t.Fatalf("sandbox sha256sum %v (exit %d): %q, want %s", err, sum.ExitCode, sum.Stdout+sum.Stderr, largeSHA)
 	}
+	// The command path keeps its observable results on the real bridge. The
+	// print of a probe result is one line that starts with its name.
+	for name, want := range map[string][]string{
+		"NO_STDIN": {`"exit_code": 0`},
+		// A child that SIGKILL stops gives 128 and 9, with no notice, as the
+		// legacy Exec did.
+		"SIGNAL": {`"exit_code": 137`, `"output": ""`},
+		"LIMIT":  {`"exit_code": 255`, "invalid command output"},
+		"STDIN":  {"piped through SendInput"},
+		// The legacy Exec waited for a background child that kept the output open.
+		"BACKGROUND": {"ENDED", `'returncode': 0`},
+	} {
+		var line string
+		for _, candidate := range strings.Split(text, "\n") {
+			if strings.HasPrefix(candidate, name+" ") {
+				line = candidate
+			}
+		}
+		for _, part := range want {
+			if !strings.Contains(line, part) {
+				t.Fatalf("%s result lacks %q:\n%s", name, part, text)
+			}
+		}
+	}
 
 	// Revocation order as the Runner: harness first, then the bridge, which
 	// finalizes and collects the audit.
@@ -223,6 +260,7 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 			Status         string `json:"status"`
 			FirstLine      int64  `json:"first_line"`
 			ToolCallID     string `json:"tool_call_id"`
+			Stdin          string `json:"stdin"`
 			StdinEncoding  string `json:"stdin_encoding"`
 			StdinBytes     int64  `json:"stdin_bytes"`
 			StdoutBytes    int64  `json:"stdout_bytes"`
@@ -259,11 +297,22 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 				largeRecords["read"]++
 			}
 		}
+		if record.OperationClass == "exec" {
+			t.Fatalf("a Hermes command used the legacy Exec: %s", line)
+		}
+		if record.OperationClass == "SendSignal" {
+			t.Fatalf("the plugin sent a signal: %s", line)
+		}
+		// A command leaves a Start record and, after its exit, a ProcessExit
+		// record. They hold no command text. A SendInput record counts the
+		// input and keeps none of it.
 		switch {
-		case record.OperationClass == "exec" && strings.Contains(record.Command, "echo aries-tool-ok"):
-			seen["terminal"] = true
-		case record.OperationClass == "exec" && strings.Contains(record.Command, "cat /work/e2e/note.txt"):
-			seen["check"] = true
+		case record.OperationClass == "Start", record.OperationClass == "ProcessExit",
+			record.OperationClass == "SendInput", record.OperationClass == "CloseStdin":
+			if record.Command != "" || record.OperationClass == "SendInput" && (record.Stdin != "" || record.StdinEncoding != "omitted") {
+				t.Fatalf("the %s record holds request content: %s", record.OperationClass, line)
+			}
+			seen[strings.ToLower(record.OperationClass)] = true
 		// Only a line read records a window, so first_line tells it from a
 		// whole read.
 		case record.Path == "/work/e2e/note.txt" && record.OperationClass == "read" && record.FirstLine > 0:
@@ -274,7 +323,7 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 			seen["root stat"] = true
 		}
 	}
-	for _, want := range []string{"terminal", "check", "write", "line read", "root stat", "dispatched stat", "dispatched read"} {
+	for _, want := range []string{"start", "processexit", "sendinput", "closestdin", "write", "line read", "root stat", "dispatched stat", "dispatched read"} {
 		if !seen[want] {
 			t.Fatalf("no %s record in tool-calls.jsonl:\n%s", want, log)
 		}
@@ -284,9 +333,10 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 	}
 }
 
-// TestPluginFileOperationsInThePinnedImage runs the plugin's file operations
-// inside the ARIES Hermes image against a local fake gRPC bridge. Hermes is
-// importable only there, so this is where the adapter's unit test lives.
+// TestPluginFileOperationsInThePinnedImage runs the plugin checks, the file
+// operations and the command path, inside the ARIES Hermes image against a
+// local fake gRPC bridge. Hermes is importable only there, so this is where
+// the adapter's unit test lives.
 // The binds name package paths: a snap Docker cannot see the host's /tmp.
 func TestPluginFileOperationsInThePinnedImage(t *testing.T) {
 	requireDockerImage(t)

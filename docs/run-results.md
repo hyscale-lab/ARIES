@@ -158,7 +158,8 @@ Its records are between `--- ARIES GRPC CALL BEGIN ---` and
 `--- ARIES GRPC CALL END ---`. They keep the `Exec` script and stdin and the
 `WriteFile` content, but only the path, byte count, and digest of a read. An
 `Exec` with stdin above 16 MiB is refused. A `WriteFile` above 16 MiB runs, but
-its record keeps only the byte count and sha256. See
+its record keeps only the byte count and sha256. The commands of Hermes run
+through the `Process` service and leave no script and no stdin in this log. See
 [gRPC evidence](implementation/grpc-bridge.md#evidence) for its fields.
 
 `bridge/tool-calls.jsonl` remains valid line-delimited JSON. Printable Unicode
@@ -180,7 +181,7 @@ keep written file content as `stdin`; see
 values differ by transport: the gRPC `Sandbox` service uses the
 [E2B operation classes](implementation/grpc-bridge.md#e2b-operation-classes)
 `exec`, `stat`, `read`, and `write` (a label, not E2B compatibility).
-The other gRPC tool services record the RPC name. `Start` and `Connect`
+The other gRPC tool services, also the commands of Hermes, record the RPC name. `Start` and `Connect`
 record each observation separately. `ProcessExit` records the actual guest
 exit, with `pid` and byte counts, only when the bridge observes it. SSH
 keeps the classes of its dialect. Only gRPC

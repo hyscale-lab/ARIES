@@ -1,7 +1,9 @@
 """Check the ARIES plugin against a local gRPC bridge in the Hermes image."""
 import importlib.util
 import os
+import signal
 import sys
+import time
 
 spec = importlib.util.spec_from_file_location("aries_plugin", "/plugin/__init__.py")
 plugin = importlib.util.module_from_spec(spec)
@@ -37,7 +39,7 @@ plugin.grpc = loaded_grpc
 from tools.environments.base import _ThreadedProcessHandle
 handle = env._run_bash("printf ported", stdin_data="input")
 assert isinstance(handle, _ThreadedProcessHandle), type(handle)
-assert handle.wait(10) == 0, handle.returncode
+assert handle.wait(10) == 0, handle.stdout.read()
 assert handle.stdout.read() == "ported"
 channel = env._channel
 assert channel is not None
@@ -133,15 +135,16 @@ else:
     raise AssertionError("a line stream without a summary did not fail")
 sandbox.summaryless = False
 
-# The ContextVar supplies metadata for exec and file calls, not environment variables.
+# The ContextVar supplies metadata for command and file calls, not environment variables.
 from tools.approval import _approval_tool_call_id  # noqa: E402
 token = _approval_tool_call_id.set("call_1")
 fresh()
 ops.read_file("/work/sub/a.txt")
 ops._file("write", "--size", str(len(b"x")), "/work/id.txt", data=b"x")
 env.execute("true")
+env._run_bash("cat", stdin_data="x").wait(10)
 _approval_tool_call_id.reset(token)
-assert {entry[0] for entry in sandbox.calls} >= {"exec", "stat", "read", "lines", "write"}, sandbox.calls
+assert {entry[0] for entry in sandbox.calls} >= {"start", "send_input", "close_stdin", "stat", "read", "lines", "write"}, sandbox.calls
 assert all(entry[1] == "call_1" for entry in sandbox.calls), sandbox.calls
 fresh()
 ops.read_file("/work/sub/a.txt")
@@ -180,24 +183,161 @@ else:
     raise AssertionError("a stalled bridge did not time out")
 sandbox.stall = False
 
-# The process handle preserves bytes, login, exit codes, and bridge notices.
-from aries_plugin import sandbox_pb2 as pb
-outputs = [pb.ExecEvent(output=pb.Output(source=pb.OUTPUT_SOURCE_STDERR, data=b"err")),
-           pb.ExecEvent(output=pb.Output(source=pb.OUTPUT_SOURCE_STDOUT, data=b"out"))]
-sandbox.response = outputs + [pb.ExecEvent(finished=pb.Finished(exit_code=7, reason=pb.REASON_COMPLETED))]
-handle = env._run_bash("exit 7", login=True, stdin_data="piped")
-assert handle.wait(10) == 7, handle.returncode
+# Each command is one process.Process/Start call. The bridge starts /bin/bash
+# with -c, with -l first for a login shell, in the workdir of the grant: the
+# plugin sends no directory, environment, or terminal.
+import grpc
+from aries_plugin import process_pb2
+event = process_pb2.ProcessEvent
+start_record = {"cmd": "/bin/bash", "stdin": False, "cwd": "", "envs": {}, "timeout_ms": "120000"}
+fresh()
+handle = env._run_bash("pwd; printf ok")
+assert handle.wait(10) == 0, handle.stdout.read()
+assert handle.stdout.read() == "/work\nok"
+assert sandbox.calls == [("start", None, {**start_record, "args": ["-c", "pwd; printf ok"]})], sandbox.calls
+
+# The timeout of the command goes to the bridge in milliseconds. A timeout
+# that is not a positive number sends no header.
+fresh()
+for timeout, header in ((4, "4000"), (0, None), (None, None)):
+    handle = env._run_bash("true", timeout=timeout)
+    assert handle.wait(10) == 0, handle.stdout.read()
+    assert sandbox.calls[-1][2]["timeout_ms"] == header, sandbox.calls[-1]
+
+# A command without stdin data reads the end of its input at once, as before.
+fresh()
+handle = env._run_bash("cat; echo read=$?")
+assert handle.wait(10) == 0 and handle.stdout.read() == "read=0\n", handle.stdout.read()
+assert sandbox.calls[0][2]["stdin"] is False and [entry[0] for entry in sandbox.calls] == ["start"], sandbox.calls
+
+# Stdin follows the start event: one input, then the end of the pipe, both
+# for the pid of that launch.
+fresh()
+handle = env._run_bash("cat", stdin_data="in\n")
+assert handle.wait(10) == 0 and handle.stdout.read() == "in\n", handle.stdout.read()
+pid = sandbox.last_pid
+assert [(entry[0], entry[2]) for entry in sandbox.calls] == [
+    ("start", {**start_record, "args": ["-c", "cat"], "stdin": True}),
+    ("send_input", {"pid": pid, "stdin": b"in\n"}), ("close_stdin", {"pid": pid})], sandbox.calls
+
+# Output that the child writes before it reads stdin does not hold the input.
+# The input is larger than the pipe buffer (64 KiB). The output is larger than
+# the transport buffers between the child and the plugin: they take a burst of
+# 3 MiB. With 4 MiB, a plugin that sends the input on the reader thread does
+# not end (measured in this image).
+OUTPUT_BEFORE_INPUT = 8 << 20
+INPUT_AFTER_OUTPUT = 200000
+fresh()
+handle = env._run_bash(f"head -c {OUTPUT_BEFORE_INPUT} /dev/zero | tr '\\0' x; cat", stdin_data="i" * INPUT_AFTER_OUTPUT)
+code = handle.wait(30)
+# A handle that did not end has no output to read: the read would wait.
+assert code == 0, "the command did not end" if code is None else handle.stdout.read()
+assert handle.stdout.read() == "x" * OUTPUT_BEFORE_INPUT + "i" * INPUT_AFTER_OUTPUT
+
+# A child that exits without reading its stdin keeps its result.
+fresh()
+handle = env._run_bash("exit 5", stdin_data="ignored")
+assert handle.wait(10) == 5 and handle.stdout.read() == "", handle.stdout.read()
+
+# A control that the bridge refuses does not change the result of a child that
+# exited. The real bridge answers UNAVAILABLE when the child exits while the
+# control is on its way. The refusal can come before or after the end event.
+fresh()
+sandbox.script = [event(end=event.EndEvent(exit_code=0, exited=True, status="exit status 0"))]
+sandbox.control_refusal = grpc.StatusCode.UNAVAILABLE
+handle = env._run_bash("true", stdin_data="x")
+assert handle.wait(10) == 0 and handle.stdout.read() == "", handle.stdout.read()
+fresh()
+# The first case set the latch of the fake. Clear it, or the fake sends the
+# end event before any refusal.
+sandbox.controlled.clear()
+sandbox.end_after_control = True
+handle = env._run_bash("true", stdin_data="x")
+assert handle.wait(10) == 0 and handle.stdout.read() == "", handle.stdout.read()
+sandbox.script = sandbox.control_refusal = None
+
+# The feeder reports each exception of a control as a failure of the command.
+# The stub binds its calls in __init__, so the broken call replaces one there.
+from aries_plugin import process_pb2_grpc
+stub_init = process_pb2_grpc.ProcessStub.__init__
+
+
+def broken_stub_init(self, channel):
+    stub_init(self, channel)
+
+    def broken_send_input(*args, **kwargs):
+        raise ValueError("Cannot invoke RPC on closed channel!")
+    self.SendInput = broken_send_input
+
+
+process_pb2_grpc.ProcessStub.__init__ = broken_stub_init
+try:
+    handle = env._run_bash("cat", stdin_data="x")
+    assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.returncode
+    assert handle.stdout.read() == "aries: Cannot invoke RPC on closed channel!\n"
+finally:
+    process_pb2_grpc.ProcessStub.__init__ = stub_init
+sandbox.processes[sandbox.last_pid].kill()
+
+# The process handle returns stdout then stderr, keeps the exit code, and
+# ignores keepalive events. A launch that the script replaces has no child,
+# so its records end with the start.
+outputs = [event(data=event.DataEvent(stderr=b"err")), event(keepalive=event.KeepAlive()),
+           event(data=event.DataEvent(stdout=b"out"))]
+fresh()
+sandbox.script = outputs + [event(end=event.EndEvent(exit_code=7, exited=True, status="exit status 7"))]
+handle = env._run_bash("exit 7", login=True)
+assert handle.wait(10) == 7, handle.stdout.read()
 assert handle.stdout.read() == "outerr"
-assert sandbox.calls[-1][2] == {"script": "exit 7", "stdin": b"piped", "login": True}, sandbox.calls[-1]
-sandbox.response = outputs + [pb.ExecEvent(finished=pb.Finished(reason=pb.REASON_COMPLETED, truncated=True))]
+assert sandbox.calls == [("start", None, {**start_record, "args": ["-l", "-c", "exit 7"]})], sandbox.calls
+# An error in the end event is a notice before the exit code.
+sandbox.script = [event(end=event.EndEvent(exit_code=3, exited=True, status="exit status 3", error="guest input close failed"))]
 handle = env._run_bash("true")
-assert handle.wait(10) == 0
-assert handle.stdout.read() == "outerraries: output truncated at the bridge's limit\n"
-sandbox.response = outputs
+assert handle.wait(10) == 3 and handle.stdout.read() == "aries: guest input close failed\n", handle.stdout.read()
+# The client limit of one output source is still a failure.
+sandbox.script = [event(data=event.DataEvent(stdout=b"x" * (plugin.MAX_EXEC_OUTPUT_BYTES + 1)))]
 handle = env._run_bash("true")
-assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT
-assert "without Finished" in handle.stdout.read()
-sandbox.response = None
+assert handle.wait(30) == plugin.TRANSPORT_FAILURE_EXIT, handle.stdout.read()
+assert handle.stdout.read() == "aries: invalid command output\n"
+# A stream that ends without an end event is a failure.
+sandbox.script = []
+handle = env._run_bash("true")
+assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.stdout.read()
+assert handle.stdout.read() == "aries: stream ended without end event\n"
+sandbox.script = None
+
+# One command is one Start. A broken observer stream does not start the
+# command again, and the input still addresses the pid of that launch.
+fresh()
+starts = sandbox.starts
+sandbox.break_after_start = True
+handle = env._run_bash("cat; sleep 30", stdin_data="piped")
+assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.stdout.read()
+assert handle.stdout.read() == "aries: rpc error: code = Unavailable desc = observer stream broke\n"
+pid = sandbox.last_pid
+deadline = time.monotonic() + 10
+while len(sandbox.calls) < 3 and time.monotonic() < deadline:
+    time.sleep(0.01)
+assert sandbox.starts == starts + 1, sandbox.starts
+assert [(entry[0], entry[2]) for entry in sandbox.calls[1:]] == [
+    ("send_input", {"pid": pid, "stdin": b"piped"}), ("close_stdin", {"pid": pid})], sandbox.calls
+assert sandbox.processes[pid].poll() is None, "the broken observer stopped the command"
+sandbox.processes[pid].kill()
+
+# A signal that is not the timer keeps the exit code of a shell, 128 and the
+# signal number, and adds no notice, as the legacy path did.
+fresh()
+handle = env._run_bash("kill -9 $$")
+assert handle.wait(10) == 128 + signal.SIGKILL, handle.stdout.read()
+assert handle.stdout.read() == ""
+
+# The end event follows the direct child, also when a background child keeps
+# the output open. The child holds it for 2 s, and the call ends before that.
+fresh()
+started = time.monotonic()
+handle = env._run_bash("sleep 2 &")
+assert handle.wait(10) == 0, handle.stdout.read()
+assert time.monotonic() - started < 1.5, time.monotonic() - started
 
 # Hermes owns the background session. Its launcher and poller use normal calls.
 from tools.process_registry import ProcessRegistry
@@ -210,7 +350,6 @@ assert polled["status"] == "exited" and polled["exit_code"] == 7, polled
 assert "background-output" in polled["output_preview"], polled
 
 # A bridge refusal is a transport failure, not a sandbox exit code.
-import grpc
 sandbox.refusal = grpc.StatusCode.RESOURCE_EXHAUSTED
 handle = env._run_bash("true")
 assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.returncode
@@ -219,8 +358,17 @@ assert ops._file("read", "/work/sub/a.txt", accept=range(256)).returncode == 4
 sandbox.refusal = grpc.StatusCode.PERMISSION_DENIED
 assert ops._file("read", "/work/sub/a.txt", accept=range(256)).returncode == 2
 sandbox.refusal = None
+# A control that the bridge refuses for another reason fails the command.
+sandbox.control_refusal = grpc.StatusCode.UNAVAILABLE
+handle = env._run_bash("cat", stdin_data="x")
+assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.returncode
+assert handle.stdout.read() == "aries: rpc error: code = Unavailable desc = bridge refused the call\n"
+sandbox.processes[sandbox.last_pid].kill()
+sandbox.control_refusal = None
 
-# Cancellation reaches the server through the pending gRPC call.
+# Cancellation reaches the server through the Start stream only. It sends no
+# signal and does not stop the command.
+fresh()
 sandbox.cancelled.clear()
 sandbox.running.clear()
 handle = env._run_bash("sleep 30")
@@ -229,12 +377,25 @@ handle.kill()
 assert sandbox.cancelled.wait(10), "server did not receive cancellation"
 assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.returncode
 assert "aries:" in handle.stdout.read()
+pid = sandbox.last_pid
+assert [entry[0] for entry in sandbox.calls] == ["start"], sandbox.calls
+assert sandbox.processes[pid].poll() is None, "cancellation stopped the command"
+sandbox.processes[pid].kill()
+assert sandbox.signals == 0, "the plugin sent a signal"
 
-# The foreground timeout keeps Hermes's result and cancels the command stream.
-sandbox.cancelled.clear()
+# A timeout stops the child and returns what Hermes returned for a timed-out
+# command. The command needs 5 s and stops at about 1 s.
+fresh()
+started = time.monotonic()
+handle = env._run_bash("sleep 5", timeout=1)
+assert handle.wait(10) == 124, handle.stdout.read()
+assert handle.stdout.read() == "[Command timed out after 1s]"
+assert time.monotonic() - started < 4, time.monotonic() - started
+assert sandbox.calls[0][2]["timeout_ms"] == "1000", sandbox.calls[0]
+assert sandbox.exits[sandbox.last_pid].returncode == -signal.SIGKILL, "the child was not stopped"
+fresh()
 timed = env.execute("sleep 5", timeout=1)
 assert timed["returncode"] == 124 and "timed out" in timed["output"], timed
-assert sandbox.cancelled.wait(5), "Hermes timeout did not cancel Exec"
 
 # A revoked bridge returns 255 rather than a command exit code.
 server.stop(0).wait()
@@ -253,4 +414,5 @@ missing_env = missing.provider.create_environment(cwd="/work", timeout=30)
 handle = missing_env._run_bash("true")
 assert handle.wait(10) == plugin.TRANSPORT_FAILURE_EXIT, handle.returncode
 assert "gRPC target is not set" in handle.stdout.read()
+assert sandbox.signals == 0, "the plugin sent a signal"
 print("PLUGIN_CHECK_OK")

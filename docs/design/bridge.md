@@ -127,8 +127,9 @@ harness an endpoint with that transport as its protocol
   unchanged. See [SSH bridges](../implementation/ssh-bridges.md).
 - **gRPC.** The `aries.sandbox.v1` service has typed calls and no dialect:
   each `Exec` stream admits one command, carries its input and output, and
-  reports its result. Four independent file procedures serve paths and bytes. The ARIES Hermes plugin calls the gRPC transport
-  in the Hermes process. The [additional grant services](../implementation/grpc-bridge.md#grant-services)
+  reports its result. Four independent file procedures serve paths and bytes. The ARIES Hermes plugin
+  runs each command through `process.Process/Start`, in the Hermes process. It
+  runs its file calls through the four file procedures. The [additional grant services](../implementation/grpc-bridge.md#grant-services)
   share the listener and reject unsupported operations before dispatch.
   On Docker the grant owns each process attachment. Ending an observer
   does not release that attachment. Release must confirm that the guest

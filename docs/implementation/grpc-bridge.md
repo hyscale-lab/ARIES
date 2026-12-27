@@ -66,17 +66,19 @@ The ownership rule puts each concern in one place:
 The [grant listener](../../pkg/bridge/grpc/e2b.go) registers four services on
 one listener:
 
-- `aries.sandbox.v1.Sandbox` has five procedures for Hermes. The wire
-  contract is [sandbox.proto](../../pkg/bridge/grpc/v1/sandbox.proto).
+- `aries.sandbox.v1.Sandbox` has five procedures. Hermes uses its four file
+  procedures. The wire contract is
+  [sandbox.proto](../../pkg/bridge/grpc/v1/sandbox.proto).
 - `process.Process` has eight procedures. The schema is a byte-identical copy
-  of the E2B schema.
+  of the E2B schema. Hermes runs its commands through `Start`.
 - `filesystem.Filesystem` has nine procedures. The schema is also an E2B copy.
 - `aries.sandbox.v1.FileTransfer` has three procedures. This schema is an
   ARIES extension.
 
 The server always registers `Sandbox`. For a borrowed target, `registerE2B`
-adds the three grant services. The control listener does not. Hermes still
-uses `aries.sandbox.v1.Sandbox`. The schemas and their pins are in
+adds the three grant services. The control listener does not. The Hermes plugin
+sends each command to `process.Process` and each file call to
+`aries.sandbox.v1.Sandbox`. The schemas and their pins are in
 [E2B bridge schemas](../../pkg/bridge/grpc/e2b/README.md).
 
 The listener speaks native gRPC only. It serves no Connect, no gRPC-Web, no
@@ -639,7 +641,9 @@ measured. One run at commit `d4dec621` called all 20 procedures and passed
 | `/aries.sandbox.v1.FileTransfer/Compose` (unary) | `Closest:` `POST /files/compose` |
 
 The legacy `Sandbox/Exec` needs a second E2B call for input: `SendInput` or
-`StreamInput`. E2B has no call that reads lines. `Sandbox/Stat` answers
+`StreamInput`. For a command with stdin data, the Hermes plugin sends
+`SendInput` and then `CloseStdin`.
+E2B has no call that reads lines. `Sandbox/Stat` answers
 `exists=false` with status OK for an absent path; E2B returns `not_found`.
 The ARIES column of both tables is measured on Docker and on Kubernetes; see
 [Tests](#tests). The E2B column comes from the sources in
@@ -733,11 +737,13 @@ The two RPC schemas are byte-identical copies; see
 
 ## Service
 
-`aries.sandbox.v1.Sandbox` is the legacy service. ARIES retains it for Hermes.
-`Exec` is the only bidirectional RPC of the listener. Stage 4 of the migration
-plan moves the callers to the grant services. It removes each legacy RPC only
-after its callers move and its replacement passes on every required backend.
-Not verified: that plan is not in this repository.
+`aries.sandbox.v1.Sandbox` is the legacy service. ARIES retains it for the
+file calls of the Hermes plugin. The plugin sends each command to
+`process.Process/Start`; see [In-process client](#in-process-client).
+`Exec` is the only bidirectional RPC of the listener. The migration removes
+each legacy RPC only after its callers move and its replacement passes on
+every required backend. Not verified: the plan of the migration is not in this
+repository.
 
 The wire contract is [sandbox.proto](../../pkg/bridge/grpc/v1/sandbox.proto),
 package `aries.sandbox.v1`. `make proto` regenerates its checked-in bindings
@@ -817,23 +823,28 @@ the call reports its real result.
 
 ## Limits
 
-This list is for the legacy `Sandbox` service and its Hermes client. The last
-item, the audit cap, applies to every service. The grant services set no byte
-limit on input or output; one gRPC message is at most 64 MiB.
+This list is for the `Sandbox` service, the grant services and the Hermes
+plugin that calls them. The last item, the audit cap, applies to every
+service. The grant services set no byte limit on input or output; one gRPC
+message is at most 64 MiB.
 
 - Docker supports pipes and a native PTY. Kubernetes uses its normal pipe
   backend, with its [kubectl exit-status limits](kubernetes.md); it rejects PTY
   requests before admission. Apptainer does not support Hermes over gRPC.
   Neither supported backend can interrupt one execution. `Accepted` reports
   `supports_interrupt=false`; `Interrupt` receives `InterruptUnsupported` and
-  the command continues. Cancellation closes access without proof of exit.
+  the command continues. The Hermes plugin sends no `SendSignal`. Cancellation
+  of a `Start` stream closes access without proof of exit.
 - Hermes drains stdout and stderr separately and returns stdout first. A
   foreground model call still waits for completion. Explicit background commands
   use the Hermes launcher and log polling as before.
-- On Docker, an `Exec` ends only when the output of the command closes
+- On Docker, a legacy `Exec` ends only when the output of the command closes
   ([Docker exec](../../pkg/deployment/docker/exec.go)). A background child that
   keeps the output open, for example `cmd &` with no redirect, thus blocks the
   call until the child exits. SSH uses the same backend and does the same.
+  **Different:** a Hermes command on `Process/Start` ends when its direct child
+  exits. The helper drains and discards the output of a descendant; see
+  [Docker process lifetime](#docker-process-lifetime).
 - On Docker, typed stat, read and line reads use the archive API of the daemon.
   This API cannot see `/proc`, `/sys`, `/dev` or tmpfs mounts (`/dev/shm`,
   `--tmpfs`); see [Docker](docker.md#runtime-creation-and-execution). A typed
@@ -861,23 +872,52 @@ limit on input or output; one gRPC message is at most 64 MiB.
 - The legacy `Sandbox` service has no targeted signal, reattach, list, move or
   remove call. On Docker the grant services supply them; see the
   [E2B compatibility map](#e2b-compatibility-map). Hermes does list, move and
-  remove with shell commands through `Exec`.
+  remove with shell commands through `Start`.
 - The plugin reuses one gRPC channel for each Hermes environment and does not
   retry failed calls. One `read_file` of a text file makes three calls: a stat,
   a read of the first 1000 bytes, and the line read. Hermes over SSH reuses one
   ControlMaster connection.
-- Initial stdin over 16 MiB is refused before dispatch. Later `Stdin` messages
-  are limited to 64 KiB each and 16 MiB in total including initial input.
-  Excess input ends the RPC with `RESOURCE_EXHAUSTED`. Previously accepted
-  bytes may already have reached the command. Input validation and interrupt
-  refusal continue when the backend stops reading stdin. The command reads all
-  accepted input bytes before it sees the end of the pipe. A workdir that is not
-  shell-neutral gives `FAILED_PRECONDITION` before dispatch.
-- The bridge sends up to 16 MiB per output source in chunks of at most 64 KiB.
-  It counts all observed bytes and marks truncation if it drops bytes. Docker
-  and Kubernetes enforce their own 16 MiB limit first: exceeding it is a
+- For a legacy `Exec`, initial stdin over 16 MiB is refused before dispatch.
+  Later `Stdin` messages are limited to 64 KiB each and 16 MiB in total
+  including initial input. Excess input ends the RPC with `RESOURCE_EXHAUSTED`.
+  Previously accepted bytes may already have reached the command. Input
+  validation and interrupt refusal continue when the backend stops reading
+  stdin. The command reads all accepted input bytes before it sees the end of
+  the pipe. A workdir that is not shell-neutral gives `FAILED_PRECONDITION`
+  before dispatch.
+- **Different:** a Hermes command has no input limit at the bridge. Its stdin
+  data is one `SendInput` message of at most 64 MiB. The command starts before
+  that message arrives. `SendInput` returns after the helper wrote all bytes.
+  Thus the command reads all input before `CloseStdin` ends the pipe.
+- **Different:** a child can exit while its control is on the way to the guest.
+  The bridge then answers the control with `NOT_FOUND`, `FAILED_PRECONDITION`
+  or `UNAVAILABLE`. The first two answers are no failure of the command. For
+  each other answer, the plugin waits up to 2 seconds for the `end` event. If
+  the event comes, the plugin returns the result of the child. If not, the
+  command fails with 255. The bridge records a late control as `rejected` or
+  `failed`.
+- A legacy `Exec` sends up to 16 MiB per output source in chunks of at most
+  64 KiB. It counts all observed bytes and marks truncation if it drops bytes.
+  Docker and Kubernetes enforce their own 16 MiB limit first: exceeding it is a
   backend error. PTY output has a single limit. The transport permits 64 MiB
   per message to accommodate initial stdin and message framing.
+- **Different:** the bridge sets no output limit for a Hermes command. When
+  one output source passes 16 MiB, the plugin fails the command with exit code
+  255. The notice is `aries: invalid command output`. It cancels the `Start`
+  stream, and the child runs on. A positive timeout stops the child with its
+  timer. The legacy `Exec` on Docker returned `INTERNAL` for the same output,
+  and no exit code.
+- **Different:** a Hermes command without stdin data reads `/dev/null`. The
+  legacy `Exec` gave it a closed pipe. Both give the end of the input at once.
+- **Different:** the plugin passes a positive timeout of a command as
+  `connect-timeout-ms`. The helper stops the child with `SIGKILL` at that time;
+  a canceled legacy `Exec` could leave its command running. When the `end` event
+  reports that stop, the plugin returns 124. It adds the Hermes text
+  `[Command timed out after <N>s]`. Hermes gives the same result when its own
+  deadline comes first. A child that another signal stops gives 128 and the
+  number of the signal, as the legacy path did. It adds no notice.
+- **Different:** the bridge evidence of a Hermes command holds no command text
+  and no stdin content; see [Evidence](#evidence).
 - File content has no size bound. It moves in 64 KiB chunks. The server holds
   one chunk at a time, plus written content up to 16 MiB for the audit.
 - A `WriteFile` above 16 MiB runs. The audit keeps no content for it: the
@@ -904,6 +944,7 @@ the bridge placement; see [wiring](../../cmd/aries/wiring.go).
 | `Sandbox.Stat`, `ReadFile`, `ReadLines` | Docker archive API. They act as root | Short shell scripts over `kubectl exec`. They act as the image user |
 | `Sandbox.WriteFile` | Acts as the execution user. The daemon uploads the temporary file | Acts as the execution user |
 | Exit status of `Exec` | The inspected exit code of the exec | The exit code that kubectl reports. A nonzero exit can also be a kubectl failure |
+| Exit status of `Process/Start` | The status of the guest child: the exit code, or `-1` with the text of the signal | The same status of the guest child. The stderr of kubectl does not reach the stream |
 | [Target validation](../../pkg/deployment/docker/bridge.go) | Container ID, name, running state and ownership labels | [Pod](../../pkg/deployment/kubernetes/bridge.go) name equal to the sandbox ID, phase `Running`, no deletion, ownership labels and annotations |
 | `0:0` as execution user | Root | The image user. `id -u` must confirm root, or the grant has no identity |
 
@@ -962,10 +1003,23 @@ reuses the channel for commands and typed file calls. The environment closes
 it during cleanup. No executable is copied into the harness for this
 transport.
 
-A foreground command sends `Start` and half-closes. Hermes drains output
-through its process handle, which supports cancellation. It returns stdout followed by stderr
-when `Finished` and clean RPC completion arrive. Truncation adds a notice.
-A transport or backend error returns 255. A timeout cancels only this stream.
+A command is one `process.Process/Start` call. The plugin passes
+`/bin/bash -c SCRIPT`, or `/bin/bash -l -c SCRIPT` when `login` is set. It sets
+no `cwd`, `envs` or terminal. So the child runs in the workdir of the grant,
+as the execution user of the grant. It waits for the `start` event. Stdin data
+then goes as `SendInput` and `CloseStdin`, from a second thread. Thus output
+that the child writes before it reads does not block the input. A command
+without stdin data starts with `stdin=false` and sends no control. Hermes
+drains output through its process handle, which supports cancellation.
+Cancellation cancels the `Start` stream only and sends no signal. The plugin
+returns stdout followed by stderr when the `end` event and clean RPC completion
+arrive. The exit code is the code of the `end` event. A child that a signal
+stopped gives 128 and the number of the signal. A transport or backend error
+returns 255. The same holds for a stream without `end` and for one output
+source above 16 MiB. It also holds for a control error that no `end` event
+follows. The plugin does not start a command again when a stream breaks. A
+positive timeout of the command goes to the bridge as `connect-timeout-ms`;
+see [Limits](#limits).
 
 For typed file calls, the plugin sends `Stat`, `ReadFile`, `ReadLines`, and
 `WriteFile` directly. A status of `NOT_FOUND`, `PERMISSION_DENIED`,
@@ -993,9 +1047,11 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
 [gRPC records](../../pkg/bridge/grpc/audit.go) have these differences:
 
 - For `Sandbox`, `operation_class` is an [E2B operation class](#e2b-operation-classes):
-  `exec`, `stat`, `read`, or `write`. A grant service records the name of its
-  method as `operation_class`, such as `Start`, `SendInput` or `Stat`, with no
-  path and no request content. `ProcessExit` is a separate record for an
+  `stat`, `read` or `write` for the file calls of the Hermes plugin. The class
+  `exec` is for a legacy `Exec`, which the plugin does not send. A grant service
+  records the name of its method as `operation_class`, such as `Start` or
+  `Stat`. The record has no path and no request content.
+  `ProcessExit` is a separate record for an
   observed exit. The records of `Start`, `Connect`, `ProcessExit` and the
   process controls hold the guest `pid`. A process input record counts the
   submitted bytes and sets `stdin_encoding` to `omitted`. The count does not
@@ -1003,7 +1059,10 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
 - An `Exec` record has `path` `/bin/bash`, the exact `argv`, the script as
   `command`, and the SHA-256 of the script as `command_hash`. For a PTY,
   `stdout_bytes` counts all merged terminal output. A failed or canceled Exec
-  has exit code -1 in the audit; it has no exit code on the wire.
+  has exit code -1 in the audit; it has no exit code on the wire. A Hermes
+  command makes no `Exec` record. Its `Start` record holds the operation, the
+  tool call id and the guest `pid`. The `ProcessExit` record holds these
+  fields, the byte counts and the exit code. No record holds command text.
 - A file call has no exit code, so its record has exit code -1 and an empty
   `command_hash`. `status` is `completed`, `failed`, `canceled`, or `rejected`.
 - `WriteFile` content follows the stdin rules: printable UTF-8 is inline as
@@ -1015,9 +1074,9 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
   `max_line_bytes` when it is not zero. It records `total_lines` (also 0 for an
   empty file) only when it returned a summary.
 - `sha256` is the hex digest of the content that a completed file call moved.
-- `truncated` is set when `Exec` output was cut (never with the Docker backend,
-  see above), when a `ReadFile` range ends before the end of the file, or when
-  `ReadLines` has more lines.
+- `truncated` is set when a legacy `Exec` output was cut (never with the
+  Docker backend, see above). It is also set when a `ReadFile` range ends
+  before the end of the file. It is also set when `ReadLines` has more lines.
 - `tool_call_id` is the `aries-tool-call-id` metadata of the call, also on a
   refused call. A call without the metadata has no `tool_call_id`. A call
   refused for a bad id has none either.
@@ -1030,7 +1089,9 @@ call is one record between `--- ARIES GRPC CALL BEGIN ---` and
 `task_id`, `container_id`, `path`, `login`, `script`, `stdin_bytes`, `stdin`,
 `read_bytes`, and `sha256`, with the escapes of `ssh_raw.log`. The log keeps
 the `Exec` script and stdin and the `WriteFile` content (or the size note above
-16 MiB). A read keeps only its path, byte count, and digest. An entry of a
+16 MiB). The commands of the Hermes plugin are entries of a grant service.
+So the log holds no script and no stdin of a Hermes command.
+A read keeps only its path, byte count, and digest. An entry of a
 grant service has only the identity and label fields: it has no script, stdin
 or path. The log never holds output or read content.
 
@@ -1088,8 +1149,8 @@ column is this transport.
 | Missing path | An error | `Filesystem.Stat`: `NOT_FOUND`. Legacy `Stat`: `exists=false`, with status OK |
 | Identity | Access token or signed URL; `Authorization: Basic` selects a guest account | No credential. `Authorization: Basic` must be absent or name the user of the grant |
 | Revocation | None for one session; access ends with the sandbox | Every call is refused with `UNAVAILABLE`, handlers are joined, and the audit is sealed before evaluation |
-| Timeouts | A request header can limit a process; closing the stream does not stop it | No server deadline. `connect-timeout-ms` on `Process.Start` limits the child. The harness cancels legacy command calls and sets file-call deadlines |
-| Output limits | No byte limit found | Legacy `Exec`: 16 MiB for each of stdout and stderr. Every service: 64 MiB for a message |
+| Timeouts | A request header can limit a process; closing the stream does not stop it | No server deadline. The Hermes plugin passes the timeout of each command as `connect-timeout-ms` on `Process.Start`, and that timer stops the child. The plugin sets file-call deadlines |
+| Output limits | No byte limit found | Legacy `Exec`: 16 MiB for each of stdout and stderr. A Hermes command on `Process`: 16 MiB for each output source, in the plugin. Every service: 64 MiB for a message |
 | Evidence | Operational log for E2B; no tool-call format | `tool-calls.jsonl` for each sandbox call, and an optional raw log |
 | Sandbox runtime | Firecracker microVM | Docker or Kubernetes container |
 
@@ -1098,13 +1159,14 @@ column is this transport.
 - A typed call for each file operation. Stat, read, and write are separate
   from command execution.
 - The `Process` service takes an executable and an argument vector, as E2B
-  does. The legacy `Exec` runs `/bin/bash -c SCRIPT` and adds `-l` only when
-  `login` is set.
+  does. The Hermes plugin runs `/bin/bash -c SCRIPT` through `Start` and adds
+  `-l` only when `login` is set. The legacy `Exec` does the same.
 - Stdout and stderr are separate. A non-zero exit code is a result, not a
   transport error.
 - A write creates the missing parent directories.
 - An observer that goes away does not stop the process. A canceled legacy
-  `Exec` call can leave its command running in the sandbox.
+  `Exec` call can leave its command running in the sandbox. The timer of
+  `connect-timeout-ms` still stops a child of the Hermes plugin.
 - A protobuf schema defines the calls. The codec is a free choice.
 
 ### Different on purpose, and why
@@ -1113,9 +1175,10 @@ column is this transport.
   owns the access to the sandbox, so it can revoke the access before
   evaluation; see
   [lifecycle](../design/bridge.md#lifecycle-cancellation-and-failure).
-- **ARIES messages for Hermes.** The separate [grant services](#grant-services)
-  do not replace the Hermes client protocol; see [supported](../supported.md) and
-  [deployment](../design/deployment.md).
+- **ARIES messages for the file calls of Hermes.** The four file procedures
+  of the legacy `Sandbox` service use ARIES messages; see
+  [supported](../supported.md) and [deployment](../design/deployment.md). The
+  commands of Hermes use the E2B schema of `Process`.
 - **One user for each grant.** E2B selects any guest account for a call. ARIES
   binds the execution user at registration and refuses another selection.
 - **A narrow legacy request.** `Exec` carries only the fields that ARIES
@@ -1129,10 +1192,12 @@ column is this transport.
   the execution user can write; see
   [transports](../design/bridge.md#transports).
 - **`ReadLines` and `max_bytes`.** Only the requested window crosses the wire.
-- **Bounded streaming output for legacy `Exec`.** Each source and chunk has a
-  bound; see [Limits](#limits).
-- **No server deadline.** The harness owns the timeout; see
-  [In-process client](#in-process-client). `connect-timeout-ms` is optional.
+- **Bounded streaming output for legacy `Exec` only.** Each source and chunk
+  has a bound. `Process` has no bound at the bridge; the plugin of Hermes
+  limits each source; see [Limits](#limits).
+- **No server deadline.** The harness owns the timeout and passes it as
+  `connect-timeout-ms`; see [In-process client](#in-process-client).
+  `connect-timeout-ms` is optional for other callers.
 - **Evidence for each call.** Each sandbox call has a record with `sandbox_id`
   and a sequence number; see
   [evidence](../design/bridge.md#evidence-and-substitution).
@@ -1238,7 +1303,8 @@ local fixture. They prove message exchanges, not sandbox behavior.
   [stream_test.go](../../pkg/deployment/docker/stream_test.go) pins the same
   answer on the test client of the daemon.
 - [`TestDockerExecStream`](../../pkg/bridge/grpc/exec_integration_test.go)
-  covers the legacy `Exec`.
+  covers the legacy `Exec`. It also holds two facts of its command path. A
+  half-close at once ends stdin. A child that SIGKILL stops gives exit code 137.
 
 The packaged bridge image has its own tests.
 
@@ -1254,9 +1320,14 @@ The packaged bridge image has its own tests.
   run the legacy `Exec` through the real bridge image. They cover a
   connection loss, two live streams at release, and a bridge crash.
 - The [Hermes tools test](../../pkg/harness/hermes/tools_integration_test.go)
-  runs real Hermes tools over the transport. The
-  [plugin checks](../../pkg/harness/hermes/testdata/plugin_check.py) use a
-  fake gRPC server in the ARIES Hermes image.
+  runs real Hermes tools over the transport. It also pins the command path of
+  the plugin on the real bridge. A command without stdin data ends at once.
+  Stdin data follows the `start` event. A child that a signal stops gives the
+  exit code of the runtime. The output limit fails the command. A background
+  child does not hold the `end` event.
+- The [plugin checks](../../pkg/harness/hermes/testdata/plugin_check.py) use a
+  fake gRPC server in the ARIES Hermes image. They cover the command path, the
+  file operations, and the records of each call.
 - [`TestRunnerIsolationFailureNeverEvaluatesEvenAfterCleanupRetry`](../../pkg/runner/runner_test.go)
   shows that a failed bridge stop blocks evaluation.
 

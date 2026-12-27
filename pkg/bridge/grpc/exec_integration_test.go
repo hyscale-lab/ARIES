@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -116,6 +117,16 @@ func TestDockerExecStream(t *testing.T) {
 	b, err := grpcexec.Run(ctx, client, &pb.Start{Script: "echo B; exit 7"})
 	if err != nil || b.GetExitCode() != 7 || string(b.Stdout) != "B\n" {
 		t.Fatal(b, err)
+	}
+	// Run half-closes at once, as the Hermes plugin did. The command then
+	// reads the end of its input, and a child that a signal stops gives the
+	// exit code of the runtime.
+	c, err := grpcexec.Run(ctx, client, &pb.Start{Script: "cat"})
+	if err != nil || c.GetExitCode() != 0 || len(c.Stdout) != 0 {
+		t.Fatal(c, err)
+	}
+	if k, err := grpcexec.Run(ctx, client, &pb.Start{Script: "kill -9 $$"}); err != nil || k.GetExitCode() != 128+int32(syscall.SIGKILL) {
+		t.Fatal(k, err)
 	}
 	if err := a.Send(&pb.ExecInput{Part: &pb.ExecInput_Stdin{Stdin: &pb.Stdin{Data: []byte("live\n")}}}); err != nil {
 		t.Fatal(err)
