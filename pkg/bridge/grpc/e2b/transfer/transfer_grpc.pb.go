@@ -45,7 +45,8 @@ type FileTransferClient interface {
 	// The server validates and atomically publishes each file at its end frame.
 	// Half-close between files to finish the batch. A failure does not roll back
 	// earlier files, and a lost reply does not show whether a file was published.
-	// Create missing parent directories and preserve existing permission bits.
+	// Create missing parent directories. A new file gets mode 0644. A replaced
+	// file keeps its full mode, the setuid, setgid and sticky bits included.
 	// Replace a symlink's regular target without removing the link.
 	// A dangling destination link or other non-regular target is
 	// FAILED_PRECONDITION. An empty batch, malformed frames, or an alias of
@@ -132,7 +133,8 @@ type FileTransferServer interface {
 	// The server validates and atomically publishes each file at its end frame.
 	// Half-close between files to finish the batch. A failure does not roll back
 	// earlier files, and a lost reply does not show whether a file was published.
-	// Create missing parent directories and preserve existing permission bits.
+	// Create missing parent directories. A new file gets mode 0644. A replaced
+	// file keeps its full mode, the setuid, setgid and sticky bits included.
 	// Replace a symlink's regular target without removing the link.
 	// A dangling destination link or other non-regular target is
 	// FAILED_PRECONDITION. An empty batch, malformed frames, or an alias of
