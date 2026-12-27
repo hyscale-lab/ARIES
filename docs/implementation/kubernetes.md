@@ -238,8 +238,9 @@ cases, and the operation of the call does not run:
 A transport failure and each other error keep their own status. See
 [Guest helper](grpc-bridge.md#guest-helper) in the guide of the gRPC bridge.
 
-The grant services have unit tests with a fake `kubectl`. A test driver outside
-this repository also ran them once on a live cluster, at commit `d4dec621`.
+The grant services have unit tests with a fake `kubectl`. The
+[live qualification driver](../../pkg/bridge/testdata/b7/README.md) also ran
+them once on a live cluster, at commit `d4dec621`.
 Its 12 phases of 12 passed; see [Tests](grpc-bridge.md#tests).
 
 ## Addresses

@@ -1260,11 +1260,11 @@ The packaged bridge image has its own tests.
 - [`TestRunnerIsolationFailureNeverEvaluatesEvenAfterCleanupRetry`](../../pkg/runner/runner_test.go)
   shows that a failed bridge stop blocks evaluation.
 
-**Kubernetes.** A test driver outside this repository ran the grant services
-and the legacy `Sandbox` service on a live cluster. The run was at commit
-`d4dec621`, and no phase ran a second time. The cluster was one kind node
-with Kubernetes `v1.34.0`, kubectl `v1.34.3`, `containerd 2.1.3` and
-`Cilium 1.19.2`. Its 12 phases of 12 passed. The
+**Kubernetes.** The [live qualification driver](../../pkg/bridge/testdata/b7/README.md)
+ran the grant services and the legacy `Sandbox` service on a live cluster.
+The run was at commit `d4dec621`, and no phase ran a second time. The cluster
+was one kind node with Kubernetes `v1.34.0`, kubectl `v1.34.3`,
+`containerd 2.1.3` and `Cilium 1.19.2`. Its 12 phases of 12 passed. The
 [guest tests](../../pkg/deployment/kubernetes/guest_test.go) cover the
 placement, the self-check and the removal with a fake `kubectl`.
 `TestStageGuestNamesEachRefusedDirectory` and
