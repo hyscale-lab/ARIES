@@ -35,6 +35,9 @@ func (s *e2bService) fileCall(ctx context.Context, req guestfs.Request) (guestfs
 		if req.Path, ok = s.filePath(req.Path); !ok {
 			return status.Error(codes.InvalidArgument, "invalid guest path")
 		}
+		if req.Operation == "Stat" {
+			r.Files = []fileRecord{{Path: req.Path}}
+		}
 		if req.Operation == "Move" {
 			if req.Destination, ok = s.filePath(req.Destination); !ok {
 				return status.Error(codes.InvalidArgument, "invalid guest destination")

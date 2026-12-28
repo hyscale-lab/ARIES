@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hyscale-lab/aries/internal/guestfs"
+	fs "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/filesystem"
 	pb "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/transfer"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -816,5 +818,268 @@ func TestTransferRead(t *testing.T) {
 		{"missing", 0, nil, "", codes.NotFound}, {"~", 0, nil, "", codes.FailedPrecondition}, {"/proc/version", 0, nil, "", codes.Unimplemented},
 	} {
 		checkRange(t, t.Context(), c, &pb.RangeReadRequest{Path: tc.path, Offset: tc.offset, Length: tc.length}, size, tc.want, tc.code)
+	}
+}
+
+func TestTransferReadRecordsDigest(t *testing.T) {
+	home := t.TempDir()
+	const content = "read digest fixture"
+	if err := os.WriteFile(home+"/data", []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: guestfs.Run})
+	defer stop(t, m)
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	checkRange(t, t.Context(), c, &pb.RangeReadRequest{Path: "data"}, int64(len(content)), content, codes.OK)
+	stop(t, m)
+	files := fileRecords(t, readToolCalls(t, ep.LogPaths[0]), "ReadFile")
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	if files[0]["path"] != home+"/data" || files[0]["bytes"] != float64(len(content)) || files[0]["sha256"] != sha256Hex(t, []byte(content)) {
+		t.Fatal(files[0])
+	}
+	rawBytes, err := os.ReadFile(ep.LogPaths[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := decodeRawGRPCRecords(t, rawBytes)
+	if len(raw) != 1 {
+		t.Fatal(raw)
+	}
+	if raw[0]["path"] != home+"/data" || raw[0]["bytes"] != strconv.Itoa(len(content)) || raw[0]["sha256"] != sha256Hex(t, []byte(content)) {
+		t.Fatal(raw[0])
+	}
+}
+
+func TestTransferWriteRecordsFiles(t *testing.T) {
+	home := t.TempDir()
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: guestfs.Run})
+	defer stop(t, m)
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	const first, second = "first", "second"
+	reply := sendBatch(t, t.Context(), c, codes.OK,
+		header("a", int64(len(first))), chunk(first), endFile(),
+		header("b", int64(len(second))), chunk(second), endFile())
+	if len(reply.Entries) != 2 {
+		t.Fatal(reply)
+	}
+	stop(t, m)
+	files := fileRecords(t, readToolCalls(t, ep.LogPaths[0]), "WriteFiles")
+	if len(files) != 2 {
+		t.Fatal(files)
+	}
+	if files[0]["path"] != home+"/a" || files[0]["bytes"] != float64(len(first)) || files[0]["sha256"] != sha256Hex(t, []byte(first)) {
+		t.Fatal(files[0])
+	}
+	if files[1]["path"] != home+"/b" || files[1]["bytes"] != float64(len(second)) || files[1]["sha256"] != sha256Hex(t, []byte(second)) {
+		t.Fatal(files[1])
+	}
+	rawBytes, err := os.ReadFile(ep.LogPaths[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := decodeRawGRPCRecords(t, rawBytes)
+	if len(raw) != 1 {
+		t.Fatal(raw)
+	}
+	entry := raw[0]
+	if entry["files"] != "2" ||
+		entry["files.0.path"] != home+"/a" || entry["files.0.bytes"] != strconv.Itoa(len(first)) || entry["files.0.sha256"] != sha256Hex(t, []byte(first)) ||
+		entry["files.1.path"] != home+"/b" || entry["files.1.bytes"] != strconv.Itoa(len(second)) || entry["files.1.sha256"] != sha256Hex(t, []byte(second)) {
+		t.Fatal(entry)
+	}
+}
+
+func TestTransferComposeRecordsDestination(t *testing.T) {
+	home := t.TempDir()
+	const mode = 0o600
+	for name, content := range map[string]string{"c1": "A", "c2": "BC"} {
+		if err := os.WriteFile(home+"/"+name, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: guestfs.Run})
+	defer stop(t, m)
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	if _, err := c.Compose(t.Context(), &pb.ComposeRequest{SourcePaths: []string{"c1", "c2"}, Destination: "out"}); err != nil {
+		t.Fatal(err)
+	}
+	stop(t, m)
+	files := fileRecords(t, readToolCalls(t, ep.LogPaths[0]), "Compose")
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	const result = "ABC"
+	if files[0]["path"] != home+"/out" || files[0]["bytes"] != float64(len(result)) || files[0]["sha256"] != sha256Hex(t, []byte(result)) {
+		t.Fatal(files[0])
+	}
+}
+
+func TestTransferReadCanceledRecordsBytes(t *testing.T) {
+	home := t.TempDir()
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: func(in io.Reader, out io.Writer) error {
+		decoder := json.NewDecoder(in)
+		var req guestfs.Request
+		if err := decoder.Decode(&req); err != nil {
+			return err
+		}
+		encoder := json.NewEncoder(out)
+		if err := encoder.Encode(guestfs.Reply{Entry: &fs.EntryInfo{Name: "data", Path: home + "/data", Size: 1 << 20}}); err != nil {
+			return err
+		}
+		if err := encoder.Encode(guestfs.Reply{Chunk: []byte("abcdef")}); err != nil {
+			return err
+		}
+		_, _ = io.Copy(io.Discard, in)
+		return nil
+	}})
+	defer stop(t, m)
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	ctx, cancel := context.WithCancel(t.Context())
+	stream, err := c.ReadFile(ctx, &pb.RangeReadRequest{Path: "data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, err := stream.Recv(); err != nil || first.GetHeader() == nil {
+		t.Fatal(first, err)
+	}
+	if frame, err := stream.Recv(); err != nil || string(frame.GetChunk()) != "abcdef" {
+		t.Fatal(frame, err)
+	}
+	cancel()
+	for {
+		if _, err := stream.Recv(); err != nil {
+			break
+		}
+	}
+	stop(t, m)
+	records := readToolCalls(t, ep.LogPaths[0])
+	files := fileRecords(t, records, "ReadFile")
+	if len(files) != 1 || files[0]["path"] != home+"/data" || files[0]["bytes"] != float64(len("abcdef")) {
+		t.Fatal(files)
+	}
+	if _, ok := files[0]["sha256"]; ok {
+		t.Fatal("a canceled read records a digest", files[0])
+	}
+	for _, record := range records {
+		if record["operation_class"] == "ReadFile" && record["status"] != "canceled" {
+			t.Fatal(record)
+		}
+	}
+}
+
+func TestTransferWriteCountsAcknowledgedBytes(t *testing.T) {
+	home := t.TempDir()
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: func(in io.Reader, out io.Writer) error {
+		decoder := json.NewDecoder(in)
+		encoder := json.NewEncoder(out)
+		var req guestfs.Request
+		if err := decoder.Decode(&req); err != nil { // header
+			return err
+		}
+		if err := encoder.Encode(guestfs.Reply{Ready: true}); err != nil {
+			return err
+		}
+		if err := decoder.Decode(&req); err != nil { // chunk 1
+			return err
+		}
+		if err := encoder.Encode(guestfs.Reply{Ready: true}); err != nil {
+			return err
+		}
+		return io.ErrUnexpectedEOF // the helper dies before chunk 2
+	}})
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	w, err := c.WriteFiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, frame := range []*pb.WriteFilesRequest{header("data", 6), chunk("abc"), chunk("def")} {
+		if err := w.Send(frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.CloseAndRecv(); status.Code(err) != codes.Unavailable {
+		t.Fatal(err)
+	}
+	expectTransferReleaseFailure(t, m)
+	files := fileRecords(t, readToolCalls(t, ep.LogPaths[0]), "WriteFiles")
+	if len(files) != 1 || files[0]["path"] != home+"/data" || files[0]["bytes"] != float64(len("abc")) {
+		t.Fatal(files)
+	}
+	if _, ok := files[0]["sha256"]; ok {
+		t.Fatal("a failed write records a digest", files[0])
+	}
+}
+
+func TestTransferComposeFailureRecordsPath(t *testing.T) {
+	home := t.TempDir()
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: guestfs.Run})
+	defer stop(t, m)
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	if _, err := c.Compose(t.Context(), &pb.ComposeRequest{SourcePaths: []string{"missing"}, Destination: "out"}); status.Code(err) != codes.NotFound {
+		t.Fatal(err)
+	}
+	stop(t, m)
+	files := fileRecords(t, readToolCalls(t, ep.LogPaths[0]), "Compose")
+	if len(files) != 1 || files[0]["path"] != home+"/out" {
+		t.Fatal(files)
+	}
+	if b, ok := files[0]["bytes"].(float64); !ok || b != 0 {
+		t.Fatal(files)
+	}
+	if _, ok := files[0]["sha256"]; ok {
+		t.Fatal("a failed compose records a digest", files[0])
+	}
+}
+
+func TestTransferReadRangeRecordsDigest(t *testing.T) {
+	home := t.TempDir()
+	const first, second = "abcdef", "ghijkl"
+	if err := os.WriteFile(home+"/data", []byte(first+second), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: guestfs.Run})
+	defer stop(t, m)
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	length := int64(len(first))
+	checkRange(t, t.Context(), c, &pb.RangeReadRequest{Path: "data", Offset: length, Length: &length}, int64(len(first)+len(second)), second, codes.OK)
+	stop(t, m)
+	files := fileRecords(t, readToolCalls(t, ep.LogPaths[0]), "ReadFile")
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	if files[0]["bytes"] != float64(len(second)) || files[0]["sha256"] != sha256Hex(t, []byte(second)) {
+		t.Fatal(files[0])
+	}
+}
+
+func TestTransferMarkerNotInLogs(t *testing.T) {
+	const marker = "UNIQUE-MARKER-7f3a"
+	home := t.TempDir()
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: guestfs.Run})
+	defer stop(t, m)
+	c := pb.NewFileTransferClient(dialConnection(t, ep))
+	ctx := t.Context()
+	content := "prefix " + marker + " suffix"
+	sendBatch(t, ctx, c, codes.OK, header("data", int64(len(content))), chunk(content), endFile())
+	checkRange(t, ctx, c, &pb.RangeReadRequest{Path: "data"}, int64(len(content)), content, codes.OK)
+	stop(t, m)
+	if len(ep.LogPaths) != 2 {
+		t.Fatalf("want two logs, got %v", ep.LogPaths)
+	}
+	for _, path := range ep.LogPaths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte(marker)) {
+			t.Fatalf("marker leaked into %s", path)
+		}
+	}
+	// The write records evidence, not content: the digest is present.
+	files := fileRecords(t, readToolCalls(t, ep.LogPaths[0]), "WriteFiles")
+	if len(files) != 1 || files[0]["sha256"] != sha256Hex(t, []byte(content)) {
+		t.Fatal(files)
 	}
 }

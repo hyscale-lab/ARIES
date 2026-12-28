@@ -3,6 +3,8 @@ package grpc
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -154,4 +156,56 @@ func readToolCalls(t *testing.T, path string) []map[string]any {
 		t.Fatal(err)
 	}
 	return records
+}
+
+// sha256Hex is the hex SHA-256 of content, as sha256sum prints it.
+func sha256Hex(t *testing.T, content []byte) string {
+	t.Helper()
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
+}
+
+// fileRecords returns the files list of the first record of the operation.
+func fileRecords(t *testing.T, records []map[string]any, operation string) []map[string]any {
+	t.Helper()
+	for _, record := range records {
+		if record["operation_class"] != operation {
+			continue
+		}
+		list, ok := record["files"].([]any)
+		if !ok {
+			t.Fatalf("%s record has no files list: %v", operation, record)
+		}
+		files := make([]map[string]any, len(list))
+		for i, entry := range list {
+			files[i], ok = entry.(map[string]any)
+			if !ok {
+				t.Fatalf("%s record file %d is not an object: %v", operation, i, entry)
+			}
+		}
+		return files
+	}
+	t.Fatalf("no %s record", operation)
+	return nil
+}
+
+// lastFileDigest returns the sha256 of the last record of operation whose
+// files list has a file at filePath.
+func lastFileDigest(t *testing.T, records []map[string]any, operation, filePath string) string {
+	t.Helper()
+	for i := len(records) - 1; i >= 0; i-- {
+		if records[i]["operation_class"] != operation {
+			continue
+		}
+		list, _ := records[i]["files"].([]any)
+		for _, entry := range list {
+			file, _ := entry.(map[string]any)
+			if file["path"] == filePath {
+				digest, _ := file["sha256"].(string)
+				return digest
+			}
+		}
+	}
+	t.Fatalf("no %s record for %s", operation, filePath)
+	return ""
 }

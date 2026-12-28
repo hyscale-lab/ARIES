@@ -140,7 +140,7 @@ func TestRawLogIsRetainedOnlyWhenAsked(t *testing.T) {
 func decodeRawGRPCRecords(t *testing.T, content []byte) []map[string]string {
 	t.Helper()
 	const begin = "--- ARIES GRPC CALL BEGIN ---\n"
-	const end = "--- ARIES GRPC CALL END ---\n"
+	const endLine = "--- ARIES GRPC CALL END ---"
 	fields := []string{"sequence", "sandbox_id", "timestamp", "operation_class", "status", "run_id", "task_id", "container_id"}
 	var records []map[string]string
 	for len(content) > 0 {
@@ -148,19 +148,32 @@ func decodeRawGRPCRecords(t *testing.T, content []byte) []map[string]string {
 		if !ok {
 			t.Fatalf("raw log missing begin delimiter: %q", content)
 		}
-		record := make(map[string]string, len(fields))
-		for _, field := range fields {
+		record := make(map[string]string)
+		for i := 0; ; i++ {
 			line, after, ok := bytes.Cut(rest, []byte{'\n'})
-			value, found := bytes.CutPrefix(line, []byte(field+"="))
-			if !ok || !found {
-				t.Fatalf("raw log field order: got %q want %s", line, field)
+			if !ok {
+				t.Fatalf("raw log missing end delimiter: %q", rest)
 			}
-			record[field] = string(value)
+			if string(line) == endLine {
+				rest = after
+				break
+			}
+			if i < len(fields) {
+				value, found := bytes.CutPrefix(line, []byte(fields[i]+"="))
+				if !found {
+					t.Fatalf("raw log field order: got %q want %s", line, fields[i])
+				}
+				record[fields[i]] = string(value)
+			} else {
+				key, value, found := bytes.Cut(line, []byte("="))
+				if !found {
+					t.Fatalf("raw log line has no '=': %q", line)
+				}
+				record[string(key)] = string(value)
+			}
 			rest = after
 		}
-		if content, ok = bytes.CutPrefix(rest, []byte(end)); !ok {
-			t.Fatalf("raw log missing end delimiter: %q", rest)
-		}
+		content = rest
 		records = append(records, record)
 	}
 	return records

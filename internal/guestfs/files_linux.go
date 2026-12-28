@@ -49,6 +49,7 @@ type Reply struct {
 	Ready    bool                `json:",omitempty"`
 	Event    *fs.FilesystemEvent `json:",omitempty"`
 	Disposed bool                `json:",omitempty"`
+	Sha256   string              `json:",omitempty"`
 }
 
 func failure(err error) Reply {

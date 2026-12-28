@@ -3,8 +3,11 @@ package grpc
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash"
 	"io"
 	"path"
 	"time"
@@ -61,10 +64,27 @@ func (s *e2bService) WriteFiles(stream pb.FileTransfer_WriteFilesServer) error {
 			return unsupportedStatus(s.grant.Backend(), "WriteFiles", "relative-home")
 		}
 		var result pb.WriteFilesResponse
+		var (
+			open      bool
+			remaining int64
+			current   string    // path of the open file
+			digest    hash.Hash // running digest of the open file
+			count     int64     // bytes of the open file
+		)
+		// closeFile appends the open file. A partial file has no digest.
+		closeFile := func(complete bool) {
+			if current == "" {
+				return
+			}
+			entry := fileRecord{Path: current, Bytes: count}
+			if complete {
+				entry.SHA256 = hex.EncodeToString(digest.Sum(nil))
+			}
+			r.Files = append(r.Files, entry)
+			current, digest, count = "", nil, 0
+		}
 		r.Status = "failed"
 		err = s.transfer(ctx, "WriteFiles", func(p *transferPipe) error {
-			var open bool
-			var remaining int64
 			msg := first
 			var err error
 			for ; ; msg, err = next() {
@@ -92,6 +112,7 @@ func (s *e2bService) WriteFiles(stream pb.FileTransfer_WriteFilesServer) error {
 						return invalid
 					}
 					open, remaining = true, h.Size
+					current, digest, count = name, sha256.New(), 0
 					req = guestfs.Request{Operation: "WriteFiles", Path: name, Metadata: h.Metadata}
 				case *pb.WriteFilesRequest_Chunk:
 					n := int64(len(part.Chunk))
@@ -116,14 +137,21 @@ func (s *e2bService) WriteFiles(stream pb.FileTransfer_WriteFilesServer) error {
 				if open && !reply.Ready {
 					return status.Error(codes.Unavailable, "stage not confirmed")
 				}
+				// The helper acknowledged this chunk, so the stage holds it.
+				if req.Chunk != nil {
+					digest.Write(req.Chunk)
+					count += int64(len(req.Chunk))
+				}
 				if !open {
 					if reply.Entry == nil {
 						return status.Error(codes.Unavailable, "publication not confirmed")
 					}
 					result.Entries = append(result.Entries, reply.Entry)
+					closeFile(true)
 				}
 			}
 		})
+		closeFile(false)
 		if err != nil {
 			return err
 		}
@@ -158,6 +186,7 @@ func (s *e2bService) Compose(ctx context.Context, req *pb.ComposeRequest) (*pb.C
 			request.Sources = append(request.Sources, name)
 		}
 		r.Status = "failed"
+		r.Files = []fileRecord{{Path: dest}}
 		return s.transfer(ctx, "Compose", func(p *transferPipe) error {
 			ready, err := p.exchange(&request)
 			if err != nil {
@@ -174,6 +203,7 @@ func (s *e2bService) Compose(ctx context.Context, req *pb.ComposeRequest) (*pb.C
 				return status.Error(codes.Unavailable, "publication not confirmed")
 			}
 			result.Entry = reply.Entry
+			r.Files[0].Bytes, r.Files[0].SHA256 = reply.Entry.Size, reply.Sha256
 			return nil
 		})
 	})
@@ -313,7 +343,9 @@ func (s *e2bService) ReadFile(req *pb.RangeReadRequest, stream pb.FileTransfer_R
 			return status.Error(codes.InvalidArgument, "invalid path or range")
 		}
 		r.Status = "failed"
-		return s.transfer(ctx, "ReadFile", func(p *transferPipe) error {
+		digest := sha256.New()
+		var count int64
+		err := s.transfer(ctx, "ReadFile", func(p *transferPipe) error {
 			reply, err := p.exchange(&guestfs.Request{Operation: "ReadFile", Path: path, Offset: req.Offset, Length: req.Length})
 			if err != nil {
 				return err
@@ -333,7 +365,14 @@ func (s *e2bService) ReadFile(req *pb.RangeReadRequest, stream pb.FileTransfer_R
 				if err := stream.Send(&pb.RangeReadResponse{Part: &pb.RangeReadResponse_Chunk{Chunk: reply.Chunk}}); err != nil {
 					return err
 				}
+				digest.Write(reply.Chunk)
+				count += int64(len(reply.Chunk))
 			}
 		})
+		r.Files = []fileRecord{{Path: path, Bytes: count}}
+		if err == nil {
+			r.Files[0].SHA256 = hex.EncodeToString(digest.Sum(nil))
+		}
+		return err
 	})
 }

@@ -459,6 +459,27 @@ func fileEndpoint(t *testing.T, b *filesystemBackend) (*Manager, *target.Borrowe
 	return m, g, ep
 }
 
+func TestFilesystemStatRecordsPath(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(home+"/data", []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _, ep := fileEndpoint(t, &filesystemBackend{home: home, run: guestfs.Run})
+	defer stop(t, m)
+	client := fs.NewFilesystemClient(dialConnection(t, ep))
+	if _, err := client.Stat(selectUser(t.Context(), "guest"), &fs.StatRequest{Path: "data"}); err != nil {
+		t.Fatal(err)
+	}
+	stop(t, m)
+	files := fileRecords(t, readToolCalls(t, ep.LogPaths[0]), "Stat")
+	if len(files) != 1 || files[0]["path"] != home+"/data" {
+		t.Fatal(files)
+	}
+	if _, ok := files[0]["sha256"]; ok {
+		t.Fatal("a Stat record holds a digest", files[0])
+	}
+}
+
 func TestFilesystemEntries(t *testing.T) {
 	home := t.TempDir()
 	m, _, client := fileBridge(t, &filesystemBackend{home: home, run: guestfs.Run})

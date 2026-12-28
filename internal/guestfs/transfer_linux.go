@@ -2,6 +2,8 @@ package guestfs
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -176,6 +178,7 @@ func (req Request) compose(in *bufio.Reader, out *json.Encoder) (reply Reply) {
 	if reply := s.prepare(req, sources); reply.Code != codes.OK {
 		return reply
 	}
+	digest := sha256.New()
 	buf := make([]byte, transferChunk)
 	for i, path := range req.Sources {
 		select {
@@ -206,6 +209,7 @@ func (req Request) compose(in *bufio.Reader, out *json.Encoder) (reply Reply) {
 			if _, err = s.file.Write(buf[:n]); err != nil {
 				break
 			}
+			digest.Write(buf[:n])
 			remaining -= n
 		}
 		f.Close()
@@ -221,6 +225,7 @@ func (req Request) compose(in *bufio.Reader, out *json.Encoder) (reply Reply) {
 	}
 	reply = s.publish(req.Path)
 	if reply.Code == codes.OK {
+		reply.Sha256 = hex.EncodeToString(digest.Sum(nil))
 		for i, path := range req.Sources {
 			if now, err := os.Lstat(path); err == nil && os.SameFile(now, entries[i]) {
 				_ = os.Remove(path)

@@ -58,7 +58,8 @@ type Options struct {
 	CleanupTimeout time.Duration
 	Logger         *logrus.Logger
 	// OmitRawLog drops grpc_raw.log, the text copy of the audit that holds
-	// the identity and label fields of each call.
+	// the identity and label fields of each call and, for a file call, its
+	// path, byte count and digest.
 	OmitRawLog bool
 }
 
@@ -353,5 +354,6 @@ func (session *bridgeSession) writeRecord(record toolCallRecord, raw rawGRPCReco
 	raw.RunID = record.RunID
 	raw.TaskID = record.TaskID
 	raw.ContainerID = record.ContainerID
+	raw.Files = record.Files
 	session.audit.Enqueue(&record, raw)
 }
