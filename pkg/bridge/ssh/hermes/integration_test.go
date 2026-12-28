@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/hyscale-lab/aries/internal/testutil/dockerroute"
 	"io"
-	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -24,7 +23,6 @@ import (
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	bridgessh "github.com/hyscale-lab/aries/pkg/bridge/ssh"
 	"github.com/hyscale-lab/aries/pkg/bridge/ssh/internal/testfixture"
-	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/config"
 	"github.com/hyscale-lab/aries/pkg/core"
 	dockerdeployment "github.com/hyscale-lab/aries/pkg/deployment/docker"
@@ -98,10 +96,9 @@ print("TOOL " + (result if isinstance(result, str) else json.dumps(result)))
 `
 
 type integrationSandbox struct {
-	target.Executor // file operations are unused by SSH
-	mu              sync.Mutex
-	commands        []core.Command
-	workdir         string
+	mu       sync.Mutex
+	commands []core.Command
+	workdir  string
 }
 
 func (sandbox *integrationSandbox) Connectivity() core.HarnessConnectivity {
@@ -538,16 +535,5 @@ func integrationDeployment(t *testing.T) *dockerdeployment.Manager {
 	return deployment
 }
 
-// sandboxTarget passes a task sandbox to an SSH bridge, which never uses file
-// operations.
+// sandboxTarget passes a task sandbox to an SSH bridge.
 type sandboxTarget struct{ *tasksandbox.Sandbox }
-
-func (sandboxTarget) StatFile(context.Context, string) (fs.FileInfo, error) {
-	return nil, errors.ErrUnsupported
-}
-func (sandboxTarget) OpenFile(context.Context, string) (io.ReadCloser, fs.FileInfo, error) {
-	return nil, nil, errors.ErrUnsupported
-}
-func (sandboxTarget) WriteFile(context.Context, string, io.Reader, int64) (bool, error) {
-	return false, errors.ErrUnsupported
-}

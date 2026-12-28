@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -47,54 +46,6 @@ var accounts = map[string]func(home string) string{
 }
 
 func (h *host) ValidateBridgeTarget(context.Context, core.BridgeTarget) error { return nil }
-
-func (h *host) StatFile(_ context.Context, _, path string) (fs.FileInfo, error) { return os.Stat(path) }
-
-func (h *host) OpenFile(_ context.Context, _, path string) (io.ReadCloser, fs.FileInfo, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		f.Close()
-		if err == nil {
-			err = syscall.EISDIR
-		}
-		return nil, info, err
-	}
-	return f, info, nil
-}
-
-// WriteFile lands the bytes by rename when the content has exactly size bytes.
-func (h *host) WriteFile(_ context.Context, _, path string, content io.Reader, size int64, _ string) (bool, error) {
-	data, err := io.ReadAll(content)
-	if err != nil {
-		return false, err
-	}
-	if int64(len(data)) != size {
-		return false, errWriteStream
-	}
-	created := false
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		created = true
-	}
-	stage, err := os.CreateTemp(filepath.Dir(path), ".aries-tmp-*")
-	if err != nil {
-		return created, err
-	}
-	_, err = stage.Write(data)
-	closeErr := stage.Close()
-	if err == nil {
-		err = os.Rename(stage.Name(), path)
-	}
-	if err != nil {
-		os.Remove(stage.Name())
-	}
-	return created, errors.Join(err, closeErr)
-}
-
-var errWriteStream = errors.New("write stream does not match its header")
 
 func (h *host) ExecStream(ctx context.Context, _ string, cmd core.Command, in io.Reader, out, errout io.Writer) (core.CommandResult, error) {
 	started := time.Now()
