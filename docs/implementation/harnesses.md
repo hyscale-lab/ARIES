@@ -171,7 +171,8 @@ bundled plugin directory (`/opt/hermes/plugins/hermes_otel`). ARIES
 relocates `HERMES_HOME` per task, and Hermes does not scan that plugin's
 entry-point group. The recipe also installs `grpcio` in the same
 environment, copies the ARIES Hermes plugin into `/opt/hermes/plugins/aries`,
-and applies `seam.py` at image build time.
+and applies `seam.py` at image build time. `TestRunnerThroughRealHermesGRPCBridge`
+builds this image at test time, so that test needs GitHub and PyPI.
 The first build fails if the base image has Hermes older than 0.21 or if the
 seam anchors are absent. No OTLP backend is configured, so `hermes-otel`
 makes no network calls. It keeps spans in SQLite under `HERMES_HOME`, with

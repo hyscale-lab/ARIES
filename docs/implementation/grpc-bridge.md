@@ -1126,6 +1126,33 @@ column is this transport.
 `make test` runs the unit tests. `make integration` runs the tests with the
 build tag `integration`; they need Docker and the bridge image.
 
+**One integration test where the operator is not in the group `docker`.** Put
+the Go toolchain, the source, the logs and the directory of root below one
+staging directory. Make it with `mktemp -d` and mode `700`. Run
+`make bridge-image` and `go test` through `sudo -n env`. On that command, set
+`HOME`, `GOPATH`, `GOCACHE` and `GOMODCACHE` below the staging directory. So
+root writes no file below the home of the operator. Never run `sudo -n` without
+that `HOME`. The same command sets `GOROOT`, `PATH`, `GOPROXY` and
+`GOTOOLCHAIN=local`. Example for one test:
+
+```sh
+STAGING=$(mktemp -d); chmod 700 "$STAGING"   # $STAGING/go is Go 1.27.5; $STAGING/src is the source tree
+sudo -n env HOME="$STAGING/root" GOROOT="$STAGING/go" PATH="$STAGING/go/bin:$PATH" \
+  GOPATH="$STAGING/root/go" GOCACHE="$STAGING/root/.cache/go-build" \
+  GOMODCACHE="$STAGING/root/.cache/go-mod" \
+  GOPROXY=https://proxy.golang.org,direct GOTOOLCHAIN=local \
+  go -C "$STAGING/src" test -p=1 -count=1 -tags=integration -v \
+    -run '^TestUpstreamHermesDrivesTheBridgeWithoutPatches$' -timeout 10m ./pkg/bridge/ssh/hermes
+```
+
+Use the same form with `make -C "$STAGING/src" bridge-image` before the tests.
+`TestRunnerThroughRealHermesGRPCBridge` reads `configs/versions.json` and the
+Terminal-Bench 2 checkout below the source tree. `make setup` makes that
+checkout, or reproduce the four git commands of
+[`terminalbench.Setup`](../../pkg/benchmark/terminalbench/setup.go). After the
+run, remove the staging directory through `sudo -n rm -rf`. Then
+`find "$HOME" -xdev ! -user "$(id -un)"` must print nothing.
+
 **Schemas and wire contract, with no sandbox.**
 [`TestUpstreamDescriptors`](../../pkg/bridge/grpc/e2b/descriptors_test.go)
 compares the two schemas with the pinned upstream descriptors. The
@@ -1231,6 +1258,24 @@ local fixture. They prove message exchanges, not sandbox behavior.
   pins a failed write and a path below a file. It shows that a write gives a
   new file `0644`, and that a replaced file keeps its setuid bit.
 
+**Three tests on an x86-64 host.** Three tests need `linux/amd64` images, so
+they did not run on the ARM64 machine. They passed on an x86-64 host at
+commit `9e5fb9d2`:
+
+- [`TestRunnerThroughRealHermesGRPCBridge`](../../pkg/harness/hermes/runner_integration_test.go):
+  115.08 seconds.
+- [`TestBridgePreservesShellDataAndNativeCwdAsNonRoot`](../../pkg/bridge/ssh/openclaw/integration_test.go):
+  2.93 seconds.
+- [`TestUpstreamHermesDrivesTheBridgeWithoutPatches`](../../pkg/bridge/ssh/hermes/integration_test.go):
+  2.89 seconds.
+
+The host ran Docker `29.1.3` and Go `1.27.5`. The operator was not in the
+group `docker`. Each test command ran through `sudo -n env` with `HOME` and the Go
+caches below one staging directory. `TestRunnerThroughRealHermesGRPCBridge`
+builds the derived Hermes image itself, so it needs GitHub and PyPI during the
+test. It asserts `ARIES_HERMES_BRIDGE_OK` in `sessions.jsonl`. The `-v` output
+does not print that marker. The pass line proves the assertion.
+
 The packaged bridge image has its own tests.
 
 - The [managed E2B tests](../../pkg/bridge/managed_e2b_integration_test.go)
@@ -1286,7 +1331,8 @@ The host ran Docker `29.1.3` with `containerd 2.2.1`. All eight phases passed: `
 is called; that service left the bridge on 2026-12-27. The run does not show
 its absence. The function `registerE2B` in [`e2b.go`](../../pkg/bridge/grpc/e2b.go)
 registers the three grant services only. The Docker integration tests at
-`43bdb711` passed without that service. `ddb08ea8` changes no Go code. The
+`43bdb711` that ran on the ARM64 machine passed without that service.
+`ddb08ea8` changes no Go code. The
 [guest tests](../../pkg/deployment/kubernetes/guest_test.go) cover the
 placement, the self-check and the removal with a fake `kubectl`.
 `TestStageGuestNamesEachRefusedDirectory` and

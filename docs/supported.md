@@ -55,7 +55,9 @@ guides above.
   Kubernetes. Process controls include terminal input, resize and signals to the selected child.
   The run at commit `ddb08ea8` measured the Kubernetes guest path on a live cluster.
   Its eight phases of eight passed; see
-  [Tests](implementation/grpc-bridge.md#tests). Hermes sends its commands to
+  [Tests](implementation/grpc-bridge.md#tests).
+  Three Docker tests with `linux/amd64` images passed on an x86-64 host at
+  commit `9e5fb9d2`. Hermes sends its commands to
   `process.Process`, its stat to `filesystem.Filesystem` and its reads and
   writes to `aries.sandbox.v1.FileTransfer`.
 - Each bridge type supports its corresponding harness: OpenClaw uses
@@ -132,7 +134,9 @@ The [gRPC grant listener](implementation/grpc-bridge.md#grant-services)
 registers the E2B process and filesystem services and an ARIES file transfer
 service. Docker and Kubernetes support [typed file transfers](implementation/grpc-bridge.md#docker-file-transfers).
 The run at commit `ddb08ea8` executed the Kubernetes guest path on a live cluster. It passed
-eight phases of eight; see [Tests](implementation/grpc-bridge.md#tests). Harness tool traffic uses
+eight phases of eight; see [Tests](implementation/grpc-bridge.md#tests).
+Three Docker tests with `linux/amd64` images passed on an x86-64 host at
+commit `9e5fb9d2`. Harness tool traffic uses
 SSH. The commands of Hermes use `process.Process`. The stat of Hermes uses
 `filesystem.Filesystem`, and its reads and writes use
 `aries.sandbox.v1.FileTransfer`. The separate control API
