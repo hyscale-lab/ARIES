@@ -100,9 +100,8 @@ choices do not remove exact sandbox binding, verifier isolation, or resource own
 
 The child's [NativeServer](../../pkg/bridge/bridge.go) receives a borrowed
 executor, with no sandbox lifecycle authority. The executor runs streaming
-commands and gives typed file stat, read, and write in the bound runtime
-([target](../../pkg/bridge/target/target.go)). Wiring supplies
-native factories and optional client staging.
+commands in the bound runtime ([target](../../pkg/bridge/target/target.go)).
+Wiring supplies native factories and optional client staging.
 
 ## Transports
 
