@@ -31,7 +31,7 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
       - name: Run GolangCI-Lint
-        uses: golangci/golangci-lint-action@v9.3.0
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.12.2
           args: --config=.github/configs/golangci.yml
