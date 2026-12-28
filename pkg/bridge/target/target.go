@@ -6,20 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/hyscale-lab/aries/pkg/core"
-	"github.com/hyscale-lab/aries/pkg/runner"
 	"github.com/hyscale-lab/aries/pkg/sandbox"
 )
 
-// Executor grants file stat, read and write in the bound runtime. It still
-// grants no creation, deletion or network ownership of runtimes. File errors use
-// fs.ErrNotExist, fs.ErrPermission, syscall.EISDIR and syscall.ENOTDIR, so a
-// bridge never imports backend types.
+// Executor runs commands in the bound runtime. It grants no creation, deletion
+// or network ownership of runtimes.
 type Executor interface {
 	ContainerID() string
 	ContainerName() string
@@ -27,25 +23,11 @@ type Executor interface {
 	TaskID() string
 	Workdir() string
 	ExecStream(context.Context, core.Command, io.Reader, io.Writer, io.Writer) (core.CommandResult, error)
-	// StatFile follows a symlink.
-	StatFile(ctx context.Context, path string) (fs.FileInfo, error)
-	// OpenFile follows a symlink. Closing the stream early stops the transfer;
-	// a non-regular path gives its info and an empty stream.
-	OpenFile(ctx context.Context, path string) (io.ReadCloser, fs.FileInfo, error)
-	// WriteFile lands the write only if content gives exactly size bytes and
-	// then io.EOF.
-	WriteFile(ctx context.Context, path string, content io.Reader, size int64) (created bool, err error)
 }
 
 type Backend interface {
 	ValidateBridgeTarget(context.Context, core.BridgeTarget) error
 	ExecStream(context.Context, string, core.Command, io.Reader, io.Writer, io.Writer) (core.CommandResult, error)
-	StatFile(ctx context.Context, id, path string) (fs.FileInfo, error)
-	OpenFile(ctx context.Context, id, path string) (io.ReadCloser, fs.FileInfo, error)
-	// WriteFile acts as user, a numeric uid:gid, or as the image USER when it
-	// is empty: new files and parents belong to that user, and a path it could
-	// not write gives fs.ErrPermission.
-	WriteFile(ctx context.Context, id, path string, content io.Reader, size int64, user string) (created bool, err error)
 }
 
 type Borrowed struct {
@@ -199,32 +181,6 @@ func (b *Borrowed) WithAdmission(ctx context.Context, serve func(context.Context
 	b.mu.Unlock()
 	defer func() { cancel(); b.mu.Lock(); delete(b.streams, admitted); b.mu.Unlock() }()
 	return serve(admitted)
-}
-
-func (b *Borrowed) SupportsPTY() bool {
-	support, ok := b.backend.(runner.PTYSupport)
-	return ok && support.SupportsPTY()
-}
-
-func (b *Borrowed) StatFile(ctx context.Context, path string) (fs.FileInfo, error) {
-	if b.admissionClosed() {
-		return nil, ErrRevoked
-	}
-	return b.backend.StatFile(ctx, b.descriptor.RuntimeID, path)
-}
-
-func (b *Borrowed) OpenFile(ctx context.Context, path string) (io.ReadCloser, fs.FileInfo, error) {
-	if b.admissionClosed() {
-		return nil, nil, ErrRevoked
-	}
-	return b.backend.OpenFile(ctx, b.descriptor.RuntimeID, path)
-}
-
-func (b *Borrowed) WriteFile(ctx context.Context, path string, content io.Reader, size int64) (bool, error) {
-	if b.admissionClosed() {
-		return false, ErrRevoked
-	}
-	return b.backend.WriteFile(ctx, b.descriptor.RuntimeID, path, content, size, b.descriptor.ExecUser)
 }
 
 // Revoke closes admission without changing the independently owned sandbox.
