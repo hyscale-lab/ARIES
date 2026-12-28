@@ -26,20 +26,20 @@ service, not the topology at that earlier revision.
   exec, a stat, a read or a write. One tool call gives one or more sandbox
   calls.
 - **Tool-call record.** One structured line of `tool-calls.jsonl` per sandbox
-  call. A gRPC record also has an _E2B operation class_.
-- **E2B operation class.** The operation class of a gRPC tool-call record:
-  `exec`, `stat`, `read` or `write`. Each one maps to one E2B envd call. It is
-  a label, not E2B wire or log compatibility. _Avoid_: E2B-compatible log.
+  call. A gRPC record names the method of the grant service that served the
+  call as its operation class.
 - **ARIES Hermes image.** The Hermes image that ARIES builds from the pinned
   upstream image. It adds `hermes-otel`, the ARIES Hermes plugin, the Hermes
   seam patch, and the gRPC Python runtime. One image serves both Hermes
   transports.
 - **ARIES Hermes plugin.** The Hermes terminal backend that carries tool calls
   to the gRPC transport in the Hermes process.
-- **Raw log.** The opt-in, private record of request bytes for one transport
-  (`<transport>_raw.log`). It keeps commands, stdin and written content, never
-  output or read content. It is lossless up to 16 MiB per input. A gRPC
-  `WriteFile` above that bound keeps only its byte count and sha256.
+- **Raw log.** The opt-in, private record of one transport
+  (`<transport>_raw.log`). The SSH log keeps request bytes: commands, stdin
+  and written content, never output or read content. It is lossless up to
+  16 MiB per input. The gRPC log holds the identity and label fields of each
+  call, plus the path, the byte count and the digest of a file call, and no
+  request bytes.
 
 Relationships:
 
@@ -101,9 +101,8 @@ choices do not remove exact sandbox binding, verifier isolation, or resource own
 
 The child's [NativeServer](../../pkg/bridge/bridge.go) receives a borrowed
 executor, with no sandbox lifecycle authority. The executor runs streaming
-commands and gives typed file stat, read, and write in the bound runtime
-([target](../../pkg/bridge/target/target.go)). Wiring supplies
-native factories and optional client staging.
+commands in the bound runtime ([target](../../pkg/bridge/target/target.go)).
+Wiring supplies native factories and optional client staging.
 
 ## Transports
 
@@ -125,10 +124,17 @@ harness an endpoint with that transport as its protocol
   through evaluation and disappears with sandbox removal. Native cwd-validation
   arguments are mapped to the task root, while shell bodies pass through
   unchanged. See [SSH bridges](../implementation/ssh-bridges.md).
-- **gRPC.** The `aries.sandbox.v1` service has typed calls and no dialect:
-  `Exec` carries a script, stdin, and a login flag, and four file procedures
-  carry a path and bytes. The ARIES Hermes plugin calls the gRPC transport
-  in the Hermes process. See
+- **gRPC.** The transport has typed calls and no dialect. The ARIES Hermes plugin
+  runs each command through `process.Process/Start`, in the Hermes process. It
+  runs its stat through `filesystem.Filesystem/Stat`, and its reads and writes
+  through `aries.sandbox.v1.FileTransfer`. The [grant services](../implementation/grpc-bridge.md#grant-services)
+  share one listener and reject unsupported operations before dispatch.
+  On Docker the grant owns each process attachment. Ending an observer
+  does not release that attachment. Release must confirm that the guest
+  parent can only drain output and wait for exit. The grant also owns each
+  filesystem watcher. Release must confirm disposal of every watcher.
+  [Typed transfers](../implementation/grpc-bridge.md#docker-file-transfers)
+  publish one file at a time. Cancellation discards unfinished stages. See
   [gRPC bridge](../implementation/grpc-bridge.md) and
   [Hermes over gRPC](../implementation/harnesses.md#hermes-over-grpc). For the
   E2B origin of its typed calls and a comparison, see
@@ -141,21 +147,15 @@ log as `<transport>_raw.log`: `ssh_raw.log` or `grpc_raw.log`. The security
 posture is the same for both: plaintext, no client authentication, and one
 shared run network. The gRPC transport adds no isolation that SSH does not have.
 
-The typed file operations of the gRPC transport use the Docker archive API
-([Docker files](../../pkg/deployment/docker/files.go)), or short shell scripts
-over `kubectl exec` on Kubernetes
-([Kubernetes files](../../pkg/deployment/kubernetes/files.go)). A write acts as
-the user of the agent's shell: the sandbox's exec user, or the image `USER`
-when no exec user is set. That user creates the missing parents, passes the
-access check, and renames a temporary file into place. New files and parents
-get that user as owner. Thus a typed write reaches only what the agent's own
-shell can write, as on SSH.
-
-Typed reads (stat and read) act as the Docker daemon, that is as root, or on
-Kubernetes as the container user, which is root on every current benchmark
-image. A file read can thus see files that the agent's own shell cannot read.
-This weakness is lower: a read changes nothing in the sandbox, and verifier
-material arrives only after revocation.
+The typed file calls of the gRPC transport act in the sandbox through the
+[guest helper](../implementation/grpc-bridge.md#guest-helper). They act as
+the user of the agent's shell. That user is the sandbox's exec user, or the
+image `USER` when no exec user is set. That user creates the missing parents
+and renames a staged file
+into place. New files and parents get that user as owner. Thus a typed write
+reaches only what the agent's own shell can write, as on SSH. A typed read
+reaches what that user can read. So the typed calls and the shell see the same
+files, except a file on a virtual mount.
 
 ## Lifecycle, cancellation, and failure
 

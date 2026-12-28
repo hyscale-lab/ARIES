@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
@@ -48,9 +49,14 @@ func (manager *Manager) Exec(ctx context.Context, id string, command core.Comman
 
 // ExecStream preserves argv and streams I/O through kubectl. Cancellation
 // closes the client connection; the remote command may continue running.
+// A StreamProtocol command has no output cap. Stdin closes when the caller's
+// reader ends.
 func (manager *Manager) ExecStream(ctx context.Context, id string, command core.Command, stdin io.Reader, stdout, stderr io.Writer) (core.CommandResult, error) {
 	started := time.Now()
 	failure := func() core.CommandResult { return core.CommandResult{ExitCode: -1, Duration: time.Since(started)} }
+	if command.PTY {
+		return failure(), errors.ErrUnsupported
+	}
 	if err := validateCommand(command); err != nil {
 		return failure(), err
 	}
@@ -90,9 +96,14 @@ func (manager *Manager) ExecStream(ctx context.Context, id string, command core.
 	}
 
 	exceeded := func() { cancel(fmt.Errorf("Kubernetes exec output exceeds %d bytes", outputLimit)) }
-	runErr := manager.execInPod(execCtx, id, stdin,
-		&limitedWriter{writer: stdout, limit: outputLimit, onExceed: exceeded},
-		&limitedWriter{writer: stderr, limit: outputLimit, onExceed: exceeded}, args...)
+	if stdin != nil {
+		stdin = &commandInput{Reader: stdin, cancel: cancel}
+	}
+	if !command.StreamProtocol {
+		stdout = &limitedWriter{ctx: execCtx, writer: stdout, limit: outputLimit, onExceed: exceeded}
+		stderr = &limitedWriter{ctx: execCtx, writer: stderr, limit: outputLimit, onExceed: exceeded}
+	}
+	runErr := manager.execInPod(execCtx, id, stdin, stdout, stderr, args...)
 	if execCtx.Err() != nil {
 		return failure(), context.Cause(execCtx)
 	}
@@ -105,6 +116,22 @@ func (manager *Manager) ExecStream(ctx context.Context, id string, command core.
 		exitCode = exit.ExitCode()
 	}
 	return core.CommandResult{ExitCode: exitCode, Duration: time.Since(started)}, nil
+}
+
+// A source read error is a transport failure. A child that exits without
+// consuming all input can instead close the destination of the copy normally.
+type commandInput struct {
+	io.Reader
+	cancel   context.CancelCauseFunc
+	finished atomic.Bool
+}
+
+func (input *commandInput) Read(p []byte) (int, error) {
+	n, err := input.Reader.Read(p)
+	if err != nil && err != io.EOF && !input.finished.Load() {
+		input.cancel(fmt.Errorf("read Kubernetes exec stdin: %w", err))
+	}
+	return n, err
 }
 
 // execInPod is the common kubectl transport for commands and archive streams.
@@ -203,6 +230,7 @@ func parseStat(output string) (deployment.FileInfo, error) {
 }
 
 type limitedWriter struct {
+	ctx      context.Context
 	writer   io.Writer
 	wrote    int
 	limit    int
@@ -215,7 +243,7 @@ func (w *limitedWriter) Write(content []byte) (int, error) {
 		w.once.Do(w.onExceed)
 		return 0, fmt.Errorf("Kubernetes exec output exceeds %d bytes", w.limit)
 	}
-	written, err := w.writer.Write(content)
+	written, err := deployment.WriteCommandOutput(w.ctx, w.writer, content)
 	w.wrote += written
 	return written, err
 }

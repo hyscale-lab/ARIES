@@ -66,6 +66,9 @@ func (manager *Manager) Exec(ctx context.Context, id string, command core.Comman
 func (manager *Manager) ExecStream(ctx context.Context, id string, command core.Command, stdin io.Reader, stdout, stderr io.Writer) (core.CommandResult, error) {
 	started := time.Now()
 	failure := func() core.CommandResult { return core.CommandResult{ExitCode: -1, Duration: time.Since(started)} }
+	if command.PTY {
+		return failure(), errors.ErrUnsupported
+	}
 	if err := validateCommand(command); err != nil {
 		return failure(), err
 	}

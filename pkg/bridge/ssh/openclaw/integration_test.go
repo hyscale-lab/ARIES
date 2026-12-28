@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"github.com/hyscale-lab/aries/internal/testutil/dockerroute"
 	"io"
-	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -512,16 +511,5 @@ func TestBridgePreservesShellDataAndNativeCwdAsNonRoot(t *testing.T) {
 	}
 }
 
-// sandboxTarget passes a task sandbox to an SSH bridge, which never uses file
-// operations.
+// sandboxTarget passes a task sandbox to an SSH bridge.
 type sandboxTarget struct{ *tasksandbox.Sandbox }
-
-func (sandboxTarget) StatFile(context.Context, string) (fs.FileInfo, error) {
-	return nil, errors.ErrUnsupported
-}
-func (sandboxTarget) OpenFile(context.Context, string) (io.ReadCloser, fs.FileInfo, error) {
-	return nil, nil, errors.ErrUnsupported
-}
-func (sandboxTarget) WriteFile(context.Context, string, io.Reader, int64) (bool, error) {
-	return false, errors.ErrUnsupported
-}

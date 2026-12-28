@@ -197,7 +197,8 @@ bundled plugin directory (`/opt/hermes/plugins/hermes_otel`). ARIES
 relocates `HERMES_HOME` per task, and Hermes does not scan that plugin's
 entry-point group. The recipe also installs `grpcio` in the same
 environment, copies the ARIES Hermes plugin into `/opt/hermes/plugins/aries`,
-and applies `seam.py` at image build time.
+and applies `seam.py` at image build time. `TestRunnerThroughRealHermesGRPCBridge`
+builds this image at test time, so that test needs GitHub and PyPI.
 The first build fails if the base image has Hermes older than 0.21 or if the
 seam anchors are absent. No OTLP backend is configured, so `hermes-otel`
 makes no network calls. It keeps spans in SQLite under `HERMES_HOME`, with
@@ -237,16 +238,25 @@ terminal backend. It is available only when `grpcio` is installed and
 `grpc_target` is set. The plugin reads the running tool-call id from the
 Hermes context variable and sends it as `aries-tool-call-id` metadata on each
 call. There is no id outside a tool call. The plugin fails to load if the
-pinned Hermes does not have that variable. Each command uses one unary `Exec`
-call through a channel shared by the environment's command and file tools.
-Cancellation cancels that call. The backend creates no
+pinned Hermes does not have that variable. Each command is one
+[`process.Process/Start` stream](grpc-bridge.md#in-process-client) through a
+channel shared by the command and file tools of the environment. The child
+is `/bin/bash -c` in the sandbox workdir, or `/bin/bash -l -c` when Hermes
+asks for a login shell. Stdin data follows the `start` event as `SendInput`
+and `CloseStdin`. Cancellation cancels that stream and sends no signal. The
+backend creates no
 `FileSyncManager`, so Hermes syncs nothing into the sandbox, and there is no
-`~/.hermes` sync for the bridge to refuse. Its file operations send reads, the
-small probes (binary sample, byte order mark, line ending), and the atomic
-write through the typed file procedures. Hermes's own tool logic above them
+`~/.hermes` sync for the bridge to refuse. Its file operations send the stat
+through `filesystem.Filesystem/Stat`. They send the reads, the atomic write
+and the small probes through `aries.sandbox.v1.FileTransfer`. The probes are
+the binary sample, the byte order mark and the line ending. The plugin
+computes the line window of
+`read_file` over a streamed read of the whole file; see
+[In-process client](grpc-bridge.md#in-process-client). Hermes's own tool logic
+above them
 does not change. Search, patch reads, delete, move, similar-name suggestions,
 the UTF-16 fallback, and the `write_file` digest check and lint still run as
-shell commands through `Exec`. A bridge failure is a tool error, never a
+shell commands through `Start`. A bridge failure is a tool error, never a
 silent fallback to the shell. A typed file call that does not end in three
 times the Hermes terminal timeout (540 s with the default 180 s) is also a
 tool error.
@@ -268,7 +278,7 @@ The ARIES Hermes image contains these files for both Hermes transports:
 | --- | --- |
 | `/opt/hermes/plugins/aries/plugin.yaml` | Bundled plugin manifest |
 | `/opt/hermes/plugins/aries/__init__.py` | In-process gRPC client |
-| `/opt/hermes/plugins/aries/sandbox_pb2.py` and `sandbox_pb2_grpc.py` | Generated Python gRPC bindings |
+| `/opt/hermes/plugins/aries/process_pb2.py`, `process_pb2_grpc.py`, `filesystem_pb2.py`, `filesystem_pb2_grpc.py`, `transfer_pb2.py` and `transfer_pb2_grpc.py` | Generated Python gRPC bindings of `Process`, `Filesystem` and `FileTransfer` |
 | `/opt/hermes/plugins/hermes_otel/` | Bundled telemetry plugin |
 
 The image also has pinned `grpcio` in `/opt/hermes/.venv` and the seam patch

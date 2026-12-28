@@ -65,7 +65,7 @@ func (f *bridgeImageBuilder) ImageBuild(_ context.Context, r io.Reader, opts cli
 	return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader("{}\n"))}, nil
 }
 func TestBridgeImageRebuildsChangedInputsAndCachesExactServer(t *testing.T) {
-	files := map[string][]byte{"Dockerfile": []byte("FROM base:v1\n"), "bin/aries-bridge": []byte("bridge v1")}
+	files := map[string][]byte{"Dockerfile": []byte("FROM base:v1\n"), "bin/aries-bridge": []byte("bridge v1"), "bin/aries-guest": []byte("guest")}
 	fake := new(bridgeImageBuilder)
 	ctx := context.Background()
 	for range 2 {
@@ -90,25 +90,31 @@ func TestBridgeImageRebuildsChangedInputsAndCachesExactServer(t *testing.T) {
 	if fake.builds != 3 {
 		t.Fatal("image reused after recipe changed")
 	}
-	if err := buildBridgeImage(ctx, fake, testImage, files, map[string]string{"BASE_IMAGE": "base:v3"}); err != nil {
+	args := map[string]string{"BASE_IMAGE": "base:v3"}
+	if err := buildBridgeImage(ctx, fake, testImage, files, args); err != nil {
 		t.Fatal(err)
 	}
 	if fake.builds != 4 {
 		t.Fatal("image reused after build arguments changed")
 	}
-	if !reflect.DeepEqual(fake.names, []string{"Dockerfile", "bin/aries-bridge"}) {
+	if !reflect.DeepEqual(fake.names, []string{"Dockerfile", "bin/aries-bridge", "bin/aries-guest"}) {
 		t.Fatalf("context %v", fake.names)
 	}
 	if fake.files["Dockerfile"] != string(files["Dockerfile"]) || fake.files["bin/aries-bridge"] != string(files["bin/aries-bridge"]) {
 		t.Fatalf("build context contents changed: %v", fake.files)
 	}
-	if fake.modes["Dockerfile"] != 0o644 || fake.modes["bin/aries-bridge"] != 0o755 {
+	if fake.modes["Dockerfile"] != 0o644 || fake.modes["bin/aries-bridge"] != 0o755 || fake.modes["bin/aries-guest"] != fake.modes["bin/aries-bridge"] {
 		t.Fatalf("build context modes = %v", fake.modes)
+	}
+	old := fake.digest
+	files["bin/aries-guest"] = []byte("new guest")
+	if err := buildBridgeImage(ctx, fake, testImage, files, args); err != nil || old == fake.digest || fake.files["bin/aries-guest"] != "new guest" {
+		t.Fatal("stale guest", err)
 	}
 }
 
 func TestBridgeImageRequiresMatchingBuildLabel(t *testing.T) {
-	files := map[string][]byte{"Dockerfile": []byte("FROM base:v1\n"), "bin/aries-bridge": []byte("bridge")}
+	files := map[string][]byte{"Dockerfile": []byte("FROM base:v1\n"), "bin/aries-bridge": []byte("bridge"), "bin/aries-guest": []byte("guest")}
 	t.Run("rebuild cached image without label", func(t *testing.T) {
 		fake := &bridgeImageBuilder{present: true}
 		if err := buildBridgeImage(context.Background(), fake, testImage, files, nil); err != nil {
@@ -126,7 +132,7 @@ func TestBridgeImageRequiresMatchingBuildLabel(t *testing.T) {
 	})
 }
 func TestBridgeContextRejectsUnrequestedFiles(t *testing.T) {
-	files := map[string][]byte{"Dockerfile": []byte("FROM base:v1"), "bin/aries-bridge": []byte("bridge"), "secret": []byte("secret")}
+	files := map[string][]byte{"Dockerfile": []byte("FROM base:v1"), "bin/aries-bridge": []byte("bridge"), "bin/aries-guest": []byte("guest"), "secret": []byte("secret")}
 	if _, _, err := bridgeBuildContext(files, nil); err == nil {
 		t.Fatal("extra files accepted")
 	}

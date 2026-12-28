@@ -8,34 +8,24 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 const bridgeBuildLabel = "aries.bridge.build-sha256"
 const maxBridgeBinary = 256 << 20
 
 // BuildBridgeImage packages the local bridge server. Its context contains only
-// the bounded regular executable and the supplied Dockerfile.
+// the bounded server and guest executables and the supplied Dockerfile.
 func BuildBridgeImage(ctx context.Context, socket, image, dockerfile, bridgeBinary string, buildArgs map[string]string) error {
-	info, err := os.Lstat(bridgeBinary)
+	b, err := bridgeExecutable(bridgeBinary)
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxBridgeBinary {
-		return errors.New("bridge image requires a bounded regular executable file")
-	}
-	f, err := os.Open(bridgeBinary)
+	guest, err := bridgeExecutable(filepath.Join(filepath.Dir(bridgeBinary), "aries-guest"))
 	if err != nil {
 		return err
 	}
-	b, readErr := io.ReadAll(io.LimitReader(f, maxBridgeBinary+1))
-	closeErr := f.Close()
-	if err = errors.Join(readErr, closeErr); err != nil {
-		return err
-	}
-	if len(b) == 0 || len(b) > maxBridgeBinary {
-		return errors.New("bridge binary exceeds build bound")
-	}
-	files := map[string][]byte{"Dockerfile": []byte(dockerfile), "bin/aries-bridge": b}
+	files := map[string][]byte{"Dockerfile": []byte(dockerfile), "bin/aries-bridge": b, "bin/aries-guest": guest}
 	api, err := newImageBuildClient(socket)
 	if err != nil {
 		return err
@@ -43,12 +33,36 @@ func BuildBridgeImage(ctx context.Context, socket, image, dockerfile, bridgeBina
 	return errors.Join(buildBridgeImage(ctx, api, image, files, buildArgs), api.Close())
 }
 
+func bridgeExecutable(bridgeBinary string) ([]byte, error) {
+	info, err := os.Lstat(bridgeBinary)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxBridgeBinary {
+		return nil, errors.New("bridge image requires a bounded regular executable file")
+	}
+	f, err := os.Open(bridgeBinary)
+	if err != nil {
+		return nil, err
+	}
+	b, readErr := io.ReadAll(io.LimitReader(f, maxBridgeBinary+1))
+	closeErr := f.Close()
+	if err = errors.Join(readErr, closeErr); err != nil {
+		return nil, err
+	}
+	if len(b) == 0 || len(b) > maxBridgeBinary {
+		return nil, errors.New("bridge binary exceeds build bound")
+	}
+	return b, nil
+}
+
 func bridgeBuildContext(files map[string][]byte, args map[string]string) ([]byte, string, error) {
-	if len(files) != 2 {
+	names := []string{"Dockerfile", "bin/aries-bridge", "bin/aries-guest"}
+	if len(files) != len(names) {
 		return nil, "", errors.New("bridge context contains unexpected files")
 	}
 	var entries []buildFile
-	for _, name := range []string{"Dockerfile", "bin/aries-bridge"} {
+	for _, name := range names {
 		content, ok := files[name]
 		if !ok || len(content) == 0 || len(content) > maxBridgeBinary {
 			return nil, "", errors.New("bridge context is incomplete or exceeds bounds")

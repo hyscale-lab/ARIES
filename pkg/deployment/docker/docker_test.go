@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"math"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
@@ -364,6 +368,67 @@ func TestDownloadContainerLossDoesNotTranslateToFileAbsence(t *testing.T) {
 	manager := &Manager{client: fake}
 	if _, _, err := manager.DownloadArchive(context.Background(), "missing-runtime", "/missing"); err == nil || errors.Is(err, runner.ErrNotFound) {
 		t.Fatalf("download error=%v", err)
+	}
+}
+
+// The daemon answers a copy that the container refuses with an invalid
+// argument. That answer is a refusal of the sandbox. Another answer of the
+// daemon, or no daemon at all, is a plain failure.
+func TestStageGuestNamesOnlyARefusalOfTheSandbox(t *testing.T) {
+	for name, test := range map[string]struct {
+		status  int
+		body    string
+		refused bool
+	}{
+		"container refuses the file": {http.StatusBadRequest, `{"message":"container rootfs is marked read-only"}`, true},
+		"daemon fails":               {http.StatusInternalServerError, `{"message":"extract archive"}`, false},
+		"container is gone":          {http.StatusNotFound, `{"message":"No such container"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/_ping"):
+					w.Header().Set("API-Version", "1.55")
+				case strings.HasSuffix(r.URL.Path, "/archive"):
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(test.status)
+					_, _ = io.WriteString(w, test.body)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer daemon.Close()
+			manager, err := New(Options{Socket: "tcp://" + daemon.Listener.Addr().String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer manager.Close()
+			assertGuestPlacement(t, manager, test.refused)
+		})
+	}
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := closed.Addr().String()
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := New(Options{Socket: "tcp://" + address})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	assertGuestPlacement(t, manager, false)
+}
+
+// assertGuestPlacement stages the helper and checks the refusal of the sandbox.
+// The path comes back also on a failure, so that release can remove the file.
+func assertGuestPlacement(t *testing.T, manager *Manager, refused bool) {
+	t.Helper()
+	path, err := manager.StageGuest(t.Context(), "runtime", []byte("helper"))
+	if !strings.HasPrefix(path, "/"+guestPrefix) || err == nil || errors.Is(err, deployment.ErrGuestPlacement) != refused {
+		t.Fatalf("StageGuest = %q, %v, want refusal %v", path, err, refused)
 	}
 }
 

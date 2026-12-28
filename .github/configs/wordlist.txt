@@ -45,6 +45,7 @@ dsh's
 durations
 edu
 entrypoint
+EOF
 filesystem
 frontend
 frontend's
@@ -240,6 +241,8 @@ cidr
 cidrs
 kubeadm
 setsid
+setgid
+setuid
 kubelet's
 namespace
 namespaces
@@ -278,7 +281,12 @@ firecracker
 microvm
 microvms
 envd
+getent
 pty
+pidfd
+ptmx
+sigkill
+sigterm
 protobuf
 reattach
 e2b
@@ -302,3 +310,6 @@ apptainer's
 cgroup
 cgroup's
 init
+inotify
+procfs
+sysfs

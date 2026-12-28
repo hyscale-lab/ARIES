@@ -56,11 +56,15 @@ RUN /opt/hermes/.venv/bin/python /tmp/aries-seam.py /opt/hermes && rm /tmp/aries
 // by context path.
 func ImageContext() map[string][]byte {
 	return map[string][]byte{
-		"plugin/plugin.yaml":         pluginManifest,
-		"plugin/__init__.py":         pluginModule,
-		"plugin/sandbox_pb2.py":      pluginSandboxPB,
-		"plugin/sandbox_pb2_grpc.py": pluginSandboxGRPC,
-		"seam.py":                    seamScript,
+		"plugin/plugin.yaml":            pluginManifest,
+		"plugin/__init__.py":            pluginModule,
+		"plugin/process_pb2.py":         pluginProcessPB,
+		"plugin/process_pb2_grpc.py":    pluginProcessGRPC,
+		"plugin/filesystem_pb2.py":      pluginFilesystemPB,
+		"plugin/filesystem_pb2_grpc.py": pluginFilesystemGRPC,
+		"plugin/transfer_pb2.py":        pluginTransferPB,
+		"plugin/transfer_pb2_grpc.py":   pluginTransferGRPC,
+		"seam.py":                       seamScript,
 	}
 }
 

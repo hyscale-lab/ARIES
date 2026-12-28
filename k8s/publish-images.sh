@@ -136,7 +136,7 @@ if [ "$build_bridge" = true ]; then
   echo "==> Building $registry/aries-bridge:$bridge_tag on $base for $platform"
   mkdir -p "$work/bridge/bin"
   (cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=${platform#linux/} \
-    go build -trimpath -o "$work/bridge/bin/aries-bridge" ./cmd/aries-bridge)
+    go build -trimpath -o "$work/bridge/bin/" ./cmd/aries-bridge ./cmd/aries-guest)
   run docker buildx build --platform "$platform" -f "$root/Dockerfile.bridge" \
     --build-arg "BASE_IMAGE=$base" -t "$registry/aries-bridge:$bridge_tag" --push "$work/bridge"
 fi

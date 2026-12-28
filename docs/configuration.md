@@ -161,8 +161,9 @@ like Runner, even though each session's execution adapter validates one fixed ta
 
 The bridge runtime runs `aries-bridge` from the same build as
 `aries-ssh-client`. `make build` produces `bin/aries`, `bin/aries-bridge`,
-and `bin/aries-ssh-client`. `make bridge-image` builds the Docker image
-containing only `aries-bridge`, using `bridge.image` and `bridge.base_image`
+`bin/aries-guest`, `bin/aries-codex-ssh` and `bin/aries-ssh-client`.
+`make bridge-image` packages `aries-bridge` and `aries-guest` together,
+using `bridge.image` and `bridge.base_image`
 from the version catalog. Runner stages `aries-ssh-client` into the OpenClaw
 harness. Hermes uses the ARIES Hermes image for both SSH and gRPC; its gRPC
 plugin is built into that image. The bridge container needs no SSH client.

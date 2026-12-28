@@ -1,0 +1,104 @@
+syntax = "proto3";
+
+package aries.sandbox.v1;
+
+import "filesystem/filesystem.proto";
+
+option go_package = "github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/transfer";
+
+// FileTransfer operates on the grant's sandbox as its configured execution
+// user. Resolve relative paths from that user's home. Reject conflicting
+// user selection with PERMISSION_DENIED before dispatch.
+//
+// An unsupported operation or mode returns UNIMPLEMENTED before side effects.
+// Include google.rpc.ErrorInfo with reason UNSUPPORTED. Include the backend,
+// operation and applicable mode in the detail metadata and readable message.
+// Storage exhaustion returns RESOURCE_EXHAUSTED.
+service FileTransfer {
+  // ReadFile sends one header, then the requested bytes in order.
+  // A missing path is NOT_FOUND. A non-regular file is FAILED_PRECONDITION.
+  rpc ReadFile(RangeReadRequest) returns (stream RangeReadResponse);
+
+  // WriteFiles requires at least one file. Send its header, zero or more
+  // chunks, and one end frame before starting the next file.
+  // The server validates and atomically publishes each file at its end frame.
+  // Half-close between files to finish the batch. A failure does not roll back
+  // earlier files, and a lost reply does not show whether a file was published.
+  // Create missing parent directories. A new file gets mode 0644. A replaced
+  // file keeps its full mode, the setuid, setgid and sticky bits included.
+  // Replace a symlink's regular target without removing the link.
+  // A dangling destination link or other non-regular target is
+  // FAILED_PRECONDITION. An empty batch, malformed frames, or an alias of
+  // an earlier destination is INVALID_ARGUMENT. Check both the old and new
+  // destination identities for aliases.
+  rpc WriteFiles(stream WriteFilesRequest) returns (WriteFilesResponse);
+
+  // Compose stages source bytes in order and renames the result over the
+  // destination entry. Do not copy source metadata. Remove source entries
+  // on a best-effort basis only after publication.
+  // An empty source list or a source alias to the destination entry is
+  // INVALID_ARGUMENT. A missing source is NOT_FOUND. A non-regular source
+  // is FAILED_PRECONDITION.
+  rpc Compose(ComposeRequest) returns (ComposeResponse);
+}
+
+message RangeReadRequest {
+  string path = 1;
+  // Offset and length count bytes. Negative values are INVALID_ARGUMENT.
+  // An offset past EOF is OUT_OF_RANGE.
+  int64 offset = 2;
+  // Omit length to read through EOF. Zero returns only the header.
+  // A positive length at EOF is OUT_OF_RANGE. Clamp the end to EOF.
+  optional int64 length = 3;
+}
+
+message RangeReadResponse {
+  oneof part {
+    RangeReadHeader header = 1;
+    bytes chunk = 2;
+  }
+}
+
+message RangeReadHeader {
+  // Size is the complete file length, not the length of the range.
+  int64 size = 1;
+  // Entry is present when file metadata is available.
+  .filesystem.EntryInfo entry = 2;
+}
+
+message WriteFilesRequest {
+  oneof part {
+    WriteFilesHeader header = 1;
+    bytes chunk = 2;
+    WriteFileEnd end = 3;
+  }
+}
+
+message WriteFilesHeader {
+  string path = 1;
+  // Size is exact. Zero writes an empty file. A negative size or a byte count
+  // that does not match the size is INVALID_ARGUMENT.
+  int64 size = 2;
+  // Replace the full metadata map, including when it is empty.
+  // Keys and values use printable US-ASCII. Each key has 1 to 246 bytes.
+  // The keys, values and one "user.e2b." prefix per key total at most
+  // 4096 bytes. Invalid metadata is INVALID_ARGUMENT.
+  map<string, string> metadata = 3;
+}
+
+message WriteFileEnd {}
+
+message WriteFilesResponse {
+  // Entries give the published files in request order.
+  repeated .filesystem.EntryInfo entries = 1;
+}
+
+message ComposeRequest {
+  // Repeated paths contribute their bytes at each occurrence.
+  repeated string source_paths = 1;
+  string destination = 2;
+}
+
+message ComposeResponse {
+  .filesystem.EntryInfo entry = 1;
+}

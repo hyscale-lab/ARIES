@@ -104,11 +104,12 @@ outside the image's filesystem.
 Three consequences are explicit provider constraints:
 
 - **Images need `/bin/sh`.** Sandbox images also need `tar` and `stat` for file
-  transfer, and `cat`, `readlink`, `chmod` and `wc` for the typed file
-  operations. GNU coreutils and BusyBox both supply them. A write through a
-  dangling symlink needs a `readlink -f` that resolves a missing last
-  component: GNU coreutils, or BusyBox 1.32 or later. Per-command user
-  switching requires `setpriv` from `util-linux`.
+  transfer. GNU coreutils and BusyBox both supply them. Per-command user
+  switching requires `setpriv` from `util-linux`. The grant services of the
+  gRPC bridge need `/bin/sh`, `cat` and `chmod` to place their
+  [guest helper](#guest-helper-of-the-grant-services). They need `rm` and
+  `stat` to remove it. They need the same `setpriv` when the execution user
+  is not `0:0`.
 - **An unset entrypoint is not preserved.** The cluster API does not report an
   image's entrypoint, so a request without one runs its arguments directly.
   OpenClaw relies on this and its launcher does not need the image entrypoint.
@@ -135,6 +136,11 @@ kubectl process and may leave the command running in the pod. There is no PID
 bookkeeping or remote process-group cleanup; runtime removal remains responsible
 for removing remaining processes.
 
+A command with `StreamProtocol` set has no output limit. Its stdin takes
+writes after the command started, and it closes when the reader ends. The
+grant services of the gRPC bridge use this for their
+[guest helper](#guest-helper-of-the-grant-services).
+
 `kubectl exec` cannot select a user; a command always starts as the container's
 own user. SWE-bench Pro runs the agent's commands as UID 65532 and ARIES's own
 as root, so a command that requests another user starts as root and uses
@@ -153,23 +159,68 @@ differently, such as on Alpine, which does not install `util-linux` by default.
 Archives move as tar streams over exec. Pod logs are a single interleaved
 stream, so they arrive on stdout only.
 
-[Typed file operations](../../pkg/deployment/kubernetes/files.go) give a
-borrowed bridge target stat, read and atomic write of one file, with the same
-results as on Docker. Paths under `/proc`, `/sys`, `/dev` and tmpfs mounts are
-the exceptions: Docker's archive API cannot see them, and here `stat` reports
-size 0 for a `/proc` file; see [gRPC limits](grpc-bridge.md#limits). Each
-operation is a short POSIX script over `kubectl exec`, because exec is the
-bridge's only access to the pod. The scripts test their
-conditions with `[ -e ]`, `[ -d ]`, `[ -r ]` and `[ -w ]` and report through
-their own exit codes, with `LC_ALL=C`; stderr text is only a fallback. Stat and
-read act as the container user, as other commands without a user do. That is
-root on every current benchmark image, so reads match Docker's. A read prints
-the stat line and then runs `cat` only for a regular file. A directory, the root
-included, gives its info and an empty stream. A write acts as the exec user
-through `setpriv`: one exec checks access and creates the missing parents, one
-streams the content into a dot-named temporary file, and one renames it into
-place only when the file has exactly the expected size. Cancellation and the
-remaining parents behave as on Docker.
+## Guest helper of the grant services
+
+The [grant services](grpc-bridge.md#grant-services) of the gRPC bridge run
+the guest helper `aries-guest` in the sandbox pod. It is the same static
+binary as on Docker, and the bridge pod places it with `kubectl exec`.
+
+[`StageGuest`](../../pkg/deployment/kubernetes/guest.go) tries three
+directories in this order: `/`, then `$HOME` of the image user when it is
+absolute and not another candidate, then `/tmp`. The container root is
+read-only for most non-root pods. `/tmp` is world-writable and often mounted
+`noexec`, so it comes last. Each directory gets first one small check with no
+stdin: `/bin/sh -c '[ -w "$1" ] && [ -x "$1" ] || exit 77' sh <directory>`. A
+directory that fails the check gets no upload; the error names it when no
+directory takes the file. The check, the upload and the self-check of one
+directory have a bound of 5 seconds, inside the 20 seconds that the bridge
+gives to the placement. A kubectl that does not return ends there. When an
+upload fails or does not return, the backend removes the file and confirms
+its absence, and only then tries the next directory. When it cannot confirm
+the absence, it stops.
+
+A directory that passes the check gets one upload with the binary on the
+stdin of the pod. Then the backend runs the file with no arguments. It
+accepts the candidate only when the exit code is 1 and stdout ends with the
+marker `aries-guest`, which is how the helper answers a wrong argument count.
+Any other result rejects the candidate: the backend removes the file and
+confirms its absence before the next directory.
+
+| Step | Remote command | Tools of the task image |
+| --- | --- | --- |
+| `$HOME` lookup, after a refused root | `/bin/sh -c 'printf %s "$HOME"'` | `/bin/sh` |
+| Directory check, before each upload | `/bin/sh -c '[ -w "$1" ] && [ -x "$1" ] \|\| exit 77' sh <directory>` | `/bin/sh` |
+| Upload | `/bin/sh -c '<script>' sh <path>`, with the binary on stdin | `/bin/sh`, `cat`, `chmod` |
+| Self-check | `/bin/sh -c '"$1"; code=$?; printf aries-guest; exit "$code"' sh <path>` | `/bin/sh` |
+| Removal at release | `rm -f -- <path>`, then `stat -L -c '%s %f' -- <path>` | `rm`, `stat`, `/bin/sh` |
+
+With BusyBox, `test -w` says that root can write to a read-only filesystem.
+The upload then gets exit 73, and the bound of the candidate ends a kubectl
+that does not return.
+
+The helper runs as the execution user of the grant, as each command does. The
+backend sets the user through `setpriv` for a user other than `0:0`. For `0:0`
+and for an empty user, the helper is the image user. The image user places the
+file with mode `0555`, so the execution user can run it.
+
+The grant services return `UNSUPPORTED` with mode `guest-placement` in two
+cases, and the operation of the call does not run:
+
+- The sandbox refused the file in each directory, at the directory check or
+  at the upload. The backend then reports `deployment.ErrGuestPlacement`.
+- The process of the helper did not start. The helper itself exits with 0 or
+  1, so an exit of 126 or 127 comes from the runtime: the task image has no
+  `setpriv` for a non-root execution user, the container user cannot change
+  the user, or the task workdir is absent. The last case gives 126, because
+  the command of the bridge changes directory first.
+
+A transport failure and each other error keep their own status. See
+[Guest helper](grpc-bridge.md#guest-helper) in the guide of the gRPC bridge.
+
+The grant services have unit tests with a fake `kubectl`. The
+[live qualification driver](../../pkg/bridge/testdata/b7/README.md) also ran
+them on a live cluster, at commit `ddb08ea8`. Its eight phases of eight
+passed; see [Tests](grpc-bridge.md#tests).
 
 ## Addresses
 

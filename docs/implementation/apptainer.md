@@ -147,8 +147,9 @@ measurement against the CPU each of them reports for itself.
   not counted.
 - Network aliases, mixed backends, concurrency above one and SWE-bench Pro, whose
   commands run as a non-root user, are rejected before any effect. So is the
-  `hermes-grpc` bridge, whose typed file operations are not implemented here; the
-  SSH bridges need only exec.
+  `hermes-grpc` bridge: this backend has no
+  [guest helper](grpc-bridge.md#guest-helper). The grant services cannot run
+  a command or a file call here. The SSH bridges need only exec.
 - Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor
   (`kernel.apparmor_restrict_unprivileged_userns`); with the restriction on,
   Apptainer cannot start a fakeroot instance inside the run namespace. On such

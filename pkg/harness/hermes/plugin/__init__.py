@@ -1,15 +1,20 @@
 """ARIES terminal backend for Hermes.
 
 The plugin runs commands and file calls through the ARIES gRPC tool bridge.
-File tools use the seam in BaseEnvironment.get_file_operations().
-Nothing is synced into the task sandbox.
+Commands use process.Process/Start of the grant listener. File tools use the
+seam in BaseEnvironment.get_file_operations(), filesystem.Filesystem for stat
+and aries.sandbox.v1.FileTransfer for reads and writes. The plugin computes
+the line window of read_file over a streamed read. Nothing is synced into the
+task sandbox.
 """
 
 import base64
 import json
 import os
 import posixpath
+import signal
 import threading
+import time
 from types import SimpleNamespace
 
 try:
@@ -17,12 +22,42 @@ try:
 except ImportError:
     grpc = None
 if grpc is not None:
-    from . import sandbox_pb2 as pb
-    from . import sandbox_pb2_grpc
+    from . import filesystem_pb2
+    from . import filesystem_pb2_grpc
+    from . import process_pb2
+    from . import process_pb2_grpc
+    from . import transfer_pb2
+    from . import transfer_pb2_grpc
 
 FILE_CHUNK_BYTES = 64 << 10
+MAX_EXEC_OUTPUT_BYTES = 16 << 20
 MAX_MESSAGE_BYTES = 64 << 20
 TRANSPORT_FAILURE_EXIT = 255
+# Hermes reports a command that its deadline stopped with this exit code and
+# text (_wait_for_process). The end event of the bridge usually arrives before
+# that deadline check, so the plugin repeats them.
+TIMEOUT_EXIT = 124
+TIMEOUT_NOTICE = "\n[Command timed out after {}s]"
+# A refused control is no failure when the end event of the child follows it.
+# The bridge sends that event when the child exits, far within this wait. A
+# refusal with a child that is alive reports after the wait.
+CONTROL_GRACE_SECONDS = 2
+# The status of a child that a signal stopped is the text of Go
+# ProcessState.String() in the guest helper. The name gives the exit code of
+# a shell: 128 and the number of the signal.
+SIGNALS = {
+    "hangup": signal.SIGHUP, "interrupt": signal.SIGINT, "quit": signal.SIGQUIT,
+    "illegal instruction": signal.SIGILL, "trace/breakpoint trap": signal.SIGTRAP,
+    "aborted": signal.SIGABRT, "bus error": signal.SIGBUS,
+    "floating point exception": signal.SIGFPE, "killed": signal.SIGKILL,
+    "user defined signal 1": signal.SIGUSR1, "segmentation fault": signal.SIGSEGV,
+    "user defined signal 2": signal.SIGUSR2, "broken pipe": signal.SIGPIPE,
+    "alarm clock": signal.SIGALRM, "terminated": signal.SIGTERM,
+    "stack fault": signal.SIGSTKFLT, "CPU time limit exceeded": signal.SIGXCPU,
+    "file size limit exceeded": signal.SIGXFSZ, "virtual timer expired": signal.SIGVTALRM,
+    "profiling timer expired": signal.SIGPROF, "I/O possible": signal.SIGIO,
+    "power failure": signal.SIGPWR, "bad system call": signal.SIGSYS,
+}
 # A typed file call has a timeout of the Hermes terminal timeout multiplied by
 # this factor. One call can run several Docker or Kubernetes operations in the
 # sandbox (for example access check, transfer and rename), but Hermes gives
@@ -35,6 +70,47 @@ FILE_EXIT = {
     grpc.StatusCode.RESOURCE_EXHAUSTED: 4,
     grpc.StatusCode.FAILED_PRECONDITION: 5,
 } if grpc else {}
+
+
+class LineWindow:
+    """The line window over the chunks of a streamed read: lines first to
+    first + count - 1, the body of each cut at clamp bytes (zero: no cut) and
+    followed by its newline. A line ends at a newline byte only; a carriage
+    return is a plain byte. total counts the newline bytes: a last line
+    without a newline is in a window, but is not a line of the total."""
+
+    def __init__(self, first, count, clamp):
+        self.first, self.count, self.clamp = first, count, clamp
+        self.pieces, self.total, self.kept, self.last = [], 0, 0, b""
+
+    def feed(self, chunk):
+        if not chunk:
+            return
+        newlines = chunk.count(b"\n")
+        # A chunk that holds no line of the window only counts its newlines.
+        if self.total + newlines + (not chunk.endswith(b"\n")) < self.first or self.total >= self.first + self.count - 1:
+            self.total, self.last = self.total + newlines, chunk[-1:]
+            return
+        while chunk:
+            end = chunk.find(b"\n")
+            piece, chunk = (chunk[:end + 1], chunk[end + 1:]) if end >= 0 else (chunk, b"")
+            newline = piece.endswith(b"\n")
+            if self.first <= self.total + 1 < self.first + self.count:
+                body = piece[:-1] if newline else piece
+                if self.clamp > 0:
+                    body = body[:max(self.clamp - self.kept, 0)]
+                self.pieces.append((body + b"\n") if newline else body)
+                self.kept += len(body)
+            if newline:
+                self.total, self.kept = self.total + 1, 0
+            self.last = piece[-1:]
+
+    def summary(self):
+        return {"total_lines": self.total, "ends_with_newline": self.last == b"\n",
+                "more": self.total - self.first >= self.count}
+
+    def content(self):
+        return b"".join(self.pieces)
 
 
 def register(ctx):
@@ -78,64 +154,97 @@ def register(ctx):
             path = args[-1]
             flags = dict(zip(args[:-1:2], args[1:-1:2]))
             metadata = call_metadata()
-            output, report, code = b"", None, 0
-            client = self.env._client()
-            try:
-                if operation == "stat":
-                    reply = client.Stat(pb.StatRequest(path=path), timeout=timeout, metadata=metadata)
-                    types = {pb.FILE_TYPE_REGULAR: "regular", pb.FILE_TYPE_DIRECTORY: "directory", pb.FILE_TYPE_OTHER: "other"}
-                    report = {"exists": reply.exists, "type": types.get(reply.type, ""),
-                              "size": reply.size, "mode": f"{reply.mode:04o}"}
-                    output = (json.dumps(report) + "\n").encode()
-                    report = None
-                elif operation == "read":
-                    stream = client.ReadFile(pb.ReadFileRequest(path=path, max_bytes=int(flags.get("--max-bytes", 0))),
-                                             timeout=timeout, metadata=metadata)
-                    chunks = []
-                    for message in stream:
-                        if message.WhichOneof("part") == "header":
-                            report = {"size": message.header.size, "truncated": message.header.truncated}
-                        else:
-                            chunks.append(message.chunk)
-                    if report is None:
-                        raise RuntimeError("aries: stream ended without a header")
-                    output = b"".join(chunks)
-                elif operation == "lines":
-                    stream = client.ReadLines(pb.ReadLinesRequest(
-                        path=path, first_line=int(flags["--first"]), max_lines=int(flags["--max"]),
-                        max_line_bytes=int(flags.get("--max-line-bytes", 0))), timeout=timeout, metadata=metadata)
-                    chunks = []
-                    for message in stream:
-                        if message.WhichOneof("part") == "summary":
-                            summary = message.summary
-                            report = {"total_lines": summary.total_lines, "size": summary.size,
-                                      "ends_with_newline": summary.ends_with_newline, "more": summary.more}
-                        else:
-                            chunks.append(message.chunk)
-                    if report is None:
-                        raise RuntimeError("aries: stream ended without a summary")
-                    output = b"".join(chunks)
-                elif operation == "write":
-                    size = int(flags["--size"])
-                    def requests():
-                        yield pb.WriteFileRequest(header=pb.WriteFileHeader(path=path, size=size))
-                        for offset in range(0, len(data), FILE_CHUNK_BYTES):
-                            yield pb.WriteFileRequest(chunk=data[offset:offset + FILE_CHUNK_BYTES])
-                    reply = client.WriteFile(requests(), timeout=timeout, metadata=metadata)
-                    report = {"bytes_written": reply.bytes_written, "created": reply.created}
-                else:
-                    raise ValueError(f"unknown file operation: {operation}")
-            except grpc.RpcError as error:
-                if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
-                    raise RuntimeError(f"aries: file {operation} timed out after {timeout}s") from None
-                code = FILE_EXIT.get(error.code(), TRANSPORT_FAILURE_EXIT)
-                report = f"aries: {error.details()}\n".encode()
+            output, report, code, entry, header = b"", None, 0, None, None
+            channel = self.env._connect()
+            if not posixpath.isabs(path):
+                # The grant services resolve a relative path against the home
+                # of the execution user. Hermes resolves a relative path
+                # before this call, so the plugin refuses one.
+                code, report = FILE_EXIT[grpc.StatusCode.INVALID_ARGUMENT], b"aries: path must be absolute\n"
+            else:
+                try:
+                    if operation == "stat":
+                        stub = filesystem_pb2_grpc.FilesystemStub(channel)
+                        entry = stub.Stat(filesystem_pb2.StatRequest(path=path), timeout=timeout, metadata=metadata).entry
+                        # A link has its own entry: its size is the length of
+                        # the link text. The stat report describes the target,
+                        # so the plugin stats it.
+                        if entry.is_symlink and entry.type != filesystem_pb2.FILE_TYPE_UNSPECIFIED:
+                            entry = stub.Stat(filesystem_pb2.StatRequest(path=entry.symlink_target), timeout=timeout, metadata=metadata).entry
+                    elif operation == "read":
+                        pieces = []
+                        # A limit of zero bytes reads the whole file.
+                        for message in self._stream(channel, path, int(flags.get("--max-bytes", 0)) or None, timeout, metadata):
+                            if message.WhichOneof("part") == "header":
+                                header = message.header
+                            else:
+                                pieces.append(message.chunk)
+                        if header is None:
+                            raise RuntimeError("aries: stream ended without a header")
+                        output = b"".join(pieces)
+                        report = {"size": header.size, "truncated": header.size > len(output)}
+                    elif operation == "lines":
+                        window = LineWindow(int(flags["--first"]), int(flags["--max"]), int(flags.get("--max-line-bytes", 0)))
+                        for message in self._stream(channel, path, None, timeout, metadata):
+                            if message.WhichOneof("part") == "header":
+                                header = message.header
+                            elif message.WhichOneof("part") == "chunk":
+                                window.feed(message.chunk)
+                        if header is None:
+                            raise RuntimeError("aries: stream ended without a header")
+                        output = window.content()
+                        report = {**window.summary(), "size": header.size}
+                    elif operation == "write":
+                        size = int(flags["--size"])
+                        def requests():
+                            yield transfer_pb2.WriteFilesRequest(header=transfer_pb2.WriteFilesHeader(path=path, size=size))
+                            for offset in range(0, len(data), FILE_CHUNK_BYTES):
+                                yield transfer_pb2.WriteFilesRequest(chunk=data[offset:offset + FILE_CHUNK_BYTES])
+                            yield transfer_pb2.WriteFilesRequest(end=transfer_pb2.WriteFileEnd())
+                        reply = transfer_pb2_grpc.FileTransferStub(channel).WriteFiles(requests(), timeout=timeout, metadata=metadata)
+                        report = {"bytes_written": reply.entries[0].size}
+                    else:
+                        raise ValueError(f"unknown file operation: {operation}")
+                except grpc.RpcError as error:
+                    if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+                        raise RuntimeError(f"aries: file {operation} timed out after {timeout}s") from None
+                    if operation == "stat" and error.code() == grpc.StatusCode.NOT_FOUND:
+                        # An absent path is an answer, not a failure.
+                        entry = filesystem_pb2.EntryInfo()
+                    elif operation == "read" and error.code() == grpc.StatusCode.OUT_OF_RANGE:
+                        # A range that starts at the end of the file reads nothing. Only the head of an empty file gives it.
+                        report = {"size": 0, "truncated": False}
+                    else:
+                        code = FILE_EXIT.get(error.code(), TRANSPORT_FAILURE_EXIT)
+                        report = f"aries: {error.details()}\n".encode()
+                if entry is not None:
+                    types = {filesystem_pb2.FILE_TYPE_FILE: "regular", filesystem_pb2.FILE_TYPE_DIRECTORY: "directory"}
+                    kind = types.get(entry.type, "")
+                    # The helper reports a FIFO, a socket or a device as a
+                    # file (the first letters of the Go mode text). The plugin
+                    # reports them as other.
+                    if kind == "regular" and entry.permissions[:1] in ("D", "p", "S"):
+                        kind = "other"
+                    output = (json.dumps({"exists": bool(kind), "type": kind, "size": entry.size if kind == "regular" else 0,
+                                          "mode": f"{entry.mode:04o}"}) + "\n").encode()
             if isinstance(report, dict):
                 report = (json.dumps(report) + "\n").encode()
             proc = SimpleNamespace(stdout=output, stderr=report or b"", returncode=code)
             if code not in accept:
                 raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip())
             return proc
+
+        def _stream(self, channel, path, length, timeout, metadata):
+            """The messages of one FileTransfer.ReadFile call: the header,
+            then the chunks. The stream is cancelled when the caller stops,
+            so a call that Hermes ended does not hold the helper of the
+            sandbox."""
+            call = transfer_pb2_grpc.FileTransferStub(channel).ReadFile(
+                transfer_pb2.RangeReadRequest(path=path, length=length), timeout=timeout, metadata=metadata)
+            try:
+                yield from call
+            finally:
+                call.cancel()
 
         def _absolute(self, path):
             path = self._expand_path(path)
@@ -261,7 +370,7 @@ def register(ctx):
             self._channel_lock = threading.Lock()
             self.init_session()
 
-        def _client(self):
+        def _connect(self):
             with self._channel_lock:
                 if self._channel is None:
                     if not isinstance(grpc_target, str) or not grpc_target.strip():
@@ -271,32 +380,106 @@ def register(ctx):
                         ("grpc.max_send_message_length", MAX_MESSAGE_BYTES),
                         ("grpc.max_receive_message_length", MAX_MESSAGE_BYTES),
                     ))
-                return sandbox_pb2_grpc.SandboxStub(self._channel)
+                return self._channel
 
         def _run_bash(self, cmd_string, *, login=False, timeout=120, stdin_data=None):
             # Hermes bounds the call and kills this handle when the command times out.
-            request = pb.ExecRequest(script=cmd_string,
-                                     stdin=stdin_data.encode("utf-8", "surrogateescape") if stdin_data is not None else b"",
-                                     login=login)
+            initial = stdin_data.encode("utf-8", "surrogateescape") if stdin_data is not None else b""
+            # One command is one Start, in /bin/bash. A child without stdin
+            # data reads /dev/null, which gives it the end of its input at
+            # once.
+            request = process_pb2.StartRequest(
+                process=process_pb2.ProcessConfig(cmd="/bin/bash", args=(["-l"] if login else []) + ["-c", cmd_string]),
+                stdin=bool(initial))
+            metadata = call_metadata()
+            # The guest helper stops the child with SIGKILL when this timer fires.
+            limit = int(timeout * 1000) if timeout and timeout > 0 else 0
+            if limit:
+                metadata += (("connect-timeout-ms", str(limit)),)
+            started, failure = time.monotonic(), []
+            ended = threading.Event()
             try:
-                call = self._client().Exec.future(request, metadata=call_metadata())
+                stub = process_pb2_grpc.ProcessStub(self._connect())
+                call = stub.Start(request, metadata=metadata)
             except Exception as error:
                 message = f"aries: {error}\n"
                 return _ThreadedProcessHandle(lambda: (message, TRANSPORT_FAILURE_EXIT))
 
-            def execute():
+            def feed(pid):
+                # A child can exit while its input is on the way. The bridge then
+                # refuses the control, and the end event reports the result. The
+                # bridge sends that event after the exit, so it can also come
+                # after the refusal: the command fails only when no end event
+                # follows the refusal.
+                selector = process_pb2.ProcessSelector(pid=pid)
                 try:
-                    reply = call.result()
-                except grpc.FutureCancelledError:
-                    return "aries: rpc error: code = Canceled desc = context canceled\n", TRANSPORT_FAILURE_EXIT
+                    stub.SendInput(process_pb2.SendInputRequest(process=selector, input=process_pb2.ProcessInput(stdin=initial)),
+                                   metadata=metadata)
+                    stub.CloseStdin(process_pb2.CloseStdinRequest(process=selector), metadata=metadata)
+                except Exception as error:
+                    if isinstance(error, grpc.RpcError) and error.code() in (grpc.StatusCode.NOT_FOUND, grpc.StatusCode.FAILED_PRECONDITION):
+                        return
+                    if not ended.wait(CONTROL_GRACE_SECONDS):
+                        failure.append((rpc_error(error) if isinstance(error, grpc.RpcError) else f"aries: {error}\n",
+                                        TRANSPORT_FAILURE_EXIT))
+                        call.cancel()
+
+            def execute():
+                stdout, stderr = bytearray(), bytearray()
+                streams = {"stdout": stdout, "stderr": stderr}
+                pid, end, feeder = None, None, None
+                try:
+                    for message in call:
+                        event = message.event
+                        kind = event.WhichOneof("event")
+                        if pid is None and kind == "start":
+                            pid = event.start.pid
+                            if initial:
+                                # Input goes from its own thread. A child that
+                                # writes before it reads must not wait for this
+                                # thread, which the blocked input call holds.
+                                feeder = threading.Thread(target=feed, args=(pid,), daemon=True)
+                                feeder.start()
+                        elif pid is not None and end is None and kind == "data":
+                            source = event.data.WhichOneof("output")
+                            dest, data = streams.get(source), getattr(event.data, source) if source else b""
+                            if dest is None or len(dest) + len(data) > MAX_EXEC_OUTPUT_BYTES:
+                                raise ValueError("invalid command output")
+                            dest.extend(data)
+                        elif pid is not None and end is None and kind == "end":
+                            end = event.end
+                            ended.set()
+                        elif kind != "keepalive":
+                            raise ValueError("unexpected command event")
+                    if end is None:
+                        raise ValueError("stream ended without end event")
                 except grpc.RpcError as error:
-                    return rpc_error(error), TRANSPORT_FAILURE_EXIT
-                output = reply.stdout + reply.stderr
-                if reply.truncated:
-                    output += b"aries: output truncated at the bridge's limit\n"
-                if reply.reason != pb.REASON_COMPLETED:
-                    output += f"aries: {pb.Reason.Name(reply.reason)}\n".encode()
-                return output.decode("utf-8", "replace"), reply.exit_code
+                    return failure[0] if failure else (rpc_error(error), TRANSPORT_FAILURE_EXIT)
+                except ValueError as error:
+                    call.cancel()
+                    return failure[0] if failure else (f"aries: {error}\n", TRANSPORT_FAILURE_EXIT)
+                if feeder is not None:
+                    feeder.join()
+                if failure:
+                    return failure[0]
+                output = bytes(stdout + stderr)
+                # An error of the guest helper is a notice before the exit code. A
+                # child that a signal stopped has the signal text as its error too;
+                # that text is no notice.
+                if end.HasField("error") and end.error != end.status:
+                    output += f"aries: {end.error}\n".encode()
+                if end.exited:
+                    return output.decode("utf-8", "replace"), end.exit_code
+                # The guest helper stops a timed-out child with SIGKILL. The
+                # child started after the Start call, so a child that SIGKILL
+                # stopped after its timeout is a child that the timer stopped.
+                if limit and end.status == "signal: killed" and time.monotonic() - started >= timeout:
+                    text = output.decode("utf-8", "replace") + TIMEOUT_NOTICE.format(timeout)
+                    return (text if output else text.lstrip()), TIMEOUT_EXIT
+                # A child that a signal stopped gives the exit code of a
+                # shell, and no notice.
+                code = SIGNALS.get(end.status.removeprefix("signal: ").removesuffix(" (core dumped)"))
+                return output.decode("utf-8", "replace"), end.exit_code if code is None else 128 + code
 
             return _ThreadedProcessHandle(execute, cancel_fn=call.cancel)
 

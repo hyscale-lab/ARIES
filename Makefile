@@ -11,6 +11,7 @@ build:
 	CGO_ENABLED=0 go build -o bin/aries-ssh-client ./cmd/aries-ssh-client
 	CGO_ENABLED=0 go build -o bin/aries-codex-ssh ./cmd/aries-codex-ssh
 	CGO_ENABLED=0 go build -o bin/aries-bridge ./cmd/aries-bridge
+	CGO_ENABLED=0 go build -o bin/aries-guest ./cmd/aries-guest
 
 test:
 	go test -v ./...
@@ -53,6 +54,10 @@ PROTOC_GEN_GO_GRPC_VERSION := v1.5.1
 GRPCIO_TOOLS_VERSION := 1.81.1
 PROTOBUF_PYTHON_VERSION := 6.33.5
 PROTO_PYTHON := $(CURDIR)/.cache/protobuf/python/bin/python
+E2B_PROTO_DIR := pkg/bridge/grpc/e2b
+E2B_UPSTREAM_PROTOS := process/process.proto filesystem/filesystem.proto
+# Set Go imports without changing the pinned E2B sources.
+E2B_GO_IMPORTS := $(foreach path,$(E2B_UPSTREAM_PROTOS),M$(path)=github.com/hyscale-lab/aries/$(E2B_PROTO_DIR)/$(patsubst %/,%,$(dir $(path))))
 .PHONY: proto-tools proto
 proto-tools:
 	mkdir -p .cache/protobuf
@@ -68,12 +73,18 @@ proto:
 	test "$$($(CURDIR)/.cache/protobuf/bin/protoc-gen-go --version)" = 'protoc-gen-go $(PROTOC_GEN_GO_VERSION)'
 	test "$$($(CURDIR)/.cache/protobuf/bin/protoc-gen-go-grpc --version)" = 'protoc-gen-go-grpc $(patsubst v%,%,$(PROTOC_GEN_GO_GRPC_VERSION))'
 	test "$$($(PROTOC) --version)" = 'libprotoc $(PROTOC_VERSION)'
-	PATH=$(CURDIR)/.cache/protobuf/bin:$$PATH $(PROTOC) --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=paths=source_relative pkg/bridge/control/v1/control.proto pkg/bridge/grpc/v1/sandbox.proto
+	PATH=$(CURDIR)/.cache/protobuf/bin:$$PATH $(PROTOC) --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=paths=source_relative pkg/bridge/control/v1/control.proto
+	PATH=$(CURDIR)/.cache/protobuf/bin:$$PATH $(PROTOC) -I $(E2B_PROTO_DIR) \
+		--go_out=$(E2B_PROTO_DIR) --go_opt=paths=source_relative $(addprefix --go_opt=,$(E2B_GO_IMPORTS)) \
+		--go-grpc_out=$(E2B_PROTO_DIR) --go-grpc_opt=paths=source_relative $(addprefix --go-grpc_opt=,$(E2B_GO_IMPORTS)) \
+		$(E2B_UPSTREAM_PROTOS) transfer/transfer.proto
 	test "$$($(PROTO_PYTHON) -c 'from importlib.metadata import version; print(version("grpcio-tools"))')" = '$(GRPCIO_TOOLS_VERSION)'
 	test "$$($(PROTO_PYTHON) -c 'from importlib.metadata import version; print(version("grpcio"))')" = '$(GRPCIO_TOOLS_VERSION)'
 	test "$$($(PROTO_PYTHON) -c 'from importlib.metadata import version; print(version("protobuf"))')" = '$(PROTOBUF_PYTHON_VERSION)'
-	$(PROTO_PYTHON) -m grpc_tools.protoc -I pkg/bridge/grpc/v1 --python_out=pkg/harness/hermes/plugin --grpc_python_out=pkg/harness/hermes/plugin pkg/bridge/grpc/v1/sandbox.proto
-	$(PROTO_PYTHON) -I -c 'from pathlib import Path; p = Path("pkg/harness/hermes/plugin/sandbox_pb2_grpc.py"); text = p.read_text(); old = "import sandbox_pb2 as sandbox__pb2"; assert text.count(old) == 1, "generated import changed"; p.write_text(text.replace(old, "from . import sandbox_pb2 as sandbox__pb2"))'
+	$(PROTO_PYTHON) -m grpc_tools.protoc -I $(E2B_PROTO_DIR)/process --python_out=pkg/harness/hermes/plugin --grpc_python_out=pkg/harness/hermes/plugin process.proto
+	$(PROTO_PYTHON) -I -c 'from pathlib import Path; p = Path("pkg/harness/hermes/plugin/process_pb2_grpc.py"); text = p.read_text(); old = "import process_pb2 as process__pb2"; assert text.count(old) == 1, "generated import changed"; p.write_text(text.replace(old, "from . import process_pb2 as process__pb2"))'
+	$(PROTO_PYTHON) -m grpc_tools.protoc -I $(E2B_PROTO_DIR) --python_out=pkg/harness/hermes/plugin --grpc_python_out=pkg/harness/hermes/plugin filesystem/filesystem.proto transfer/transfer.proto
+	$(PROTO_PYTHON) -I -c 'from pathlib import Path; root = Path("pkg/harness/hermes/plugin"); names = ["filesystem/filesystem_pb2.py", "filesystem/filesystem_pb2_grpc.py", "transfer/transfer_pb2.py", "transfer/transfer_pb2_grpc.py"]; texts = [(root / name).read_text() for name in names]; assert sum(text.count("from filesystem import filesystem_pb2") for text in texts) == 2 and sum(text.count("from transfer import transfer_pb2") for text in texts) == 1, "generated import changed"; flat = lambda text: text.replace("from filesystem import filesystem_pb2", "from . import filesystem_pb2").replace("from transfer import transfer_pb2", "from . import transfer_pb2"); [(root / Path(name).name).write_text(flat(text)) for name, text in zip(names, texts)]; [(root / name).unlink() for name in names]; [(root / name).rmdir() for name in ("filesystem", "transfer")]'
 
 .PHONY: bridge-image
 bridge-image: build

@@ -12,8 +12,13 @@ import (
 
 	"github.com/hyscale-lab/aries/pkg/bridge/control"
 	v1 "github.com/hyscale-lab/aries/pkg/bridge/control/v1"
+	"github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/filesystem"
+	"github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/process"
+	"github.com/hyscale-lab/aries/pkg/bridge/grpc/e2b/transfer"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type bootstrapBackend struct{ target.Backend }
@@ -82,6 +87,14 @@ func TestServeSurvivesIndependentReleases(t *testing.T) {
 	}
 	register("a")
 	register("b")
+	_, listErr := process.NewProcessClient(conn).List(call, &process.ListRequest{})
+	_, statErr := filesystem.NewFilesystemClient(conn).Stat(call, &filesystem.StatRequest{})
+	_, composeErr := transfer.NewFileTransferClient(conn).Compose(call, &transfer.ComposeRequest{})
+	for _, err := range []error{listErr, statErr, composeErr} {
+		if status.Code(err) != codes.Unimplemented || len(status.Convert(err).Details()) != 0 {
+			t.Fatalf("tool service on control listener: %v", err)
+		}
+	}
 	release("a")
 	b, err := client.GetSandbox(call, &v1.SandboxRequest{SandboxId: "b"})
 	if err != nil || b.State != v1.State_READY {

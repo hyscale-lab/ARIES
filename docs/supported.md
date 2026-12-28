@@ -31,7 +31,7 @@ This page summarizes capabilities and limitations. Use the
 | Tool sandbox and deployment | **Apptainer** 1.5 or newer — unprivileged instances for hosts without Docker, such as HPC clusters; harness, sandbox and bridge all on Apptainer, one task at a time | [Apptainer placement](configuration.md#apptainer-placement), [Apptainer implementation](implementation/apptainer.md) |
 | Tool bridge | **OpenClaw SSH** and **Hermes SSH** — managed Docker container, Kubernetes pod, or a process in an Apptainer run’s namespace; **Codex SSH** — Docker only | [SSH bridge implementation](implementation/ssh-bridges.md) |
 | Tool bridge | **DSH SSH** — managed Docker container with the native helper archive | [DSH SSH implementation](implementation/ssh-bridges.md#dsh-ssh-bridge) |
-| Tool bridge | **Hermes gRPC** — managed Docker container or Kubernetes pod; typed `Exec` and file procedures through the ARIES Hermes plugin; not on Apptainer | [gRPC bridge implementation](implementation/grpc-bridge.md) |
+| Tool bridge | **Hermes gRPC** — managed Docker container or Kubernetes pod; typed `Process/Start` commands, `Filesystem` stat and `FileTransfer` reads and writes through the ARIES Hermes plugin; not on Apptainer | [gRPC bridge implementation](implementation/grpc-bridge.md) |
 | Model service | **DeepSeek** — external endpoint | [Model backends](configuration.md#model-backends) |
 | Model service | **SGLang** — external endpoint or one ARIES-managed host process per run | [Model backends](configuration.md#model-backends) |
 | Model service | **OpenAI-compatible server** — external only, including vLLM, llama.cpp, gateways, and hosted endpoints | [Model backends](configuration.md#model-backends) |
@@ -49,6 +49,17 @@ guides above.
 
 ## Current limitations
 
+- The [gRPC grant services](implementation/grpc-bridge.md#grant-services)
+  support the process API, [filesystem operations](implementation/grpc-bridge.md#docker-filesystem)
+  and [file transfers](implementation/grpc-bridge.md#docker-file-transfers) on Docker and on
+  Kubernetes. Process controls include terminal input, resize and signals to the selected child.
+  The run at commit `ddb08ea8` measured the Kubernetes guest path on a live cluster.
+  Its eight phases of eight passed; see
+  [Tests](implementation/grpc-bridge.md#tests).
+  Three Docker tests with `linux/amd64` images passed on an x86-64 host at
+  commit `9e5fb9d2`. Hermes sends its commands to
+  `process.Process`, its stat to `filesystem.Filesystem` and its reads and
+  writes to `aries.sandbox.v1.FileTransfer`.
 - Each bridge type supports its corresponding harness: OpenClaw uses
   `openclaw-ssh`, Codex uses `codex-ssh` (Docker only), and Hermes uses `hermes-ssh` or `hermes-grpc`. Crossed pairs
   are rejected before execution. One run uses one transport. OpenClaw over gRPC
@@ -71,7 +82,10 @@ guides above.
   user for per-command UID/GID switching. The upstream SWE-bench Pro images
   provide both, so running it needs no extra step.
   Images need `/bin/sh`, and the bridge and derived Hermes images must be
-  published to a registry the cluster pulls from; `make k8s-images` does that. See the
+  published to a registry the cluster pulls from; `make k8s-images` does that. The
+  gRPC grant services also need `/bin/sh`, `cat` and `chmod` to place their
+  [guest helper](implementation/kubernetes.md#guest-helper-of-the-grant-services). They need `rm` and
+  `stat` to remove it, and the same `setpriv` for a non-root execution user. See the
   [Kubernetes implementation](implementation/kubernetes.md).
 - Codex requires an `openai` or `sglang` endpoint implementing streaming
   `/v1/responses` with tool calls; `/v1/models` discovery does not establish
@@ -120,10 +134,16 @@ The [bridge service](design/bridge.md) hosts independent sessions with one sandb
 ID each and deployment-resolved endpoints. gRPC control and the SSH and gRPC
 transports are unauthenticated; one service host key is retained for the SSH handshake.
 
-E2B lifecycle semantics and a future E2B-compatible harness protocol are separate
-from the internal gRPC control plane. No E2B wire compatibility is implemented
-or verified. Harness tool traffic uses SSH or the ARIES gRPC transport, whose
-messages have the ARIES shape, not the E2B shape. The existing control API
+The [gRPC grant listener](implementation/grpc-bridge.md#grant-services)
+registers the E2B process and filesystem services and an ARIES file transfer
+service. Docker and Kubernetes support [typed file transfers](implementation/grpc-bridge.md#docker-file-transfers).
+The run at commit `ddb08ea8` executed the Kubernetes guest path on a live cluster. It passed
+eight phases of eight; see [Tests](implementation/grpc-bridge.md#tests).
+Three Docker tests with `linux/amd64` images passed on an x86-64 host at
+commit `9e5fb9d2`. Harness tool traffic uses
+SSH. The commands of Hermes use `process.Process`. The stat of Hermes uses
+`filesystem.Filesystem`, and its reads and writes use
+`aries.sandbox.v1.FileTransfer`. The separate control API
 registers, looks up and releases borrowed sandbox access.
 
 See the [deployment contract](design/deployment.md),

@@ -1,10 +1,10 @@
-// Package grpc serves the aries.sandbox.v1 contract, granting one harness
-// narrow, audited, revocable access to one task sandbox through a borrowed
-// target. The server is plaintext and authenticates no caller.
+// Package grpc serves the grant services of the tool bridge: the E2B process
+// and filesystem services and aries.sandbox.v1.FileTransfer. It grants one
+// harness narrow, audited, revocable access to one task sandbox through a
+// borrowed grant. The server is plaintext and authenticates no caller.
 package grpc
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,15 +17,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	sandboxv1 "github.com/hyscale-lab/aries/pkg/bridge/grpc/v1"
 	"github.com/hyscale-lab/aries/pkg/bridge/internal/bridgekit"
 	"github.com/hyscale-lab/aries/pkg/bridge/target"
 	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 )
 
 const (
@@ -34,35 +31,11 @@ const (
 	// lockedUsername is the endpoint user the run service requires, as on SSH.
 	lockedUsername = "aries"
 
-	// defaultOutputLimit truncates each of stdout and stderr. Unary Exec holds a
-	// whole reply in this process — the handler's buffer plus the marshalled
-	// copy — where the SSH bridge streamed to the channel and accumulated
-	// nothing, so this bound covers memory the gRPC design newly puts at risk.
-	// It matters because the bridge is shared across tasks: if it dies, Stop
-	// never runs, so revocation is unconfirmed and the audit unsealed for every
-	// concurrent task, not just the one that produced the output.
-	//
-	// 16 MiB is far above anything measured — a Terminal-Bench run peaked at
-	// 5.6 KB — and a high bound costs nothing until it fires. Erring high is
-	// deliberate: truncation is not free either, because the agent stops seeing
-	// the output it asked for, which can change a task's outcome.
-	//
-	// With the Docker or Kubernetes backend this bound does not fire: the
-	// backend fails an exec whose stdout or stderr passes its own 16 MiB
-	// maxExecOutput first.
-	defaultOutputLimit = 16 << 20
-
-	// maxMessageBytes is a backstop and must never be the binding constraint.
-	// If the transport cap fired first, a command would run to completion and
-	// then have its reply rejected — the exact failure mode truncation exists to
-	// avoid, and the one grpc-go's 4 MiB receive default would have caused. Two
-	// fully truncated streams plus framing must fit well inside it.
 	maxMessageBytes = 64 << 20
 
 	// refusedExitCode marks a record for a call that never ran, as Hermes's SSH
 	// dialect does.
 	refusedExitCode = -1
-	kindExec        = "exec"
 
 	// toolCallIDKey is the metadata key that names the harness tool call a
 	// sandbox call serves. The value is wire-supplied, so the bridge records
@@ -84,8 +57,9 @@ type Options struct {
 	OutputDir      string
 	CleanupTimeout time.Duration
 	Logger         *logrus.Logger
-	// OmitRawLog drops grpc_raw.log, the only artifact holding binary stdin
-	// and written content that the structured log omits.
+	// OmitRawLog drops grpc_raw.log, the text copy of the audit that holds
+	// the identity and label fields of each call and, for a file call, its
+	// path, byte count and digest.
 	OmitRawLog bool
 }
 
@@ -117,6 +91,7 @@ type bridgeSession struct {
 	toolLogPath  string
 	rawLogPath   string
 	audit        *bridgekit.AuditWriter
+	e2b          *e2bService
 	partialStart bool
 
 	// revoked is set before the transport is touched, so a call arriving
@@ -168,6 +143,11 @@ func (manager *Manager) StartTarget(ctx context.Context, sandbox target.Executor
 	if sandbox == nil {
 		return core.ToolEndpoint{}, errors.New("gRPC target is required")
 	}
+	// Only a borrowed grant admits calls and cancels them at revocation.
+	grant, ok := sandbox.(*target.Borrowed)
+	if !ok || grant == nil {
+		return core.ToolEndpoint{}, errors.New("gRPC bridge requires a borrowed grant")
+	}
 	listen, err := manager.resolveListen(ctx)
 	if err != nil {
 		return core.ToolEndpoint{}, fmt.Errorf("resolve bridge listener: %w", err)
@@ -213,13 +193,19 @@ func (manager *Manager) StartTarget(ctx context.Context, sandbox target.Executor
 		}
 	}
 	session.audit = bridgekit.NewAuditWriter(structured, raw)
+	lookup, cancel := context.WithTimeout(ctx, manager.cleanupTimeout)
+	user := grant.GuestIdentity(lookup)
+	cancel()
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
 	session.serveCtx, session.cancel = context.WithCancel(context.Background())
 	session.server = grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxMessageBytes), grpc.MaxSendMsgSize(maxMessageBytes),
 		// Stop must not return while a handler can still write its record;
 		// see revoke.
 		grpc.WaitForHandlers(true))
-	sandboxv1.RegisterSandboxServer(session.server, &service{session: session})
+	session.registerE2B(grant, user)
 	session.wait.Add(1)
 	go func() {
 		defer session.wait.Done()
@@ -297,6 +283,7 @@ func (session *bridgeSession) revoke() {
 			go func() {
 				defer session.wait.Done()
 				session.server.Stop()
+				session.e2b.workers.Wait()
 			}()
 		} else if session.listener != nil {
 			_ = session.listener.Close()
@@ -325,6 +312,9 @@ func (session *bridgeSession) finalize(ctx context.Context) error {
 		return auditErr
 	}
 	cleanupErr := auditErr
+	if session.e2b != nil {
+		cleanupErr = errors.Join(cleanupErr, session.e2b.cleanup(ctx))
+	}
 	if session.partialStart && cleanupErr == nil {
 		cleanupErr = os.RemoveAll(session.artifactDir)
 	}
@@ -336,95 +326,6 @@ func (session *bridgeSession) callContext(ctx context.Context) (context.Context,
 	callCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(session.serveCtx, cancel)
 	return callCtx, func() { stop(); cancel() }
-}
-
-// service implements the generated server. It holds the session rather than
-// the manager so that a call can never observe a later session.
-type service struct {
-	sandboxv1.UnimplementedSandboxServer
-	session *bridgeSession
-}
-
-func (svc *service) Exec(ctx context.Context, request *sandboxv1.ExecRequest) (*sandboxv1.ExecResponse, error) {
-	session := svc.session
-	script, input := request.GetScript(), request.GetStdin()
-	args := []string{"-c", script}
-	if request.GetLogin() {
-		args = []string{"-l", "-c", script}
-	}
-	command := core.Command{Path: bridgekit.RemoteShellPath, Args: args, Dir: session.sandbox.Workdir()}
-	raw := rawGRPCRecord{OperationClass: kindExec, Script: script, Login: request.GetLogin()}
-	toolCallID, validID := incomingToolCallID(ctx)
-	refuse := func(code codes.Code, message string) (*sandboxv1.ExecResponse, error) {
-		session.writeRecord(toolCallRecord{ToolCallRecord: bridgekit.ToolCallRecord{
-			OperationClass: kindExec, CommandHash: bridgekit.CommandHash(script), Command: script,
-			StdinEncoding: "utf-8", ExitCode: refusedExitCode, StartedAt: bridgekit.FormatTime(time.Now()),
-			Status: "rejected", Error: message, ToolCallID: toolCallID,
-		}}, raw)
-		return nil, status.Error(code, message)
-	}
-	if session.revoked.Load() {
-		return refuse(codes.Unavailable, "session revoked")
-	}
-	if session.audit.Err() != nil {
-		return refuse(codes.Unavailable, auditFailed)
-	}
-	if !validID {
-		return refuse(codes.InvalidArgument, invalidToolCallID)
-	}
-	// The whole input is in hand, so the call is refused before anything runs
-	// and the refusal is the evidence.
-	if len(input) > bridgekit.MaxRecordedInputBytes {
-		return refuse(codes.ResourceExhausted, "stdin exceeds the retained bound")
-	}
-	if !bridgekit.ValidWorkdir(command.Dir) {
-		return refuse(codes.FailedPrecondition, "sandbox workdir is not shell-neutral")
-	}
-
-	callCtx, cancel := session.callContext(ctx)
-	defer cancel()
-	started := time.Now()
-	var stdoutBuffer, stderrBuffer bytes.Buffer
-	stdout := newBoundedWriter(&stdoutBuffer, defaultOutputLimit)
-	stderr := newBoundedWriter(&stderrBuffer, defaultOutputLimit)
-	result, err := session.sandbox.ExecStream(callCtx, command, bytes.NewReader(input), stdout, stderr)
-
-	exitCode := result.ExitCode
-	reason := sandboxv1.Reason_REASON_COMPLETED
-	statusText, message := "completed", ""
-	if err != nil {
-		exitCode = 255
-		reason = sandboxv1.Reason_REASON_SANDBOX_ERROR
-		statusText, message = "failed", "sandbox execution failed"
-		if bridgekit.HasCancellationCause(err) {
-			reason = sandboxv1.Reason_REASON_CANCELED
-			statusText, message = "canceled", "session canceled"
-			if errors.Is(err, context.DeadlineExceeded) {
-				reason = sandboxv1.Reason_REASON_TIMED_OUT
-			}
-		}
-	}
-	if exitCode < 0 || exitCode > 255 {
-		exitCode = 255
-	}
-	// The command itself completed; only the retained output was cut, so the
-	// reason is left alone and truncation is reported in its own field.
-	truncated := stdout.truncated() || stderr.truncated()
-	stdinContent, stdinEncoding := session.describeInput(input, int64(len(input)))
-	raw.Stdin, raw.StdinBytes = input, int64(len(input))
-	session.writeRecord(toolCallRecord{ToolCallRecord: bridgekit.ToolCallRecord{
-		OperationClass: kindExec, Path: command.Path, Workdir: command.Dir,
-		CommandHash: bridgekit.CommandHash(script), Command: script,
-		Argv:  append([]string{command.Path}, command.Args...),
-		Stdin: stdinContent, StdinEncoding: stdinEncoding, StdinBytes: int64(len(input)),
-		StdoutBytes: stdout.count(), StderrBytes: stderr.count(),
-		ExitCode: exitCode, StartedAt: bridgekit.FormatTime(started), DurationMS: time.Since(started).Milliseconds(),
-		Status: statusText, Error: message, ToolCallID: toolCallID,
-	}, Truncated: truncated}, raw)
-	return &sandboxv1.ExecResponse{
-		ExitCode: int32(exitCode), Reason: reason,
-		Stdout: stdoutBuffer.Bytes(), Stderr: stderrBuffer.Bytes(), Truncated: truncated,
-	}, nil
 }
 
 // incomingToolCallID returns the tool call id the client sent, or "" when it
@@ -453,5 +354,6 @@ func (session *bridgeSession) writeRecord(record toolCallRecord, raw rawGRPCReco
 	raw.RunID = record.RunID
 	raw.TaskID = record.TaskID
 	raw.ContainerID = record.ContainerID
+	raw.Files = record.Files
 	session.audit.Enqueue(&record, raw)
 }

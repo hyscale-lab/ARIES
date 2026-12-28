@@ -155,11 +155,14 @@ run directory private and do not publish this artifact without review.
 
 `bridge/grpc_raw.log` has the same opt-in, mode, escapes, and privacy rules.
 Its records are between `--- ARIES GRPC CALL BEGIN ---` and
-`--- ARIES GRPC CALL END ---`. They keep the `Exec` script and stdin and the
-`WriteFile` content, but only the path, byte count, and digest of a read. An
-`Exec` with stdin above 16 MiB is refused. A `WriteFile` above 16 MiB runs, but
-its record keeps only the byte count and sha256. See
-[gRPC evidence](implementation/grpc-bridge.md#evidence) for its fields.
+`--- ARIES GRPC CALL END ---`. Each record holds the identity and label
+fields of one call: `sequence`, `sandbox_id`, `timestamp`, `operation_class`,
+`status`, `run_id`, `task_id`, and `container_id`. After `container_id`, an
+admitted `Stat`, `ReadFile`, `WriteFiles` or `Compose` call that passes request
+validation adds `path`, `bytes` and `sha256`, or a `files` list with those
+fields per file. The gRPC grant services record no request content. So this
+log holds no script, no input and no content. See
+[gRPC evidence](implementation/grpc-bridge.md#evidence) for the fields.
 
 `bridge/tool-calls.jsonl` remains valid line-delimited JSON. Printable Unicode
 and HTML characters such as `&&`, `<`, and `>` appear literally, while quotes,
@@ -173,13 +176,22 @@ input record. If the cut splits a multibyte character, only that partial
 character is left out of the readable `tool-calls.jsonl` text.
 Structured lifecycle logs and tool-call records continue to
 omit environment values and stdout/stderr bodies for both transports.
-gRPC records also have `sha256`, `truncated`, and the read window fields
-`max_bytes`, `first_line`, `max_lines`, `max_line_bytes`, and `total_lines`, and
-keep written file content as `stdin`; see
-[gRPC evidence](implementation/grpc-bridge.md#evidence). The `operation_class`
-values differ by transport: gRPC uses the
-[E2B operation classes](implementation/grpc-bridge.md#e2b-operation-classes)
-`exec`, `stat`, `read`, and `write` (a label, not E2B compatibility), and SSH
+A gRPC grant record keeps no request content. An admitted `Stat`, `ReadFile`,
+`WriteFiles` or `Compose` call that passes request validation adds a `files`
+list: one entry per file, with the `path`, the `bytes` count and the `sha256`
+digest. `bytes` is the content the call moved: read for `ReadFile`, written
+for `WriteFiles` and `Compose`. An entry has a `sha256` only after the call
+sent all its bytes (`ReadFile`) or the helper published that file
+(`WriteFiles`, `Compose`). A `Stat` entry holds the `path` only, and so does
+the entry of a failed `Compose`. The bridge does not count the bytes of a
+failed `Compose`; its entry has `bytes` 0.
+See [gRPC evidence](implementation/grpc-bridge.md#evidence). The
+`operation_class` values differ by transport. Each gRPC record names its RPC
+method. The commands and the file calls of Hermes use the grant services.
+Their records are `Start`, `Stat`, `ReadFile`, `WriteFiles`, and such.
+`Start` and `Connect`
+record each observation separately. `ProcessExit` records the actual guest
+exit, with `pid` and byte counts, only when the bridge observes it. SSH
 keeps the classes of its dialect. Only gRPC
 records can have `tool_call_id`, the id of the harness tool call that the
 sandbox call serves. It is absent when the id is not known.

@@ -15,6 +15,12 @@ import (
 // when Create returns this error without an identity.
 var ErrAllocationUnconfirmed = errors.New("deployment allocation unconfirmed")
 
+// ErrGuestPlacement means a runtime cannot hold or execute the guest helper
+// that a bridge stages in it. A provider wraps it only when the runtime itself
+// refused each placement. A bridge wraps it when the process of the helper did
+// not start. A transport failure keeps its own error.
+var ErrGuestPlacement = errors.New("deployment cannot place the guest helper")
+
 // Deployment is infrastructure shared by harnesses and tool sandboxes, not a Runner component.
 // Create preserves known cleanup identities and reports unresolved allocations.
 // Stop succeeds only after positively confirming absence. Archive operations
@@ -28,6 +34,17 @@ type Deployment interface {
 	Runtime
 	Exec(context.Context, string, core.Command) (core.CommandResult, error)
 	ExecStream(context.Context, string, core.Command, io.Reader, io.Writer, io.Writer) (core.CommandResult, error)
+}
+
+// WriteCommandOutput lets a blocking destination observe the backend's own
+// deadline or cancellation, which can occur before the caller context ends.
+func WriteCommandOutput(ctx context.Context, dst io.Writer, data []byte) (int, error) {
+	if writer, ok := dst.(interface {
+		WriteContext(context.Context, []byte) (int, error)
+	}); ok {
+		return writer.WriteContext(ctx, data)
+	}
+	return dst.Write(data)
 }
 
 // Runtime manages lifecycle, private transfers and runner-facing control addresses.

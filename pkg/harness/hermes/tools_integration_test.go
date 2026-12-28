@@ -23,6 +23,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/config"
 	"github.com/hyscale-lab/aries/pkg/core"
 	dockerdeployment "github.com/hyscale-lab/aries/pkg/deployment/docker"
+	"github.com/hyscale-lab/aries/pkg/runner"
 	tasksandbox "github.com/hyscale-lab/aries/pkg/sandbox"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -51,7 +52,20 @@ print("DISPATCHED_READ", handle_function_call("read_file", {"path": "/work/e2e/n
     task_id="tool-probe", tool_call_id="` + probeToolCallID + `"))
 print("CHECK", terminal_tool(command="cat /work/e2e/note.txt", task_id="tool-probe"))
 print("ROOT", read_file_tool(path="/", task_id="tool-probe"))
+# The command path through process.Process/Start: a command without stdin
+# data reads the end of its input at once, a child that a signal stops gives
+# the exit code of the runtime, and the output limit is a failure.
+print("NO_STDIN", terminal_tool(command="cat", task_id="tool-probe"))
+print("SIGNAL", terminal_tool(command="kill -9 $$", task_id="tool-probe"))
+print("LIMIT", terminal_tool(command="head -c 16777217 /dev/zero", task_id="tool-probe"))
+print("STDIN", ops.env.execute("cat", stdin_data="piped through SendInput\n"))
 import base64, hashlib, os, sys, time
+# A background child that keeps the output open holds it for 30 s. The end
+# event must not wait for it. The terminal tool refuses a background command,
+# so this call goes through the environment.
+started = time.monotonic()
+background = ops.env.execute("sleep 30 &", rewrite_compound_background=False)
+print("BACKGROUND", "ENDED" if time.monotonic() - started < 20 else "WAITED", background)
 large_path, large_size = sys.argv[1], int(sys.argv[2])
 # write_file takes text: base64 of random bytes is ASCII of exactly large_size bytes.
 large = base64.b64encode(os.urandom(large_size // 4 * 3)).decode()
@@ -79,17 +93,21 @@ const (
 // direct read, so Hermes's read dedup does not answer it from memory.
 const probeToolCallID = "call_probe_read"
 
-// syncPrefixes are the commands Hermes's FileSyncManager sends to a remote
-// backend (tools/environments/file_sync.py, ssh.py). The gRPC backend builds
-// no FileSyncManager, so none of them may reach the bridge.
-var syncPrefixes = []string{"mkdir -p ", "rm -f ", "tar ", "scp"}
+// toolsHarness is the harness of the tools tests: the ARIES Hermes image with
+// the plugin and the seam, a Docker sandbox, and the managed bridge between
+// them.
+type toolsHarness struct {
+	manager  *Manager
+	sandbox  runner.Sandbox
+	bridge   runner.ToolBridge
+	endpoint core.ToolEndpoint
+}
 
-// On the gRPC route file tools go through the typed procedures end to end:
-// plugin, client, bridge and the Docker sandbox's file access.
-func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
+// startToolsHarness starts the harness, the sandbox and the bridge of a tools
+// test. The test owns ctx and the cleanup that the parts register.
+func startToolsHarness(ctx context.Context, t *testing.T, runID string) toolsHarness {
+	t.Helper()
 	requireDockerImage(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
 	versions, err := config.LoadVersions(filepath.Join("..", "..", "..", "configs", "versions.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +115,6 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 	if err := dockerdeployment.PullImages(ctx, "", []string{toolSandboxImage}); err != nil {
 		t.Fatal(err)
 	}
-	const runID, taskID = "hermes-tools-integration", "tool-task"
 	output := t.TempDir()
 	provider, err := dockerdeployment.New(dockerdeployment.Options{})
 	if err != nil {
@@ -115,7 +132,7 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		}
 	})
 	service := startBridgeService(ctx, t, versions.Bridge.Image, "hermes-grpc", runID, runEnvironment.NetworkName(), output)
-	live, err := sandboxes.Start(ctx, core.SandboxRequest{RunID: runID, TaskID: taskID, Environment: core.Environment{Image: toolSandboxImage, Workdir: "/work", MemoryMB: 128}})
+	live, err := sandboxes.Start(ctx, core.SandboxRequest{RunID: runID, TaskID: "tool-task", Environment: core.Environment{Image: toolSandboxImage, Workdir: "/work", MemoryMB: 128}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,11 +156,10 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		defer done()
 		_ = session.Stop(cleanup)
 	})
-
 	manager := integrationManager(t, output)
 	manager.runtime.Options.Image = preparedImage(t, integrationImage)
 	if err := manager.Start(ctx, core.HarnessRequest{
-		RunID: runID, TaskID: taskID, Endpoint: endpoint,
+		RunID: runID, TaskID: "tool-task", Endpoint: endpoint,
 		Connectivity: live.(interface {
 			Connectivity() core.HarnessConnectivity
 		}).Connectivity(),
@@ -151,9 +167,18 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("start Hermes: %v", err)
 	}
+	return toolsHarness{manager: manager, sandbox: live, bridge: session, endpoint: endpoint}
+}
+
+// On the gRPC route file tools go through the typed procedures end to end:
+// plugin, client, bridge and the Docker sandbox's file access.
+func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	harness := startToolsHarness(ctx, t, "hermes-tools-integration")
 	// The image carries the seam; the probe runs as the unprivileged user,
 	// with the container's own environment.
-	result, err := manager.runtime.Options.Deployment.Exec(ctx, manager.active.ID, core.Command{
+	result, err := harness.manager.runtime.Options.Deployment.Exec(ctx, harness.manager.active.ID, core.Command{
 		Path: "python3", Args: []string{"-c", toolProbe, largeFilePath, fmt.Sprint(largeFileBytes)}, Dir: "/opt/hermes", User: "10000:10000", OutputLimitBytes: maxDockerOutput,
 	})
 	text := result.Stdout + result.Stderr
@@ -197,36 +222,60 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		t.Fatalf("the large file read back differs from the written one:\n%s", text)
 	}
 	// The sandbox copy, checked past the bridge.
-	sum, err := live.Exec(ctx, core.Command{Path: "/usr/bin/sha256sum", Args: []string{largeFilePath}})
+	sum, err := harness.sandbox.Exec(ctx, core.Command{Path: "/usr/bin/sha256sum", Args: []string{largeFilePath}})
 	if err != nil || sum.ExitCode != 0 || !strings.HasPrefix(sum.Stdout, largeSHA+" ") {
 		t.Fatalf("sandbox sha256sum %v (exit %d): %q, want %s", err, sum.ExitCode, sum.Stdout+sum.Stderr, largeSHA)
+	}
+	// The command path keeps its observable results on the real bridge. The
+	// print of a probe result is one line that starts with its name.
+	for name, want := range map[string][]string{
+		"NO_STDIN": {`"exit_code": 0`},
+		// A child that SIGKILL stops gives 128 and 9, with no notice.
+		"SIGNAL": {`"exit_code": 137`, `"output": ""`},
+		"LIMIT":  {`"exit_code": 255`, "invalid command output"},
+		"STDIN":  {"piped through SendInput"},
+		// The end event does not wait for a background child.
+		"BACKGROUND": {"ENDED", `'returncode': 0`},
+	} {
+		var line string
+		for _, candidate := range strings.Split(text, "\n") {
+			if strings.HasPrefix(candidate, name+" ") {
+				line = candidate
+			}
+		}
+		for _, part := range want {
+			if !strings.Contains(line, part) {
+				t.Fatalf("%s result lacks %q:\n%s", name, part, text)
+			}
+		}
 	}
 
 	// Revocation order as the Runner: harness first, then the bridge, which
 	// finalizes and collects the audit.
-	if err := manager.Stop(ctx); err != nil {
+	if err := harness.manager.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.Stop(ctx); err != nil {
+	if err := harness.bridge.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	log, err := os.ReadFile(endpoint.LogPaths[0])
+	log, err := os.ReadFile(harness.endpoint.LogPaths[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen, largeRecords := map[string]bool{}, map[string]int{}
+	seen := map[string]bool{}
 	for _, line := range bytes.Split(bytes.TrimSpace(log), []byte("\n")) {
 		var record struct {
 			OperationClass string `json:"operation_class"`
-			Path           string `json:"path"`
 			Command        string `json:"command"`
 			Status         string `json:"status"`
-			FirstLine      int64  `json:"first_line"`
 			ToolCallID     string `json:"tool_call_id"`
+			Stdin          string `json:"stdin"`
 			StdinEncoding  string `json:"stdin_encoding"`
-			StdinBytes     int64  `json:"stdin_bytes"`
-			StdoutBytes    int64  `json:"stdout_bytes"`
-			SHA256         string `json:"sha256"`
+			Files          []struct {
+				Path   string `json:"path"`
+				Bytes  int64  `json:"bytes"`
+				SHA256 string `json:"sha256"`
+			} `json:"files"`
 		}
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatalf("decode record: %v\n%s", err, line)
@@ -234,59 +283,118 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 		if record.Status == "rejected" {
 			t.Fatalf("the bridge rejected a call: %s", line)
 		}
+		// Each record is a call of a grant service and names its method.
+		switch record.OperationClass {
+		case "Start", "ProcessExit", "SendInput", "CloseStdin", "Stat", "ReadFile", "WriteFiles":
+		default:
+			t.Fatalf("unexpected operation class: %s", line)
+		}
 		// Only the dispatched read_file runs inside a Hermes tool call, so it
 		// alone gives its sandbox calls an id, and all of them share it.
 		if record.ToolCallID != "" {
-			if record.ToolCallID != probeToolCallID || record.Path != "/work/e2e/note.txt" {
+			if record.ToolCallID != probeToolCallID {
 				t.Fatalf("a sandbox call has a wrong tool call id: %s", line)
 			}
 			seen["dispatched "+record.OperationClass] = true
 		}
-		for _, prefix := range syncPrefixes {
-			if strings.HasPrefix(record.Command, prefix) {
-				t.Fatalf("a Hermes file-sync payload reached the bridge: %s", line)
-			}
-		}
-		if strings.Contains(record.Command, ".hermes/") || strings.Contains(record.Path, ".hermes/") {
-			t.Fatalf("a Hermes home path reached the bridge: %s", line)
-		}
-		// Input past the retained bound keeps only its size and digest.
-		if record.Path == largeFilePath && record.Status == "completed" && record.SHA256 == largeSHA {
-			switch {
-			case record.OperationClass == "write" && record.StdinBytes == largeFileBytes && record.StdinEncoding == "size-omitted":
-				largeRecords["write"]++
-			case record.OperationClass == "read" && record.StdoutBytes == largeFileBytes:
-				largeRecords["read"]++
-			}
-		}
+		// A command leaves a Start record and, after its exit, a ProcessExit
+		// record. They hold no command text. A SendInput record counts the
+		// input and keeps none of it.
 		switch {
-		case record.OperationClass == "exec" && strings.Contains(record.Command, "echo aries-tool-ok"):
-			seen["terminal"] = true
-		case record.OperationClass == "exec" && strings.Contains(record.Command, "cat /work/e2e/note.txt"):
-			seen["check"] = true
-		// Only a line read records a window, so first_line tells it from a
-		// whole read.
-		case record.Path == "/work/e2e/note.txt" && record.OperationClass == "read" && record.FirstLine > 0:
-			seen["line read"] = true
-		case record.Path == "/work/e2e/note.txt":
+		case record.OperationClass == "Start", record.OperationClass == "ProcessExit",
+			record.OperationClass == "SendInput", record.OperationClass == "CloseStdin":
+			if record.Command != "" || record.OperationClass == "SendInput" && (record.Stdin != "" || record.StdinEncoding != "omitted") {
+				t.Fatalf("the %s record holds request content: %s", record.OperationClass, line)
+			}
+			seen[strings.ToLower(record.OperationClass)] = true
+		case record.OperationClass == "Stat", record.OperationClass == "ReadFile", record.OperationClass == "WriteFiles":
 			seen[record.OperationClass] = true
-		case record.Path == "/" && record.OperationClass == "stat" && record.Status == "completed":
-			seen["root stat"] = true
+			// A file call records one entry per file: the path, the byte
+			// count and, when it completed, the digest. It records no content.
+			if len(record.Files) == 0 {
+				t.Fatalf("the %s record holds no files: %s", record.OperationClass, line)
+			}
+			for _, file := range record.Files {
+				if file.Path == "" {
+					t.Fatalf("the %s record holds a file without a path: %s", record.OperationClass, line)
+				}
+				if record.Status == "completed" && record.OperationClass != "Stat" && file.SHA256 == "" {
+					t.Fatalf("the completed %s record holds no digest: %s", record.OperationClass, line)
+				}
+			}
 		}
 	}
-	for _, want := range []string{"terminal", "check", "write", "line read", "root stat", "dispatched stat", "dispatched read"} {
+	for _, want := range []string{"start", "processexit", "sendinput", "closestdin", "Stat", "ReadFile", "WriteFiles", "dispatched Stat", "dispatched ReadFile"} {
 		if !seen[want] {
 			t.Fatalf("no %s record in tool-calls.jsonl:\n%s", want, log)
 		}
 	}
-	if largeRecords["write"] != 1 || largeRecords["read"] != 1 {
-		t.Fatalf("want one large write and one large read record, got %v:\n%s", largeRecords, log)
+}
+
+// readDeadlineFixture is the file of the deadline case of a file read: 64 MiB,
+// so that the read is in flight when the deadline of 0.1 s ends it. The Go
+// test writes it below readDeadlineRoot and passes that directory.
+const (
+	readDeadlineRoot    = "/work/read-deadline"
+	readDeadlineFixture = `mkdir -p ` + readDeadlineRoot + ` && cd ` + readDeadlineRoot + ` &&
+yes '0123456789' | head -c $((64 << 20)) > 64-mib.txt`
+)
+
+// TestPluginFileReadDeadlineOnDocker is the cancel case of a file read on the
+// real bridge. A read that a deadline ends gives the Hermes timeout text.
+// The plugin cancels its stream, and the bridge records the call as canceled.
+func TestPluginFileReadDeadlineOnDocker(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	harness := startToolsHarness(ctx, t, "hermes-read-deadline-integration")
+	if result, err := harness.sandbox.Exec(ctx, core.Command{Path: "/bin/sh", Args: []string{"-ec", readDeadlineFixture}}); err != nil || result.ExitCode != 0 {
+		t.Fatalf("read fixture: %v (exit %d)\n%s", err, result.ExitCode, result.Stdout+result.Stderr)
+	}
+	script, err := os.ReadFile(filepath.Join("testdata", "read_deadline.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := harness.manager.runtime.Options.Deployment.Exec(ctx, harness.manager.active.ID, core.Command{
+		Path: "python3", Args: []string{"-c", string(script), readDeadlineRoot}, Dir: "/opt/hermes", User: "10000:10000", OutputLimitBytes: maxDockerOutput,
+	})
+	text := result.Stdout + result.Stderr
+	t.Logf("read deadline:\n%s", text)
+	if err != nil || result.ExitCode != 0 || !strings.Contains(text, "DEADLINE aries: file read timed out after 0.1s\n") {
+		t.Fatalf("read deadline: %v (exit %d)\n%s", err, result.ExitCode, text)
+	}
+	if err := harness.manager.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.bridge.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(harness.endpoint.LogPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The read of the deadline case is the one file read of the run.
+	var reads []string
+	for _, line := range bytes.Split(bytes.TrimSpace(log), []byte("\n")) {
+		var record struct {
+			OperationClass string `json:"operation_class"`
+			Status         string `json:"status"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatalf("decode record: %v\n%s", err, line)
+		}
+		if record.OperationClass == "ReadFile" {
+			reads = append(reads, record.Status)
+		}
+	}
+	if len(reads) != 1 || reads[0] != "canceled" {
+		t.Fatalf("ReadFile records %v, want one canceled read:\n%s", reads, log)
 	}
 }
 
-// TestPluginFileOperationsInThePinnedImage runs the plugin's file operations
-// inside the ARIES Hermes image against a local fake gRPC bridge. Hermes is
-// importable only there, so this is where the adapter's unit test lives.
+// TestPluginFileOperationsInThePinnedImage runs the plugin checks, the file
+// operations and the command path, inside the ARIES Hermes image against a
+// local fake gRPC bridge. Hermes is importable only there, so this is where
+// the adapter's unit test lives.
 // The binds name package paths: a snap Docker cannot see the host's /tmp.
 func TestPluginFileOperationsInThePinnedImage(t *testing.T) {
 	requireDockerImage(t)

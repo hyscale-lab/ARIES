@@ -115,8 +115,8 @@ make bridge-image
 ./bin/aries profiles/openclaw-tb2-fix-git-deepseek.json
 ```
 
-`make bridge-image` builds `bin/aries`, `bin/aries-bridge`, and
-`bin/aries-ssh-client`, then builds the bridge image. Keep
+`make bridge-image` builds `bin/aries`, `bin/aries-bridge`, `bin/aries-guest`,
+`bin/aries-codex-ssh` and `bin/aries-ssh-client`, then builds the bridge image. Keep
 `bin/aries-ssh-client` beside `bin/aries` for OpenClaw. Hermes uses the
 ARIES Hermes image for both SSH and its in-process gRPC plugin.
 
@@ -208,5 +208,7 @@ the issue tracker so the discussion remains available to the community.
 ## License
 
 ARIES code base is licensed under the [MIT License](LICENSE-CODE).
+The [E2B schemas](pkg/bridge/grpc/e2b/README.md) and their derived files use the
+[Apache License 2.0](pkg/bridge/grpc/e2b/LICENSE).
 
 The trace from Ant Group is under the [CC-BY-4.0](LICENSE).

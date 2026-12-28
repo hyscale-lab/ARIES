@@ -21,8 +21,9 @@ make bridge-image
 ```
 
 Keep `bin/aries-ssh-client` beside `bin/aries` for OpenClaw runs.
-`make bridge-image` builds `bin/aries`, `bin/aries-ssh-client`, and
-`bin/aries-bridge`, then builds the pinned bridge image.
+`make bridge-image` builds `bin/aries`, `bin/aries-ssh-client`,
+`bin/aries-codex-ssh`, `bin/aries-bridge` and `bin/aries-guest`,
+then builds the pinned bridge image.
 
 ## Option A: DeepSeek
 
