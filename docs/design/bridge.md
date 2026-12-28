@@ -38,7 +38,8 @@ service, not the topology at that earlier revision.
   (`<transport>_raw.log`). The SSH log keeps request bytes: commands, stdin
   and written content, never output or read content. It is lossless up to
   16 MiB per input. The gRPC log holds the identity and label fields of each
-  call, and no request bytes.
+  call, plus the path, the byte count and the digest of a file call, and no
+  request bytes.
 
 Relationships:
 

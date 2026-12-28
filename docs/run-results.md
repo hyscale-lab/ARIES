@@ -157,9 +157,11 @@ run directory private and do not publish this artifact without review.
 Its records are between `--- ARIES GRPC CALL BEGIN ---` and
 `--- ARIES GRPC CALL END ---`. Each record holds the identity and label
 fields of one call: `sequence`, `sandbox_id`, `timestamp`, `operation_class`,
-`status`, `run_id`, `task_id`, and `container_id`. The gRPC grant services
-record no request content. So this log holds no script, no input, no path, no
-file byte count and no content. See
+`status`, `run_id`, `task_id`, and `container_id`. After `container_id`, an
+admitted `Stat`, `ReadFile`, `WriteFiles` or `Compose` call that passes request
+validation adds `path`, `bytes` and `sha256`, or a `files` list with those
+fields per file. The gRPC grant services record no request content. So this
+log holds no script, no input and no content. See
 [gRPC evidence](implementation/grpc-bridge.md#evidence) for the fields.
 
 `bridge/tool-calls.jsonl` remains valid line-delimited JSON. Printable Unicode
@@ -174,12 +176,19 @@ input record. If the cut splits a multibyte character, only that partial
 character is left out of the readable `tool-calls.jsonl` text.
 Structured lifecycle logs and tool-call records continue to
 omit environment values and stdout/stderr bodies for both transports.
-A gRPC grant record keeps no request content. It has no path, no file byte
-count, no digest, no read window and no content. See
-[gRPC evidence](implementation/grpc-bridge.md#evidence). The `operation_class`
-values differ by transport. Each gRPC record names its RPC method. The
-commands and the file calls of Hermes use the grant services. Their records
-are `Start`, `Stat`, `ReadFile`, `WriteFiles`, and such.
+A gRPC grant record keeps no request content. An admitted `Stat`, `ReadFile`,
+`WriteFiles` or `Compose` call that passes request validation adds a `files`
+list: one entry per file, with the `path`, the `bytes` count and the `sha256`
+digest. `bytes` is the content the call moved: read for `ReadFile`, written
+for `WriteFiles` and `Compose`. An entry has a `sha256` only after the call
+sent all its bytes (`ReadFile`) or the helper published that file
+(`WriteFiles`, `Compose`). A `Stat` entry holds the `path` only, and so does
+the entry of a failed `Compose`. The bridge does not count the bytes of a
+failed `Compose`; its entry has `bytes` 0.
+See [gRPC evidence](implementation/grpc-bridge.md#evidence). The
+`operation_class` values differ by transport. Each gRPC record names its RPC
+method. The commands and the file calls of Hermes use the grant services.
+Their records are `Start`, `Stat`, `ReadFile`, `WriteFiles`, and such.
 `Start` and `Connect`
 record each observation separately. `ProcessExit` records the actual guest
 exit, with `pid` and byte counts, only when the bridge observes it. SSH

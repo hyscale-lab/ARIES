@@ -513,7 +513,9 @@ count or mode exits with status 1.
 
 - `filesystem` runs one request. The request is one
   [`guestfs.Request`](../../internal/guestfs/files_linux.go) record: a
-  filesystem operation, a read, a batch of writes, a compose or a watch.
+  filesystem operation, a read, a batch of writes, a compose or a watch. The
+  reply of a compose carries `Sha256`, the digest of the result. An older
+  helper gives an empty digest.
 - `process` runs one command. The first record is a
   [`guestprocess.Launch`](../../internal/guestprocess/process.go). The
   records that follow are `guestprocess.Control` records.
@@ -976,8 +978,12 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
   holds the call (`sequence`, `timestamp`, `started_at`, `duration_ms`,
   `tool_call_id`). Its result is `status`, `error`, `exit_code`,
   `stdin_bytes`, `stdin_encoding`, `stdout_bytes` and `stderr_bytes`.
-  `command_hash` is empty. The record has no path, no byte count of a file
-  and no request content.
+  `command_hash` is empty. An admitted `Stat`, `ReadFile`, `WriteFiles` or
+  `Compose` call that passes request validation adds a `files` list with one
+  entry per file: the `path`, the `bytes` count and the `sha256` digest.
+  `bytes` is the content the call moved: read for `ReadFile`, written for
+  `WriteFiles` and `Compose`. A `Stat` entry holds the `path` only: its `bytes`
+  is 0 and it has no digest. The record has no request content.
 - `ProcessExit` is a separate record for an observed exit. The records of
   `Start`, `Connect`, `ProcessExit` and the process controls hold the guest
   `pid`. A process input record counts the submitted bytes and sets
@@ -989,9 +995,15 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
 - A record has exit code -1, except `ProcessExit`. `status` is `completed`,
   `failed`, `canceled` or `rejected`.
 - A file call of Hermes is a record of a grant service. It holds the method,
-  the tool call id, the status and the duration. It holds no path, no byte
-  count, no digest, no content and no window. The tools test proves the large
-  file with its probe and with the digest of the sandbox file.
+  the tool call id, the status, the duration, and a `files` list. An entry has
+  a `sha256` only after the call sent all its bytes (`ReadFile`) or the helper
+  published that file (`WriteFiles`, `Compose`). The bridge does not count the
+  bytes of a failed `Compose`; its entry has `bytes` 0. The bridge does not
+  see the content of a `Compose`: the helper computes its digest, and the
+  record holds the `Sha256` of the reply. The bridge cannot detect a wrong
+  digest, and a completed `Compose` with an older helper has no digest. The
+  record holds no content. The tools test proves the large file with its probe
+  and with the digest of the sandbox file.
 - `tool_call_id` is the `aries-tool-call-id` metadata of the call, also on a
   refused call. A call without the metadata has no `tool_call_id`. A call
   refused for a bad id has none either.
@@ -1001,12 +1013,30 @@ see [bridge evidence](../run-results.md#bridge-evidence). The
 call is one record between `--- ARIES GRPC CALL BEGIN ---` and
 `--- ARIES GRPC CALL END ---`. The fixed-order `key=value` lines are
 `sequence`, `sandbox_id`, `timestamp`, `operation_class`, `status`, `run_id`,
-`task_id` and `container_id`, with the escapes of `ssh_raw.log`. An entry
-holds identity and label fields only. It has no script, no input, no path and
-no content. The log never holds output or read content.
+`task_id` and `container_id`, with the escapes of `ssh_raw.log`. After
+`container_id`, a file call adds `path`, `bytes` and `sha256`; a call with
+more than one file adds a `files` line with the count, then the three fields
+per file, each prefixed by its index. The log holds no script, no input and
+no content, and never holds output or read content.
+
+One file:
+
+    path=/work/e2e/note.txt
+    bytes=23
+    sha256=c2097f55f01fc297fc7f4acf21438123e06e4d409a818524428534e850642f4f
+
+Two files:
+
+    files=2
+    files.0.path=/work/a
+    files.0.bytes=5
+    files.0.sha256=...
+    files.1.path=/work/b
+    files.1.bytes=6
+    files.1.sha256=...
 
 The limit of the audit is in [Limits](#limits): 256 MiB for one sandbox
-session. A record of a grant service retains no input.
+session. A record of a grant service retains no content.
 
 E2B publishes no format for a tool-call log, so there is no format to match.
 The `envd` log is a free-form operational log for E2B. It does have a
@@ -1138,8 +1168,9 @@ local fixture. They prove message exchanges, not sandbox behavior.
   grant registers the grant services. The other tests prove that a stopped
   transport refuses its calls. They also prove that `Stop` is idempotent and
   that a second target is refused. The raw log exists only when it is
-  retained. Its entries
-  hold the identity and label fields of a call and no request content.
+  retained. Its entries hold the identity and label fields of a call and, for
+  a file call, the path, the byte count and the digest; they hold no request
+  content.
 - The [process tests](../../pkg/bridge/grpc/process_test.go) cover staging,
   launch settings, observers, grant isolation, reused selectors, a lost
   attachment, canceled input and a slow observer.
