@@ -7,10 +7,9 @@ qualification of the grant services of the gRPC bridge.
 
 This directory holds the test driver that qualified the grant services of the
 gRPC bridge on a live Kubernetes node. The services are 17 E2B RPCs and 3
-transfer RPCs. The driver passed at commit `d4dec621`, with 12 phases of 12.
-Four of those phases called the legacy `Sandbox` service, which left the
-bridge on 2026-12-27. The driver has eight phases now, and no phase ran again
-on a cluster after that change.
+transfer RPCs. The driver passed at commit `ddb08ea8`, with eight phases of eight.
+An earlier run at `d4dec621` passed 12 phases. Four of them called the
+legacy `Sandbox` service, which left the bridge on 2026-12-27.
 On Docker, the integration tests of the repository qualified the same services
 at commits `e575bf9c` and `d9142857`. The section
 [Tests](../../../../docs/implementation/grpc-bridge.md#tests) of the guide of
@@ -168,8 +167,10 @@ and Helm v3.19.0. On that host, the SHA-256 of `kind` was
 of `kubectl` was
 `ab60ca5f0fd60c1eb81b52909e67060e3ba0bd27e55a8ac147cbc2172ff14212`. On that
 host, the operator was not in the group `docker`. Thus `kind` and `bin/media`
-ran through `sudo -n`. The removal of `$STAGING/root` is the third use of
-`sudo -n`, and there is no other use.
+ran through `sudo -n`. The `chown` of `$STAGING/admin` and the removal of
+`$STAGING/root` are its two other uses. Do not run `kubectl` through `sudo -n`
+without `HOME=$STAGING/root`. Its cache then belongs to root, and step 8 of the
+cleanup cannot remove it.
 
 Every block of this section runs in `bash`, in a new shell on the host. Each
 block starts with `set -euo pipefail; umask 077`. The `umask` keeps each file
@@ -324,6 +325,7 @@ sudo -n env HOME="$STAGING/root" DOCKER_CONFIG="$STAGING/docker-config" KUBECONF
   kind create cluster --name aries-b7 --kubeconfig "$STAGING/admin" \
   --image kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a \
   --config "$STAGING/kind-config.yaml" --wait 0m
+sudo -n chown "$(id -u):$(id -g)" "$STAGING/admin"   # kind wrote the kubeconfig as root; helm and kubectl read it without sudo
 helm install cilium ./cilium-1.19.2.tgz -n kube-system --kubeconfig "$STAGING/admin" \
   --set ipam.mode=kubernetes --set operator.replicas=1 --set image.pullPolicy=IfNotPresent
 kubectl --kubeconfig "$STAGING/admin" wait node --all --for=condition=Ready --timeout=300s
@@ -334,7 +336,10 @@ kubectl --kubeconfig "$STAGING/admin" get node -o wide     # Ready, v1.34.0
 ```
 
 `HOME` points to `$STAGING/root`, so `kind` writes no file in `/root`. `kind`
-runs as root, so its files in that directory belong to root. `DOCKER_CONFIG`
+runs as root, so its files in that directory belong to root. `kind create
+cluster` also writes `$STAGING/admin` as root, with the mode `0600`. The
+`chown` gives that one file to the operator. `helm` and `kubectl` then read
+it without `sudo`. `DOCKER_CONFIG`
 points to an empty directory, so `kind` copies no registry credential to the
 node. The records also set `KUBECONFIG` in the environment of `kind`. That
 variable and the option `--kubeconfig` name the same file.
@@ -366,8 +371,10 @@ The installer needs `helm` on `PATH` and the admin kubeconfig in `KUBECONFIG`.
 The option `--runner-kubeconfig` writes the kubeconfig of the runner. That
 kubeconfig holds the token of the ServiceAccount `aries`. The installer prints
 the version of Kubernetes and the two CIDRs. It installs no workload. The
-namespace `aries` then holds two ServiceAccounts, two Roles, two RoleBindings,
-two Secrets and two ConfigMaps.
+namespace `aries` then holds three ServiceAccounts, two Roles, two
+RoleBindings, two Secrets and two ConfigMaps. Kubernetes adds the
+ServiceAccount `default` and the ConfigMap `kube-root-ca.crt`. Helm adds the
+Secret of its release.
 
 The page [`k8s/README.md`](../../../../k8s/README.md#2-apply-aries) describes
 a cluster that Invitro made with Calico. Only its section "Apply ARIES"
@@ -388,7 +395,7 @@ test "$(kubectl config current-context)" = kind-aries-b7
 kubectl get node aries-b7-control-plane -o wide      # Ready, v1.34.0
 helm status aries -n aries                           # STATUS: deployed, REVISION: 1
 helm list -A                                        # aries in aries, cilium in kube-system
-kubectl -n aries get serviceaccount,role,rolebinding,secret,configmap -o name     # two of each kind
+kubectl -n aries get serviceaccount,role,rolebinding,secret,configmap -o name     # three ServiceAccounts (default, aries, aries-bridge); two of each other kind
 kubectl -n aries get pods,services,networkpolicies -o name                         # nothing
 KUBECONFIG="$STAGING/runner" kubectl auth whoami     # Username: system:serviceaccount:aries:aries
 KUBECONFIG="$STAGING/runner" kubectl config view --minify -o jsonpath='{..namespace}{"\n"}'     # aries
@@ -502,6 +509,18 @@ then says `driver exit=0` for a failed run. To run one phase, add
 `/^<phase>` to `-test.run`. `guestloss` is last on purpose: it ends with its
 bridge stopped.
 
+Wait for the driver to finish, with a bound:
+
+```sh
+set -euo pipefail; umask 077
+for i in $(seq 1 80); do
+  status=$(tail -n 1 "$STAGING/op/driver.out" 2>/dev/null || true)
+  case "$status" in 'driver exit='*) break;; esac
+  sleep 15
+done
+tail -n 1 "$STAGING/op/driver.out"     # driver exit=N; 80 reads of 15 seconds cover the budget of 20 minutes
+```
+
 After each exit of the driver, run these commands in a new shell:
 
 ```sh
@@ -572,13 +591,15 @@ run:
 - `fixture pod absent <run>-noexec` and `helper placed in the sandbox at`.
 - `longest call` of each phase, and `RELEASED <phase> after <time>`.
 - `helper file <path> mode 555 owner <owner>`.
-- The lines `stdout=`, `stderr=` and `exit=` of the phase `guest`.
+- The lines `stdout=`, `stderr=` and `exit=` of the phase `guest`, and its
+  two lines `pty=`: the terminal starts at 24 rows and 80 columns, then
+  resizes to 40 rows and 100 columns.
 - `reader.done is present`, `AfterAPI holds`, and
   `helper file, helper process and transfer stages are absent after the release`.
 - `image user`, `setpriv for user 33:33`, and the ten refusals of `nonroot`
-  and of `placement`.
+  and the twenty of `placement` (the lines with `guest-placement`).
 - `kubectl processes of the helper attachments in the bridge`,
-  `release after the transport loss`, and `sandbox after the loss`.
+  `release after the transport loss`, `attachment lost` and `sandbox after the loss`.
 - The SHA-256 of `live.log` and the three digests in `archives.sha256`. The
   image IDs in the host Engine and in the node.
 - The SHA-256 of the inputs. The inputs are the file `SHA256`, `k8s.tar`, the
@@ -693,7 +714,7 @@ evidence before step 6.
    ```
 
 9. **The directory `root`.** It belongs to root, thus its removal is the
-   third use of `sudo -n`.
+   fourth use of `sudo -n`.
 
    ```sh
    set -euo pipefail; umask 077
