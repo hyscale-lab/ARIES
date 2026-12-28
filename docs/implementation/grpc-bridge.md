@@ -595,8 +595,8 @@ path without a verified home adds `relative-home` on either backend. A
 sandbox that cannot hold the helper, or a helper process that does not start,
 gives `guest-placement`; see
 [Unsupported operations](#unsupported-operations). The Kubernetes column is
-measured. One run at commit `d4dec621` called all 20 procedures and passed
-12 phases of 12. The run was not repeated; see [Tests](#tests).
+measured. The run at commit `ddb08ea8` called all 20 procedures and passed
+eight phases of eight; see [Tests](#tests).
 
 ### E2B to ARIES
 
@@ -858,9 +858,8 @@ of the command and ends with one line break. The helper stream of the grant
 services discards the stderr of kubectl. The helper carries the exact bytes of
 the child. So a caller of the grant services does not receive that text.
 A kind node with Kubernetes `v1.34.0` and kubectl `v1.34.3` showed this.
-Before their removal on 2026-12-27, the legacy `Sandbox` procedures forwarded
-the stderr of kubectl. The same node showed that a caller then received the
-text at the end of stderr. No test in this repository asserts the text. See
+The live run at `ddb08ea8` confirmed this: a child with exit 7 returned only
+its own stderr. See
 [Kubernetes](kubernetes.md#execution-and-transfer).
 
 ## Revocation
@@ -1247,13 +1246,16 @@ The packaged bridge image has its own tests.
   shows that a failed bridge stop blocks evaluation.
 
 **Kubernetes.** The [live qualification driver](../../pkg/bridge/testdata/b7/README.md)
-ran the grant services and the legacy `Sandbox` service on a live cluster.
-The run was at commit `d4dec621`, and no phase ran a second time. The cluster
-was one kind node with Kubernetes `v1.34.0`, kubectl `v1.34.3`,
-`containerd 2.1.3` and `Cilium 1.19.2`. Its 12 phases of 12 passed. The
-driver has eight phases now: `routes`, `api`, `guest`, `placement`,
-`setpriv`, `nonroot`, `crash` and `guestloss`. The four phases of the legacy
-service left with it, and no phase ran on a cluster after that change. The
+ran the grant services on a live cluster at commit `ddb08ea8`. The cluster was
+one kind node with Kubernetes `v1.34.0`, `containerd 2.1.3` and Cilium
+`1.19.2`. The run used kubectl `v1.34.3`, kind `v0.30.0` and Helm `v3.19.0`.
+The host ran Docker `29.1.3` with `containerd 2.2.1`. All eight phases passed: `routes`, `api`, `guest`,
+`placement`, `setpriv`, `nonroot`, `crash` and `guestloss`. The driver took
+137 seconds; its budget is 20 minutes. No route of the legacy `Sandbox` service
+is called; that service left the bridge on 2026-12-27. The run does not show
+its absence. The function `registerE2B` in [`e2b.go`](../../pkg/bridge/grpc/e2b.go)
+registers the three grant services only. The Docker integration tests at
+`43bdb711` passed without that service. `ddb08ea8` changes no Go code. The
 [guest tests](../../pkg/deployment/kubernetes/guest_test.go) cover the
 placement, the self-check and the removal with a fake `kubectl`.
 `TestStageGuestNamesEachRefusedDirectory` and
@@ -1268,18 +1270,16 @@ file gives 127, and a file that is not executable or an absent workdir gives
 126. `TestE2BRootIdentity` proves the `0:0` identity rule with a
 backend that reports `kubernetes`. The
 [Kubernetes tests](../../pkg/deployment/kubernetes/kubernetes_test.go) cover
-the command stream with a fake `kubectl`. Before the guest path,
-a kind node with Kubernetes `v1.34.0` and kubectl `v1.34.3` confirmed the
-identity checks on a live cluster. There, a call with a matching identity
-returned `UNSUPPORTED`, and a call with a conflicting identity returned
-`PERMISSION_DENIED`.
+the command stream with a fake `kubectl`. The run at `ddb08ea8` confirmed
+admission on a live cluster: with identity `daemon`, each of the 20 routes
+returned `PERMISSION_DENIED`.
 
-The run at `d4dec621` gave these results for the guest path:
+The run at `ddb08ea8` gave these results for the guest path:
 
 - The helper went to the first directory that took it, in the order `/`,
   `$HOME`, `/tmp`. That was `/` in a root image, and `/tmp` in an image that
   runs as `1000:1000`. A pod with a read-only root and `noexec` mounts
-  refused all three directories. The refusal took 12 `kubectl` calls and 2.2
+  refused all three directories. The refusal took 12 `kubectl` calls and 2.1
   seconds. The bound is 20 seconds. The placement in the sandbox took 3
   calls and 0.6 seconds.
 - The helper ran as the execution user `1000` through `setpriv` in a root
@@ -1290,7 +1290,7 @@ The run at `d4dec621` gave these results for the guest path:
   resized to 40 rows and 100 columns. Pipes and the terminal carried the exact
   bytes of the child, with no exit text of kubectl.
 - The kubelet closed the stdin of the container when the bridge closed the
-  stdin of kubectl. A grant with four live helper attachments released in 0.5
+  stdin of kubectl. A grant with four live helper attachments released in 0.56
   seconds. The child that waited for input read the end of its input. Each
   other grant with the helper released in 0.6 seconds or less. It left no
   helper file, helper process or transfer stage.

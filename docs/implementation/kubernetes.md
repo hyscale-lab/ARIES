@@ -219,8 +219,8 @@ A transport failure and each other error keep their own status. See
 
 The grant services have unit tests with a fake `kubectl`. The
 [live qualification driver](../../pkg/bridge/testdata/b7/README.md) also ran
-them once on a live cluster, at commit `d4dec621`.
-Its 12 phases of 12 passed; see [Tests](grpc-bridge.md#tests).
+them on a live cluster, at commit `ddb08ea8`. Its eight phases of eight
+passed; see [Tests](grpc-bridge.md#tests).
 
 ## Addresses
 

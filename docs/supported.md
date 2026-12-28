@@ -53,8 +53,8 @@ guides above.
   support the process API, [filesystem operations](implementation/grpc-bridge.md#docker-filesystem)
   and [file transfers](implementation/grpc-bridge.md#docker-file-transfers) on Docker and on
   Kubernetes. Process controls include terminal input, resize and signals to the selected child.
-  One run at commit `d4dec621` measured the Kubernetes guest path on a live cluster.
-  Its 12 phases of 12 passed. The run was not repeated; see
+  The run at commit `ddb08ea8` measured the Kubernetes guest path on a live cluster.
+  Its eight phases of eight passed; see
   [Tests](implementation/grpc-bridge.md#tests). Hermes sends its commands to
   `process.Process`, its stat to `filesystem.Filesystem` and its reads and
   writes to `aries.sandbox.v1.FileTransfer`.
@@ -131,8 +131,8 @@ transports are unauthenticated; one service host key is retained for the SSH han
 The [gRPC grant listener](implementation/grpc-bridge.md#grant-services)
 registers the E2B process and filesystem services and an ARIES file transfer
 service. Docker and Kubernetes support [typed file transfers](implementation/grpc-bridge.md#docker-file-transfers).
-One run at commit `d4dec621` executed the Kubernetes guest path on a live cluster. It passed
-12 phases of 12; see [Tests](implementation/grpc-bridge.md#tests). Harness tool traffic uses
+The run at commit `ddb08ea8` executed the Kubernetes guest path on a live cluster. It passed
+eight phases of eight; see [Tests](implementation/grpc-bridge.md#tests). Harness tool traffic uses
 SSH. The commands of Hermes use `process.Process`. The stat of Hermes uses
 `filesystem.Filesystem`, and its reads and writes use
 `aries.sandbox.v1.FileTransfer`. The separate control API
