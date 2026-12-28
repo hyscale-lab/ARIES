@@ -20,6 +20,8 @@ import (
 	"github.com/hyscale-lab/aries/pkg/runner"
 )
 
+const testPod = "aries-sandbox-abc123"
+
 // fakeKubectl answers each invocation from respond and records what was run.
 type fakeKubectl struct {
 	mu      sync.Mutex

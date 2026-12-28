@@ -11,10 +11,44 @@ import (
 	"time"
 
 	"github.com/hyscale-lab/aries/pkg/core"
+	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"github.com/sirupsen/logrus"
 )
+
+const (
+	fixtureImage = "docker.io/library/busybox:1.37.0-musl@sha256:222ad6d973c0d198014546a65cd02c5fdedcc172123c5b4c2bf0af636550bd94"
+	agentUser    = "65532:65532"
+)
+
+// fileContainer starts a sleeping container from image, or skips when Docker
+// or the fixture image is unavailable.
+func fileContainer(t *testing.T, ctx context.Context, image string) (*Manager, string) {
+	t.Helper()
+	if err := PullImages(ctx, "", []string{fixtureImage}); err != nil {
+		t.Skipf("Docker daemon and fixture image are required for integration tests: %v", err)
+	}
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	manager, err := New(Options{CleanupTimeout: 20 * time.Second, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Close() })
+	id, err := manager.Create(ctx, deployment.Request{
+		Image: image, Workdir: "/work", Args: []string{"sleep", "3600"}, Init: true,
+		Placement: core.RuntimePlacement{AttachmentID: "none"},
+	})
+	t.Cleanup(func() { _ = manager.Stop(context.Background(), id) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	return manager, id
+}
 
 // An exec that cannot start gives its exit code and no transport error: 127
 // when the file is absent, 126 when the sandbox cannot execute it. The daemon

@@ -241,7 +241,7 @@ func (manager *Manager) removeGuest(ctx context.Context, id, name string) error 
 	if result.ExitCode != 0 {
 		return fmt.Errorf("remove guest executable %s: exit %d: %s", name, result.ExitCode, strings.TrimSpace(result.Stderr))
 	}
-	_, err = manager.StatFile(ctx, id, name)
+	err = manager.StatFile(ctx, id, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

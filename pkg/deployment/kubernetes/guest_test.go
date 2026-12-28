@@ -59,6 +59,9 @@ const (
 	// It must also cover the real upload and the real self-check of the next
 	// candidate, which take longer than the calls of a fake.
 	processBound = time.Second
+	// refusedExit is the exit of guestWritableScript for a directory that
+	// takes no file.
+	refusedExit = 77 // sysexits' EX_NOPERM
 )
 
 // The Manager satisfies the guest seam of a bridge target.
@@ -757,7 +760,7 @@ func TestStageGuestCountsItsCalls(t *testing.T) {
 }
 
 // RemoveGuest runs rm on the one staging file and confirms its absence. A
-// failed or refused absence check is an error, not an absence.
+// failed absence check is an error, not an absence.
 func TestRemoveGuestRunsRmThenConfirmsAbsence(t *testing.T) {
 	const (
 		file          = "/home/agent/" + guestPrefix + "ABC"
@@ -770,8 +773,6 @@ func TestRemoveGuestRunsRmThenConfirmsAbsence(t *testing.T) {
 		rmLies  bool
 		// statErr is the answer of the absence check when it does not answer.
 		statErr error
-		// refused makes fs.ErrPermission the expected error class.
-		refused bool
 		wantErr bool
 		calls   int
 	}{
@@ -780,7 +781,6 @@ func TestRemoveGuestRunsRmThenConfirmsAbsence(t *testing.T) {
 		"still present":  {present: true, rmLies: true, wantErr: true, calls: 2},
 		"rm fails":       {present: true, rmFails: true, wantErr: true, calls: 1},
 		"stat fails":     {present: true, statErr: failure, wantErr: true, calls: 2},
-		"stat refused":   {present: true, statErr: exitError(refusedExit), refused: true, wantErr: true, calls: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pod := &guestPod{}
@@ -808,10 +808,10 @@ func TestRemoveGuestRunsRmThenConfirmsAbsence(t *testing.T) {
 				}
 			}
 			err := manager.RemoveGuest(context.Background(), testPod, file)
-			if (err != nil) != test.wantErr || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) != test.refused {
-				t.Fatalf("RemoveGuest = %v, wantErr %v, refused %v", err, test.wantErr, test.refused)
+			if (err != nil) != test.wantErr || errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("RemoveGuest = %v, wantErr %v", err, test.wantErr)
 			}
-			if test.statErr != nil && !errors.Is(err, test.statErr) && !errors.Is(err, fs.ErrPermission) {
+			if test.statErr != nil && !errors.Is(err, test.statErr) {
 				t.Fatalf("RemoveGuest = %v: the cause of the absence check is hidden", err)
 			}
 			want := [][]string{

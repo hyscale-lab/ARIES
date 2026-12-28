@@ -54,7 +54,7 @@ func (manager *Manager) RemoveGuest(ctx context.Context, id, name string) error 
 	if !strings.HasPrefix(name, "/"+guestPrefix) || strings.Contains(name[1:], "/") {
 		return errors.New("invalid guest executable path")
 	}
-	if _, err := manager.statPath(ctx, id, name); errors.Is(err, fs.ErrNotExist) {
+	if err := manager.statPath(ctx, id, name); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
@@ -66,7 +66,7 @@ func (manager *Manager) RemoveGuest(ctx context.Context, id, name string) error 
 	if result.ExitCode != 0 {
 		return errors.New("remove guest executable failed")
 	}
-	if _, err := manager.statPath(ctx, id, name); !errors.Is(err, fs.ErrNotExist) {
+	if err := manager.statPath(ctx, id, name); !errors.Is(err, fs.ErrNotExist) {
 		return errors.New("guest executable removal not confirmed")
 	}
 	return nil
