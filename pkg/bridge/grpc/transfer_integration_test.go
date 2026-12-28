@@ -126,6 +126,14 @@ func testDockerTransfer(t *testing.T, failCleanup bool) {
 	}
 	exec(`cd "$1"; until test "$(cat .aries-transfer-* 2>/dev/null)" = XY; do sleep .01; done`)
 	checkRange(t, ctx, c, &pb.RangeReadRequest{Path: file}, size+size, data+data, codes.OK)
+	// A final write, read and compose whose digests must match sha256sum in
+	// the sandbox, made while the grant is live.
+	const digestContent = "digest-check"
+	sendBatch(t, ctx, c, codes.OK, header(root+"/digest.txt", int64(len(digestContent))), chunk(digestContent), endFile())
+	checkRange(t, ctx, c, &pb.RangeReadRequest{Path: root + "/digest.txt"}, int64(len(digestContent)), digestContent, codes.OK)
+	if _, err := c.Compose(ctx, &pb.ComposeRequest{SourcePaths: []string{root + "/digest.txt"}, Destination: root + "/digest-copy"}); err != nil {
+		t.Fatal(err)
+	}
 	if failCleanup {
 		exec(`chmod a-w "$1"`)
 	}
@@ -135,7 +143,26 @@ func testDockerTransfer(t *testing.T, failCleanup bool) {
 	}
 	if failCleanup {
 		exec(`cd "$1"; chmod u+w .; test -f .aries-transfer-*; test -s data`)
-	} else {
-		exec(`cd "$1"; test ! -e .aries-transfer-*; test -s data`)
+		return
+	}
+	exec(`cd "$1"; test ! -e .aries-transfer-*; test -s data`)
+	stop(t, m)
+	records := readToolCalls(t, ep.LogPaths[0])
+	sandboxSHA := func(path string) string {
+		result, err := backend.Exec(ctx, d.RuntimeID, core.Command{Path: "/usr/bin/sha256sum", Args: []string{path}, User: d.ExecUser})
+		if err != nil || result.ExitCode != 0 {
+			t.Fatal(result, err)
+		}
+		return strings.Fields(strings.TrimSpace(result.Stdout))[0]
+	}
+	for _, file := range []struct{ op, path string }{
+		{"WriteFiles", root + "/digest.txt"},
+		{"ReadFile", root + "/digest.txt"},
+		{"Compose", root + "/digest-copy"},
+	} {
+		got := lastFileDigest(t, records, file.op, file.path)
+		if want := sandboxSHA(root + "/digest-copy"); got != want {
+			t.Fatalf("%s digest for %s: record %s, sandbox %s", file.op, file.path, got, want)
+		}
 	}
 }

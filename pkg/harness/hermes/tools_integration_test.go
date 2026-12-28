@@ -271,6 +271,11 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 			ToolCallID     string `json:"tool_call_id"`
 			Stdin          string `json:"stdin"`
 			StdinEncoding  string `json:"stdin_encoding"`
+			Files          []struct {
+				Path   string `json:"path"`
+				Bytes  int64  `json:"bytes"`
+				SHA256 string `json:"sha256"`
+			} `json:"files"`
 		}
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatalf("decode record: %v\n%s", err, line)
@@ -304,6 +309,19 @@ func TestPluginRunsHermesToolsThroughTheGRPCBridge(t *testing.T) {
 			seen[strings.ToLower(record.OperationClass)] = true
 		case record.OperationClass == "Stat", record.OperationClass == "ReadFile", record.OperationClass == "WriteFiles":
 			seen[record.OperationClass] = true
+			// A file call records one entry per file: the path, the byte
+			// count and, when it completed, the digest. It records no content.
+			if len(record.Files) == 0 {
+				t.Fatalf("the %s record holds no files: %s", record.OperationClass, line)
+			}
+			for _, file := range record.Files {
+				if file.Path == "" {
+					t.Fatalf("the %s record holds a file without a path: %s", record.OperationClass, line)
+				}
+				if record.Status == "completed" && record.OperationClass != "Stat" && file.SHA256 == "" {
+					t.Fatalf("the completed %s record holds no digest: %s", record.OperationClass, line)
+				}
+			}
 		}
 	}
 	for _, want := range []string{"start", "processexit", "sendinput", "closestdin", "Stat", "ReadFile", "WriteFiles", "dispatched Stat", "dispatched ReadFile"} {

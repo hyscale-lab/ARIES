@@ -182,4 +182,28 @@ chown 33:33 /work/c2 /work/c2/target.txt`)
 	if content, err := grantRead("/work/c2/old.txt"); err != nil || content != "keep\n" {
 		t.Fatalf("a failed grant write changed the file: %q %v", content, err)
 	}
+	// A final write and read whose digests must match sha256sum in the sandbox.
+	const digestContent = "digest-check"
+	sendBatch(t, ctx, transfer, codes.OK, header("/work/c2/digest.txt", int64(len(digestContent))), chunk(digestContent), endFile())
+	if content, err := grantRead("/work/c2/digest.txt"); err != nil || content != digestContent {
+		t.Fatalf("digest fixture: %q %v", content, err)
+	}
+	stop(t, m)
+	records := readToolCalls(t, ep.LogPaths[0])
+	sandboxSHA := func(path string) string {
+		fields := strings.Fields(exec("0:0", "sha256sum "+path))
+		if len(fields) != 2 {
+			t.Fatalf("sha256sum %s: %v", path, fields)
+		}
+		return fields[0]
+	}
+	for _, file := range []struct{ op, path string }{
+		{"WriteFiles", "/work/c2/digest.txt"},
+		{"ReadFile", "/work/c2/digest.txt"},
+	} {
+		got := lastFileDigest(t, records, file.op, file.path)
+		if want := sandboxSHA(file.path); got != want {
+			t.Fatalf("%s digest for %s: record %s, sandbox %s", file.op, file.path, got, want)
+		}
+	}
 }
