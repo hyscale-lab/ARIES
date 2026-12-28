@@ -20,6 +20,7 @@ import (
 	"github.com/hyscale-lab/aries/pkg/deployment"
 	"github.com/hyscale-lab/aries/pkg/harness"
 	"github.com/hyscale-lab/aries/pkg/harness/internal/privatefiles"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/hyscale-lab/aries/pkg/runner"
 	"github.com/sirupsen/logrus"
 )
@@ -72,6 +73,7 @@ type Options struct {
 	MaxTurns        int
 	TerminalTimeout int
 	VoiceTranscribe VoiceTranscribeOptions
+	VoiceFrontend   qwenaudio.Options
 	// Compaction and ExtraBody render optional native config blocks.
 	Compaction *CompactionSettings
 	ExtraBody  []byte
@@ -110,6 +112,12 @@ type Manager struct {
 type session struct {
 	*harness.Occurrence
 	gateway *gatewayExecution
+	// frontend is set in voice-frontend mode, where the runtime serves
+	// qwen-audio-agent's Gateway at frontendAddress instead of Hermes's.
+	frontend          *qwenaudio.Launch
+	frontendDotenv    []byte
+	frontendAddress   string
+	frontendInputRate int
 }
 
 type speechSynthesizer interface {
@@ -144,8 +152,15 @@ func New(options Options) (*Manager, error) {
 	}
 	switch options.Common.Mode {
 	case ModeAgent:
+		if options.VoiceTranscribe != (VoiceTranscribeOptions{}) || options.VoiceFrontend != (qwenaudio.Options{}) {
+			return nil, errors.New("Hermes voice options require a voice mode")
+		}
+	case ModeVoiceFrontend:
 		if options.VoiceTranscribe != (VoiceTranscribeOptions{}) {
-			return nil, errors.New("Hermes voice options require voice-transcribe mode")
+			return nil, errors.New("Hermes voice-transcribe options require voice-transcribe mode")
+		}
+		if err := options.VoiceFrontend.Validate("Hermes"); err != nil {
+			return nil, err
 		}
 	case ModeVoiceTranscribe:
 		if options.VoiceTranscribe.TTS.Provider == "" {
@@ -171,7 +186,7 @@ func New(options Options) (*Manager, error) {
 			}
 		}
 	default:
-		return nil, errors.New("Hermes mode must be agent or voice-transcribe")
+		return nil, errors.New("Hermes mode must be agent, voice-transcribe, or voice-frontend")
 	}
 	for _, server := range options.Common.MCPServers {
 		if err := core.ValidateMCPServer(server); err != nil {
@@ -194,6 +209,14 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		return err
 	}
 	if err := harness.ValidateTaskID("Hermes", request.TaskID); err != nil {
+		return err
+	}
+	voiceFrontend := manager.options.Common.Mode == ModeVoiceFrontend
+	if !voiceFrontend {
+		if err := harness.RejectAudio("Hermes", manager.options.Common.Mode, request); err != nil {
+			return err
+		}
+	} else if err := manager.options.VoiceFrontend.RejectAudio("Hermes", request); err != nil {
 		return err
 	}
 	if request.Timeout < 0 {
@@ -232,7 +255,12 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if request.Endpoint.Protocol == "grpc" {
 		backend = "aries"
 	}
-	terminal, err := renderTerminal(backend, request.Endpoint.Workdir, manager.options.TerminalTimeout)
+	var terminal []byte
+	if voiceFrontend && backend == "ssh" {
+		terminal, err = renderACPTerminal(request.Endpoint, manager.options.TerminalTimeout)
+	} else {
+		terminal, err = renderTerminal(backend, request.Endpoint.Workdir, manager.options.TerminalTimeout)
+	}
 	if err != nil {
 		return err
 	}
@@ -243,6 +271,30 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	}
 	if manager.options.KeepRoot {
 		environment = append(environment, "HERMES_DOCKER_EXEC_AS_ROOT=1", "HERMES_ALLOW_ROOT_GATEWAY=1")
+	}
+	var frontend *qwenaudio.Launch
+	var frontendDotenv []byte
+	servicePort := gatewayPort
+	command := gatewayCommand(manager.options.KeepRoot)
+	if voiceFrontend {
+		if frontend, err = manager.frontendLaunch(request); err != nil {
+			return err
+		}
+		if frontendDotenv, err = hermesDotenv(environment); err != nil {
+			return err
+		}
+		// The Gateway starts Hermes in the workdir as the unprivileged runtime
+		// user, which cannot traverse /root.
+		if !frontendWorkdirReachable(manager.options.KeepRoot, request.Endpoint.Workdir) {
+			return fmt.Errorf("Hermes voice-frontend cannot use workdir %q: the runtime user cannot reach /root", request.Endpoint.Workdir)
+		}
+		command = frontendCommand(manager.options.KeepRoot, request.Endpoint.Workdir)
+		frontendEnvironment, err := frontend.Environment()
+		if err != nil {
+			return fmt.Errorf("Hermes voice-frontend: %w", err)
+		}
+		environment = append(environment, frontendEnvironment...)
+		servicePort = qwenaudio.GatewayPort
 	}
 	credentials := harness.NewCredentials("Hermes")
 	defer func() {
@@ -279,6 +331,30 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 			return errors.New("rendered Hermes config contains the voice API-key value")
 		}
 	}
+	if voiceFrontend {
+		if ok, err := credentials.Load("frontend", manager.options.VoiceFrontend.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
+			return fmt.Errorf("Hermes voice-frontend API key: %w", err)
+		} else if !ok {
+			return fmt.Errorf("Hermes voice-frontend API-key environment %q is not set", manager.options.VoiceFrontend.APIKeyEnv)
+		}
+		if bytes.Contains(configuration, credentials.Get("frontend")) {
+			return errors.New("rendered Hermes config contains the voice-frontend API-key value")
+		}
+		// Secrets reach Hermes through its .env in single quotes, which
+		// python-dotenv still expands ${NAME} inside.
+		for _, secret := range []struct{ name, env string }{{"model", request.Model.APIKeyEnv}, {"extract", tavilyAPIKeyEnv}} {
+			if !dotenvLiteral(credentials.Get(secret.name)) {
+				return fmt.Errorf("Hermes voice-frontend %s key %s %s", secret.name, secret.env, dotenvRule)
+			}
+		}
+		if manager.options.VoiceFrontend.NeedsSpeech(request) {
+			if ok, err := credentials.Load("voice", manager.options.VoiceFrontend.TTS.APIKeyEnv, manager.runtime.Options.APIKeyLookup); err != nil {
+				return fmt.Errorf("Hermes voice-frontend TTS API key: %w", err)
+			} else if !ok {
+				return fmt.Errorf("Hermes voice-frontend TTS API-key environment %q is not set", manager.options.VoiceFrontend.TTS.APIKeyEnv)
+			}
+		}
+	}
 	if err := credentials.LoadMCP(mcpServers, configuration, manager.runtime.Options.APIKeyLookup); err != nil {
 		return err
 	}
@@ -287,12 +363,12 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 		return fmt.Errorf("generate Hermes harness ID: %w", err)
 	}
 	deploymentRequest := deployment.Request{
-		Name: core.RuntimeName("hermes", request.TaskID, id), Placement: request.Connectivity.Placement, CPU: request.CPU, MemoryMB: request.MemoryMB, ServicePort: gatewayPort, ImageVolumes: []string{imageDeclaredVolume},
+		Name: core.RuntimeName("hermes", request.TaskID, id), Placement: request.Connectivity.Placement, CPU: request.CPU, MemoryMB: request.MemoryMB, ServicePort: servicePort, ImageVolumes: []string{imageDeclaredVolume},
 		Image:      manager.runtime.Options.Image,
 		Workdir:    workspaceRoot,
 		Env:        environment,
 		Entrypoint: append([]string(nil), gatewayEntrypoint...),
-		Args:       gatewayCommand(manager.options.KeepRoot),
+		Args:       command,
 		Labels: map[string]string{
 			"aries.managed": "true", "aries.kind": "hermes-harness",
 			"aries.component": "harness",
@@ -305,6 +381,11 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	}
 	active.Credentials = credentials
 	active.Artifacts = &harness.Artifacts{Directory: active.ArtifactDir}
+	active.frontend = frontend
+	active.frontendDotenv = frontendDotenv
+	if voiceFrontend {
+		active.Audio = request.Audio
+	}
 	credentials = nil
 
 	if err := manager.runtime.Own(active.Occurrence); err != nil {
@@ -351,16 +432,20 @@ func (manager *Manager) Start(ctx context.Context, request core.HarnessRequest) 
 	if err := manager.runtime.Start(ctx, active.Occurrence, deploymentRequest, archive, secrets); err != nil {
 		return fail(err)
 	}
-	address, err := manager.runtime.Options.Deployment.Address(ctx, active.ID, gatewayPort)
+	address, err := manager.runtime.Options.Deployment.Address(ctx, active.ID, servicePort)
 	if err != nil {
 		return fail(fmt.Errorf("resolve Hermes Gateway: %w", err))
 	}
-	active.gateway, err = newGatewayExecution("http://"+address, active.Credentials.Get("gateway"))
-	if err != nil {
-		return fail(err)
-	}
 	readyCtx, cancel := context.WithTimeout(ctx, manager.runtime.Options.StartTimeout)
-	err = manager.waitReady(readyCtx, active)
+	if voiceFrontend {
+		active.frontendAddress = address
+		active.frontendInputRate, err = qwenaudio.WaitReady(readyCtx, "Hermes", address, active.Credentials.Get("gateway"), active.frontend.Backend,
+			func(ctx context.Context) (bool, error) {
+				return manager.runtime.Options.Deployment.Running(ctx, active.ID)
+			})
+	} else if active.gateway, err = newGatewayExecution("http://"+address, active.Credentials.Get("gateway")); err == nil {
+		err = manager.waitReady(readyCtx, active)
+	}
 	cancel()
 	if err != nil {
 		return fail(err)
@@ -388,6 +473,9 @@ func (manager *Manager) Run(ctx context.Context, instruction string) (core.Harne
 
 	if manager.options.Common.Mode == ModeVoiceTranscribe {
 		return manager.runVoiceTranscribe(ctx, active, instruction, started)
+	}
+	if manager.options.Common.Mode == ModeVoiceFrontend {
+		return manager.runVoiceFrontend(ctx, active, instruction, started)
 	}
 	output, outcome, err := manager.runGateway(ctx, active, instruction)
 	stdout := active.Credentials.Redact([]byte(output))
@@ -700,6 +788,27 @@ func (manager *Manager) runtimeArchive(active *session, configuration []byte) ([
 	directories = append(directories, pluginDirectories...)
 	for name, file := range pluginFiles {
 		files[name] = file
+	}
+	if active.frontend != nil {
+		secretVars := map[string]string{active.Model.APIKeyEnv: modelKeyPath}
+		if extractEnabled {
+			secretVars[tavilyAPIKeyEnv] = extractKeyPath
+		}
+		for _, hostVar := range mcpHostVars {
+			if !dotenvLiteral(active.Credentials.MCPFiles()[hostVar]) {
+				return nil, fmt.Errorf("Hermes MCP secret %s %s in voice-frontend mode", hostVar, dotenvRule)
+			}
+			secretVars[hostVar] = stateContainerPath + "/mcp_" + hostVar + ".key"
+		}
+		frontendDirectories, err := manager.frontendArchive(active, files, launcherExports(active.Model.APIKeyEnv, extractEnabled, mcpHostVars...), secretVars)
+		if err != nil {
+			return nil, err
+		}
+		directories = append(directories, frontendDirectories...)
+		for name, file := range files {
+			file.UID, file.GID = runtimeUID, runtimeGID
+			files[name] = file
+		}
 	}
 	return harness.StageArchive(directories, files)
 }

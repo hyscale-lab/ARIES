@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -17,10 +18,14 @@ func NewOpenClaw(cfg config.Config, outputRoot string, lookup func(string) ([]by
 	if err := ValidateMCPServers(cfg.Harness); err != nil {
 		return app.HarnessInstance{}, errors.Join(err, transport.Close())
 	}
+	image, err := openClawImage(cfg)
+	if err != nil {
+		return app.HarnessInstance{}, errors.Join(err, transport.Close())
+	}
 	options := openclawharness.Options{
 		Runtime: harnesscommon.RuntimeOptions{
 			Deployment:   transport,
-			Image:        cfg.Versions.OpenClaw.Image,
+			Image:        image,
 			OutputDir:    outputRoot,
 			APIKeyLookup: lookup,
 			Logger:       logger,
@@ -34,6 +39,9 @@ func NewOpenClaw(cfg config.Config, outputRoot string, lookup func(string) ([]by
 
 	if cfg.Harness.Mode == openclawharness.ModeRealtime || cfg.Harness.Mode == openclawharness.ModeVoiceTranscribe {
 		options.Realtime = openClawVoiceOptions(cfg.Harness)
+	}
+	if cfg.Harness.Mode == openclawharness.ModeVoiceFrontend && cfg.Harness.VoiceFrontend != nil {
+		options.VoiceFrontend = voiceFrontendOptions(*cfg.Harness.VoiceFrontend)
 	}
 	manager, err := openclawharness.New(options)
 	if err != nil {
@@ -67,4 +75,31 @@ func openClawVoiceOptions(harness config.HarnessConfig) openclawharness.Realtime
 		ReasoningEffort:       realtime.ReasoningEffort,
 		IncludeEvents:         realtime.IncludeEvents,
 	}
+}
+
+// PrepareOpenClawImage builds the image OpenClaw derives for voice-frontend
+// mode, the pinned image plus the qwen-audio Gateway, through the
+// deployment's build-if-missing operation. Other modes run the pinned image
+// as is, so it builds nothing.
+func PrepareOpenClawImage(ctx context.Context, cfg config.Config, build func(ctx context.Context, image, dockerfile string, files map[string][]byte, buildArgs map[string]string) error) error {
+	if cfg.Harness.Mode != openclawharness.ModeVoiceFrontend {
+		return nil
+	}
+	image, err := openClawImage(cfg)
+	if err != nil {
+		return err
+	}
+	args, err := openclawharness.VoiceFrontendBuildArgs(cfg.Versions.OpenClaw.Image, cfg.Versions.QwenAudioAgent)
+	if err != nil {
+		return err
+	}
+	return build(ctx, image, openclawharness.VoiceFrontendDockerfile, nil, args)
+}
+
+// openClawImage is the image the configured mode runs.
+func openClawImage(cfg config.Config) (string, error) {
+	if cfg.Harness.Mode != openclawharness.ModeVoiceFrontend {
+		return cfg.Versions.OpenClaw.Image, nil
+	}
+	return openclawharness.VoiceFrontendImage(cfg.Versions.OpenClaw.Image, cfg.Versions.QwenAudioAgent)
 }

@@ -92,6 +92,7 @@ type fakeBenchmark struct {
 	evaluations     int
 	preparedTasks   []core.Task
 	evaluatedTasks  []core.Task
+	responses       []*core.Response
 	evaluationDelay time.Duration
 	afterTasks      func()
 	freshStarts     int
@@ -270,9 +271,11 @@ type fakeHarness struct {
 	startErr     error
 	runErrors    []error
 	stopErrors   []error
+	stopDelay    time.Duration
 	runs         int
 	stops        int
 	instructions []string
+	response     *core.Response
 }
 
 func (f *fakeHarness) Start(ctx context.Context, request core.HarnessRequest) error {
@@ -300,8 +303,9 @@ func (f *fakeHarness) Run(ctx context.Context, instruction string) (core.Harness
 	f.instructions = append(f.instructions, instruction)
 	err := indexedError(f.runErrors, f.runs)
 	f.runs++
+	response := f.response
 	f.mu.Unlock()
-	return core.HarnessResult{FinalResponse: "done"}, err
+	return core.HarnessResult{FinalResponse: "done", Response: response}, err
 }
 
 func (f *fakeHarness) Stop(ctx context.Context) error {
@@ -313,6 +317,8 @@ func (f *fakeHarness) Stop(ctx context.Context) error {
 	err := indexedError(f.stopErrors, f.stops)
 	f.stops++
 	f.mu.Unlock()
+	// A native harness stops on its own cleanup context, not the caller's.
+	time.Sleep(f.stopDelay)
 	return err
 }
 
@@ -550,6 +556,67 @@ func TestRunnerPassesTheTaskSandboxToolsToTheHarness(t *testing.T) {
 		if got := rig.harness.requests[0].NoSandboxTools; got != withheld {
 			t.Fatalf("harness request NoSandboxTools = %v, want %v", got, withheld)
 		}
+	}
+}
+
+// spokenBenchmark is fakeBenchmark that also evaluates recorded responses.
+type spokenBenchmark struct{ *fakeBenchmark }
+
+func (s spokenBenchmark) EvaluateResponse(ctx context.Context, task core.Task, sandbox Sandbox, sandboxes EvaluationSandboxes, response *core.Response) (core.Evaluation, error) {
+	s.mu.Lock()
+	s.responses = append(s.responses, response)
+	s.mu.Unlock()
+	return s.Evaluate(ctx, task, sandbox, sandboxes)
+}
+
+func newSpokenRunner(t *testing.T, rig *rig) *Runner {
+	t.Helper()
+	run, err := New(spokenBenchmark{rig.benchmark}, rig.harness, rig.factory, rig.bridge, Options{
+		Name: "test", RunID: "test-run", OutputDir: "runs", CleanupTimeout: time.Second, Logger: logrus.New(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func TestRunnerPassesTaskAudioToTheHarnessAndItsResponseToAResponseEvaluator(t *testing.T) {
+	for _, runErr := range []error{nil, errors.New("run failed")} {
+		rig := newRig(t, 1)
+		audio := &core.AudioInput{Path: "/data/task/input.wav"}
+		rig.benchmark.tasks[0].Audio = audio
+		rig.benchmark.tasks[0].Instruction = ""
+		response := &core.Response{AudioPath: "/runs/task/harness/response.wav", StreamStart: time.Unix(1, 0)}
+		rig.harness.response = response
+		if runErr != nil {
+			rig.harness.runErrors = []error{runErr}
+		}
+		_, _ = newSpokenRunner(t, rig).Run(context.Background())
+		if got := rig.harness.requests[0].Audio; got != audio {
+			t.Fatalf("harness request Audio = %v, want the task's audio", got)
+		}
+		if len(rig.benchmark.responses) != 1 || rig.benchmark.responses[0] != response || len(rig.benchmark.evaluatedTasks) != 1 {
+			t.Fatalf("EvaluateResponse responses = %v, want the harness's recorded response (run error %v)", rig.benchmark.responses, runErr)
+		}
+	}
+}
+
+func TestRunnerPassesNoResponseWhenTheHarnessNeverStarted(t *testing.T) {
+	rig := newRig(t, 1)
+	rig.harness.startErr = errors.New("start failed")
+	rig.harness.response = &core.Response{AudioPath: "unused.wav"}
+	_, _ = newSpokenRunner(t, rig).Run(context.Background())
+	if len(rig.benchmark.responses) != 1 || rig.benchmark.responses[0] != nil {
+		t.Fatalf("EvaluateResponse responses = %v, want one nil response", rig.benchmark.responses)
+	}
+}
+
+func TestRunnerCallsEvaluateForABenchmarkWithoutResponses(t *testing.T) {
+	rig := newRig(t, 1)
+	rig.harness.response = &core.Response{AudioPath: "ignored.wav"}
+	_, _ = rig.runner.Run(context.Background())
+	if len(rig.benchmark.evaluatedTasks) != 1 || len(rig.benchmark.responses) != 0 {
+		t.Fatalf("evaluated %d tasks with %d responses, want Evaluate only", len(rig.benchmark.evaluatedTasks), len(rig.benchmark.responses))
 	}
 }
 
@@ -852,6 +919,23 @@ func TestRunnerCleanupTimeoutJoinsPrimaryError(t *testing.T) {
 	}
 }
 
+// A harness removal that outlasts a contended Engine can take longer than one
+// stage's deadline and still succeed. The stages behind it need live contexts.
+func TestSlowHarnessStopDoesNotConsumeLaterStageBudgets(t *testing.T) {
+	rig := newRig(t, 1)
+	rig.runner.cleanupTimeout = 20 * time.Millisecond
+	rig.harness.stopDelay = 40 * time.Millisecond
+
+	result, err := rig.runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	task := result.Tasks[0]
+	if task.Isolation.Status != core.StatusConfirmed || task.Cleanup.Status != core.StatusSucceeded {
+		t.Fatalf("isolation = %#v cleanup = %#v, want a fresh budget per stage", task.Isolation, task.Cleanup)
+	}
+}
+
 func TestEvaluationDoesNotConsumeSandboxCleanupBudget(t *testing.T) {
 	rig := newRig(t, 1)
 	rig.runner.cleanupTimeout = 5 * time.Millisecond
@@ -874,22 +958,32 @@ func TestRunnerIsolationFailureNeverEvaluatesEvenAfterCleanupRetry(t *testing.T)
 		{"harness", func(r *rig) { r.harness.stopErrors = []error{errInjected, nil} }},
 		{"bridge", func(r *rig) { r.bridge.stopErrors = []error{errInjected, nil} }},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			rig := newRig(t, 1)
-			test.configure(rig)
-			result, err := rig.runner.Run(context.Background())
-			if !errors.Is(err, errInjected) {
-				t.Fatalf("Run() error = %v", err)
-			}
-			if result.Tasks[0].Evaluation.Status != core.StatusBlockedIsolation {
-				t.Fatalf("evaluation = %#v", result.Tasks[0].Evaluation)
-			}
-			for _, call := range rig.log.snapshot() {
-				if call == "benchmark.evaluate" {
-					t.Fatal("Evaluate called after failed isolation gate")
+		for _, spoken := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/response=%t", test.name, spoken), func(t *testing.T) {
+				rig := newRig(t, 1)
+				test.configure(rig)
+				run := rig.runner
+				if spoken {
+					rig.harness.response = &core.Response{AudioPath: "/runs/task/harness/response.wav", StreamStart: time.Unix(1, 0)}
+					run = newSpokenRunner(t, rig)
 				}
-			}
-		})
+				result, err := run.Run(context.Background())
+				if !errors.Is(err, errInjected) {
+					t.Fatalf("Run() error = %v", err)
+				}
+				if result.Tasks[0].Evaluation.Status != core.StatusBlockedIsolation {
+					t.Fatalf("evaluation = %#v", result.Tasks[0].Evaluation)
+				}
+				for _, call := range rig.log.snapshot() {
+					if call == "benchmark.evaluate" {
+						t.Fatal("Evaluate called after failed isolation gate")
+					}
+				}
+				if len(rig.benchmark.responses) != 0 {
+					t.Fatal("EvaluateResponse called after failed isolation gate")
+				}
+			})
+		}
 	}
 }
 

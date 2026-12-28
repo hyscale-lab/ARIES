@@ -5,8 +5,10 @@
   or structure. Existing tests alone do not justify an extra policy. The full
   suite is for release validation, not every edit.
 - Release checks: `make build`, `make test`, `make test-race`, `make lint`,
-  `make integration`. Unit/race tests require neither Docker nor paid APIs;
-  integration uses real containers and a deterministic fake model endpoint.
+  `make vet-tagged`, `make integration`. Unit/race tests require neither Docker
+  nor paid APIs; integration uses real containers and a deterministic fake model
+  endpoint. CI runs `make test` and `make vet-tagged`, which type-checks the
+  integration and Apptainer tests without running them.
 - When changing `pkg/deployment/apptainer`, also run `make integration-apptainer`
   on a host with Apptainer; see [its tests](../docs/implementation/apptainer.md#tests).
 - Make configures local Go caches; direct Go commands may need

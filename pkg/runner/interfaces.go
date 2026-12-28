@@ -23,6 +23,15 @@ type Benchmark interface {
 	Evaluate(context.Context, core.Task, Sandbox, EvaluationSandboxes) (core.Evaluation, error)
 }
 
+// ResponseEvaluator is an optional Benchmark extension for benchmarks whose
+// answer is the agent's speech rather than sandbox state. When a Benchmark
+// implements it, Runner calls EvaluateResponse instead of Evaluate, with the
+// same arguments plus the harness's recorded spoken response (nil when none
+// was recorded).
+type ResponseEvaluator interface {
+	EvaluateResponse(context.Context, core.Task, Sandbox, EvaluationSandboxes, *core.Response) (core.Evaluation, error)
+}
+
 // EvaluationSandboxes starts fresh sandboxes from a task environment for one
 // evaluation. The Runner owns every returned sandbox and stops it after
 // Evaluate returns, before the task sandbox.
@@ -30,7 +39,8 @@ type EvaluationSandboxes interface {
 	Start(context.Context, core.Environment) (Sandbox, error)
 }
 
-// AgentHarness owns one task-local agent runtime.
+// AgentHarness owns one task-local agent runtime. Run receives the task's
+// text instruction, which may be empty when the request carried audio.
 type AgentHarness interface {
 	Start(context.Context, core.HarnessRequest) error
 	Run(context.Context, string) (core.HarnessResult, error)

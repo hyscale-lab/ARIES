@@ -5,7 +5,7 @@ and [lifecycle](architecture.md#task-lifecycle).
 
 | Role | Required boundary |
 | --- | --- |
-| Benchmark | Own tasks, sanitization, private verifiers, and independent upstream evaluation. |
+| Benchmark | Own tasks (text or spoken audio), sanitization, private verifiers, and independent upstream evaluation, including of a recorded spoken response. |
 | AgentHarness | Own the agent runtime, model interaction, and private evidence; retain distinct telemetry entries. |
 | ToolSandbox | Keep the task environment live through evaluation; create fresh Runner-owned evaluation sandboxes from it on request. |
 | ToolBridge | Grant temporary access to one exact sandbox; confirm revocation. |
@@ -14,6 +14,8 @@ and [lifecycle](architecture.md#task-lifecycle).
   capability. Pair OpenClaw with `openclaw-ssh`, Codex with `codex-ssh`, Hermes
   with `hermes-ssh` or `hermes-grpc`, and DSH with `dsh-ssh`. One transport
   serves a run. The Hermes plugin calls only the grant services of the bridge.
+  When voice-frontend reaches the agent over ACP, keep its tools and bridge
+  routing equal to the text route.
   Configure harness-generated per-user state (such as default `HOME`) outside
   the task workdir; preserve explicit native per-call overrides.
 - Preserve shell bodies and native protocol semantics; adapt provider-owned path
@@ -50,6 +52,11 @@ and [lifecycle](architecture.md#task-lifecycle).
   for completed calls; leave sandbox processes intact for evaluation. DSH teardown
   must retain process/output ownership until handoff succeeds and preserve explicit
   job cancellation. Apply the [cancellation/cleanup distinction](design.md).
+- Only a mode that plays audio accepts `Task.Audio`; other modes refuse it at
+  `Start`. `HarnessResult.Response` is recorded outside agent reach and is
+  untrusted candidate output; only a benchmark implementing `ResponseEvaluator`
+  receives it, in `EvaluateResponse`, after both isolation gates. Use
+  [voice design](../docs/design/voice.md) when changing spoken tasks or voice-frontend.
 - Preserve benchmark pins, candidate sanitization, verifier privacy, required checks,
   and score meaning. Follow upstream evaluation, including fresh-sandbox methods
   where required; see [benchmark contracts](../docs/design/benchmark.md).

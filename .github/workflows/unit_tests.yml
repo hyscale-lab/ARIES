@@ -32,3 +32,5 @@ jobs:
           cache-dependency-path: go.sum
       - name: Run unit tests
         run: make test
+      - name: Type-check integration and Apptainer tests
+        run: make vet-tagged

@@ -37,6 +37,32 @@ no client identity or password. OpenClaw emits `StrictHostKeyChecking no`,
 known-hosts file is staged. Model and Gateway credentials retain their separate
 native roles.
 
+### OpenClaw voice-frontend
+
+`harness.mode: "voice-frontend"` runs an image preparation derives from the
+pinned OpenClaw image with the `qwen_audio_agent` release installed globally
+(`aries-local/openclaw-voicefrontend`); the user stays `node`, so nothing runs
+as root. The container environment and `openclaw.json` are the text route's.
+`/run/aries/frontend-launcher` starts `openclaw gateway run` on loopback port
+18790 through the usual launch script, waits for its `/readyz` (the frontend's
+bridge fails at once against a Gateway that is not listening), then exports the
+frontend's settings and runs the qwen-audio Gateway on 3101, so OpenClaw never
+inherits them.
+
+The backend settings point the Gateway at that OpenClaw Gateway as an external
+backend: `OPENCLAW_BASE_URL=http://127.0.0.1:18790`,
+`QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP=external`, `OPENCLAW_ACP_BIN` (a wrapper
+running `node /app/openclaw.mjs ... --no-prefix-cwd` with absolute paths, which
+also drops the bridge's `[Working directory: ...]` line, a meaningless runtime
+path), `OPENCLAW_GATEWAY_TOKEN_FILE` (a 0600 copy of the per-task Gateway token
+in the bridge's own state directory), and a staged workspace. The permission
+mode is `native`, because the Gateway refuses `full` for OpenClaw; sandboxed
+exec needs no approval under ARIES's configuration, and the simulated user
+grants any remaining request for the Task. Readiness checks OpenClaw's
+`/readyz`, then `/api/health` with backend `READY`. ACP sessions are
+`agent:main:acp-bridge:*` in ARIES's Gateway, so session telemetry is collected
+as in text mode. `frontend-direct` starts no OpenClaw Gateway.
+
 ## Hermes
 
 Hermes is the second supported harness. It runs the ARIES Hermes image, built
@@ -266,6 +292,73 @@ endpoint's `ClientSourceFile`; this path is unchanged. The Hermes harness
 accepts a gRPC endpoint only for user `aries`, with no client command or client
 source file.
 
+### Hermes voice-frontend
+
+`harness.mode: "voice-frontend"` runs qwen-audio-agent's Gateway instead of
+`hermes gateway` in the harness runtime, from an image preparation derives from
+the ARIES Hermes image (`aries-local/hermes-voicefrontend`). The base already
+ships Node and npm; the recipe installs the `qwen_audio_agent` release
+and applies `acp_seam.py`, which, like `seam.py`, checks every anchor and fails
+the build on a moved pin. The seam makes the pinned ACP adapter advertise HTTP
+and SSE MCP support, which the Gateway requires of a backend, and makes ACP
+sessions resolve `platform_toolsets.api_server` and `agent.disabled_toolsets`
+as the gateway route does, instead of the fixed `hermes-acp` toolset (web,
+browser, memory, delegation). It also keeps an explicitly empty toolset list
+empty when the Gateway registers its coordination MCP server (the pinned
+adapter would fall back to `hermes-acp`), and gives ACP agents the
+`agent.max_turns` budget the gateway route resolves (the pinned adapter leaves
+it unlimited). Without it, no-sandbox-tools tasks, disabled subagents, disabled
+web search and the turn limit would not hold under ACP.
+
+The Gateway passes its ACP child only system and `HERMES_*` variables, so the
+mode cannot rely on the environment the gateway route uses:
+
+- The SSH target is also rendered in `config.yaml` (`terminal.ssh_host`,
+  `ssh_port`, `ssh_user`).
+- Every other non-`HERMES_*` runtime setting is rendered into
+  `$HERMES_HOME/aries.env`; the launcher copies it to Hermes's own `.env` and
+  appends the staged model, extract, and MCP secrets in single quotes, so
+  secrets never appear in rendered files. Secrets with quotes, line breaks,
+  `${`, a doubled backslash or a trailing backslash are refused at `Start`:
+  inside single quotes `python-dotenv` still expands `${NAME}`, halves `\\`,
+  and lets a final backslash escape the closing quote.
+- The Gateway starts Hermes in the task workdir as the unprivileged runtime
+  user, which cannot traverse `/root`, so a workdir under `/root` is refused.
+- `HERMES_BIN` is absolute, because the Gateway's child PATH lacks
+  `/opt/hermes/bin`; `HERMES_WORKSPACE` is the sandbox workdir, which the start
+  command creates in the runtime with `mkdir -p` because the Gateway spawns
+  Hermes there. ACP names it as the session cwd, which the SSH terminal maps to
+  the sandbox.
+
+The start command drops to the `hermes` user with `s6-setuidgid` before
+starting Node, so neither the Gateway nor Hermes runs as root. The frontend key
+is staged as a 0600 file and exported only to the Gateway. The Gateway's access
+token is the per-task Gateway credential; it binds `0.0.0.0:3101` (`--lan`) and
+the deployment publishes that port. Readiness waits for `/api/health` and
+requires its `backend.code` to be `READY`, since the Gateway answers ready even
+when Hermes failed to start; `START_FAILED` fails `Start` at once. The
+Gateway's state lives under the staged root (`QWAUDIO_CONFIG_DIR`), never in
+the workdir.
+
+In `frontend-direct`, the backend is `none`. A Node relay forwards a loopback
+port to each task MCP server, because the frontend's MCP client takes plain
+HTTP only on loopback and no SSE, and a discovery script lists each server's
+tools over streamable HTTP and writes the frontend's MCP configuration before
+the Gateway starts.
+
+`Run` drives the session with the simulated user
+(`pkg/harness/qwenaudio/user`) over the Gateway client
+(`pkg/harness/qwenaudio/gateway`), then collects the usual Hermes evidence:
+ACP sessions share `HERMES_HOME/state.db` with gateway sessions, so the session
+export and OTel spans work unchanged. ACP session IDs are chosen by Hermes;
+the Gateway keeps one persistent coordinator session per runtime, which is per
+task in ARIES. The Gateway sends no Task ID over ACP, so `Run` matches each
+`acp.request` span to the one Gateway Task whose run window contains its start
+(failing that, the one window within one second of it, for clock skew),
+lists a span that more than one Task could have issued as ambiguous, and
+writes the result to `frontend-tasks.json`; the Gateway's own log is in
+`container.log`.
+
 ## Codex
 
 `codex.Manager` uses the shared harness runtime to stage the unmodified static
@@ -287,11 +380,31 @@ sandbox, one call per bridge record, through the
 [Codex SSH bridge](ssh-bridges.md#codex-ssh-bridge). The harness holds an empty
 matching workdir for CLI path validation, not a copy of the task repository.
 HTTPS endpoints receive the host's validated public CA bundle at the standard
-Linux trust path. Codex rejects task MCP servers rather than ignoring them.
+Linux trust path. Task MCP servers render as required native `mcp_servers`
+entries, and a task without sandbox tools gets no environment, so Codex offers
+no shell, patch, or image tools; see the [Codex guide](../codex.md#task-mcp-servers-and-tasks-without-sandbox-tools).
 Sub-agents use Codex's multi-agent V2 with its bundled proactive delegation
 text as the mode hint, so the profile's reasoning effort is sent unchanged;
 see [sub-agents](../codex.md#sub-agents). See the [Codex guide](../codex.md)
 for setup and model requirements.
+
+### Codex voice-frontend
+
+The derived image (`aries-local/codex-voicefrontend`) adds to the pinned Debian
+image the official Node tarball, verified by SHA-256, and the pinned
+qwen-audio-agent and `codex-acp` releases; the build deletes `codex-acp`'s
+bundled Codex and fails if any `codex` is on PATH, so only the staged CLI can
+run. The start command drops to uid 65532 with `setpriv` before the launcher,
+so the Gateway, `codex-acp`, the App Server, and the SSH helper never run as
+root. The backend settings are `CODEX_ACP_BIN`, `CODEX_PATH` (the staged
+CLI), `CODEX_WORKSPACE` (the workdir), and `CODEX_HOME`; the Gateway passes its
+child only system and `CODEX_*` variables, so the model key is staged as a
+0600 `CODEX_HOME/.env`, which Codex loads itself. Permission mode `full` makes
+`codex-acp` start sessions in `agent-full-access` (approval never,
+danger-full-access), the policy `config.toml` already sets. Readiness checks
+the CLI version, then `/api/health` with backend `READY`. Evidence is the
+voice-frontend files plus Codex's own rollouts from `CODEX_HOME/sessions`; a
+backend run that leaves no rollout fails.
 
 ## DeepSeek Harness (DSH)
 

@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/hyscale-lab/aries/pkg/core"
 	"github.com/hyscale-lab/aries/pkg/deployment"
 )
 
@@ -154,5 +156,38 @@ func TestFailedStopPreventsFirstRunAndAllowsCleanupRetry(t *testing.T) {
 	}
 	if !reflect.DeepEqual(provider.calls, []string{"create", "upload", "validate", "start", "stop", "stop"}) {
 		t.Fatalf("lifecycle order: %v", provider.calls)
+	}
+}
+
+func TestAdmitRunAcceptsAnEmptyInstructionOnlyWithAudio(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		audio       *core.AudioInput
+		instruction string
+		admitted    bool
+	}{
+		{name: "text", instruction: "task", admitted: true},
+		{name: "empty without audio", instruction: " ", admitted: false},
+		{name: "empty with audio", audio: &core.AudioInput{Path: "input.wav"}, instruction: "", admitted: true},
+		{name: "NUL with audio", audio: &core.AudioInput{Path: "input.wav"}, instruction: "a\x00", admitted: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime, occurrence := runtimeFixture(t, &runtimeDeployment{})
+			occurrence.Audio = tc.audio
+			runtime.Ready()
+			if err := runtime.AdmitRun(tc.instruction); (err == nil) != tc.admitted {
+				t.Fatalf("AdmitRun(%q) error = %v, want admitted %v", tc.instruction, err, tc.admitted)
+			}
+		})
+	}
+}
+
+func TestRejectAudioRefusesOnlyRequestsCarryingAudio(t *testing.T) {
+	if err := RejectAudio("Test", "agent", core.HarnessRequest{}); err != nil {
+		t.Fatalf("text request rejected: %v", err)
+	}
+	err := RejectAudio("Test", "agent", core.HarnessRequest{Audio: &core.AudioInput{Path: "input.wav"}})
+	if err == nil || !strings.Contains(err.Error(), `mode "agent" does not accept audio`) {
+		t.Fatalf("audio request error = %v", err)
 	}
 }

@@ -187,3 +187,37 @@ func codexProfileJSON() string {
 	input = strings.Replace(input, `"http://127.0.0.1:8080"`, `"http://model.local:8000/v1"`, 1)
 	return strings.Replace(input, `"id":"fake"`, `"id":"fake","context_length":32768`, 1)
 }
+
+func TestDecodeCodexAcceptsVoiceFrontend(t *testing.T) {
+	input := strings.Replace(codexProfileJSON(), `"type":"codex"`, `"type":"codex","mode":"voice-frontend","voice_frontend":{"frontend":{"provider":"openai","model":"gpt-realtime-2.1"}}`, 1)
+	cfg, err := Decode(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Harness.Mode != "voice-frontend" || cfg.Harness.VoiceFrontend == nil || cfg.Harness.VoiceFrontend.Frontend.Model != "gpt-realtime-2.1" {
+		t.Fatalf("Codex voice-frontend harness = %#v", cfg.Harness)
+	}
+}
+
+func TestCodexVoiceFrontendPinsArePinned(t *testing.T) {
+	pins := `"codex":{"image":"docker.io/library/debian:12.12-slim","version":"0.157.1","node":"24.22.3","node_sha256":{"amd64":"` + strings.Repeat("a", 64) + `"},"codex_acp":"1.13.1"}`
+	catalog := strings.TrimSuffix(validVersions, "}") + "," + pins + "}"
+	versions, err := DecodeVersions(strings.NewReader(catalog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if versions.Codex.Node != "24.22.3" || versions.Codex.CodexACP != "1.13.1" || versions.Codex.NodeSHA256.AMD64 != strings.Repeat("a", 64) {
+		t.Fatalf("Codex pins = %#v", versions.Codex)
+	}
+	for name, input := range map[string]string{
+		"latest codex-acp": strings.Replace(catalog, `"codex_acp":"1.13.1"`, `"codex_acp":"latest"`, 1),
+		"node range":       strings.Replace(catalog, `"node":"24.22.3"`, `"node":"24"`, 1),
+		"short checksum":   strings.Replace(catalog, strings.Repeat("a", 64), "abc", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := DecodeVersions(strings.NewReader(input)); err == nil {
+				t.Fatal("an unpinned voice-frontend pin was accepted")
+			}
+		})
+	}
+}

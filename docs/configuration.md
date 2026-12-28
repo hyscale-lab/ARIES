@@ -742,7 +742,8 @@ The Hermes profile is the same run with a different harness, so it needs the
 ./bin/aries profiles/hermes-tb2-fix-git-deepseek.json
 ```
 
-Hermes supports text and [voice-transcribe](voice_mode.md). For Docker,
+Hermes supports text, [voice-transcribe](voice_mode.md), and
+[voice-frontend](#voice-frontend-mode). For Docker,
 preparation builds the ARIES Hermes image from the pinned upstream image, with
 `hermes-otel`, the ARIES Hermes plugin, pinned `grpcio`, and the file-tool
 seam. The first build needs GitHub and PyPI access. Hermes older than 0.21
@@ -1024,6 +1025,46 @@ name:
 `<run>/<task>/harness/plugins.json` records each package's pin, content hash,
 staged size, skills, servers, and anything ignored in its manifest. The mechanics and the differences between
 harnesses are in [portable plugins](implementation/harnesses.md#portable-plugins).
+
+### Voice-frontend mode
+
+`harness.mode: "voice-frontend"` puts qwen-audio-agent's realtime voice
+frontend in front of Hermes, OpenClaw, or Codex; see [voice modes](voice_mode.md#voice-frontend)
+for what each condition measures. It runs on the Docker backend only, and
+preparation derives an image for the harness that adds the catalog's
+`qwen_audio_agent` npm release (for Codex also Node and `codex-acp`; see the
+[Codex guide](codex.md#voice-frontend-mode)). Set `model.reasoning_effort`
+explicitly: over ACP, OpenClaw cannot receive a per-request thinking level and
+Codex's adapter sends `medium` when none is set.
+
+```json
+"harness": {
+  "type": "hermes",
+  "mode": "voice-frontend",
+  "voice_frontend": {
+    "condition": "delegated",
+    "frontend": { "provider": "openai", "model": "gpt-realtime-2.1", "api_key_env": "OPENAI_API_KEY" },
+    "tts": { "provider": "openai", "model": "gpt-4o-mini-tts", "voice": "alloy" },
+    "listen_after": "2m",
+    "quiet_duration": "5s"
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `condition` | `delegated` (default): the frontend hears the task and delegates to Hermes. `frontend-direct`: the frontend calls the task's MCP tools itself and no agent runs. `backend-direct`: the text instruction goes to Hermes as a Gateway Task, bypassing the frontend (control; needs a text instruction). |
+| `frontend.provider` | `openai` or `dashscope`. The default key variable is `OPENAI_API_KEY` or `DASHSCOPE_API_KEY`. |
+| `frontend.model` | For `openai`, only `gpt-realtime-2.1`: other models get no audio input or function calling in the pinned release, so they are rejected. For `dashscope`, a model in the pinned catalog (default `qwen-audio-3.1-realtime-plus`); `qwen-audio-3.1-live` delegates natively and cannot call frontend tools, so it is rejected for `frontend-direct`. |
+| `frontend.base_url`, `frontend.voice` | Optional realtime endpoint (`ws`/`wss`) and output voice. Model, base URL and voice must be single-line values without apostrophes. |
+| `frontend.instructions` | Replaces the frontend persona, for a benchmark that prescribes a system prompt. |
+| `tts` | Synthesizes the text instruction of a task without recorded audio, like the other voice modes. |
+| `listen_after` | How long the session continues after the instruction audio ends (default 2m). The agent timeout bounds the whole session. |
+| `quiet_duration` | Silence that ends the session once nothing is playing and every delegated Task is final and announced (default 5s). |
+
+The frontend key, the TTS key, and the model key are separate; none belongs in
+profile JSON. Benchmarks whose tasks are recorded speech check in their own
+profiles for this mode.
 
 ## Benchmark settings
 

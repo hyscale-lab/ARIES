@@ -86,7 +86,10 @@ resource ownership, and isolation, not merely satisfy Go method signatures:
 The [model runtime](design/runtime.md) is a surrounding platform service. It may
 be external or managed by ARIES for the duration of a run, but it is
 not a fifth Runner role. Recording and command-level scheduling likewise
-surround the four-role task composition rather than expanding it.
+surround the four-role task composition rather than expanding it. Spoken tasks
+and the realtime voice frontend also keep the four roles: the benchmark may
+supply audio and score a recorded spoken response, and the frontend runs inside
+the harness; see [spoken tasks and the voice frontend](design/voice.md).
 
 ## Deployment independence
 
@@ -152,11 +155,12 @@ observation, removes the shared network, and persists infrastructure outcomes
 separately from task counts. Task cleanup never removes a peer's infrastructure.
 
 Cleanup follows reverse ownership order and uses bounded cleanup work even when
-the run context has been cancelled. Partial starts still trigger cleanup, and
-stop operations are safe to repeat. Failures to confirm harness absence or
-bridge revocation block evaluation. Verifier tests and solutions are not
-uploaded until both isolation gates succeed, so a possibly live agent path
-cannot observe them.
+the run context has been cancelled. Each isolation and cleanup stage gets its
+own deadline, so a slow stage cannot expire the ones after it. Partial starts
+still trigger cleanup, and stop operations are safe to repeat. Failures to
+confirm harness absence or bridge revocation block evaluation. Verifier tests
+and solutions are not uploaded until both isolation gates succeed, so a
+possibly live agent path cannot observe them.
 
 Evaluation belongs to the Benchmark and is independent of the AgentHarness.
 Harness execution can fail while evaluation still reports the state that was
@@ -287,6 +291,7 @@ flowchart TB
 - [Tool sandbox](design/sandbox.md)
 - [Tool bridge](design/bridge.md)
 - [Deployment and task environment](design/deployment.md)
+- [Spoken tasks and the voice frontend](design/voice.md)
 - [Concrete implementation details](implementation/README.md)
 - [Model runtime platform service](design/runtime.md)
 - [Supported implementations](supported.md)

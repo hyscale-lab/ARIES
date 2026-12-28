@@ -143,10 +143,13 @@ func runNativeSSHScenario(t *testing.T, cancelTool bool, taskUser string, subage
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientConfig, err := bridgewiring.SSHClientConfig("codex-ssh", helper)
+	clientConfig, err := bridgewiring.ClientConfig("codex-ssh", filepath.Dir(helper))
 	if err != nil {
 		t.Fatal(err)
 	}
+	// ClientConfig names the helper by its staged name; keep the file the
+	// test selected (ARIES_CODEX_SSH_CLIENT may use another file name).
+	clientConfig.SourcePath = helper
 	staging, err := bridgecodex.NewStaging(binary)
 	if err != nil {
 		t.Fatal(err)

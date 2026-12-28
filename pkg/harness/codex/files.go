@@ -19,6 +19,7 @@ import (
 
 	"github.com/hyscale-lab/aries/pkg/harness"
 	"github.com/hyscale-lab/aries/pkg/harness/internal/privatefiles"
+	"github.com/hyscale-lab/aries/pkg/harness/qwenaudio"
 	"github.com/hyscale-lab/aries/pkg/runner"
 )
 
@@ -31,7 +32,10 @@ type namedFile struct {
 	data []byte
 }
 
-func (manager *Manager) runtimeArchive(active *harness.Occurrence, configuration, environments []byte) ([]byte, error) {
+// runtimeArchive stages the private runtime. With a voice-frontend launch,
+// the model key is Codex's .env instead of the exec wrapper's file, the
+// Gateway's files are added, and the staged root belongs to frontendUID.
+func (manager *Manager) runtimeArchive(active *harness.Occurrence, configuration, environments []byte, launch *qwenaudio.Launch) ([]byte, error) {
 	modelURL, err := url.Parse(active.Model.BaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse Codex model URL: %w", err)
@@ -59,6 +63,20 @@ func (manager *Manager) runtimeArchive(active *harness.Occurrence, configuration
 		codexPath:        {Content: binary, Mode: 0o500}, clientPath: {Content: helper, Mode: 0o500},
 	}
 	directories := map[string]int64{"run/aries": 0o700, "run/aries/codex": 0o700, "run/aries/codex/home": 0o700}
+	owner := 0
+	if launch != nil {
+		owner = frontendUID
+		delete(files, modelKeyPath)
+		delete(files, agentWrapperPath)
+		dotenv := codexDotenv(active.Model.APIKeyEnv, active.Credentials.Get("model"))
+		defer clear(dotenv)
+		files[codexDotenvPath] = harness.ArchiveFile{Content: dotenv, Mode: 0o600}
+		if err := manager.frontendFiles(active, launch, files); err != nil {
+			return nil, err
+		}
+		directories[strings.TrimPrefix(frontendRoot, "/")] = 0o700
+		directories[strings.TrimPrefix(frontendConfigDir, "/")] = 0o700
+	}
 	if len(caBundle) != 0 {
 		files["/etc/ssl/certs/ca-certificates.crt"] = harness.ArchiveFile{Content: caBundle, Mode: 0o644}
 		for _, directory := range []string{"etc", "etc/ssl", "etc/ssl/certs"} {
@@ -76,12 +94,21 @@ func (manager *Manager) runtimeArchive(active *harness.Occurrence, configuration
 	}
 	slices.Sort(names) // Parents sort before their children.
 	ordered := make([]harness.ArchiveDirectory, 0, len(names))
+	private := func(name string) bool { return name == "run/aries" || strings.HasPrefix(name, "run/aries/") }
 	for _, name := range names {
-		ordered = append(ordered, harness.ArchiveDirectory{Name: name, Mode: directories[name]})
+		directory := harness.ArchiveDirectory{Name: name, Mode: directories[name]}
+		if private(name) {
+			directory.UID, directory.GID = owner, owner
+		}
+		ordered = append(ordered, directory)
 	}
 	staged := make(map[string]harness.ArchiveFile, len(files))
 	for name, file := range files {
-		staged[strings.TrimPrefix(name, "/")] = file
+		name = strings.TrimPrefix(name, "/")
+		if private(name) {
+			file.UID, file.GID = owner, owner
+		}
+		staged[name] = file
 	}
 	return harness.StageArchive(ordered, staged)
 }

@@ -1,3 +1,4 @@
+acp
 agentharness
 agentic
 allowlist
@@ -46,6 +47,8 @@ edu
 entrypoint
 EOF
 filesystem
+frontend
+frontend's
 ghcr
 gib
 gid
@@ -106,9 +109,11 @@ openrouter
 openssh
 opentelemetry
 orchestrator
+otel
 otlp
 parsers
 PBS
+pcm
 pid
 plaintext
 pre
@@ -141,6 +146,7 @@ runtime
 runtime's
 runtimes
 sandbox
+sandboxed
 sandboxes
 sanitization
 schemas
@@ -157,6 +163,7 @@ stateful
 stderr
 stdin
 stdout
+streamable
 stt
 subagent
 subagents
@@ -202,6 +209,7 @@ verifiers
 vllm
 walltime
 wav
+webchat
 websocket
 workdir
 workdirs
